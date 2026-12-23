@@ -1,0 +1,23 @@
+/// iOS entrypoints: the C functions ios/BloodViewController.m expects, forwarding to the shared host.
+namespace blood_mobile.journal
+
+@export("blood_ios_open")
+pub fn ios_open(saved: [u8]) -> u64 { blood_mobile_host.open_app<App, Msg>(App.open(saved)) }
+
+@export("blood_ios_close")
+pub fn ios_close(handle: u64) -> bool { blood_mobile_host.close_app<App, Msg>(handle) }
+
+@export("blood_ios_event")
+pub fn ios_event(
+    handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8],
+) -> u32 {
+    provide { ui.WindowHost, blood_mobile_host.PhoneHost, blood_mobile_host.NativeRequests } {
+        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        blood_mobile_host.step_app<App, Msg>(handle, ev, reduce_motion, text)
+    }
+}
+
+@export("blood_ios_snapshot")
+pub fn ios_snapshot(handle: u64, mut out: [u8]) -> u64 {
+    blood_mobile_host.save_app<App, Msg>(handle, mut out)
+}

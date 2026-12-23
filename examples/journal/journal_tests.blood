@@ -1,0 +1,113 @@
+namespace blood_mobile.journal_tests
+
+fn open(saved: str, entries: str) -> blood_mobile_host.TestPhone<blood_mobile.journal.App, blood_mobile.journal.Msg> {
+    let phone = blood_mobile_host.TestPhone.start<blood_mobile.journal.App, blood_mobile.journal.Msg>(
+        blood_mobile.journal.App.open(std.bytes.of_str(saved)[..]), 390.0, 844.0,
+    )
+    let found: str = if entries.is_empty() { "missing" } else { "found" }
+    phone.reply(phone.requests[0u64].id, true, [found], std.bytes.of_str(entries))
+    phone.reply(phone.requests[1u64].id, true, ["ios", "26.3", "iPhone", "en-US", "UTC", "true"], [])
+    phone
+}
+
+/// The newest request, which must be for `service`.
+fn last(phone: blood_mobile_host.TestPhone<blood_mobile.journal.App, blood_mobile.journal.Msg>, service: str) -> blood_mobile_host.Request {
+    let request = phone.requests[phone.requests.len() - 1u64].clone()
+    assert request.service == service
+    request
+}
+
+fn stored(phone: blood_mobile_host.TestPhone<blood_mobile.journal.App, blood_mobile.journal.Msg>, key: str) -> Option<str> {
+    let value: Option<str> = .None
+    for request in phone.requests {
+        if request.service == "storage" && request.args == ["set", key.clone()] { value = .Some(std.text.from_utf8_lossy(request.body[..])) }
+    }
+    value
+}
+
+test "a new entry is stored, listed, and there after a restart" {
+    let phone = open("", "")
+    assert phone.shows("Nothing here yet. Tap New to write your first entry.")
+    assert phone.tap("New")
+    assert phone.tap("Save")
+    assert phone.shows("Write something or add a photo.")
+    assert phone.tap("What happened?")
+    phone.type_text("First day at the sea")
+    assert phone.tap("Add location")
+    phone.reply(last(phone, "permissions.request").id, true, ["granted"], [])
+    phone.reply(last(phone, "location.current").id, true, ["19.0761", "72.8777", "5", "0"], [])
+    assert phone.shows("At 19.08, 72.88")
+    assert phone.tap("Save")
+    assert phone.shows("First day at the sea")
+    assert !phone.shows("New entry")
+
+    let .Some(saved) = stored(phone, "entries") else { assert false; return }
+    let again = open("", saved)
+    assert again.shows("First day at the sea")
+    assert again.tap("First day at the sea")
+    assert again.shows("Written at 19.08, 72.88")
+}
+
+test "a photo is stored with its entry, and goes with it" {
+    let phone = open("", "")
+    assert phone.tap("New")
+    assert phone.tap("Take photo")
+    phone.reply(last(phone, "permissions.request").id, true, ["granted"], [])
+    phone.reply(last(phone, "camera.take").id, true, ["4", "3"], [0xFFu8, 0xD8u8, 1u8])
+    phone.reply(last(phone, "image.load").id, true, ["7", "4", "3"], [])
+    assert phone.tap("Save")
+    assert stored(phone, "photo/1") is .Some(_)
+    assert phone.shows("Untitled")
+    assert phone.app.picture(1u64) is .Some(_)
+
+    assert phone.tap("Untitled")
+    assert phone.tap("Delete")
+    let freed = false
+    let deleted = false
+    for request in phone.requests {
+        if request.service == "image.free" && request.args == ["7"] { freed = true }
+        if request.args == ["delete", "photo/1"] { deleted = true }
+    }
+    assert freed && deleted
+    assert phone.shows("Nothing here yet. Tap New to write your first entry.")
+}
+
+test "Back closes the sheet, then the entry, then leaves the app" {
+    let phone = open("", "[{\"id\":4,\"title\":\"Rain\"}]")
+    assert phone.tap("Rain")
+    assert phone.shows("Delete")
+    assert phone.event(.Back)
+    assert !phone.shows("Delete")
+    assert phone.tap("New")
+    assert phone.event(.Back)
+    assert !phone.shows("New entry")
+    assert !phone.event(.Back)
+}
+
+test "the weather tab explains what went wrong, then recovers" {
+    let phone = open("", "")
+    assert phone.tap("Weather")
+    phone.reply(last(phone, "permissions.request").id, true, ["denied"], [])
+    phone.reply(last(phone, "location.current").id, false, ["permission denied"], [])
+    assert phone.shows("Allow location in Settings to use this.")
+    assert phone.tap("Check again")
+    phone.reply(last(phone, "permissions.request").id, true, ["granted"], [])
+    phone.reply(last(phone, "location.current").id, true, ["19.07609", "72.87771", "5", "0"], [])
+    let request = last(phone, "http.fetch")
+    assert request.args[1u64].contains("latitude=19.08&longitude=72.88&")
+    phone.reply(request.id, false, ["unreachable"], [])
+    assert phone.shows("You appear to be offline.")
+    assert phone.tap("Check again")
+    phone.reply(last(phone, "permissions.request").id, true, ["granted"], [])
+    phone.reply(last(phone, "location.current").id, true, ["19.07609", "72.87771", "5", "0"], [])
+    phone.reply(last(phone, "http.fetch").id, true, ["200"], std.bytes.of_str(
+        "{\"latitude\":19.0,\"longitude\":72.875,\"elevation\":6.0,\"current\":{\"time\":\"2026-12-24T04:30\",\"temperature_2m\":24.5,\"wind_speed_10m\":7.1}}",
+    ))
+    assert phone.shows("24.5°C")
+}
+
+test "an unfinished title survives the app being closed" {
+    let phone = open("Half a thou", "")
+    assert phone.tap("New")
+    assert std.text.from_utf8_lossy(blood_mobile_host.MobileApp.save(phone.app)[..]) == "Half a thou"
+}

@@ -27,10 +27,12 @@ pub enum CameraError {
     Failed { reason: str }
 }
 
+/// Opens the camera. Ask for `.Camera` with `permission_request` first; Android refuses without it.
 pub fn Phone.take_photo(mut p: Phone, max_side: u32) -> u32 {
     p.send("camera.take", ["${max_side}"], [])
 }
 
+/// Opens the photo library, which needs no permission. iOS only: on Android this needs Java.
 pub fn Phone.pick_photo(mut p: Phone, max_side: u32) -> u32 {
     p.send("camera.pick", ["${max_side}"], [])
 }

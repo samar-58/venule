@@ -1,0 +1,455 @@
+/// A journal that uses most of what a phone offers: photos, location, storage, the network, sharing,
+/// haptics and navigation. To run it, `bm init ../journal --name journal`, copy this directory's main,
+/// android and ios sources over the new project's `examples/journal/`, and uncomment the camera and
+/// location permissions in its hosts/android/AndroidManifest.xml.
+namespace blood_mobile.journal
+
+/// Where an entry was written.
+@derive(Eq, Show, Copy, std.Json)
+pub struct Place {
+    pub latitude: f64
+    pub longitude: f64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Entry {
+    pub id: u64
+    pub title: str
+    pub place: Option<Place> = .None
+    pub has_photo: bool = false
+}
+
+@derive(Eq, Show, Copy)
+pub enum Route { List, Read { id: u64 } }
+
+/// What a request was for, so its reply can be understood.
+@derive(Eq, Show, Copy)
+pub enum Wait {
+    Entries
+    Saved
+    Device
+    /// Permission to use the camera, then a photo being taken or chosen for the new entry.
+    MayTakePhoto
+    NewPhoto
+    /// The same photo, decoded for its preview.
+    Preview
+    /// Permission to use the location, then the location itself.
+    MayFindPlace
+    NewPlace
+    EntryPhoto { id: u64 }
+    MayFindWeatherPlace
+    WeatherPlace
+    Weather
+    Other
+}
+
+@derive(Eq, Show, Copy)
+pub struct Sent { id: u32, wait: Wait }
+
+@derive(Eq, Show, Copy)
+pub struct Loaded { id: u64, picture: blood_mobile_host.Picture }
+
+@derive(Eq, Show)
+pub enum Weather {
+    None
+    Loading
+    Ready { celsius: f64, wind_kmh: f64, place: Place }
+    Failed { why: str }
+}
+
+pub struct App {
+    pub phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    pub sent: Vec<Sent> = []
+    pub tabs: blood_mobile_host.Tabs = blood_mobile_host.Tabs.new(2u64)
+    pub stack: blood_mobile_host.Stack<Route> = blood_mobile_host.Stack.new<Route>(.List)
+    pub composer: blood_mobile_host.Sheet<bool> = blood_mobile_host.Sheet.closed<bool>()
+    /// Oldest first.
+    pub entries: Vec<Entry> = []
+    pub loaded: bool = false
+    pub pictures: Vec<Loaded> = []
+    pub draft: ui.TextField = ui.TextField {}
+    pub draft_photo: Vec<u8> = []
+    pub draft_preview: Option<blood_mobile_host.Picture> = .None
+    pub draft_place: Option<Place> = .None
+    pub can_pick: bool = false
+    pub notice: str = ""
+    pub weather: Weather = .None
+}
+
+pub enum Msg {
+    Reply { reply: blood_mobile_host.Reply }
+    Back
+    SelectTab { index: u64 }
+    Compose
+    Cancel
+    Draft { change: ui.FieldChange }
+    TakePhoto
+    PickPhoto
+    AddPlace
+    Save
+    Open { id: u64 }
+    Share { id: u64 }
+    Delete { id: u64 }
+    CheckWeather
+}
+
+fn draft_changed(move change: ui.FieldChange) -> Msg { .Draft { change: move change } }
+
+// ---- State ----------------------------------------------------------------------------------------
+
+/// Entries live in storage, so the snapshot only has to carry an unfinished title.
+pub fn App.open(saved: [u8]) -> App {
+    let s = App {}
+    if saved.len() > 0u64 { s.draft.value = std.text.from_utf8_lossy(saved) }
+    s.expect(s.phone.store_get("entries"), .Entries)
+    s.expect(s.phone.device_info(), .Device)
+    s
+}
+
+fn App.expect(mut s: App, id: u32, wait: Wait) { s.sent.push(Sent { id, wait }) }
+
+fn App.find(s: App, id: u64) -> Option<u64> {
+    for i in 0u64..s.entries.len() { if s.entries[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn App.picture(s: App, id: u64) -> Option<blood_mobile_host.Picture> {
+    for loaded in s.pictures { if loaded.id == id { return .Some(loaded.picture) } }
+    .None
+}
+
+fn photo_key(id: u64) -> str { "photo/${id}" }
+
+fn App.store_entries(mut s: App) {
+    s.expect(s.phone.store_set("entries", std.bytes.of_str(std.json.encode(s.entries))), .Saved)
+}
+
+fn App.clear_draft(mut s: App) {
+    if s.draft_preview is .Some(picture) { s.expect(s.phone.free_image(picture), .Other) }
+    s.draft = ui.TextField {}
+    s.draft_photo = []
+    s.draft_preview = .None
+    s.draft_place = .None
+    s.notice = ""
+}
+
+fn App.save_draft(mut s: App) {
+    if s.draft.value.is_empty() && s.draft_photo.len() == 0u64 { s.notice = "Write something or add a photo."; return }
+    let id = 1u64
+    for entry in s.entries { if entry.id >= id { id = entry.id + 1u64 } }
+    let title: str = if s.draft.value.is_empty() { "Untitled" } else { s.draft.value.clone() }
+    let has_photo = s.draft_photo.len() > 0u64
+    if has_photo { s.expect(s.phone.store_set(photo_key(id), s.draft_photo.clone()), .Saved) }
+    s.entries.push(Entry { id, title, place: s.draft_place, has_photo })
+    s.store_entries()
+    s.expect(s.phone.haptic(.Success), .Other)
+    if s.draft_preview is .Some(picture) {
+        // The entry takes over the preview, which needn't be decoded again.
+        s.pictures.push(Loaded { id, picture })
+        s.draft_preview = .None
+    }
+    s.clear_draft()
+    let _ = s.composer.close()
+}
+
+fn App.delete(mut s: App, id: u64) {
+    let .Some(i) = s.find(id) else { return }
+    if s.entries[i].has_photo { s.expect(s.phone.store_delete(photo_key(id)), .Other) }
+    let others: Vec<Entry> = []
+    for entry in s.entries { if entry.id != id { others.push(entry.clone()) } }
+    s.entries = others
+    let kept: Vec<Loaded> = []
+    for loaded in s.pictures {
+        if loaded.id == id { s.expect(s.phone.free_image(loaded.picture), .Other) } else { kept.push(loaded) }
+    }
+    s.pictures = kept
+    s.store_entries()
+    let _ = s.stack.pop()
+}
+
+fn App.receive_reply(mut s: App, reply: blood_mobile_host.Reply) {
+    let wait: Wait = .Other
+    let kept: Vec<Sent> = []
+    for sent in s.sent { if sent.id == reply.id { wait = sent.wait } else { kept.push(sent) } }
+    s.sent = kept
+    match wait {
+        .Other => ()
+        .Saved => if !reply.ok { s.notice = "Couldn't save. Is the phone out of space?" }
+        .Entries => {
+            s.loaded = true
+            match blood_mobile_host.stored_reply(reply) {
+                .Ok(.Some(bytes)) => {
+                    let entries: Option<Vec<Entry>> = try std.json.decode_bytes<Vec<Entry>>(bytes[..])
+                    if entries is .Some(found) { s.entries = found.clone() } else { s.notice = "The saved journal can't be read." }
+                }
+                .Ok(.None) => ()
+                .Err(_) => { s.notice = "The saved journal can't be read." }
+            }
+            for entry in s.entries {
+                if entry.has_photo { s.expect(s.phone.load_stored_image(photo_key(entry.id), 1200u32), .EntryPhoto { id: entry.id }) }
+            }
+        }
+        .Device => {
+            // Android has no photo picker that works without Java.
+            if blood_mobile_host.device_info_reply(reply) is .Ok(info) { s.can_pick = info.platform == "ios" }
+        }
+        .NewPhoto => {
+            match blood_mobile_host.photo_reply(reply) {
+                .Ok(photo) => {
+                    s.notice = ""
+                    s.draft_photo = photo.jpeg.clone()
+                    s.expect(s.phone.load_image(photo.jpeg.clone(), 1200u32), .Preview)
+                }
+                .Err(.Cancelled) => ()
+                .Err(.PermissionDenied { .. }) => { s.notice = "Allow the camera in Settings to add photos." }
+                .Err(.Unavailable { .. }) => { s.notice = "This phone has no camera." }
+                .Err(.Failed { reason }) => { s.notice = "No photo: ${reason}" }
+            }
+        }
+        .Preview => {
+            if blood_mobile_host.picture_reply(reply) is .Ok(picture) {
+                if s.draft_preview is .Some(old) { s.expect(s.phone.free_image(old), .Other) }
+                s.draft_preview = .Some(picture)
+            }
+        }
+        .EntryPhoto { id } => {
+            if blood_mobile_host.picture_reply(reply) is .Ok(picture) { s.pictures.push(Loaded { id, picture }) }
+        }
+        // Using the camera or location without permission fails, so a refusal is reported there.
+        .MayTakePhoto => s.expect(s.phone.take_photo(1600u32), .NewPhoto)
+        .MayFindPlace => s.expect(s.phone.current_location(15_000u64), .NewPlace)
+        .MayFindWeatherPlace => s.expect(s.phone.current_location(15_000u64), .WeatherPlace)
+        .NewPlace => {
+            match blood_mobile_host.location_reply(reply) {
+                .Ok(at) => { s.notice = ""; s.draft_place = .Some(Place { latitude: at.latitude, longitude: at.longitude }) }
+                .Err(reason) => { s.notice = place_problem(reason) }
+            }
+        }
+        .WeatherPlace => {
+            match blood_mobile_host.location_reply(reply) {
+                .Ok(at) => s.fetch_weather(Place { latitude: at.latitude, longitude: at.longitude })
+                .Err(reason) => { s.weather = .Failed { why: place_problem(reason) } }
+            }
+        }
+        .Weather => { s.weather = read_weather(blood_mobile_host.http_reply(reply)) }
+    }
+}
+
+fn place_problem(reason: str) -> str {
+    if reason.starts_with("permission") { "Allow location in Settings to use this." } else { "Couldn't find where you are." }
+}
+
+/// Two decimals is about a kilometre: close enough for weather, and no closer than it needs.
+fn rough(degrees: f64) -> f64 { (degrees * 100.0).round() / 100.0 }
+
+fn App.fetch_weather(mut s: App, place: Place) {
+    let url = "https://api.open-meteo.com/v1/forecast?latitude=${rough(place.latitude)}&longitude=${rough(place.longitude)}&current=temperature_2m,wind_speed_10m"
+    s.expect(s.phone.http_get(url), .Weather)
+}
+
+@derive(std.Json)
+struct Current { temperature_2m: f64, wind_speed_10m: f64 }
+@derive(std.Json)
+struct Forecast { latitude: f64, longitude: f64, current: Current }
+
+fn read_weather(result: Result<blood_mobile_host.HttpResponse, blood_mobile_host.HttpError>) -> Weather {
+    match result {
+        .Ok(response) => {
+            let forecast: Option<Forecast> = try std.json.decode_bytes<Forecast>(response.body[..])
+            if !response.succeeded() || forecast is .None { return .Failed { why: "The weather service answered with status ${response.status}." } }
+            let .Some(f) = forecast else { return .None }
+            .Ready { celsius: f.current.temperature_2m, wind_kmh: f.current.wind_speed_10m, place: Place { latitude: f.latitude, longitude: f.longitude } }
+        }
+        .Err(.Unreachable) => .Failed { why: "You appear to be offline." }
+        .Err(.Timeout) => .Failed { why: "The weather service took too long." }
+        .Err(_) => .Failed { why: "The weather service can't be reached." }
+    }
+}
+
+pub fn on(mut s: App, msg: Msg) {
+    match msg {
+        .Reply { reply } => s.receive_reply(reply)
+        .Back => { let _ = blood_mobile_host.nav_back(mut s.stack, mut s.composer) }
+        .SelectTab { index } => {
+            let _ = s.tabs.select(index)
+            if index == 1u64 && s.weather is .None { on(mut s, .CheckWeather) }
+        }
+        .Compose => { s.notice = ""; s.composer.open(true) }
+        .Cancel => { let _ = s.composer.close(); s.clear_draft() }
+        .Draft { change } => { let _ = s.draft.apply_change(change) }
+        .TakePhoto => s.expect(s.phone.permission_request(.Camera), .MayTakePhoto)
+        .PickPhoto => s.expect(s.phone.pick_photo(1600u32), .NewPhoto)
+        .AddPlace => {
+            s.notice = "Finding where you are…"
+            s.expect(s.phone.permission_request(.Location), .MayFindPlace)
+        }
+        .Save => s.save_draft()
+        .Open { id } => s.stack.push(.Read { id })
+        .Share { id } => {
+            if s.find(id) is .Some(i) { s.expect(s.phone.share(s.entries[i].title, ""), .Other) }
+        }
+        .Delete { id } => s.delete(id)
+        .CheckWeather => {
+            s.weather = .Loading
+            s.expect(s.phone.permission_request(.Location), .MayFindWeatherPlace)
+        }
+    }
+}
+
+// ---- Screens ---------------------------------------------------------------------------------------
+
+/// The app's text and button styles.
+@derive(Copy)
+struct Look { page: ui.StyleId, title: ui.StyleId, body: ui.StyleId, small: ui.StyleId, card: ui.Style, button: ui.StyleId, main: ui.StyleId, danger: ui.StyleId, photo: ui.StyleId }
+
+fn look(mut v: ui.View<Msg>) -> Look {
+    let t = ui.Theme.dark()
+    let button = ui.Style {
+        font: ui.Font.sized(17.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(14.0, 12.0), radius: 10.0
+        bg: .Some(t.accent.with_alpha(0.14)), pressed_bg: .Some(t.accent.with_alpha(0.3)), color: .Some(t.accent)
+    }
+    let red = ui.Color.srgb(255u8, 105u8, 97u8, 1.0)
+    Look {
+        page: v.style(ui.Style { bg: .Some(t.bg) })
+        title: v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+        body: v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_REGULAR), color: .Some(t.text) })
+        small: v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+        card: ui.Style { bg: .Some(t.surface), pressed_bg: .Some(t.text.with_alpha(0.14)), radius: 12.0 }
+        button: v.style(button)
+        main: v.style(ui.Style { bg: .Some(t.accent), pressed_bg: .Some(t.accent.with_alpha(0.7)), color: .Some(t.bg), ..button })
+        danger: v.style(ui.Style { bg: .Some(red.with_alpha(0.14)), pressed_bg: .Some(red.with_alpha(0.3)), color: .Some(red), ..button })
+        photo: v.style(ui.Style { radius: 12.0, clip_children: true })
+    }
+}
+
+fn place_text(place: Place) -> str { "${rough(place.latitude)}, ${rough(place.longitude)}" }
+
+fn draw_photo(mut v: ui.View<Msg>, look: Look, picture: blood_mobile_host.Picture, width: f32, height: f32) {
+    v.image_styled("photo", picture.fit(width, height), picture.image, look.photo)
+}
+
+fn draw_list(s: App, mut v: ui.View<Msg>, look: Look) {
+    v.scroll("entries", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        if !s.notice.is_empty() && !s.composer.is_open() { v.text("notice", s.notice, look.small) }
+        if s.loaded && s.entries.len() == 0u64 {
+            v.text("empty", "Nothing here yet. Tap New to write your first entry.", look.body)
+        }
+        for back in 1u64..=s.entries.len() {
+            let entry = s.entries[s.entries.len() - back]
+            blood_mobile_host.tappable(
+                mut v, "entry-${entry.id}", entry.title, 0u8, ui.Box { w: .Fill, h: .Hug, min_h: 64.0 }, look.card, .Open { id: entry.id },
+            ) { mut v =>
+                v.row("row", ui.Box { w: .Fill, h: .Hug, min_h: 64.0, gap: 12.0, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
+                    if s.picture(entry.id) is .Some(picture) { draw_photo(mut v, look, picture, 64.0, 64.0) }
+                    v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                        v.text_box("title", entry.title, .Fill, .Fixed(22.0), look.title)
+                        if entry.place is .Some(place) { v.text("place", place_text(place), look.small) }
+                    }
+                    v.system_symbol("more", "chevron.right", 14.0, 14.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: ui.Theme.dark().muted })
+                }
+            }
+        }
+    }
+}
+
+fn draw_entry(s: App, mut v: ui.View<Msg>, look: Look, id: u64) {
+    let .Some(i) = s.find(id) else { return }
+    let entry = s.entries[i]
+    v.scroll("entry", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        if s.picture(id) is .Some(picture) { draw_photo(mut v, look, picture, v.vp().w - 32.0, 420.0) }
+        v.text("title", entry.title, look.body)
+        if entry.place is .Some(place) { v.text("place", "Written at ${place_text(place)}", look.small) }
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            v.button_box("share", "Share", .Hug, .Hug, look.button, .Share { id })
+            v.button_box("delete", "Delete", .Hug, .Hug, look.danger, .Delete { id })
+        }
+    }
+}
+
+fn draw_weather(s: App, mut v: ui.View<Msg>, look: Look) {
+    v.col("weather", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.all(16.0), style: look.page }) { mut v =>
+        match s.weather {
+            .None => ()
+            .Loading => v.text("loading", "Checking the weather…", look.body)
+            .Ready { celsius, wind_kmh, place } => {
+                v.text("now", "${celsius}°C", v.style(ui.Style { font: ui.Font.sized(52.0, ui.FACE_SEMIBOLD) }))
+                v.text("wind", "Wind ${wind_kmh} km/h near ${place_text(place)}", look.body)
+            }
+            .Failed { why } => v.text("failed", why, look.body)
+        }
+        v.button_box("check", "Check again", .Hug, .Hug, look.button, .CheckWeather)
+        v.text("credit", "Weather data by Open-Meteo.com", look.small)
+    }
+}
+
+fn draw_composer(s: App, mut v: ui.View<Msg>, look: Look) {
+    v.text_field("draft", "What happened?", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(44.0), font: .Some(ui.Font.sized(17.0, ui.FACE_REGULAR)) }, draft_changed)
+    v.on_key(.Enter, ui.Mods {}, .Save)
+    if s.draft_preview is .Some(picture) { draw_photo(mut v, look, picture, v.vp().w - 32.0, 200.0) }
+    v.row("add", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+        v.button_box("take", "Take photo", .Hug, .Hug, look.button, .TakePhoto)
+        if s.can_pick { v.button_box("pick", "Choose photo", .Hug, .Hug, look.button, .PickPhoto) }
+    }
+    match s.draft_place {
+        .Some(place) => v.text("place", "At ${place_text(place)}", look.small)
+        .None => v.button_box("locate", "Add location", .Hug, .Hug, look.button, .AddPlace)
+    }
+    if !s.notice.is_empty() { v.text("notice", s.notice, look.small) }
+    v.button_box("save", "Save", .Fill, .Hug, look.main, .Save)
+}
+
+fn draw(s: App, mut v: ui.View<Msg>) {
+    let look = look(mut v)
+    let items = [
+        blood_mobile_host.TabItem { icon: "book", label: "Journal" }
+        blood_mobile_host.TabItem { icon: "sun.max", label: "Weather" }
+    ]
+    v.stack("root", ui.Box.fill()) { mut v =>
+        blood_mobile_host.tab_scaffold(mut v, "tabs", s.tabs, items, .Dark, { index => Msg.SelectTab { index } }) { mut v, tab =>
+            if tab == 0u64 {
+                blood_mobile_host.nav_stack_with_trailing(
+                    mut v, "journal", s.stack, .Back, .Dark,
+                    { route => match route { .List => "Journal", .Read { .. } => "Entry" } },
+                    { mut v, route => if route is .List { v.button_box("new", "New", .Hug, .Hug, look.button, .Compose) } },
+                    { mut v, route =>
+                        match route {
+                            .List => draw_list(s, mut v, look)
+                            .Read { id } => draw_entry(s, mut v, look, id)
+                        }
+                    },
+                )
+            } else {
+                blood_mobile_host.nav_header(mut v, "header", "Weather", .None, .Dark) { mut _v => }
+                draw_weather(s, mut v, look)
+            }
+        }
+        blood_mobile_host.nav_sheet(mut v, "composer", s.composer, .Cancel, .Dark, { _open => "New entry" }) { mut v, _open =>
+            draw_composer(s, mut v, look)
+        }
+    }
+}
+
+impl blood_mobile_host.MobileApp<Msg> for App {
+    fn save(s: App) -> Vec<u8> { std.bytes.of_str(s.draft.value) }
+
+    fn requests(mut s: App) -> Vec<blood_mobile_host.Request> { s.phone.take() }
+
+    fn receive(s: App, event: blood_mobile_host.PhoneEvent) -> Option<Msg> {
+        match event {
+            .Reply { reply } => .Some(.Reply { reply: reply.clone() })
+            // At the first screen the system closes the app, as people expect.
+            .Back => if s.composer.is_open() || s.stack.can_pop() { .Some(.Back) } else { .None }
+            _ => .None
+        }
+    }
+}
+
+impl ui.App<Msg> for App {
+    fn draw(s: App, mut v: ui.View<Msg>) { blood_mobile.journal.draw(s, mut v) }
+    fn on(mut s: App, msg: Msg, mut _cmds: ui.Cmds<Msg>) { blood_mobile.journal.on(mut s, msg) }
+}
+
+pub fn main() -> u8 {
+    let phone = blood_mobile_host.TestPhone.start<App, Msg>(App.open(""), 390.0, 844.0)
+    if phone.shows("Journal") { 0u8 } else { 1u8 }
+}

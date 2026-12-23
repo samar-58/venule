@@ -18,6 +18,7 @@ pub struct Location {
     pub timestamp_ms: i64
 }
 
+/// Finds the phone once. Ask for `.Location` with `permission_request` first.
 pub fn Phone.current_location(mut p: Phone, timeout_ms: u64) -> u32 {
     p.send("location.current", ["${timeout_ms}"], [])
 }
