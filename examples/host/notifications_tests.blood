@@ -1,0 +1,107 @@
+namespace blood_mobile_host_tests
+
+struct NotifHarness {
+    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    last_id: u32 = 0u32
+    perm_req: bool = false
+    status: str = "idle"
+}
+
+enum NotifMsg {
+    Perm
+    Schedule
+    Cancel
+    CancelAll
+    Replied { reply: blood_mobile_host.Reply }
+}
+
+impl ui.App<NotifMsg> for NotifHarness {
+    fn draw(s: NotifHarness, mut v: ui.View<NotifMsg>) {
+        v.vstack(4.0, |mut v| {
+            v.button("perm", "Allow Notifs", .Perm)
+            v.button("sched", "Schedule", .Schedule)
+            v.button("cancel", "Cancel One", .Cancel)
+            v.button("cancel-all", "Cancel All", .CancelAll)
+            v.text("status", s.status, ui.StyleId.none())
+        })
+    }
+
+    fn on(mut s: NotifHarness, msg: NotifMsg, mut _cmds: ui.Cmds<NotifMsg>) {
+        match msg {
+            .Perm => { s.perm_req = true; s.last_id = s.phone.request_notification_permission() }
+            .Schedule => {
+                s.perm_req = false
+                s.last_id = s.phone.schedule_notification(blood_mobile_host.LocalNotification {
+                    id: "reminder-1"
+                    title: "Hello"
+                    body: "Time is up"
+                    delay_seconds: 5u64
+                })
+            }
+            .Cancel => { s.perm_req = false; s.last_id = s.phone.cancel_notification("reminder-1") }
+            .CancelAll => { s.perm_req = false; s.last_id = s.phone.cancel_all_notifications() }
+            .Replied { reply } => {
+                if s.perm_req {
+                    s.status = match blood_mobile_host.permission_reply(reply) {
+                        .Ok(.Granted) => "perm:granted"
+                        .Ok(.Denied) => "perm:denied"
+                        .Ok(_) => "perm:other"
+                        .Err(e) => "perm:err:${e}"
+                    }
+                } else {
+                    s.status = match blood_mobile_host.notification_reply(reply) {
+                        .Ok(()) => "notif:ok"
+                        .Err(e) => "notif:err:${e}"
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl blood_mobile_host.MobileApp<NotifMsg> for NotifHarness {
+    fn save(_s: NotifHarness) -> Vec<u8> { [] }
+    fn requests(mut s: NotifHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
+    fn receive(s: NotifHarness, event: blood_mobile_host.PhoneEvent) -> Option<NotifMsg> {
+        match event {
+            .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
+            _ => .None
+        }
+    }
+}
+
+test "notification wrappers round-trip through TestPhone" {
+    let phone = blood_mobile_host.TestPhone.start<NotifHarness, NotifMsg>(NotifHarness {}, 390.0, 844.0)
+
+    assert phone.tap("Allow Notifs")
+    assert phone.requests[0u64].service == "permissions.request"
+    assert phone.requests[0u64].args == ["notifications"]
+    assert phone.reply(phone.requests[0u64].id, true, ["granted"], [])
+    assert phone.shows("perm:granted")
+
+    assert phone.tap("Schedule")
+    assert phone.requests[1u64].service == "notifications.schedule"
+    assert phone.requests[1u64].args == ["reminder-1", "Hello", "Time is up", "5"]
+    assert phone.reply(phone.requests[1u64].id, true, [], [])
+    assert phone.shows("notif:ok")
+
+    assert phone.tap("Cancel One")
+    assert phone.requests[2u64].service == "notifications.cancel"
+    assert phone.requests[2u64].args == ["reminder-1"]
+    assert phone.reply(phone.requests[2u64].id, true, [], [])
+    assert phone.shows("notif:ok")
+
+    assert phone.tap("Cancel All")
+    assert phone.requests[3u64].service == "notifications.cancel_all"
+    assert phone.requests[3u64].args == []
+    assert phone.reply(phone.requests[3u64].id, false, ["unavailable on Android"], [])
+    assert phone.shows("notif:err:unavailable on Android")
+}
+
+test "notification_reply handles empty failure reason" {
+    let fail_empty = blood_mobile_host.Reply { id: 1u32, ok: false, values: [], body: [] }
+    assert match blood_mobile_host.notification_reply(fail_empty) {
+        .Err(e) => e == "failed"
+        .Ok(()) => false
+    }
+}

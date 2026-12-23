@@ -1,0 +1,78 @@
+/// Unified runtime permissions for camera, location and notifications, plus opening app settings.
+/// Implemented in ios/PhoneDevice.m and hosts/android/phone_device.c.
+///
+/// Wire formats:
+/// - `permissions.status`: args = [permission], body = [] -> ok [status]
+/// - `permissions.request`: args = [permission], body = [] -> ok [status]
+///   permission: "camera" | "location" | "notifications"
+///   status: "not-asked" | "granted" | "denied" | "restricted"
+/// - `permissions.open_settings`: args = [], body = [] -> ok []
+namespace blood_mobile_host
+
+@derive(Eq, Show, Copy)
+pub enum Permission {
+    Camera
+    Location
+    Notifications
+}
+
+@derive(Eq, Show, Copy)
+pub enum PermissionStatus {
+    NotAsked
+    Granted
+    Denied
+    Restricted
+}
+
+priv fn permission_wire(permission: Permission) -> str {
+    match permission {
+        .Camera => "camera"
+        .Location => "location"
+        .Notifications => "notifications"
+    }
+}
+
+pub fn Phone.permission_status(mut p: Phone, permission: Permission) -> u32 {
+    p.send("permissions.status", [permission_wire(permission)], [])
+}
+
+pub fn Phone.permission_request(mut p: Phone, permission: Permission) -> u32 {
+    p.send("permissions.request", [permission_wire(permission)], [])
+}
+
+pub fn Phone.open_app_settings(mut p: Phone) -> u32 {
+    p.send("permissions.open_settings", [], [])
+}
+
+/// Decodes a reply from `permission_status` or `permission_request`.
+pub fn permission_reply(reply: Reply) -> Result<PermissionStatus, str> {
+    if !reply.ok {
+        let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+            reply.values[0u64].clone()
+        } else {
+            "failed"
+        }
+        return .Err(move reason)
+    }
+    if reply.values.len() < 1u64 { return .Err("malformed permission reply") }
+    match reply.values[0u64] {
+        "not-asked" => .Ok(.NotAsked)
+        "granted" => .Ok(.Granted)
+        "denied" => .Ok(.Denied)
+        "restricted" => .Ok(.Restricted)
+        _ => .Err("malformed permission status")
+    }
+}
+
+/// Decodes a reply from `open_app_settings`.
+pub fn open_settings_reply(reply: Reply) -> Result<(), str> {
+    if !reply.ok {
+        let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+            reply.values[0u64].clone()
+        } else {
+            "failed"
+        }
+        return .Err(move reason)
+    }
+    .Ok(())
+}

@@ -185,6 +185,13 @@ abi = ["arm64-v8a"]
         android:targetSdkVersion="35" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Uncomment what the app uses. Without these, requests for the camera or location are denied.
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    -->
 
     <uses-feature
         android:name="android.hardware.vulkan.version"
@@ -194,6 +201,18 @@ abi = ["arm64-v8a"]
         android:name="android.hardware.vulkan.level"
         android:version="0"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location.gps"
+        android:required="false" />
+
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+    </queries>
 
     <application
         android:label="@string/app_name"
@@ -201,6 +220,7 @@ abi = ["arm64-v8a"]
         android:enableOnBackInvokedCallback="false">
         <activity
             android:name="android.app.NativeActivity"
+            android:launchMode="singleTask"
             android:label="@string/app_name"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode"
             android:exported="true">

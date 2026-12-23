@@ -1,0 +1,107 @@
+namespace blood_mobile_host_tests
+
+struct PermHarness {
+    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    last_id: u32 = 0u32
+    settings_req: bool = false
+    status: str = "idle"
+}
+
+enum PermMsg {
+    Status { perm: blood_mobile_host.Permission }
+    Request { perm: blood_mobile_host.Permission }
+    OpenSettings
+    Replied { reply: blood_mobile_host.Reply }
+}
+
+impl ui.App<PermMsg> for PermHarness {
+    fn draw(s: PermHarness, mut v: ui.View<PermMsg>) {
+        v.vstack(4.0, |mut v| {
+            v.button("cam-status", "Camera Status", .Status { perm: .Camera })
+            v.button("loc-req", "Location Request", .Request { perm: .Location })
+            v.button("notif-req", "Notif Request", .Request { perm: .Notifications })
+            v.button("settings", "Settings", .OpenSettings)
+            v.text("status", s.status, ui.StyleId.none())
+        })
+    }
+
+    fn on(mut s: PermHarness, msg: PermMsg, mut _cmds: ui.Cmds<PermMsg>) {
+        match msg {
+            .Status { perm } => { s.settings_req = false; s.last_id = s.phone.permission_status(perm) }
+            .Request { perm } => { s.settings_req = false; s.last_id = s.phone.permission_request(perm) }
+            .OpenSettings => { s.settings_req = true; s.last_id = s.phone.open_app_settings() }
+            .Replied { reply } => {
+                if s.settings_req {
+                    s.status = match blood_mobile_host.open_settings_reply(reply) {
+                        .Ok(()) => "settings:ok"
+                        .Err(e) => "settings:err:${e}"
+                    }
+                } else {
+                    s.status = match blood_mobile_host.permission_reply(reply) {
+                        .Ok(.NotAsked) => "perm:not-asked"
+                        .Ok(.Granted) => "perm:granted"
+                        .Ok(.Denied) => "perm:denied"
+                        .Ok(.Restricted) => "perm:restricted"
+                        .Err(e) => "perm:err:${e}"
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl blood_mobile_host.MobileApp<PermMsg> for PermHarness {
+    fn save(_s: PermHarness) -> Vec<u8> { [] }
+    fn requests(mut s: PermHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
+    fn receive(s: PermHarness, event: blood_mobile_host.PhoneEvent) -> Option<PermMsg> {
+        match event {
+            .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
+            _ => .None
+        }
+    }
+}
+
+test "permission wrappers round-trip through TestPhone" {
+    let phone = blood_mobile_host.TestPhone.start<PermHarness, PermMsg>(PermHarness {}, 390.0, 844.0)
+
+    assert phone.tap("Camera Status")
+    assert phone.requests[0u64].service == "permissions.status"
+    assert phone.requests[0u64].args == ["camera"]
+    assert phone.reply(phone.requests[0u64].id, true, ["not-asked"], [])
+    assert phone.shows("perm:not-asked")
+
+    assert phone.tap("Location Request")
+    assert phone.requests[1u64].service == "permissions.request"
+    assert phone.requests[1u64].args == ["location"]
+    assert phone.reply(phone.requests[1u64].id, true, ["granted"], [])
+    assert phone.shows("perm:granted")
+
+    assert phone.tap("Notif Request")
+    assert phone.requests[2u64].args == ["notifications"]
+    assert phone.reply(phone.requests[2u64].id, true, ["denied"], [])
+    assert phone.shows("perm:denied")
+
+    assert phone.tap("Settings")
+    assert phone.requests[3u64].service == "permissions.open_settings"
+    assert phone.requests[3u64].args == []
+    assert phone.reply(phone.requests[3u64].id, true, [], [])
+    assert phone.shows("settings:ok")
+}
+
+test "permission_reply decodes restricted and rejects failure or malformed values" {
+    let restricted = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["restricted"], body: [] }
+    assert blood_mobile_host.permission_reply(restricted) == .Ok(.Restricted)
+
+    let missing = blood_mobile_host.Reply { id: 2u32, ok: true, values: [], body: [] }
+    assert blood_mobile_host.permission_reply(missing) is .Err(_)
+
+    let unknown = blood_mobile_host.Reply { id: 3u32, ok: true, values: ["maybe"], body: [] }
+    assert blood_mobile_host.permission_reply(unknown) is .Err(_)
+
+    let failed = blood_mobile_host.Reply { id: 4u32, ok: false, values: ["activity destroyed"], body: [] }
+    assert blood_mobile_host.permission_reply(failed) == .Err("activity destroyed")
+    assert match blood_mobile_host.open_settings_reply(failed) {
+        .Err(e) => e == "activity destroyed"
+        .Ok(()) => false
+    }
+}

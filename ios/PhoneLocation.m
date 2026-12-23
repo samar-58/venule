@@ -1,0 +1,125 @@
+#import "PhoneServices.h"
+#import <CoreLocation/CoreLocation.h>
+#import <math.h>
+#import <stdlib.h>
+
+@interface BloodLocationSession : NSObject <CLLocationManagerDelegate>
+@property(nonatomic, strong) CLLocationManager *manager;
+@property(nonatomic, strong) PhoneCall *call;
+@property(nonatomic, strong) dispatch_source_t timer;
+@property(nonatomic) BOOL finished;
+@property(nonatomic, copy) void (^onFinish)(BloodLocationSession *session);
+@end
+
+@implementation BloodLocationSession
+- (void)cleanup {
+    if (_timer) {
+        dispatch_source_cancel(_timer);
+        _timer = nil;
+    }
+    [_manager stopUpdatingLocation];
+    _manager.delegate = nil;
+    _manager = nil;
+    _call = nil;
+    void (^done)(BloodLocationSession *) = _onFinish;
+    _onFinish = nil;
+    if (done) done(self);
+}
+
+- (void)finishWithLocation:(CLLocation *)loc {
+    if (_finished) return;
+    _finished = YES;
+    PhoneCall *call = _call;
+    [self cleanup];
+    long long tsMs = (long long)llround(loc.timestamp.timeIntervalSince1970 * 1000.0);
+    double acc = loc.horizontalAccuracy >= 0.0 ? loc.horizontalAccuracy : 0.0;
+    [call replyWithValues:@[
+        [NSString stringWithFormat:@"%.8f", loc.coordinate.latitude],
+        [NSString stringWithFormat:@"%.8f", loc.coordinate.longitude],
+        [NSString stringWithFormat:@"%.2f", acc],
+        [NSString stringWithFormat:@"%lld", tsMs],
+    ] body:nil];
+}
+
+- (void)finishWithError:(NSString *)reason {
+    if (_finished) return;
+    _finished = YES;
+    PhoneCall *call = _call;
+    [self cleanup];
+    [call failWithReason:reason];
+}
+
+- (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)locations {
+    (void)manager;
+    CLLocation *loc = locations.lastObject;
+    if (!loc) return;
+    [self finishWithLocation:loc];
+}
+
+- (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error {
+    (void)manager;
+    if (error.code == kCLErrorDenied) {
+        [self finishWithError:@"permission denied"];
+    } else {
+        [self finishWithError:error.localizedDescription ?: @"location failed"];
+    }
+}
+
+- (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
+    CLAuthorizationStatus status = manager.authorizationStatus;
+    if (status == kCLAuthorizationStatusDenied) {
+        [self finishWithError:@"permission denied"];
+    } else if (status == kCLAuthorizationStatusRestricted) {
+        [self finishWithError:@"permission restricted"];
+    }
+}
+@end
+
+static NSMutableSet<BloodLocationSession *> *activeLocationSessions(void) {
+    static NSMutableSet<BloodLocationSession *> *sessions;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ sessions = [NSMutableSet set]; });
+    return sessions;
+}
+
+static void handleCurrentLocation(PhoneCall *call) {
+    unsigned long long timeoutMs = strtoull([call arg:0].UTF8String, NULL, 10);
+    if (timeoutMs == 0) timeoutMs = 10000;
+
+    CLLocationManager *manager = [[CLLocationManager alloc] init];
+    CLAuthorizationStatus status = manager.authorizationStatus;
+    if (status == kCLAuthorizationStatusRestricted) {
+        [call failWithReason:@"permission restricted"];
+        return;
+    }
+    if (status != kCLAuthorizationStatusAuthorizedWhenInUse && status != kCLAuthorizationStatusAuthorizedAlways) {
+        [call failWithReason:@"permission denied"];
+        return;
+    }
+
+    BloodLocationSession *session = [[BloodLocationSession alloc] init];
+    session.manager = manager;
+    session.call = call;
+    session.onFinish = ^(BloodLocationSession *done) {
+        [activeLocationSessions() removeObject:done];
+    };
+    [activeLocationSessions() addObject:session];
+
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    uint64_t delayNs = timeoutMs > (UINT64_MAX / NSEC_PER_MSEC) ? (60ull * NSEC_PER_SEC) : (timeoutMs * NSEC_PER_MSEC);
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)delayNs), DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
+    __weak BloodLocationSession *weakSession = session;
+    dispatch_source_set_event_handler(timer, ^{
+        [weakSession finishWithError:@"timeout"];
+    });
+    session.timer = timer;
+    dispatch_resume(timer);
+
+    manager.desiredAccuracy = kCLLocationAccuracyBest;
+    manager.delegate = session;
+    [manager requestLocation];
+}
+
+__attribute__((constructor)) static void registerLocationService(void) {
+    PhoneRegister(@"location.current", ^(PhoneCall *call) { handleCurrentLocation(call); });
+}

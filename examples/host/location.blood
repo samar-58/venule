@@ -1,0 +1,59 @@
+/// Single-fix device location with a timeout.
+/// Implemented in ios/PhoneLocation.m (CLLocationManager) and hosts/android/phone_location.c (LocationManager).
+///
+/// Wire format:
+/// - `location.current`: args = [timeout_ms], body = [] -> ok [latitude, longitude, accuracy, timestamp_ms]
+///   timeout_ms: decimal u64 milliseconds ("0" uses the platform default of 10000 ms)
+///   latitude: f64 degrees [-90, 90]
+///   longitude: f64 degrees [-180, 180]
+///   accuracy: f64 horizontal accuracy in meters (>= 0)
+///   timestamp_ms: i64 Unix epoch milliseconds
+namespace blood_mobile_host
+
+@derive(Eq, Show, Copy)
+pub struct Location {
+    pub latitude: f64
+    pub longitude: f64
+    pub accuracy: f64
+    pub timestamp_ms: i64
+}
+
+pub fn Phone.current_location(mut p: Phone, timeout_ms: u64) -> u32 {
+    p.send("location.current", ["${timeout_ms}"], [])
+}
+
+/// Decodes a reply from `current_location`.
+pub fn location_reply(reply: Reply) -> Result<Location, str> {
+    if !reply.ok {
+        let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+            reply.values[0u64].clone()
+        } else {
+            "failed"
+        }
+        return .Err(move reason)
+    }
+    if reply.values.len() < 4u64 { return .Err("malformed location reply") }
+    let .Ok(latitude) = try std.num.parse_f64(reply.values[0u64]) else {
+        return .Err("malformed location latitude")
+    }
+    let .Ok(longitude) = try std.num.parse_f64(reply.values[1u64]) else {
+        return .Err("malformed location longitude")
+    }
+    let .Ok(accuracy) = try std.num.parse_f64(reply.values[2u64]) else {
+        return .Err("malformed location accuracy")
+    }
+    let ts_opt: Option<i64> = try std.num.parse_i64(reply.values[3u64])
+    let .Some(timestamp_ms) = ts_opt else {
+        return .Err("malformed location timestamp")
+    }
+    if latitude != latitude || latitude < -90.0 || latitude > 90.0 {
+        return .Err("malformed location latitude")
+    }
+    if longitude != longitude || longitude < -180.0 || longitude > 180.0 {
+        return .Err("malformed location longitude")
+    }
+    if accuracy != accuracy || accuracy < 0.0 {
+        return .Err("malformed location accuracy")
+    }
+    .Ok(Location { latitude, longitude, accuracy, timestamp_ms })
+}

@@ -1,0 +1,118 @@
+/// Device services: haptics, clipboard, opening URLs, share sheet, device info and keep-screen-awake.
+/// Implemented in ios/PhoneDevice.m and hosts/android/phone_device.c.
+///
+/// Wire formats:
+/// - `device.haptic`: args = [kind], body = [] -> ok []
+///   kind: "impact_light" | "impact_medium" | "impact_heavy" | "selection" | "success" | "warning" | "error"
+/// - `device.clipboard_get`: args = [], body = [] -> ok [text]
+/// - `device.clipboard_set`: args = [text], body = [] -> ok []
+/// - `device.open_url`: args = [url], body = [] -> ok []
+/// - `device.share`: args = [text, url], body = [] -> ok []
+/// - `device.info`: args = [], body = [] -> ok [platform, os_version, model, locale, time_zone, dark_mode]
+///   dark_mode: "true" | "false"
+/// - `device.keep_awake`: args = ["true" | "false"], body = [] -> ok []
+namespace blood_mobile_host
+
+@derive(Eq, Show, Copy)
+pub enum Haptic {
+    ImpactLight
+    ImpactMedium
+    ImpactHeavy
+    Selection
+    Success
+    Warning
+    Error
+}
+
+@derive(Eq, Show)
+pub struct DeviceInfo {
+    pub platform: str
+    pub os_version: str
+    pub model: str
+    pub locale: str
+    pub time_zone: str
+    pub dark_mode: bool
+}
+
+priv fn haptic_wire(kind: Haptic) -> str {
+    match kind {
+        .ImpactLight => "impact_light"
+        .ImpactMedium => "impact_medium"
+        .ImpactHeavy => "impact_heavy"
+        .Selection => "selection"
+        .Success => "success"
+        .Warning => "warning"
+        .Error => "error"
+    }
+}
+
+priv fn reply_error(reply: Reply) -> str {
+    if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+        reply.values[0u64].clone()
+    } else {
+        "failed"
+    }
+}
+
+pub fn Phone.haptic(mut p: Phone, kind: Haptic) -> u32 {
+    p.send("device.haptic", [haptic_wire(kind)], [])
+}
+
+pub fn Phone.clipboard_get(mut p: Phone) -> u32 {
+    p.send("device.clipboard_get", [], [])
+}
+
+pub fn Phone.clipboard_set(mut p: Phone, text: str) -> u32 {
+    p.send("device.clipboard_set", [text.clone()], [])
+}
+
+pub fn Phone.open_url(mut p: Phone, url: str) -> u32 {
+    p.send("device.open_url", [url.clone()], [])
+}
+
+pub fn Phone.share(mut p: Phone, text: str, url: str) -> u32 {
+    p.send("device.share", [text.clone(), url.clone()], [])
+}
+
+pub fn Phone.device_info(mut p: Phone) -> u32 {
+    p.send("device.info", [], [])
+}
+
+pub fn Phone.keep_screen_awake(mut p: Phone, enabled: bool) -> u32 {
+    let flag: str = if enabled { "true" } else { "false" }
+    p.send("device.keep_awake", [flag], [])
+}
+
+/// Decodes replies from `haptic`, `clipboard_set`, `open_url`, `share`, and `keep_screen_awake`.
+pub fn device_ack_reply(reply: Reply) -> Result<(), str> {
+    if !reply.ok { return .Err(reply_error(reply)) }
+    .Ok(())
+}
+
+/// Decodes a reply from `clipboard_get`.
+pub fn clipboard_reply(reply: Reply) -> Result<str, str> {
+    if !reply.ok { return .Err(reply_error(reply)) }
+    if reply.values.len() < 1u64 { return .Err("malformed clipboard reply") }
+    .Ok(reply.values[0u64].clone())
+}
+
+/// Decodes a reply from `device_info`.
+pub fn device_info_reply(reply: Reply) -> Result<DeviceInfo, str> {
+    if !reply.ok { return .Err(reply_error(reply)) }
+    if reply.values.len() < 6u64 { return .Err("malformed device info reply") }
+    let platform = reply.values[0u64].clone()
+    if platform.is_empty() { return .Err("malformed device info reply: empty platform") }
+    let dark_mode = match reply.values[5u64] {
+        "true" => true
+        "false" => false
+        _ => { return .Err("malformed device info reply: invalid dark_mode") }
+    }
+    .Ok(DeviceInfo {
+        platform: move platform
+        os_version: reply.values[1u64].clone()
+        model: reply.values[2u64].clone()
+        locale: reply.values[3u64].clone()
+        time_zone: reply.values[4u64].clone()
+        dark_mode
+    })
+}

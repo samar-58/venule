@@ -1,0 +1,52 @@
+/// Local notifications: permission request, scheduling, cancellation.
+/// Implemented in ios/PhoneNotifications.m and hosts/android/phone_notifications.c.
+///
+/// Wire formats:
+/// - Permission: uses `permissions.request` with args = ["notifications"] (see permissions.blood)
+/// - `notifications.schedule`: args = [id, title, body, delay_seconds], body = [] -> ok []
+///   delay_seconds: decimal u64 seconds ("0" posts immediately; delayed scheduling requires a
+///   BroadcastReceiver on Android and fails with "unavailable on Android" without Java)
+/// - `notifications.cancel`: args = [id], body = [] -> ok []
+/// - `notifications.cancel_all`: args = [], body = [] -> ok []
+namespace blood_mobile_host
+
+@derive(Eq, Show)
+pub struct LocalNotification {
+    pub id: str
+    pub title: str
+    pub body: str
+    pub delay_seconds: u64 = 0u64
+}
+
+pub fn Phone.request_notification_permission(mut p: Phone) -> u32 {
+    p.permission_request(.Notifications)
+}
+
+pub fn Phone.schedule_notification(mut p: Phone, notification: LocalNotification) -> u32 {
+    p.send(
+        "notifications.schedule",
+        [notification.id.clone(), notification.title.clone(), notification.body.clone(), "${notification.delay_seconds}"],
+        [],
+    )
+}
+
+pub fn Phone.cancel_notification(mut p: Phone, id: str) -> u32 {
+    p.send("notifications.cancel", [id.clone()], [])
+}
+
+pub fn Phone.cancel_all_notifications(mut p: Phone) -> u32 {
+    p.send("notifications.cancel_all", [], [])
+}
+
+/// Decodes a reply from `schedule_notification`, `cancel_notification`, or `cancel_all_notifications`.
+pub fn notification_reply(reply: Reply) -> Result<(), str> {
+    if !reply.ok {
+        let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+            reply.values[0u64].clone()
+        } else {
+            "failed"
+        }
+        return .Err(move reason)
+    }
+    .Ok(())
+}

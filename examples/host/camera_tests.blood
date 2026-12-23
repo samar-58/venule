@@ -1,0 +1,95 @@
+namespace blood_mobile_host_tests
+
+struct CameraHarness {
+    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    last_id: u32 = 0u32
+    status: str = "idle"
+}
+
+enum CamMsg {
+    Take
+    Pick
+    Replied { reply: blood_mobile_host.Reply }
+}
+
+impl ui.App<CamMsg> for CameraHarness {
+    fn draw(s: CameraHarness, mut v: ui.View<CamMsg>) {
+        v.vstack(4.0, |mut v| {
+            v.button("take", "Take Photo", .Take)
+            v.button("pick", "Pick Photo", .Pick)
+            v.text("status", s.status, ui.StyleId.none())
+        })
+    }
+
+    fn on(mut s: CameraHarness, msg: CamMsg, mut _cmds: ui.Cmds<CamMsg>) {
+        match msg {
+            .Take => { s.last_id = s.phone.take_photo(1024u32) }
+            .Pick => { s.last_id = s.phone.pick_photo(800u32) }
+            .Replied { reply } => {
+                s.status = match blood_mobile_host.photo_reply(reply) {
+                    .Ok(photo) => "photo:${photo.width}x${photo.height}:${photo.jpeg.len()}"
+                    .Err(.Cancelled) => "cam:cancelled"
+                    .Err(.Unavailable { reason }) => "cam:unavailable:${reason}"
+                    .Err(.PermissionDenied { reason }) => "cam:denied:${reason}"
+                    .Err(.Failed { reason }) => "cam:err:${reason}"
+                }
+            }
+        }
+    }
+}
+
+impl blood_mobile_host.MobileApp<CamMsg> for CameraHarness {
+    fn save(_s: CameraHarness) -> Vec<u8> { [] }
+    fn requests(mut s: CameraHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
+    fn receive(s: CameraHarness, event: blood_mobile_host.PhoneEvent) -> Option<CamMsg> {
+        match event {
+            .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
+            _ => .None
+        }
+    }
+}
+
+test "camera wrappers round-trip success, cancel, unavailable and denied through TestPhone" {
+    let phone = blood_mobile_host.TestPhone.start<CameraHarness, CamMsg>(CameraHarness {}, 390.0, 844.0)
+
+    assert phone.tap("Take Photo")
+    assert phone.requests[0u64].service == "camera.take"
+    assert phone.requests[0u64].args == ["1024"]
+    assert phone.reply(phone.requests[0u64].id, true, ["640", "480"], [0xFFu8, 0xD8u8, 0xFFu8, 0xD9u8])
+    assert phone.shows("photo:640x480:4")
+
+    assert phone.tap("Pick Photo")
+    assert phone.requests[1u64].service == "camera.pick"
+    assert phone.requests[1u64].args == ["800"]
+    assert phone.reply(phone.requests[1u64].id, false, ["cancelled"], [])
+    assert phone.shows("cam:cancelled")
+
+    assert phone.tap("Take Photo")
+    assert phone.reply(phone.requests[2u64].id, false, ["unavailable"], [])
+    assert phone.shows("cam:unavailable:unavailable")
+
+    assert phone.tap("Pick Photo")
+    assert phone.reply(phone.requests[3u64].id, false, ["unavailable on Android"], [])
+    assert phone.shows("cam:unavailable:unavailable on Android")
+
+    assert phone.tap("Take Photo")
+    assert phone.reply(phone.requests[4u64].id, false, ["permission denied"], [])
+    assert phone.shows("cam:denied:permission denied")
+}
+
+test "photo_reply rejects malformed dimensions and non-JPEG bodies" {
+    let short = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["640"], body: [0xFFu8, 0xD8u8] }
+    assert blood_mobile_host.photo_reply(short) is .Err(.Failed { .. })
+
+    let zero_dim = blood_mobile_host.Reply { id: 2u32, ok: true, values: ["0", "480"], body: [0xFFu8, 0xD8u8] }
+    assert blood_mobile_host.photo_reply(zero_dim) is .Err(.Failed { .. })
+
+    let bad_num = blood_mobile_host.Reply { id: 3u32, ok: true, values: ["wide", "480"], body: [0xFFu8, 0xD8u8] }
+    assert blood_mobile_host.photo_reply(bad_num) is .Err(.Failed { .. })
+
+    let not_jpeg = blood_mobile_host.Reply { id: 4u32, ok: true, values: ["100", "100"], body: [0x89u8, 0x50u8] }
+    assert blood_mobile_host.photo_reply(not_jpeg) is .Err(.Failed { .. })
+
+    let empty_body = blood_mobile_host.Reply { id: 5u32, ok: true, values: ["100", "100"], body: [] }
+    assert blood_mobile_host.photo_reply(empty_body) is .Err(.Failed { .. })
+}

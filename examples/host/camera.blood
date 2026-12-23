@@ -1,0 +1,73 @@
+/// Camera capture and photo library picker.
+/// Implemented in ios/PhoneCamera.m and hosts/android/phone_camera.c.
+///
+/// Wire formats:
+/// - `camera.take`: args = [max_side], body = [] -> ok [width, height], body = JPEG bytes
+/// - `camera.pick`: args = [max_side], body = [] -> ok [width, height], body = JPEG bytes
+///   max_side: decimal u32 maximum pixel length of the longer side ("0" keeps original dimensions)
+///   EXIF orientation is baked into upright pixels before JPEG encoding.
+///   Common failure reasons:
+///   - "cancelled" when the user cancels the camera or picker
+///   - "unavailable" / "unavailable on Android" when the platform cannot perform the operation
+///   - "permission denied" / "permission restricted" when camera permission is missing
+namespace blood_mobile_host
+
+@derive(Eq, Show)
+pub struct Photo {
+    pub width: u32
+    pub height: u32
+    pub jpeg: Vec<u8>
+}
+
+@derive(Eq, Show)
+pub enum CameraError {
+    Cancelled
+    Unavailable { reason: str }
+    PermissionDenied { reason: str }
+    Failed { reason: str }
+}
+
+pub fn Phone.take_photo(mut p: Phone, max_side: u32) -> u32 {
+    p.send("camera.take", ["${max_side}"], [])
+}
+
+pub fn Phone.pick_photo(mut p: Phone, max_side: u32) -> u32 {
+    p.send("camera.pick", ["${max_side}"], [])
+}
+
+/// Decodes a reply from `take_photo` or `pick_photo`.
+pub fn photo_reply(reply: Reply) -> Result<Photo, CameraError> {
+    if !reply.ok {
+        let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+            reply.values[0u64].clone()
+        } else {
+            "failed"
+        }
+        if reason == "cancelled" { return .Err(.Cancelled) }
+        if reason == "unavailable" || reason.starts_with("unavailable") {
+            return .Err(.Unavailable { reason: move reason })
+        }
+        if reason.starts_with("permission") {
+            return .Err(.PermissionDenied { reason: move reason })
+        }
+        return .Err(.Failed { reason: move reason })
+    }
+    if reply.values.len() < 2u64 {
+        return .Err(.Failed { reason: "malformed photo reply" })
+    }
+    let w_opt: Option<u64> = try std.num.parse_u64(reply.values[0u64])
+    let .Some(w) = w_opt else {
+        return .Err(.Failed { reason: "malformed photo width" })
+    }
+    let h_opt: Option<u64> = try std.num.parse_u64(reply.values[1u64])
+    let .Some(h) = h_opt else {
+        return .Err(.Failed { reason: "malformed photo height" })
+    }
+    if w == 0u64 || h == 0u64 || w > std.u32.MAX.to_u64() || h > std.u32.MAX.to_u64() {
+        return .Err(.Failed { reason: "malformed photo dimensions" })
+    }
+    if reply.body.len() < 2u64 || reply.body[0u64] != 0xFFu8 || reply.body[1u64] != 0xD8u8 {
+        return .Err(.Failed { reason: "malformed photo jpeg" })
+    }
+    .Ok(Photo { width: w.to_u32(), height: h.to_u32(), jpeg: reply.body.clone() })
+}

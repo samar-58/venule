@@ -1,0 +1,177 @@
+namespace blood_mobile_host_tests
+
+struct DeviceHarness {
+    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    last_id: u32 = 0u32
+    kind: u8 = 0u8 // 0 = ack, 1 = clipboard, 2 = info
+    status: str = "idle"
+}
+
+enum DeviceMsg {
+    Haptic { kind: blood_mobile_host.Haptic }
+    ClipSet
+    ClipGet
+    OpenUrl
+    Share
+    Info
+    AwakeOn
+    AwakeOff
+    Replied { reply: blood_mobile_host.Reply }
+}
+
+impl ui.App<DeviceMsg> for DeviceHarness {
+    fn draw(s: DeviceHarness, mut v: ui.View<DeviceMsg>) {
+        v.vstack(4.0, |mut v| {
+            v.button("haptic-light", "Haptic Light", .Haptic { kind: .ImpactLight })
+            v.button("haptic-err", "Haptic Error", .Haptic { kind: .Error })
+            v.button("clip-set", "Clip Set", .ClipSet)
+            v.button("clip-get", "Clip Get", .ClipGet)
+            v.button("open-url", "Open URL", .OpenUrl)
+            v.button("share", "Share", .Share)
+            v.button("info", "Info", .Info)
+            v.button("awake-on", "Awake On", .AwakeOn)
+            v.button("awake-off", "Awake Off", .AwakeOff)
+            v.text("status", s.status, ui.StyleId.none())
+        })
+    }
+
+    fn on(mut s: DeviceHarness, msg: DeviceMsg, mut _cmds: ui.Cmds<DeviceMsg>) {
+        match msg {
+            .Haptic { kind } => { s.kind = 0u8; s.last_id = s.phone.haptic(kind) }
+            .ClipSet => { s.kind = 0u8; s.last_id = s.phone.clipboard_set("hello") }
+            .ClipGet => { s.kind = 1u8; s.last_id = s.phone.clipboard_get() }
+            .OpenUrl => { s.kind = 0u8; s.last_id = s.phone.open_url("https://example.com") }
+            .Share => { s.kind = 0u8; s.last_id = s.phone.share("Check this", "https://example.com") }
+            .Info => { s.kind = 2u8; s.last_id = s.phone.device_info() }
+            .AwakeOn => { s.kind = 0u8; s.last_id = s.phone.keep_screen_awake(true) }
+            .AwakeOff => { s.kind = 0u8; s.last_id = s.phone.keep_screen_awake(false) }
+            .Replied { reply } => {
+                if s.kind == 0u8 {
+                    s.status = match blood_mobile_host.device_ack_reply(reply) {
+                        .Ok(()) => "ack:ok"
+                        .Err(e) => "ack:err:${e}"
+                    }
+                } else if s.kind == 1u8 {
+                    s.status = match blood_mobile_host.clipboard_reply(reply) {
+                        .Ok(text) => "clip:${text}"
+                        .Err(e) => "clip:err:${e}"
+                    }
+                } else {
+                    s.status = match blood_mobile_host.device_info_reply(reply) {
+                        .Ok(info) => "info:${info.platform}/${info.os_version}/${info.model}/${info.dark_mode}"
+                        .Err(e) => "info:err:${e}"
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl blood_mobile_host.MobileApp<DeviceMsg> for DeviceHarness {
+    fn save(_s: DeviceHarness) -> Vec<u8> { [] }
+    fn requests(mut s: DeviceHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
+    fn receive(s: DeviceHarness, event: blood_mobile_host.PhoneEvent) -> Option<DeviceMsg> {
+        match event {
+            .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
+            _ => .None
+        }
+    }
+}
+
+test "device wrappers send expected wire args and decode replies through TestPhone" {
+    let phone = blood_mobile_host.TestPhone.start<DeviceHarness, DeviceMsg>(DeviceHarness {}, 390.0, 900.0)
+    assert phone.tap("Haptic Light")
+    assert phone.requests[0u64].service == "device.haptic"
+    assert phone.requests[0u64].args == ["impact_light"]
+    assert phone.reply(phone.requests[0u64].id, true, [], [])
+    assert phone.shows("ack:ok")
+
+    assert phone.tap("Haptic Error")
+    assert phone.requests[1u64].args == ["error"]
+    assert phone.reply(phone.requests[1u64].id, false, ["no vibrator"], [])
+    assert phone.shows("ack:err:no vibrator")
+
+    assert phone.tap("Clip Set")
+    assert phone.requests[2u64].service == "device.clipboard_set"
+    assert phone.requests[2u64].args == ["hello"]
+    assert phone.reply(phone.requests[2u64].id, true, [], [])
+    assert phone.shows("ack:ok")
+
+    assert phone.tap("Clip Get")
+    assert phone.requests[3u64].service == "device.clipboard_get"
+    assert phone.requests[3u64].args == []
+    assert phone.reply(phone.requests[3u64].id, true, ["copied text"], [])
+    assert phone.shows("clip:copied text")
+
+    assert phone.tap("Open URL")
+    assert phone.requests[4u64].service == "device.open_url"
+    assert phone.requests[4u64].args == ["https://example.com"]
+    assert phone.reply(phone.requests[4u64].id, true, [], [])
+    assert phone.shows("ack:ok")
+
+    assert phone.tap("Share")
+    assert phone.requests[5u64].service == "device.share"
+    assert phone.requests[5u64].args == ["Check this", "https://example.com"]
+    assert phone.reply(phone.requests[5u64].id, true, [], [])
+    assert phone.shows("ack:ok")
+
+    assert phone.tap("Info")
+    assert phone.requests[6u64].service == "device.info"
+    assert phone.reply(phone.requests[6u64].id, true, ["ios", "18.3", "iPhone17,2", "en-US", "UTC", "true"], [])
+    assert phone.shows("info:ios/18.3/iPhone17,2/true")
+
+    assert phone.tap("Awake On")
+    assert phone.requests[7u64].service == "device.keep_awake"
+    assert phone.requests[7u64].args == ["true"]
+    assert phone.reply(phone.requests[7u64].id, true, [], [])
+
+    assert phone.tap("Awake Off")
+    assert phone.requests[8u64].args == ["false"]
+    assert phone.reply(phone.requests[8u64].id, true, [], [])
+}
+
+test "all haptic variants encode cleanly" {
+    let p = blood_mobile_host.Phone.new()
+    let _ = p.haptic(.ImpactLight)
+    let _ = p.haptic(.ImpactMedium)
+    let _ = p.haptic(.ImpactHeavy)
+    let _ = p.haptic(.Selection)
+    let _ = p.haptic(.Success)
+    let _ = p.haptic(.Warning)
+    let _ = p.haptic(.Error)
+    let reqs = p.take()
+    assert reqs.len() == 7u64
+    assert reqs[0u64].args == ["impact_light"]
+    assert reqs[1u64].args == ["impact_medium"]
+    assert reqs[2u64].args == ["impact_heavy"]
+    assert reqs[3u64].args == ["selection"]
+    assert reqs[4u64].args == ["success"]
+    assert reqs[5u64].args == ["warning"]
+    assert reqs[6u64].args == ["error"]
+}
+
+test "device reply decoders reject failures and malformed payloads" {
+    let fail_empty = blood_mobile_host.Reply { id: 1u32, ok: false, values: [], body: [] }
+    assert match blood_mobile_host.device_ack_reply(fail_empty) {
+        .Err(e) => e == "failed"
+        .Ok(()) => false
+    }
+    assert blood_mobile_host.clipboard_reply(fail_empty) == .Err("failed")
+    assert blood_mobile_host.device_info_reply(fail_empty) == .Err("failed")
+
+    let empty_clip = blood_mobile_host.Reply { id: 2u32, ok: true, values: [], body: [] }
+    assert blood_mobile_host.clipboard_reply(empty_clip) is .Err(_)
+
+    let short_info = blood_mobile_host.Reply { id: 3u32, ok: true, values: ["ios", "18.0"], body: [] }
+    assert blood_mobile_host.device_info_reply(short_info) is .Err(_)
+
+    let bad_dark = blood_mobile_host.Reply {
+        id: 4u32, ok: true, values: ["android", "15", "Pixel", "en-US", "UTC", "maybe"], body: [],
+    }
+    assert blood_mobile_host.device_info_reply(bad_dark) is .Err(_)
+
+    let empty_platform = blood_mobile_host.Reply {
+        id: 5u32, ok: true, values: ["", "15", "Pixel", "en-US", "UTC", "false"], body: [],
+    }
+    assert blood_mobile_host.device_info_reply(empty_platform) is .Err(_)
+}
