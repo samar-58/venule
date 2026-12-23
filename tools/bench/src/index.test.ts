@@ -122,10 +122,6 @@ describe("benchmark harness", () => {
     ["suspend before resume", trace([launch, { kind: "suspend", at_us: 5 }])],
     ["duplicate suspend", trace([launch, resume, { kind: "suspend", at_us: 15 }, { kind: "suspend", at_us: 20 }])],
     [
-      "suspend before previous frame presented",
-      trace([launch, resume, { kind: "frame", at_us: 20, presented_us: 40 }, { kind: "suspend", at_us: 35 }]),
-    ],
-    [
       "capture metadata on synthetic trace",
       trace([launch], {
         capture: {
@@ -171,6 +167,15 @@ describe("benchmark harness", () => {
     ],
   ])("rejects %s", (_name, value) => {
     expect(() => validateTrace(value)).toThrow(BenchError);
+  });
+
+  test("accepts a suspend while a submitted frame is still in flight", () => {
+    expect(() => validateTrace(trace([
+      launch,
+      resume,
+      { kind: "frame", at_us: 20, presented_us: 40 },
+      { kind: "suspend", at_us: 35 },
+    ]))).not.toThrow();
   });
 
   test("validates and preserves capture metadata for non-synthetic traces", () => {

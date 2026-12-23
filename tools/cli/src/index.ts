@@ -654,11 +654,6 @@ async function bench(args: readonly string[], json: boolean): Promise<number> {
     const baseline = baselinePath === undefined ? undefined : await loadBaseline(baselinePath);
     const thresholds = thresholdsPath === undefined ? undefined : await loadThresholds(thresholdsPath);
 
-    if (outPath !== undefined) {
-      await mkdir(dirname(outPath), { recursive: true });
-      await Bun.write(outPath, `${JSON.stringify(report, null, 2)}\n`);
-    }
-
     const comparison = baseline === undefined ? undefined : compareReports(baseline, report);
     const evaluation =
       thresholds === undefined ? undefined : evaluateBench({ report, thresholds, baseline, comparison });
@@ -667,6 +662,18 @@ async function bench(args: readonly string[], json: boolean): Promise<number> {
     const regressionFailed =
       failOnRegression && comparison !== undefined && (!comparison.comparable || comparison.regressed.length > 0);
     const failed = thresholdFailed || regressionFailed;
+
+    if (outPath !== undefined) {
+      if (baselinePath !== undefined && outPath === baselinePath && (failOnRegression || thresholds !== undefined)) {
+        throw new BenchError("E_BENCH_OUTPUT", "--out cannot overwrite --baseline while a gate is active");
+      }
+      try {
+        await mkdir(dirname(outPath), { recursive: true });
+        await Bun.write(outPath, `${JSON.stringify(report, null, 2)}\n`);
+      } catch (error) {
+        throw new BenchError("E_BENCH_OUTPUT", `Benchmark report is not writable: ${outPath} (${error instanceof Error ? error.message : String(error)})`);
+      }
+    }
 
     const payload = {
       ok: !failed,
@@ -682,7 +689,9 @@ async function bench(args: readonly string[], json: boolean): Promise<number> {
     return failed ? 1 : 0;
   } catch (error) {
     if (!(error instanceof BenchError)) throw error;
-    output({ ok: false, command: "bench", code: error.code, message: error.message }, json);
+    const failure = { ok: false, command: "bench", code: error.code, message: error.message };
+    if (json) output(failure, true);
+    else console.error(`error[${error.code}]: ${error.message}`);
     return 2;
   }
 }

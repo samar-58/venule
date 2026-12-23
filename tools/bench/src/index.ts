@@ -179,7 +179,12 @@ const TRACE_PLATFORMS = new Set<TracePlatform>(["ios", "android"]);
 const TRACE_BUILD_MODES = new Set<TraceBuildMode>(["debug", "release"]);
 const METRIC_KEY_SET = new Set<string>(BENCH_METRIC_KEYS);
 const BUDGET_FIELD_SET = new Set<string>(["max", "max_regression_pct", "max_regression_delta"]);
-const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+const ISO_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+const THRESHOLD_FIELD_SET = new Set([
+  "protocol", "label", "synthetic", "allowed_sources", "require_complete",
+  "require_capture_metadata", "allowed_platforms", "required_build_mode",
+  "require_comparable_baseline", "metrics",
+]);
 
 const METRIC_UNITS: Readonly<Record<BenchMetricKey, MetricUnit>> = {
   "startup.value": "us",
@@ -310,9 +315,6 @@ function validateEventOrder(events: readonly TraceEvent[]): void {
     if (event.kind === "launch" && index > 0) invalidTrace(`${label} is a second launch`);
     if (event.kind === "resume" && resumed) invalidTrace(`${label} is a resume while already resumed`);
     if (event.kind === "suspend" && !resumed) invalidTrace(`${label} is a suspend outside a resumed host`);
-    if (event.kind === "suspend" && event.at_us < previousPresented) {
-      invalidTrace(`${label} suspends before the previous frame was presented`);
-    }
     if ((event.kind === "frame" || event.kind === "input") && !resumed) {
       invalidTrace(`${label} is a ${event.kind} outside a resumed host`);
     }
@@ -623,6 +625,9 @@ function validateMetricBudget(value: unknown, label: string, code: string): Metr
 export function validateThresholds(value: unknown): BenchThresholds {
   const code = "E_BENCH_THRESHOLDS";
   const raw = record(value, "thresholds", code);
+  for (const key of Object.keys(raw)) {
+    if (!THRESHOLD_FIELD_SET.has(key)) return fail(code, `thresholds contains an unknown field: ${key}`);
+  }
   if (raw.protocol !== BENCH_PROTOCOL) {
     return fail(code, `thresholds.protocol must be ${BENCH_PROTOCOL}`);
   }
@@ -778,7 +783,11 @@ export function compareReports(baseline: BenchReport, current: BenchReport): Ben
   if (frame_budget_match === false) incompatibilities.push("frame_budget_mismatch");
   if (baseline.capture !== undefined && current.capture !== undefined) {
     if (baseline.capture.platform !== current.capture.platform) incompatibilities.push("platform_mismatch");
+    if (baseline.capture.device !== current.capture.device) incompatibilities.push("device_mismatch");
+    if (baseline.capture.os_version !== current.capture.os_version) incompatibilities.push("os_version_mismatch");
+    if (baseline.capture.app !== current.capture.app) incompatibilities.push("app_mismatch");
     if (baseline.capture.build_mode !== current.capture.build_mode) incompatibilities.push("build_mode_mismatch");
+    if (baseline.capture.clock !== current.capture.clock) incompatibilities.push("clock_mismatch");
   } else if ((baseline.capture === undefined) !== (current.capture === undefined)) {
     incompatibilities.push("capture_metadata_mismatch");
   }
@@ -800,11 +809,12 @@ export function compareReports(baseline: BenchReport, current: BenchReport): Ben
             ? "baseline_unavailable"
             : "current_unavailable";
       metrics[key] = { status: "unavailable", unit, baseline: baselineValue, current: currentValue, reason };
+      if (reason === "current_unavailable") regressed.push(key);
       continue;
     }
 
     const delta = currentValue - baselineValue;
-    const delta_pct = baselineValue > 0 ? Math.round((delta * 10000) / baselineValue) / 100 : null;
+    const delta_pct = baselineValue > 0 ? Math.round((delta * 10000) / baselineValue) / 100 || 0 : null;
     const direction = delta < 0 ? "improved" : delta > 0 ? "regressed" : "unchanged";
     if (direction === "regressed") regressed.push(key);
     if (direction === "improved") improved.push(key);
@@ -851,7 +861,10 @@ export function evaluateBench(input: EvaluateBenchInput): BenchEvaluation {
     failures.push(failure);
   };
 
-  check(report.source !== null && thresholds.allowed_sources.includes(report.source), {
+  const artifactOnlyPolicy = report.source === null &&
+    Object.keys(thresholds.metrics).every((key) => key === "binary_size.value") &&
+    !thresholds.require_capture_metadata && thresholds.allowed_platforms === undefined && thresholds.required_build_mode === undefined;
+  check(report.source === null ? artifactOnlyPolicy : thresholds.allowed_sources.includes(report.source), {
     scope: "policy",
     rule: "allowed_sources",
     message: `Report source ${String(report.source)} is not allowed by policy ${thresholds.label}`,
