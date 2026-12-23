@@ -31,6 +31,7 @@ import {
   androidBuildEnv,
   ensureDebugKey,
   KEYSTORE_PASSWORD_ENV,
+  packApk,
   packageAndroidResources,
   probeAndroidToolchain,
   signApk,
@@ -38,6 +39,7 @@ import {
   stageAndroidCdylibPackage,
   validateAndroidHost,
 } from "./android.ts";
+import { runDev, type DevEvent } from "./dev.ts";
 import { captureHostTrace, type CaptureTargetInfo } from "./capture.ts";
 import {
   createReleaseManifest,
@@ -470,50 +472,21 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
     return buildExit || 1;
   }
 
-  const unsignedApk = join(outDir, `${config.libName}-unsigned.apk`);
-  await cp(resources.apkPath!, unsignedApk, { force: true });
-  const zipProc = Bun.spawn(["zip", "-0", "-u", unsignedApk, `lib/${abi}/lib${config.libName}.so`], {
-    cwd: join(outDir, "apk-stage"),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [zipErr, zipExit] = await Promise.all([new Response(zipProc.stderr).text(), zipProc.exited]);
-  if (zipExit !== 0) {
+  let finalApk = join(outDir, `${config.libName}-${toolchain.sdk.zipalign ? "aligned" : "unsigned"}.apk`);
+  try {
+    await packApk(toolchain.sdk, resources.apkPath!, join(outDir, "apk-stage"), [`lib/${abi}/lib${config.libName}.so`], finalApk);
+  } catch (error) {
     output(
       {
         ok: false,
         command: "build",
         platform: "android",
         code: "E_ANDROID_APK_PACKAGING",
-        message: zipErr.trim() || "Failed to pack native shared library into APK.",
+        message: error instanceof Error ? error.message : String(error),
       },
       json,
     );
     return 1;
-  }
-
-  let finalApk = unsignedApk;
-  if (toolchain.sdk.zipalign) {
-    const alignedApk = join(outDir, `${config.libName}-aligned.apk`);
-    const alignProc = Bun.spawn([toolchain.sdk.zipalign, "-f", "-p", "4", unsignedApk, alignedApk], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [alignErr, alignExit] = await Promise.all([new Response(alignProc.stderr).text(), alignProc.exited]);
-    if (alignExit !== 0) {
-      output(
-        {
-          ok: false,
-          command: "build",
-          platform: "android",
-          code: "E_ANDROID_ZIPALIGN",
-          message: alignErr.trim() || "zipalign failed.",
-        },
-        json,
-      );
-      return 1;
-    }
-    finalApk = alignedApk;
   }
 
   // Debug builds install straight away with the shared debug key. A release build is only ever
@@ -1193,6 +1166,39 @@ async function releaseCheck(args: readonly string[], json: boolean): Promise<num
   return result.ok ? 0 : 1;
 }
 
+async function dev(args: readonly string[], json: boolean): Promise<number> {
+  const fail = (code: string, message: string): number => {
+    if (json) output({ ok: false, command: "dev", code, message }, true);
+    else console.error(`error[${code}]: ${message}`);
+    return 2;
+  };
+  const platform = optionValue(args, "--platform", "");
+  if (platform !== "ios" && platform !== "android") return fail("E_USAGE", "bm dev needs --platform ios or --platform android");
+  const compiler = bloodCompiler();
+  if (compiler === undefined || !(await Bun.file(compiler).exists())) {
+    return fail("E_COMPILER_UNAVAILABLE", "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN.");
+  }
+  // With --json, one event per line so tools can follow along.
+  const report = (event: DevEvent): void => {
+    if (json) console.log(JSON.stringify(event));
+    else if (event.event === "build-failed") console.error(`${event.message}\nStill running the last good build.`);
+    else if (event.event === "started") console.log(`Running on ${event.target} (${event.ms} ms). Watching for changes, Ctrl-C to stop.`);
+    else if (event.event === "reloaded") console.log(`Reloaded in ${event.ms} ms`);
+    else console.log(`${event.file} changed, rebuilding the app`);
+  };
+  const stop = new AbortController();
+  process.once("SIGINT", () => stop.abort());
+  process.once("SIGTERM", () => stop.abort());
+  const target = optionValue(args, "--target", "");
+  try {
+    await runDev({ root, compiler, platform, report, signal: stop.signal, ...(target === "" ? {} : { target }) });
+    return 0;
+  } catch (error) {
+    fail("E_DEV_START", error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+}
+
 async function help(command: Parameters<typeof helpData>[0], json: boolean): Promise<number> {
   if (json) output({ ok: true, command: "help", commands: helpData(command) }, true);
   else console.log(helpText(command));
@@ -1218,6 +1224,7 @@ async function main(): Promise<number> {
     if (invocation.command === "codegen") return codegen(args, json);
     if (invocation.command === "build") return build(args, json);
     if (invocation.command === "run") return runCommand(args, json);
+    if (invocation.command === "dev") return dev(args, json);
     if (invocation.command === "bench") return bench(args, json);
     if (invocation.command === "release") return releaseCheck(args, json);
   } catch (error) {

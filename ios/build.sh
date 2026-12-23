@@ -68,6 +68,7 @@ else
     blood_mode=
     clang_mode=
 fi
+case "$mode" in dev|dev-code) blood_mode=--dev ;; esac
 clang_args="$clang_mode -std=c23 -fobjc-arc -Wall -Wextra -Werror -target $target"
 frameworks="-framework UIKit -framework Foundation -framework CoreFoundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface"
 
@@ -91,9 +92,14 @@ build_archive() {
         exit 2
     }
     mkdir -p "$out"
-    quietly "$compiler" check
+    # --frozen builds exactly what `check` accepted. Hot reload skips both, which is much faster.
+    frozen=
+    if [ "$blood_mode" != --dev ]; then
+        quietly "$compiler" check
+        frozen=--frozen
+    fi
     # shellcheck disable=SC2086
-    quietly "$compiler" build --frozen $blood_mode --emit staticlib --target "$target" \
+    quietly "$compiler" build $frozen $blood_mode --emit staticlib --target "$target" \
         --emit-header "$out/BloodApp.h" -o "$out/libblood_mobile.a"
 }
 
@@ -161,9 +167,17 @@ EOF_CHECK
         file "$out/libblood_mobile.a"
         printf '%s\n' "$out/libblood_mobile.a"
         ;;
-    app|device)
-        if [ "$mode" = device ]; then out=${2:-"$root/build/ios-device"}; else out=${2:-"$root/build/ios"}; fi
+    dev-code)
+        # Only the Blood code, as a library a running `dev` app can switch to.
+        out=${2:?usage: build.sh dev-code <output-directory> <library>}
         build_archive "$out"
+        xcrun --sdk "$sdk" clang -target "$target" -isysroot "$(xcrun --sdk "$sdk" --show-sdk-path)" -w \
+            -dynamiclib -undefined dynamic_lookup -Wl,-w,-force_load,"$out/libblood_mobile.a" -o "$3"
+        ;;
+    app|device|dev)
+        if [ "$mode" = device ]; then out=${2:-"$root/build/ios-device"}; else out=${2:-"$root/build/ios"}; fi
+        blood="$out/libblood_mobile.a"
+        if [ "$mode" = dev ]; then blood=; else build_archive "$out"; fi
         tmp=$(mktemp -d "${TMPDIR:-/tmp}/blood-mobile-ios-app.XXXXXX")
         trap 'rm -rf "$tmp"' EXIT HUP INT TERM
         cat > "$tmp/android_stub.c" <<'EOF_STUB'
@@ -176,7 +190,9 @@ EOF_STUB
         SDK=$(xcrun --sdk "$sdk" --show-sdk-path)
         # Every ios/Phone*.m registers its own services, so adding a file is enough to ship one.
         objects=
-        for source in "$root/ios/main.m" "$root/ios/BloodViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m"; do
+        set -- "$root/ios/main.m" "$root/ios/BloodViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m"
+        if [ "$mode" = dev ]; then set -- "$@" "$root/ios/BloodDev.m"; fi
+        for source in "$@"; do
             object="$tmp/$(basename "$source" .m).o"
             # shellcheck disable=SC2086
             xcrun --sdk "$sdk" clang $clang_args -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
@@ -186,7 +202,7 @@ EOF_STUB
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" -c "$tmp/android_stub.c" -o "$tmp/android_stub.o"
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" \
-            $objects "$tmp/android_stub.o" "$out/libblood_mobile.a" $frameworks -o "$tmp/BloodMobile"
+            $objects "$tmp/android_stub.o" $blood -Wl,-export_dynamic $frameworks -o "$tmp/BloodMobile"
         app="$out/BloodMobile.app"
         rm -rf "$app"
         mkdir -p "$app"
@@ -213,7 +229,7 @@ EOF_STUB
         echo "$out/BloodViewController.o"
         ;;
     *)
-        echo "usage: $0 [check|archive [output-directory]|app [output-directory]|device [output-directory]|objects [output-directory]]" >&2
+        echo "usage: $0 [check|archive [output-directory]|app [output-directory]|device [output-directory]|dev [output-directory]|dev-code <output-directory> <library>|objects [output-directory]]" >&2
         exit 64
         ;;
 esac

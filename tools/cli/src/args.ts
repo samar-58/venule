@@ -59,6 +59,14 @@ export const COMMANDS = [
     options: [{ name: "--out", value: "path", summary: "Host executable (default: build/blood-mobile-counter)" }],
   },
   {
+    name: "dev",
+    summary: "Run the app and reload it in place whenever its code changes",
+    options: [
+      { name: "--platform", value: "name", choices: ["ios", "android"], summary: "Where to run it (required)" },
+      { name: "--target", value: "id", summary: "Simulator UDID or name, or Android serial (default: the only one running)" },
+    ],
+  },
+  {
     name: "bench",
     summary: "Report benchmark metrics from a trace, ingested host stream, live simulator/device capture, or artifact",
     usageCode: "E_BENCH_INPUT",

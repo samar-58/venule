@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, mkdir, rm } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   androidBuildEnv,
+  copyAndroidAppSources,
   loadAndroidHostConfig,
   parseLockedBloodDeps,
   probeAndroidToolchain,
@@ -244,6 +245,26 @@ describe("Android host integration", () => {
     const source = await Bun.file(join(import.meta.dir, "../../../examples/counter/android.blood")).text();
     const savedStateTypes = [...source.matchAll(/saved_state: (.+),/g)].map((match) => match[1]);
     expect(savedStateTypes).toEqual(["Option<std.ffi.MutPtr<u8>>", "Option<std.ffi.MutPtr<u8>>"]);
+  });
+
+  test("staging takes every app source, but no tests or iOS entrypoints", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "blood-sources-"));
+    try {
+      const app = join(temp, "examples/shop");
+      await Bun.write(join(temp, "package.blood"), 'Package {\n    toolchain: "0.0.19"\n    src: "examples"\n    entry: "blood_mobile.shop.main"\n}\n');
+      for (const name of ["main.blood", "android.blood", "ios.blood", "cart.blood", "cart_tests.blood", "views/list.blood"]) {
+        await Bun.write(join(app, name), name);
+      }
+      await Bun.write(join(temp, "examples/host/app.blood"), "host");
+      const stage = join(temp, "stage");
+      await Bun.write(join(stage, "src/shop/removed.blood"), "left over from an earlier build");
+
+      expect(await copyAndroidAppSources(temp, stage)).toEqual({ entry: "blood_mobile.shop.main", toolchain: "0.0.19" });
+      const staged = (await readdir(join(stage, "src"), { recursive: true })).filter((name) => name.endsWith(".blood"));
+      expect(staged.sort()).toEqual(["host/app.blood", "shop/android.blood", "shop/cart.blood", "shop/main.blood", "shop/views/list.blood"]);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
   });
 
   test("CLI inspect reports Android NativeActivity Vulkan host metadata", async () => {

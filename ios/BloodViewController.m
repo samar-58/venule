@@ -126,6 +126,7 @@ static BOOL bloodBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) FILE *traceFile;
 @property(nonatomic) uint64_t traceEventStartUs, traceLaunchAtUs, traceLastAtUs, traceLastPresentedUs;
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text;
+- (void)reopenAppAfter:(void (^)(void))swap;
 - (void)traceRecordFrameStartUs:(uint64_t)startUs endUs:(uint64_t)endUs;
 @end
 
@@ -497,6 +498,17 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [self send:PhoneReply mods:0 a:(int32_t)request b:ok text:bytes];
 }
 
+- (void)reopenAppAfter:(void (^)(void))swap {
+    NSMutableData *saved = [NSMutableData dataWithLength:_handle ? blood_ios_snapshot(_handle, NULL, 0) : 0];
+    if (saved.length) blood_ios_snapshot(_handle, saved.mutableBytes, saved.length);
+    if (_handle) blood_ios_close(_handle);
+    swap();
+    _handle = blood_ios_open(saved.bytes, saved.length);
+    if (!_handle) NSLog(@"Cannot reopen the app: %s", blood_last_trap_msg());
+    _size = CGSizeZero; // Forces the next layout to send a resize.
+    [self setNeedsLayout];
+}
+
 - (UIViewController *)presenter {
     UIViewController *top = self.window.rootViewController;
     while (top.presentedViewController) top = top.presentedViewController;
@@ -684,6 +696,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 @implementation BloodViewController {
     NSURL *_url;
+    BloodSurface *_surface;
 }
 - (instancetype)initWithSnapshotURL:(NSURL *)url {
     if ((self = [super initWithNibName:nil bundle:nil])) _url = url;
@@ -695,6 +708,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     surface.snapshotURL = _url;
     surface.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:surface];
+    _surface = surface;
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [surface.topAnchor constraintEqualToAnchor:safe.topAnchor],
@@ -703,4 +717,5 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         [surface.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
     ]];
 }
+- (void)reopenAppAfter:(void (^)(void))swap { [_surface reopenAppAfter:swap]; }
 @end

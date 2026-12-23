@@ -1,0 +1,221 @@
+/**
+ * `bm dev`: builds the app's Blood code as a library, starts a shell app that loads it, and swaps in a
+ * new library after every change. See ios/BloodDev.m and hosts/android/dev/loader.c for the shells.
+ * A failed build leaves the running app alone.
+ */
+import { watch } from "node:fs";
+import { cp, mkdir, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  androidBuildEnv,
+  copyAndroidAppSources,
+  ensureDebugKey,
+  loadAndroidHostConfig,
+  packageAndroidResources,
+  packApk,
+  probeAndroidToolchain,
+  runTool,
+  signApk,
+  stageAndroidCdylibPackage,
+} from "./android.ts";
+import { parseAdbDevices, parseSimctlIosDevices, selectAndroidTarget, selectIosSimulator, spawnCommandRunner } from "./capture.ts";
+
+export type DevPlatform = "ios" | "android";
+
+export interface DevOptions {
+  readonly root: string;
+  readonly compiler: string;
+  readonly platform: DevPlatform;
+  readonly target?: string;
+  /** Called for each step, for people and for `--json`. */
+  readonly report: (event: DevEvent) => void;
+  readonly signal: AbortSignal;
+}
+
+export type DevEvent =
+  | { readonly event: "started"; readonly build: number; readonly ms: number; readonly target: string }
+  | { readonly event: "reloaded"; readonly build: number; readonly ms: number; readonly target: string }
+  | { readonly event: "build-failed"; readonly message: string }
+  | { readonly event: "native-changed"; readonly file: string };
+
+interface DevSession {
+  readonly target: string;
+  /** Builds the Blood code and returns the library's path. Throws the compiler's message. */
+  build(build: number): Promise<string>;
+  /** Picks up edited native host files before the next build. */
+  refreshNative(): Promise<void>;
+  /** Installs the shell app and starts it with the first library. */
+  start(library: string): Promise<void>;
+  /** Points the running app at a new library. */
+  swap(library: string): Promise<void>;
+  /** Folders whose changes need a new shell, not just new Blood code. */
+  readonly nativeFolders: readonly string[];
+}
+
+async function must(cmd: string[], env?: Record<string, string | undefined>, cwd?: string): Promise<void> {
+  const error = await runTool(cmd, env, cwd);
+  if (error !== null) throw new Error(error);
+}
+
+/** Replaces `path` in one step, so a watcher never reads half of it. */
+async function replaceFile(path: string, content: string): Promise<void> {
+  await Bun.write(`${path}.next`, content);
+  await rename(`${path}.next`, path);
+}
+
+async function iosSession(options: DevOptions): Promise<DevSession> {
+  const { root, compiler } = options;
+  const listed = await spawnCommandRunner(["xcrun", "simctl", "list", "devices", "-j"]);
+  if (listed.exitCode !== 0) throw new Error(listed.stderr.trim() || "xcrun simctl failed");
+  const simulator = selectIosSimulator(parseSimctlIosDevices(listed.stdout), options.target);
+  const out = join(root, "build/dev-ios");
+  const live = join(out, "live");
+  await rm(live, { recursive: true, force: true });
+  await mkdir(live, { recursive: true });
+  const script = join(root, "ios/build.sh");
+  const env = { ...Bun.env, BLOOD_BIN: compiler };
+  const use = (library: string) => replaceFile(join(live, "current"), library.slice(live.length + 1));
+  return {
+    target: `${simulator.name} (${simulator.udid})`,
+    nativeFolders: ["ios"],
+    async refreshNative() {},
+    async build(build) {
+      const library = join(live, `app-${build}.dylib`);
+      await must([script, "dev-code", out, library], env);
+      return library;
+    },
+    async start(library) {
+      await use(library);
+      await must([script, "dev", out], env);
+      const app = join(out, "BloodMobile.app");
+      const bundle = (await Bun.$`plutil -extract CFBundleIdentifier raw ${join(app, "Info.plist")}`.text()).trim();
+      await must(["xcrun", "simctl", "install", simulator.udid, app]);
+      await must(["xcrun", "simctl", "launch", "--terminate-running-process", simulator.udid, bundle], {
+        ...Bun.env,
+        SIMCTL_CHILD_BLOOD_DEV_DIR: live,
+      });
+    },
+    swap: use,
+  };
+}
+
+async function androidSession(options: DevOptions): Promise<DevSession> {
+  const { root, compiler } = options;
+  const config = await loadAndroidHostConfig(root);
+  const { sdk, ndk } = await probeAndroidToolchain(config.minSdk);
+  if (!sdk.available || !sdk.adb || !sdk.zipalign || !sdk.apksigner || !ndk.cc) {
+    throw new Error("bm dev needs the Android SDK, build-tools, platform-tools and NDK. Run bm doctor.");
+  }
+  const { adb, apksigner } = sdk;
+  const cc = ndk.cc;
+  const listed = await spawnCommandRunner([adb, "devices"]);
+  const serial = selectAndroidTarget(parseAdbDevices(listed.stdout), options.target);
+  const out = join(root, "build/dev-android");
+  const stage = join(out, "stage");
+  const abi = config.abis[0] ?? "arm64-v8a";
+  const onDevice = (...cmd: string[]) => must([adb, "-s", serial, ...cmd]);
+  const refreshNative = async () => { await stageAndroidCdylibPackage(root, stage, config); };
+  await refreshNative();
+
+  // `run-as` works because the shell app is debuggable. `mv` is what the loader watches for.
+  const push = async (library: string) => {
+    const name = library.slice(library.lastIndexOf("/") + 1);
+    const inbox = `/data/local/tmp/${config.applicationId}-${name}`;
+    await onDevice("push", library, inbox);
+    await onDevice("shell", `run-as ${config.applicationId} sh -c 'mkdir -p files/dev && cp ${inbox} files/dev/${name} && ` +
+      `echo ${name} > files/dev/next && mv files/dev/next files/dev/current'; status=$?; rm -f ${inbox}; exit $status`);
+  };
+  return {
+    target: serial,
+    nativeFolders: ["hosts/android"],
+    refreshNative,
+    async build(build) {
+      const library = join(out, `app-${build}.so`);
+      await copyAndroidAppSources(root, stage);
+      await must(
+        [compiler, "build", "--dev", "--emit", "cdylib", "--target", config.bloodTarget, "-o", library],
+        androidBuildEnv(root, cc),
+        stage,
+      );
+      return library;
+    },
+    async start(library) {
+      const loader = `lib/${abi}/lib${config.libName}.so`;
+      await mkdir(join(out, "apk", "lib", abi), { recursive: true });
+      await must([
+        cc, "-std=c23", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", join(root, "hosts/android/dev/loader.c"),
+        "-landroid", "-llog", "-ldl", "-o", join(out, "apk", loader),
+      ]);
+      const resources = await packageAndroidResources(root, sdk, out, config.libName, true);
+      if (!resources.ok) throw new Error(resources.stderr ?? "aapt2 failed");
+      const unsigned = join(out, "dev-unsigned.apk");
+      const apk = join(out, "dev.apk");
+      await packApk(sdk, resources.apkPath!, join(out, "apk"), [loader], unsigned);
+      await signApk(apksigner, await ensureDebugKey(), unsigned, apk);
+      await onDevice("install", "-r", apk);
+      await onDevice("shell", "am", "force-stop", config.applicationId);
+      await push(library);
+      await onDevice("shell", "am", "start", "-n", `${config.applicationId}/${config.activityClass}`);
+    },
+    swap: push,
+  };
+}
+
+/** Runs until `signal` aborts. Throws if the first build or launch fails. */
+export async function runDev(options: DevOptions): Promise<void> {
+  const session = options.platform === "ios" ? await iosSession(options) : await androidSession(options);
+  let build = 1;
+  let started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+  await session.start(await session.build(build));
+  options.report({ event: "started", build, ms: elapsed(), target: session.target });
+
+  let wake: () => void = () => {};
+  let changed = false;
+  const nativeChanges = new Set<string>();
+  const source = (await Bun.file(join(options.root, "package.blood")).text()).match(/src:\s*"([^"]+)"/)?.[1] ?? "examples";
+  const watchers = [
+    watch(join(options.root, source), { recursive: true }, (_event, name) => {
+      if (!name?.endsWith(".blood") || name.endsWith("_tests.blood")) return;
+      changed = true;
+      wake();
+    }),
+    ...session.nativeFolders.map((folder) =>
+      watch(join(options.root, folder), { recursive: true }, (_event, name) => {
+        if (!name || !/\.(c|h|m|sh|xml|plist|json)$/.test(name)) return;
+        nativeChanges.add(join(folder, name));
+        wake();
+      }),
+    ),
+  ];
+  options.signal.addEventListener("abort", () => wake());
+  try {
+    while (!options.signal.aborted) {
+      if (!changed && nativeChanges.size === 0) {
+        await new Promise<void>((resolve) => { wake = resolve; });
+        await Bun.sleep(50); // Editors often write a file in several steps.
+        continue;
+      }
+      started = performance.now();
+      const native = [...nativeChanges][0];
+      changed = false;
+      nativeChanges.clear();
+      try {
+        if (native !== undefined) await session.refreshNative();
+        const library = await session.build(build + 1);
+        build += 1;
+        if (native === undefined) {
+          await session.swap(library);
+        } else {
+          options.report({ event: "native-changed", file: native });
+          await session.start(library);
+        }
+        options.report({ event: native === undefined ? "reloaded" : "started", build, ms: elapsed(), target: session.target });
+      } catch (error) {
+        options.report({ event: "build-failed", message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  } finally {
+    for (const watcher of watchers) watcher.close();
+  }
+}

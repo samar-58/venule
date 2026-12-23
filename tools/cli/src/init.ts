@@ -233,6 +233,7 @@ abi = ["arm64-v8a"]
     [
       ...(await listFiles(root, "examples/host", /(?<!_tests)\.blood$/)),
       ...(await listFiles(root, "hosts/android", /\.(c|h|sh)$/)),
+      ...(await listFiles(root, "hosts/android/dev", /\.c$/)),
       ...(await listFiles(root, "ios", /\.(m|h|sh|xcconfig)$/)),
     ].map(async (path) => ({ path, content: await template(root, path) })),
   );

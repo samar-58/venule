@@ -462,8 +462,13 @@ export const KEY_PASSWORD_ENV = "BLOOD_ANDROID_KEY_PASSWORD";
 
 const DEBUG_KEY = { alias: "androiddebugkey", password: "android" } as const;
 
-async function runTool(cmd: string[], env: Record<string, string | undefined> = Bun.env): Promise<string | null> {
-  const proc = Bun.spawn(cmd, { env, stdout: "pipe", stderr: "pipe" });
+/** Runs a command and returns null, or what went wrong. */
+export async function runTool(
+  cmd: string[],
+  env: Record<string, string | undefined> = Bun.env,
+  cwd?: string,
+): Promise<string | null> {
+  const proc = Bun.spawn(cmd, { env, stdout: "pipe", stderr: "pipe", ...(cwd === undefined ? {} : { cwd }) });
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -510,6 +515,55 @@ export async function signApk(
   }
 }
 
+async function bloodSources(directory: string): Promise<string[]> {
+  const names = await readdir(directory, { recursive: true });
+  return names.filter((name) => name.endsWith(".blood") && !name.endsWith("_tests.blood"));
+}
+
+/** Copies the app's Blood code into a stage, replacing what was there. Tests and iOS entrypoints stay out. */
+export async function copyAndroidAppSources(
+  root: string,
+  stageDir: string,
+): Promise<{ readonly entry: string; readonly toolchain: string }> {
+  const manifest = await Bun.file(join(root, "package.blood")).text();
+  const sourceRoot = /src:\s*"([^"]+)"/.exec(manifest)?.[1];
+  const entry = /entry:\s*"([^"]+)"/.exec(manifest)?.[1];
+  const app = /^blood_mobile\.(.+)\.main$/.exec(entry ?? "")?.[1]?.replaceAll(".", "/");
+  if (!sourceRoot || !entry || !app) {
+    throw new Error("package.blood must declare src and a blood_mobile.*.main entry for Android staging");
+  }
+  const appSources = (await bloodSources(join(root, sourceRoot, app))).filter((name) => name !== "ios.blood");
+  for (const source of ["main.blood", "android.blood"]) {
+    if (!appSources.includes(source)) throw new Error(`Blood app source is missing ${join(sourceRoot, app, source)}`);
+  }
+  const hostSources = await bloodSources(join(root, sourceRoot, HOST_SUPPORT_DIRECTORY));
+
+  await rm(join(stageDir, "src"), { recursive: true, force: true });
+  for (const [directory, sources] of [[app, appSources], [HOST_SUPPORT_DIRECTORY, hostSources]] as const) {
+    for (const source of sources) {
+      await cp(join(root, sourceRoot, directory, source), join(stageDir, "src", directory, source));
+    }
+  }
+  return { entry, toolchain: /toolchain:\s*"([^"]+)"/.exec(manifest)?.[1] ?? "0.0.19" };
+}
+
+/** Adds native libraries (paths inside `stageDir`) to a resource APK and aligns it when zipalign exists. */
+export async function packApk(
+  sdk: AndroidSdkProbe,
+  resourcesApk: string,
+  stageDir: string,
+  libraries: readonly string[],
+  output: string,
+): Promise<void> {
+  const unaligned = sdk.zipalign ? `${output}.unaligned` : output;
+  await cp(resourcesApk, unaligned, { force: true });
+  const error =
+    (await runTool(["zip", "-q", "-0", "-u", unaligned, ...libraries], Bun.env, stageDir)) ??
+    (sdk.zipalign ? await runTool([sdk.zipalign, "-f", "-p", "4", unaligned, output]) : null);
+  if (sdk.zipalign) await rm(unaligned, { force: true });
+  if (error !== null) throw new Error(error);
+}
+
 export async function stageAndroidCdylibPackage(
   root: string,
   stageDir: string,
@@ -526,24 +580,8 @@ export async function stageAndroidCdylibPackage(
   // Recreate the stage so repeated builds never inherit those permissions.
   await rm(stageDir, { recursive: true, force: true });
 
-  const rootBloodPkg = await Bun.file(join(root, "package.blood")).text();
-  const sourceRoot = /src:\s*"([^"]+)"/.exec(rootBloodPkg)?.[1];
-  const entry = /entry:\s*"([^"]+)"/.exec(rootBloodPkg)?.[1];
-  const namespace = entry?.replace(/\.main$/, "");
-  const modulePath = namespace?.startsWith("blood_mobile.")
-    ? namespace.slice("blood_mobile.".length).replaceAll(".", "/")
-    : undefined;
-  if (!sourceRoot || !modulePath || !entry) {
-    throw new Error("package.blood must declare src and a blood_mobile.*.main entry for Android staging");
-  }
-  const sourceDirectory = join(root, sourceRoot, modulePath);
-  for (const source of ["main.blood", "android.blood"]) {
-    if (!(await pathExists(join(sourceDirectory, source)))) {
-      throw new Error(`Blood app source is missing ${join(sourceRoot, modulePath, source)}`);
-    }
-  }
+  const { entry, toolchain } = await copyAndroidAppSources(root, stageDir);
 
-  await mkdir(join(stageDir, "src", modulePath), { recursive: true });
   await mkdir(join(stageDir, "mac"), { recursive: true });
   await mkdir(join(stageDir, "android/host"), { recursive: true });
 
@@ -571,12 +609,7 @@ export async function stageAndroidCdylibPackage(
     await cp(join(root, "hosts/android", file), join(stageDir, "android/host", file), { force: true });
   }
 
-  await cp(join(sourceDirectory, "main.blood"), join(stageDir, "src", modulePath, "main.blood"), { force: true });
-  await cp(join(sourceDirectory, "android.blood"), join(stageDir, "src", modulePath, "android.blood"), { force: true });
-  await cp(join(root, sourceRoot, HOST_SUPPORT_DIRECTORY), join(stageDir, "src", HOST_SUPPORT_DIRECTORY), { recursive: true });
   await cp(join(root, "package.lock"), join(stageDir, "package.lock"), { force: true });
-
-  const toolchain = /toolchain:\s*"([^"]+)"/.exec(rootBloodPkg)?.[1] ?? "0.0.19";
 
   const symbolsList = config.exports.map((symbol) => `                "${symbol}",`).join("\n");
   const sourcesList = sources.map((source) => `                    "${source}",`).join("\n");
@@ -633,6 +666,7 @@ export async function packageAndroidResources(
   sdk: AndroidSdkProbe,
   outDir: string,
   libName: string,
+  debuggable = false,
 ): Promise<PackagedAndroidResources> {
   if (!sdk.available || !sdk.aapt2 || !sdk.androidJar) {
     return {
@@ -663,6 +697,7 @@ export async function packageAndroidResources(
     [
       sdk.aapt2,
       "link",
+      ...(debuggable ? ["--debug-mode"] : []),
       "-I",
       sdk.androidJar,
       "--manifest",

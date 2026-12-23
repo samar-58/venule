@@ -90,7 +90,7 @@ interface SimctlDevice {
   readonly osVersion: string;
 }
 
-function parseSimctlIosDevices(rawJson: string): SimctlDevice[] {
+export function parseSimctlIosDevices(rawJson: string): SimctlDevice[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
@@ -123,7 +123,7 @@ function parseSimctlIosDevices(rawJson: string): SimctlDevice[] {
   return results;
 }
 
-function selectIosSimulator(devices: readonly SimctlDevice[], target: string | undefined): SimctlDevice {
+export function selectIosSimulator(devices: readonly SimctlDevice[], target: string | undefined): SimctlDevice {
   if (target !== undefined) {
     const exactUdid = devices.find((device) => device.udid === target);
     if (exactUdid !== undefined) return exactUdid;
@@ -278,7 +278,7 @@ export async function captureIosSimulatorTrace(options: CaptureTraceOptions): Pr
   };
 }
 
-function parseAdbDevices(stdout: string): string[] {
+export function parseAdbDevices(stdout: string): string[] {
   const serials: string[] = [];
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -293,7 +293,7 @@ function parseAdbDevices(stdout: string): string[] {
   return serials;
 }
 
-function selectAndroidTarget(serials: readonly string[], target: string | undefined): string {
+export function selectAndroidTarget(serials: readonly string[], target: string | undefined): string {
   if (target !== undefined) {
     if (!serials.includes(target)) {
       const hint = serials.length > 0 ? ` Connected: ${serials.join(", ")}.` : "";

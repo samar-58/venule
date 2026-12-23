@@ -4,4 +4,6 @@
 /// archive, this adapter, and mac/metal_mac.m. Main thread only.
 @interface BloodViewController : UIViewController
 - (instancetype)initWithSnapshotURL:(NSURL *)url;
+/// Closes the app, runs `swap`, then opens it again from the state it saved. For hot reload.
+- (void)reopenAppAfter:(void (^)(void))swap;
 @end
