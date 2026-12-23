@@ -102,6 +102,14 @@ describe("Android host integration", () => {
     expect(validation.config.hasCode).toBe(false);
     expect(validation.config.activityClass).toBe("android.app.NativeActivity");
     expect(validation.config.renderer).toBe("blood.pkg.ui.android.vulkan");
+    expect(validation.config.exports).toEqual([
+      "blood_android_open",
+      "blood_android_close",
+      "blood_android_event",
+      "blood_android_snapshot",
+      "ANativeActivity_onCreate",
+      "blood_android_native_activity_on_create",
+    ]);
     expect(validation.config.nativeHostSources).toEqual([
       "android/host/native_activity.c",
       "android/host/vulkan_android.c",
@@ -218,6 +226,9 @@ describe("Android host integration", () => {
       expect(stagedManifest).toContain('"android/host/native_activity.c"');
       expect(stagedManifest).toContain('"android/host/vulkan_android.c"');
       expect(stagedManifest).toContain('"android/host/bootstrap_android.c"');
+      expect(stagedManifest).toContain(
+        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_android_native_activity_on_create"]',
+      );
       expect(stagedManifest).toContain('libs: ["android", "log", "m", "dl"]');
       expect(await Bun.file(join(stageDir, "src/counter/android.blood")).exists()).toBe(true);
       expect(await Bun.file(join(stageDir, "package.lock")).exists()).toBe(true);

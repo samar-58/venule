@@ -1,5 +1,24 @@
 namespace blood_mobile.counter
 
+/// NativeActivity's loader entrypoint is exported by Blood so the compiler keeps
+/// the C host object symbol in the final cdylib's dynamic symbol table.
+priv extern service AndroidNativeHost {
+    priv fn on_create(
+        activity: std.ffi.MutPtr<u8>,
+        saved_state: std.ffi.MutPtr<u8>,
+        saved_state_size: std.ffi.CSize,
+    ) = "blood_android_native_activity_on_create"
+}
+
+@export("ANativeActivity_onCreate")
+pub fn android_native_activity_on_create(
+    activity: std.ffi.MutPtr<u8>,
+    saved_state: std.ffi.MutPtr<u8>,
+    saved_state_size: std.ffi.CSize,
+) needs { AndroidNativeHost } {
+    AndroidNativeHost.on_create(activity, saved_state, saved_state_size)
+}
+
 /// Serialized counter snapshot size: 4-byte magic/version ("BMC\x01") + 8-byte LE u64 count.
 pub const ANDROID_SNAPSHOT_BYTES: u64 = 12u64
 

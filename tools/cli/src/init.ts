@@ -89,6 +89,8 @@ async function renderTemplates(root: string, name: string): Promise<TemplateFile
                 "blood_android_close",
                 "blood_android_event",
                 "blood_android_snapshot",
+                "ANativeActivity_onCreate",
+                "blood_android_native_activity_on_create",
             ]
         }
     }
@@ -136,7 +138,9 @@ abi = ["arm64-v8a"]
     "blood_android_open",
     "blood_android_close",
     "blood_android_event",
-    "blood_android_snapshot"
+    "blood_android_snapshot",
+    "ANativeActivity_onCreate",
+    "blood_android_native_activity_on_create"
   ],
   "nativeHostSources": [
     "android/host/native_activity.c",

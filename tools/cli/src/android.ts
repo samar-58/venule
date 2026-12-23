@@ -526,7 +526,7 @@ export async function stageAndroidCdylibPackage(
     sourcesList,
     "                ]",
     `                include_dirs: ["android"]`,
-    `                c_flags: ["-std=c23"]`,
+    `                c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_android_native_activity_on_create"]`,
     `                libs: [${libsList}]`,
     "            }",
     "        }",
