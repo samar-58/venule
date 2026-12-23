@@ -19,6 +19,8 @@ export type HostMessage =
   | { readonly kind: "module_result"; readonly request: RequestId; readonly payload: unknown }
   | { readonly kind: "module_error"; readonly request: RequestId; readonly code: string; readonly message: string };
 
+export * from "./host.ts";
+
 export interface ModuleOperation {
   readonly name: string;
   readonly request: string;
