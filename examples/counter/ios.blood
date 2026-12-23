@@ -40,13 +40,12 @@ pub fn ios_event_step(
     reduce_motion: bool,
     text: [u8],
 ) -> u32 needs { ui.WindowHost } {
-    let _ = text
     let res = std.hot.try_with_box_mut<IosCounter, u32>(handle) { mut inst =>
         inst.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
-        ui.ios.route(mut inst.surface.window, mut inst.app, ev)
+        blood_mobile_host.route(mut inst.surface.window, mut inst.app, ev, text)
         inst.surface.frame(inst.app, handle)
-        inst.surface.requests(0u32, inst.dirty)
+        inst.surface.requests(blood_mobile_host.editor_bytes(inst.surface.window), inst.dirty)
     }
     res ?? 0u32
 }

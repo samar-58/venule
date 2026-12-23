@@ -1,0 +1,34 @@
+/// Text input shared by the iOS and Android entrypoints. The native hosts own only the system
+/// keyboard: they send what was typed, and Blood owns the text, caret and selection.
+namespace blood_mobile_host
+
+/// UTF-8 bytes one keyboard session may hold before the host starts refusing input.
+pub const EDITOR_BYTES: u32 = 4096u32
+
+/// Routes one host event. `text` is only read for typed text:
+///   - `EV_COMMIT` inserts `text` at the caret, replacing any selection.
+///   - `EV_PREEDIT` shows `text` as the uncommitted composition. Empty clears it.
+/// Deletion arrives as an ordinary Backspace key.
+pub fn route<A: ui.App<Msg>, Msg: std.Clone>(
+    mut w: ui.Scene<Msg>,
+    mut app: A,
+    ev: ui.engine.HostEvent,
+    text: [u8],
+) {
+    ui.ios.route(mut w, mut app, ev)
+    if ev.kind == ui.engine.EV_COMMIT {
+        let composed = (ev.mods & ui.engine.COMMIT_COMPOSED) != 0u32
+        w.input(mut app, .Commit { text: std.text.from_utf8_lossy(text), composed })
+    } else if ev.kind == ui.engine.EV_PREEDIT {
+        let end = text.len().to_u32()
+        w.input(mut app, .Preedit { text: std.text.from_utf8_lossy(text), cursor_start: end, cursor_end: end })
+    }
+}
+
+/// The editor budget to pass to `Surface.requests`: non-zero opens the keyboard, 0 closes it.
+pub fn editor_bytes<Msg>(w: ui.Scene<Msg>) -> u32 {
+    for field in w.slab.v.fields {
+        if field.id == w.eph.focus && field.kind is .SingleLine && !field.read_only { return EDITOR_BYTES }
+    }
+    0u32
+}

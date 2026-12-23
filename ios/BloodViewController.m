@@ -88,12 +88,27 @@ static BOOL bloodBenchIsInputEvent(uint32_t kind) {
            kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT || kind == UI_EV_A11Y_ACTION;
 }
 
+/// The hidden system keyboard session. UITextField reports nothing when Backspace is pressed while
+/// it is empty, but the Blood field may still hold text from before the session started.
+@interface BloodInput : UITextField
+@property(nonatomic, copy) void (^deleteWhenEmpty)(void);
+@end
+
+@implementation BloodInput
+- (void)deleteBackward {
+    if (!self.hasText && self.deleteWhenEmpty) self.deleteWhenEmpty();
+    [super deleteBackward];
+}
+@end
+
 @interface BloodSurface : UIView <UITextFieldDelegate>
 @property(nonatomic) uint64_t handle;
 @property(nonatomic) UiMetal *renderer;
 @property(nonatomic) NSURL *snapshotURL;
 @property(nonatomic) CADisplayLink *link;
-@property(nonatomic) UITextField *input;
+@property(nonatomic) BloodInput *input;
+@property(nonatomic, copy) NSString *typed; // The part of `input` already sent to Blood.
+@property(nonatomic) BOOL composing, wantsKeyboard;
 @property(nonatomic) NSUInteger editorBytes;
 @property(nonatomic) NSDictionary<NSNumber *, UIAccessibilityElement *> *elements;
 @property(nonatomic, weak) UITouch *finger;
@@ -374,7 +389,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         }
     }
     // Only the system input session lives here. Blood paints the entire field.
-    _input = [[UITextField alloc] initWithFrame:CGRectZero];
+    _input = [[BloodInput alloc] initWithFrame:CGRectZero];
+    _typed = @"";
+    __weak BloodSurface *weakSelf = self;
+    _input.deleteWhenEmpty = ^{ [weakSelf send:Key mods:0 a:UI_KEY_BACKSPACE b:0 text:nil]; };
     _input.autocorrectionType = UITextAutocorrectionTypeNo;
     _input.isAccessibilityElement = NO;
     _input.autocapitalizationType = UITextAutocapitalizationTypeSentences;
@@ -486,13 +504,21 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
             NSLog(@"Cannot save Blood snapshot: %@", error);
     }
     _editorBytes = requests >> 8;
-    if (requests & WantsKeyboard) {
-        if (!_input.isFirstResponder) [_input becomeFirstResponder];
-    } else if (_input.isFirstResponder || _input.hasText) {
-        if (_input.isFirstResponder) [_input resignFirstResponder];
-        _input.text = @"";
-    }
+    _wantsKeyboard = (requests & WantsKeyboard) != 0;
+    [self syncKeyboard];
     return YES;
+}
+
+/// Closing the keyboard resizes the surface, which cancels a press in progress. Wait for the finger
+/// to lift, so tapping a button while typing still activates it.
+- (void)syncKeyboard {
+    if (_wantsKeyboard) {
+        if (!_input.isFirstResponder) [_input becomeFirstResponder];
+    } else if (!_finger && (_input.isFirstResponder || _input.hasText)) {
+        if (_input.isFirstResponder) [_input resignFirstResponder];
+        _input.text = _typed = @"";
+        _composing = NO;
+    }
 }
 
 - (void)point:(uint32_t)kind at:(CGPoint)p {
@@ -506,6 +532,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _finger = touches.anyObject;
     _origin = _previous = [_finger locationInView:self];
     _dragging = NO;
+    [self finishTyping];
     [self point:Down at:_origin];
 }
 - (void)track:(UITouch *)touch {
@@ -528,8 +555,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     (void)event;
     if (!_finger || ![touches containsObject:_finger]) return;
     [self track:_finger];
-    if (!_dragging) [self point:Up at:[_finger locationInView:self]];
+    CGPoint end = [_finger locationInView:self];
     _finger = nil;
+    if (!_dragging) [self point:Up at:end];
+    [self syncKeyboard];
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)touches; (void)event;
@@ -546,8 +575,43 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 - (void)edited:(NSNotification *)notification {
     (void)notification;
-    NSData *text = [_input.text dataUsingEncoding:NSUTF8StringEncoding];
-    [self send:_input.markedTextRange ? UI_EV_PREEDIT : UI_EV_COMMIT mods:0 a:0 b:0 text:text];
+    UITextRange *marked = _input.markedTextRange;
+    if (marked) {
+        _composing = YES;
+        [self sendText:[_input textInRange:marked] kind:UI_EV_PREEDIT mods:0];
+        return;
+    }
+    // Send the difference as Backspaces then an insertion. Blood owns the caret and the full text.
+    NSString *now = _input.text ?: @"";
+    NSUInteger same = [now commonPrefixWithString:_typed options:NSLiteralSearch].length;
+    if (same < now.length) same = MIN(same, [now rangeOfComposedCharacterSequenceAtIndex:same].location);
+    if (same < _typed.length) same = MIN(same, [_typed rangeOfComposedCharacterSequenceAtIndex:same].location);
+    __block NSUInteger deleted = 0;
+    [_typed enumerateSubstringsInRange:NSMakeRange(same, _typed.length - same)
+                               options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
+                            usingBlock:^(NSString *s, NSRange r, NSRange e, BOOL *stop) {
+        (void)s; (void)r; (void)e; (void)stop;
+        deleted++;
+    }];
+    NSString *inserted = [now substringFromIndex:same];
+    BOOL composed = _composing;
+    _typed = [now copy];
+    _composing = NO;
+    if (composed && (deleted || !inserted.length)) [self sendText:@"" kind:UI_EV_PREEDIT mods:0];
+    while (deleted--) [self send:Key mods:0 a:UI_KEY_BACKSPACE b:0 text:nil];
+    if (inserted.length) [self sendText:inserted kind:UI_EV_COMMIT mods:composed ? UI_COMMIT_COMPOSED : 0];
+}
+- (void)sendText:(NSString *)string kind:(uint32_t)kind mods:(uint32_t)mods {
+    NSData *text = [string dataUsingEncoding:NSUTF8StringEncoding];
+    [self send:kind mods:mods a:(int32_t)text.length b:0 text:text];
+}
+/// Ends the current run of typing before the caret or the field's text can change under it.
+- (void)finishTyping {
+    if (_input.markedTextRange) {
+        [_input unmarkText];
+        [self edited:nil];
+    }
+    _input.text = _typed = @"";
 }
 - (BOOL)textField:(UITextField *)field shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)replacement {
     NSString *value = [field.text stringByReplacingCharactersInRange:range withString:replacement];
@@ -555,7 +619,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
            [value rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location == NSNotFound;
 }
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
-    if (!field.markedTextRange) [self send:Key mods:0 a:UI_KEY_ENTER b:0 text:nil];
+    if (!field.markedTextRange) {
+        [self finishTyping];
+        [self send:Key mods:0 a:UI_KEY_ENTER b:0 text:nil];
+    }
     return NO;
 }
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {

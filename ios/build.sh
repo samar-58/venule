@@ -71,6 +71,14 @@ fi
 clang_args="$clang_mode -std=c23 -fobjc-arc -Wall -Wextra -Werror -target $target"
 frameworks="-framework UIKit -framework Foundation -framework CoreFoundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface"
 
+# Hide a command's output unless it fails, so compiler errors reach the caller.
+quietly() {
+    if ! log=$("$@" 2>&1); then
+        printf '%s\n' "$log" >&2
+        return 1
+    fi
+}
+
 build_archive() {
     out=$1
     compiler=${BLOOD_BIN:-}
@@ -83,10 +91,10 @@ build_archive() {
         exit 2
     }
     mkdir -p "$out"
-    "$compiler" --json check >/dev/null
+    quietly "$compiler" check
     # shellcheck disable=SC2086
-    "$compiler" --json build --frozen $blood_mode --emit staticlib --target "$target" \
-        --emit-header "$out/BloodApp.h" -o "$out/libblood_mobile.a" >/dev/null
+    quietly "$compiler" build --frozen $blood_mode --emit staticlib --target "$target" \
+        --emit-header "$out/BloodApp.h" -o "$out/libblood_mobile.a"
 }
 
 # Sign a device build with a development identity and a provisioning profile that covers its

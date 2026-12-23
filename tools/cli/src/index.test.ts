@@ -38,7 +38,7 @@ describe("bm CLI", () => {
       expect(doctor).toMatchObject({ ok: true, project: "sample-app" });
 
       // Everything ios/build.sh and the Android stage read has to be in the scaffold.
-      for (const path of ["ios/main.m", "ios/Info.plist", "examples/sample_app/ios.blood", "hosts/android/app_host.c", "hosts/android/bench_trace.h"]) {
+      for (const path of ["ios/main.m", "ios/Info.plist", "examples/sample_app/ios.blood", "hosts/android/app_host.c", "hosts/android/bench_trace.h", "examples/host/text_input.blood"]) {
         expect(firstPayload.files).toContain(path);
       }
       expect(await Bun.file(join(first, "ios/Info.plist")).text()).toContain("dev.bloodmobile.sample-app");

@@ -237,6 +237,7 @@ abi = ["arm64-v8a"]
     { path: `examples/${identifier}/main.blood`, content: mainSource },
     { path: `examples/${identifier}/android.blood`, content: androidSource },
     { path: `examples/${identifier}/ios.blood`, content: iosSource },
+    { path: "examples/host/text_input.blood", content: await template(root, "examples/host/text_input.blood") },
     { path: "hosts/android/app_host.c", content: await template(root, "hosts/android/app_host.c") },
     { path: "hosts/android/bench_trace.h", content: await template(root, "hosts/android/bench_trace.h") },
     { path: "hosts/android/host.json", content: hostConfig },

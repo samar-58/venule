@@ -104,17 +104,16 @@ pub fn android_event_step(
     reduce_motion: bool,
     text: [u8],
 ) -> u32 needs { ui.WindowHost } {
-    let _ = text
     let res = std.hot.try_with_box_mut<AndroidCounter, u32>(handle) { mut inst =>
         inst.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
         let prev_count = inst.app.counter.count
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
-        ui.android.route(mut inst.surface.inner.window, mut inst.app, ev)
+        blood_mobile_host.route(mut inst.surface.inner.window, mut inst.app, ev, text)
         if inst.app.counter.count != prev_count {
             inst.dirty = true
         }
         inst.surface.frame(inst.app, handle)
-        inst.surface.requests(0u32, inst.dirty)
+        inst.surface.requests(blood_mobile_host.editor_bytes(inst.surface.inner.window), inst.dirty)
     }
     res ?? 0u32
 }

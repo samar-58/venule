@@ -27,7 +27,9 @@ describe("iOS host integration", () => {
     const app = await Bun.file(`${root}/../examples/counter/ios.blood`).text();
     expect(app).toContain('@export("blood_ios_open")');
     expect(app).toContain("std.hot.try_box_new<IosCounter>");
-    expect(app).toContain("ui.ios.route(mut inst.surface.window");
+    expect(app).toContain("blood_mobile_host.route(mut inst.surface.window");
+    const shared = await Bun.file(`${root}/../examples/host/text_input.blood`).text();
+    expect(shared).toContain("ui.ios.route(mut w, mut app, ev)");
     expect(app).not.toContain("extern service IosNativeHost");
     expect(app).not.toContain('= "blood_ios_open"');
   });

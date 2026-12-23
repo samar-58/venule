@@ -435,6 +435,8 @@ const HOST_HEADER_FILES = [
 
 /** Blood Mobile's own layer over the locked host, staged beside it. */
 const APP_HOST_SOURCE = "android/host/app_host.c";
+/** Blood code shared by the iOS and Android entrypoints, inside the package source root. */
+const HOST_SUPPORT_DIRECTORY = "host";
 const APP_HOST_FILES = ["app_host.c", "bench_trace.h"] as const;
 
 const ROOT_ABI_HEADERS = [
@@ -561,6 +563,7 @@ export async function stageAndroidCdylibPackage(
 
   await cp(join(sourceDirectory, "main.blood"), join(stageDir, "src", modulePath, "main.blood"), { force: true });
   await cp(join(sourceDirectory, "android.blood"), join(stageDir, "src", modulePath, "android.blood"), { force: true });
+  await cp(join(root, sourceRoot, HOST_SUPPORT_DIRECTORY), join(stageDir, "src", HOST_SUPPORT_DIRECTORY), { recursive: true });
   await cp(join(root, "package.lock"), join(stageDir, "package.lock"), { force: true });
 
   const toolchain = /toolchain:\s*"([^"]+)"/.exec(rootBloodPkg)?.[1] ?? "0.0.19";
@@ -594,7 +597,7 @@ export async function stageAndroidCdylibPackage(
     sourcesList,
     "                ]",
     `                include_dirs: ["android"]`,
-    `                c_flags: ["-std=c23", ${release ? '"-O2", "-DNDEBUG", ' : ""}"-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event"]`,
+    `                c_flags: ["-std=c23", ${release ? '"-O2", "-DNDEBUG", ' : ""}"-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard"]`,
     `                libs: [${libsList}]`,
     "            }",
     "        }",

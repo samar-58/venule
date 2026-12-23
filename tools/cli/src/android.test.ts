@@ -228,7 +228,7 @@ describe("Android host integration", () => {
       expect(stagedManifest).toContain('"android/host/vulkan_android.c"');
       expect(stagedManifest).toContain('"android/host/bootstrap_android.c"');
       expect(stagedManifest).toContain(
-        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event"]',
+        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard"]',
       );
       expect(stagedManifest).toContain('libs: ["android", "log", "m", "dl"]');
       expect(await Bun.file(join(stageDir, "src/counter/android.blood")).exists()).toBe(true);
