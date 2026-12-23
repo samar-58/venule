@@ -27,4 +27,15 @@ describe("iOS host integration", () => {
     expect(manifest).toContain('minimum_os = "17.0"');
     expect(config).toContain("IPHONEOS_DEPLOYMENT_TARGET = 17.0");
   });
+
+  test("instruments the single UIKit/Metal host with explicit simulator/device trace provenance", async () => {
+    const source = await read("BloodViewController.m");
+    expect(source).toContain("BLOOD_BENCH_TRACE_PATH");
+    expect(source).toContain("BLOOD_BENCH_META");
+    expect(source).toContain("BLOOD_BENCH_EVENT");
+    expect(source).toContain("CLOCK_UPTIME_RAW");
+    expect(source).toContain("TARGET_OS_SIMULATOR");
+    expect(source).toContain("TASK_VM_INFO");
+    expect(source).not.toContain('@"synthetic"');
+  });
 });

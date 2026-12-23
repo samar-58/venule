@@ -1047,3 +1047,19 @@ export function evaluateBench(input: EvaluateBenchInput): BenchEvaluation {
     failures,
   };
 }
+
+export {
+  BLOOD_BENCH_EVENT_PREFIX,
+  BLOOD_BENCH_LAUNCH_NS_PREFIX,
+  BLOOD_BENCH_META_PREFIX,
+  detectIngestFormat,
+  ingestHostTrace,
+  parseAndroidFramestatsTrace,
+  parseAndroidMeminfoBytes,
+  parseHostJsonlTrace,
+  type HostTraceSource,
+  type IngestFormat,
+  type IngestTraceOptions,
+  type IngestTraceResult,
+  type TraceProvenanceInput,
+} from "./ingest.ts";

@@ -5,16 +5,25 @@ import { helpData, helpText, parseInvocation, UsageError, type ParsedOptions } f
 import { validateModuleSchema, type ModuleSchema } from "../../../runtime/bridge/src/index.ts";
 import {
   BENCH_PROTOCOL,
+  BLOOD_BENCH_EVENT_PREFIX,
+  BLOOD_BENCH_META_PREFIX,
   BenchError,
   benchmark,
   compareReports,
   evaluateBench,
+  ingestHostTrace,
   validateReport,
   validateThresholds,
   validateTrace,
   type BenchReport,
   type BenchThresholds,
   type BenchTrace,
+  type HostTraceSource,
+  type IngestFormat,
+  type IngestTraceResult,
+  type TraceBuildMode,
+  type TracePlatform,
+  type TraceProvenanceInput,
 } from "../../bench/src/index.ts";
 import { generateArtifacts } from "../../codegen/src/index.ts";
 import {
@@ -24,6 +33,7 @@ import {
   stageAndroidCdylibPackage,
   validateAndroidHost,
 } from "./android.ts";
+import { captureHostTrace, type CaptureTargetInfo } from "./capture.ts";
 import {
   createReleaseManifest,
   validateIosHost,
@@ -651,24 +661,176 @@ async function artifactSize(path: string): Promise<number> {
   return artifact.size;
 }
 
+function benchOption(args: readonly string[], name: string): string | undefined {
+  if (!args.includes(name)) return undefined;
+  const value = optionValue(args, name, "");
+  if (value.length === 0 || value.startsWith("--")) {
+    throw new BenchError("E_BENCH_INPUT", `${name} requires a value`);
+  }
+  return value;
+}
+
+function benchPositiveIntOption(args: readonly string[], name: string): number | undefined {
+  const raw = benchOption(args, name);
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw)) {
+    throw new BenchError("E_BENCH_INPUT", `${name} must be a positive integer`);
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new BenchError("E_BENCH_INPUT", `${name} must be a positive integer`);
+  }
+  return value;
+}
+
+function benchNonNegativeBigIntOption(args: readonly string[], name: string): bigint | undefined {
+  const raw = benchOption(args, name);
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw)) {
+    throw new BenchError("E_BENCH_INPUT", `${name} must be a non-negative integer`);
+  }
+  return BigInt(raw);
+}
+
+function benchProvenanceOptions(args: readonly string[]): TraceProvenanceInput {
+  const source = benchOption(args, "--source") as HostTraceSource | undefined;
+  const platform = benchOption(args, "--platform") as TracePlatform | undefined;
+  const device = benchOption(args, "--device");
+  const os_version = benchOption(args, "--os-version");
+  const app = benchOption(args, "--app");
+  const build_mode = benchOption(args, "--build-mode") as TraceBuildMode | undefined;
+  const clock = benchOption(args, "--clock");
+  const captured_at = benchOption(args, "--captured-at");
+  const frame_budget_us = benchPositiveIntOption(args, "--frame-budget-us");
+  return {
+    ...(source === undefined ? {} : { source }),
+    ...(platform === undefined ? {} : { platform }),
+    ...(device === undefined ? {} : { device }),
+    ...(os_version === undefined ? {} : { os_version }),
+    ...(app === undefined ? {} : { app }),
+    ...(build_mode === undefined ? {} : { build_mode }),
+    ...(clock === undefined ? {} : { clock }),
+    ...(captured_at === undefined ? {} : { captured_at }),
+    ...(frame_budget_us === undefined ? {} : { frame_budget_us }),
+  };
+}
+
+async function loadRawText(path: string, code: string, label: string): Promise<string> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) {
+    throw new BenchError(code, `${label} not found: ${path}`);
+  }
+  try {
+    return await file.text();
+  } catch (error) {
+    throw new BenchError(code, `${label} is not readable: ${path} (${error instanceof Error ? error.message : String(error)})`);
+  }
+}
+
 async function bench(args: readonly string[], json: boolean): Promise<number> {
   try {
     const tracePath = benchPath(args, "--trace");
+    const ingestPath = benchPath(args, "--ingest");
+    const capturePlatform = benchOption(args, "--capture") as TracePlatform | undefined;
+    const format = benchOption(args, "--format") as IngestFormat | undefined;
+    const target = benchOption(args, "--target");
+    const hostTracePath = benchOption(args, "--host-trace-path");
+    const logWindow = benchOption(args, "--log-window");
+    const launchAtNs = benchNonNegativeBigIntOption(args, "--launch-at-ns");
+    const meminfoPath = benchPath(args, "--meminfo");
+    const traceOutPath = benchPath(args, "--trace-out");
     const artifactPath = benchPath(args, "--artifact");
     const baselinePath = benchPath(args, "--baseline");
     const thresholdsPath = benchPath(args, "--thresholds");
     const outPath = benchPath(args, "--out");
     const failOnRegression = args.includes("--fail-on-regression");
+    const provenance = benchProvenanceOptions(args);
 
-    if (tracePath === undefined && artifactPath === undefined) {
-      throw new BenchError("E_BENCH_INPUT", "Provide --trace, --artifact, or both");
+    const traceInputs = [tracePath !== undefined, ingestPath !== undefined, capturePlatform !== undefined].filter(Boolean).length;
+    if (traceInputs > 1) {
+      throw new BenchError("E_BENCH_INPUT", "Specify only one of --trace, --ingest, or --capture");
+    }
+    if (traceInputs === 0 && artifactPath === undefined) {
+      throw new BenchError("E_BENCH_INPUT", "Provide --trace, --ingest, --capture, --artifact, or a trace with --artifact");
+    }
+
+    const usingIngestOrCapture = ingestPath !== undefined || capturePlatform !== undefined;
+    const hasProvenanceOptions = Object.keys(provenance).length > 0;
+    if (!usingIngestOrCapture && (format !== undefined || hasProvenanceOptions || launchAtNs !== undefined || traceOutPath !== undefined)) {
+      throw new BenchError(
+        "E_BENCH_INPUT",
+        "Ingestion provenance, --format, --launch-at-ns, and --trace-out require --ingest or --capture",
+      );
+    }
+    if (capturePlatform === undefined && (target !== undefined || hostTracePath !== undefined || logWindow !== undefined)) {
+      throw new BenchError("E_BENCH_INPUT", "--target, --host-trace-path, and --log-window require --capture");
+    }
+    if (logWindow !== undefined && capturePlatform !== "ios") {
+      throw new BenchError("E_BENCH_INPUT", "--log-window is only supported with --capture ios");
+    }
+    if (meminfoPath !== undefined && ingestPath === undefined) {
+      throw new BenchError("E_BENCH_INPUT", "--meminfo requires --ingest");
     }
     if (failOnRegression && baselinePath === undefined) {
       throw new BenchError("E_BENCH_INPUT", "--fail-on-regression requires --baseline");
     }
 
+    let trace: BenchTrace | undefined;
+    let ingestion: IngestTraceResult | undefined;
+    let captureTarget: CaptureTargetInfo | undefined;
+
+    if (tracePath !== undefined) {
+      trace = await loadTrace(tracePath);
+    } else if (ingestPath !== undefined) {
+      const rawText = await loadRawText(ingestPath, "E_BENCH_INGEST", "Host trace input");
+      const meminfoText =
+        meminfoPath === undefined ? undefined : await loadRawText(meminfoPath, "E_BENCH_INGEST", "Meminfo input");
+      ingestion = ingestHostTrace(rawText, {
+        ...(format === undefined ? {} : { format }),
+        ...(hasProvenanceOptions ? { provenance } : {}),
+        ...(launchAtNs === undefined ? {} : { launchAtNs }),
+        ...(meminfoText === undefined ? {} : { meminfoText }),
+      });
+      trace = ingestion.trace;
+    } else if (capturePlatform !== undefined) {
+      const captured = await captureHostTrace({
+        root,
+        platform: capturePlatform,
+        ...(target === undefined ? {} : { target }),
+        ...(format === undefined ? {} : { format }),
+        ...(hostTracePath === undefined ? {} : { hostTracePath }),
+        ...(logWindow === undefined ? {} : { logWindow }),
+        ...(hasProvenanceOptions ? { provenance } : {}),
+        ...(launchAtNs === undefined ? {} : { launchAtNs }),
+      });
+      ingestion = captured.ingestion;
+      captureTarget = captured.target;
+      trace = captured.ingestion.trace;
+    }
+
+    if (traceOutPath !== undefined && trace !== undefined) {
+      if (ingestPath !== undefined && traceOutPath === ingestPath) {
+        throw new BenchError("E_BENCH_OUTPUT", "--trace-out cannot overwrite --ingest");
+      }
+      if (baselinePath !== undefined && traceOutPath === baselinePath) {
+        throw new BenchError("E_BENCH_OUTPUT", "--trace-out cannot overwrite --baseline");
+      }
+      if (outPath !== undefined && traceOutPath === outPath) {
+        throw new BenchError("E_BENCH_OUTPUT", "--trace-out cannot be the same path as --out");
+      }
+      try {
+        await mkdir(dirname(traceOutPath), { recursive: true });
+        await Bun.write(traceOutPath, `${JSON.stringify(trace, null, 2)}\n`);
+      } catch (error) {
+        throw new BenchError(
+          "E_BENCH_OUTPUT",
+          `Normalized trace is not writable: ${traceOutPath} (${error instanceof Error ? error.message : String(error)})`,
+        );
+      }
+    }
+
     const report = benchmark({
-      trace: tracePath === undefined ? undefined : await loadTrace(tracePath),
+      trace,
       artifactBytes: artifactPath === undefined ? undefined : await artifactSize(artifactPath),
     });
     const baseline = baselinePath === undefined ? undefined : await loadBaseline(baselinePath);
@@ -700,6 +862,18 @@ async function bench(args: readonly string[], json: boolean): Promise<number> {
       command: "bench",
       ...(failed ? { code: thresholdFailed ? "E_BENCH_GATE_FAILED" : "E_BENCH_REGRESSION" } : {}),
       ...report,
+      ...(ingestion === undefined
+        ? {}
+        : {
+            ingestion: {
+              format: ingestion.format,
+              events_ingested: ingestion.events_ingested,
+              lines_scanned: ingestion.lines_scanned,
+              warnings: ingestion.warnings,
+              ...(traceOutPath === undefined ? {} : { trace_output: traceOutPath }),
+            },
+          }),
+      ...(captureTarget === undefined ? {} : { capture_target: captureTarget }),
       ...(outPath === undefined ? {} : { output: outPath }),
       ...(comparison === undefined ? {} : { comparison }),
       ...(evaluation === undefined ? {} : { evaluation }),
@@ -740,6 +914,31 @@ async function verifyBenchHarness(): Promise<ReleaseCheck> {
     });
     const guardEvaluation = evaluateBench({ report: firstReport, thresholds: deviceGuard });
 
+    let syntheticIngestRejected = false;
+    try {
+      ingestHostTrace(
+        [
+          `${BLOOD_BENCH_META_PREFIX} ${JSON.stringify({
+            protocol: BENCH_PROTOCOL,
+            source: "synthetic",
+            frame_budget_us: 16667,
+            capture: {
+              platform: "ios",
+              device: "Synthetic",
+              os_version: "18.0",
+              app: "blood-counter",
+              build_mode: "debug",
+              clock: "clock_uptime_raw",
+              captured_at: "2026-12-23T00:00:00Z",
+            },
+          })}`,
+          `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":0}`,
+        ].join("\n"),
+      );
+    } catch (error) {
+      syntheticIngestRejected = error instanceof BenchError && error.code === "E_BENCH_INGEST";
+    }
+
     const deterministic =
       JSON.stringify(firstReport) === JSON.stringify(secondReport) &&
       JSON.stringify(firstComparison) === JSON.stringify(secondComparison) &&
@@ -753,13 +952,14 @@ async function verifyBenchHarness(): Promise<ReleaseCheck> {
       firstComparison.comparable &&
       firstComparison.regressed.length === 0 &&
       firstEvaluation.passed &&
-      !guardEvaluation.passed;
+      !guardEvaluation.passed &&
+      syntheticIngestRejected;
 
     return {
       name: "bench_harness",
       ok,
       detail: ok
-        ? "synthetic fixture smoke gate verified (not device proof)"
+        ? "synthetic fixture smoke gate and host trace ingestion guard verified (not device proof)"
         : "benchmark harness fixture gate failed verification",
     };
   } catch (error) {

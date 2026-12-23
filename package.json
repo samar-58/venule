@@ -15,6 +15,8 @@
     "bm": "bun tools/cli/src/index.ts",
     "bench": "bun tools/cli/src/index.ts bench --json",
     "bench:check": "bun tools/cli/src/index.ts bench --trace tools/bench/fixtures/counter.trace.json --baseline tools/bench/fixtures/counter.baseline.synthetic.json --thresholds tools/bench/fixtures/counter.thresholds.synthetic.json --json",
+    "bench:capture:ios": "bun tools/cli/src/index.ts bench --capture ios --json",
+    "bench:capture:android": "bun tools/cli/src/index.ts bench --capture android --json",
     "check": "bun run typecheck && bun run hygiene",
     "codegen": "bun tools/cli/src/index.ts codegen --json",
     "hygiene": "bun tools/cli/src/index.ts doctor --json",

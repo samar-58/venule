@@ -42,6 +42,14 @@ describe("bm command contract", () => {
     const result = await bm(["build", "--help"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("--platform <host|android>");
+
+    const benchHelp = await bm(["bench", "--help"]);
+    expect(benchHelp.exitCode).toBe(0);
+    expect(benchHelp.stdout).toContain("--ingest <path>");
+    expect(benchHelp.stdout).toContain("--capture <ios|android>");
+    expect(benchHelp.stdout).toContain("--format <auto|host-jsonl|android-framestats>");
+    expect(benchHelp.stdout).toContain("--source <simulator|device>");
+    expect(benchHelp.stdout).toContain("--trace-out <path>");
   });
 
   test.each([

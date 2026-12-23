@@ -2,10 +2,75 @@
 #import "BloodApp.h"
 #import "ui_abi.h"
 #import <QuartzCore/CAMetalLayer.h>
+#import <TargetConditionals.h>
+#import <mach/mach.h>
+#import <stdio.h>
+#import <stdlib.h>
+#import <string.h>
+#import <time.h>
 
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4 };
+
+static uint64_t bloodBenchNowUs(void) {
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000uLL;
+}
+
+static uint64_t bloodBenchMemoryBytes(void) {
+    task_vm_info_data_t vmInfo;
+    mach_msg_type_number_t vmCount = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vmInfo, &vmCount) == KERN_SUCCESS &&
+        vmInfo.phys_footprint > 0uLL) {
+        return (uint64_t)vmInfo.phys_footprint;
+    }
+    mach_task_basic_info_data_t basicInfo;
+    mach_msg_type_number_t basicCount = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&basicInfo, &basicCount) == KERN_SUCCESS &&
+        basicInfo.resident_size > 0uLL) {
+        return (uint64_t)basicInfo.resident_size;
+    }
+    return 0uLL;
+}
+
+static NSString *bloodBenchUtcIsoTimestamp(void) {
+    time_t now = time(NULL);
+    struct tm utc;
+    if (gmtime_r(&now, &utc) == NULL) return @"1970-01-01T00:00:00Z";
+    char buf[32];
+    size_t n = strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &utc);
+    return n > 0 ? [[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding] : @"1970-01-01T00:00:00Z";
+}
+
+static NSString *bloodBenchTraceSource(void) {
+#if TARGET_OS_SIMULATOR
+    return @"simulator";
+#else
+    return @"device";
+#endif
+}
+
+static NSString *bloodBenchBuildMode(void) {
+#ifdef NDEBUG
+    return @"release";
+#else
+    return @"debug";
+#endif
+}
+
+static NSString *bloodBenchDeviceName(void) {
+#if TARGET_OS_SIMULATOR
+    const char *simName = getenv("SIMULATOR_DEVICE_NAME");
+    if (simName && simName[0] != '\0') return [NSString stringWithUTF8String:simName];
+#endif
+    NSString *model = UIDevice.currentDevice.model;
+    return model.length > 0 ? model : @"iOS";
+}
+
+static BOOL bloodBenchIsInputEvent(uint32_t kind) {
+    return kind == Down || kind == Up || kind == Scroll || kind == Key ||
+           kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT || kind == UI_EV_A11Y_ACTION;
+}
 
 @interface BloodSurface : UIView <UITextFieldDelegate>
 @property(nonatomic) uint64_t handle;
@@ -20,7 +85,11 @@ enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4 };
 @property(nonatomic) BOOL dragging, suspended, retry, inFlight;
 @property(nonatomic) CGSize size;
 @property(nonatomic) CGFloat scale;
+@property(nonatomic) BOOL traceEnabled, traceToLog, traceLaunched, traceResumed;
+@property(nonatomic) FILE *traceFile;
+@property(nonatomic) uint64_t traceLaunchAtUs, traceLastAtUs, traceLastPresentedUs;
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text;
+- (void)traceRecordFrameStartUs:(uint64_t)startUs endUs:(uint64_t)endUs;
 @end
 
 @interface BloodElement : UIAccessibilityElement
@@ -105,12 +174,17 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
         CGColorRelease(color);
         CGColorSpaceRelease(space);
     }
+    bool record_trace = s.traceEnabled && s.traceResumed && !offscreen;
+    uint64_t frame_start_us = record_trace ? bloodBenchNowUs() : 0uLL;
     uint64_t dropped = ui_metal_dropped_frames(s.renderer);
     uint64_t us = ui_metal_render_frame(s.renderer, q, (uint32_t)nq, tri, (uint32_t)nt, icons, (uint32_t)ni,
         runs, (uint32_t)nr, bytes, nb, lines, (uint32_t)nl, images, (uint32_t)nm, clips, (uint32_t)nc,
         0, (sync_tx ? UI_METAL_FRAME_SYNC : 0u) | (offscreen ? UI_METAL_FRAME_OFFSCREEN : 0u));
     if (sync_tx) ui_metal_trace_sync_tx(s.renderer, 8u, false, 0uLL);
     s.retry = ui_metal_dropped_frames(s.renderer) != dropped;
+    if (record_trace && !s.retry) {
+        [s traceRecordFrameStartUs:frame_start_us endUs:bloodBenchNowUs()];
+    }
     return us;
 }
 
@@ -173,8 +247,117 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 + (Class)layerClass { return CAMetalLayer.class; }
 - (BOOL)canBecomeFirstResponder { return YES; }
 
+- (void)traceEmitPrefix:(NSString *)prefix object:(NSDictionary *)obj {
+    if (!_traceEnabled) return;
+    NSError *error = nil;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:obj options:0 error:&error];
+    if (!jsonData) return;
+    NSString *jsonText = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+    if (!jsonText) return;
+    if (_traceFile) {
+        fprintf(_traceFile, "%s %s\n", prefix.UTF8String, jsonText.UTF8String);
+        fflush(_traceFile);
+    }
+    if (_traceToLog) {
+        NSLog(@"%@ %@", prefix, jsonText);
+    }
+}
+
+- (uint64_t)traceNextAtUs:(uint64_t)rawUs {
+    uint64_t atUs = rawUs < _traceLastAtUs ? _traceLastAtUs : rawUs;
+    _traceLastAtUs = atUs;
+    return atUs;
+}
+
+- (void)traceEnsureLaunched {
+    if (!_traceEnabled || _traceLaunched) return;
+    NSInteger fps = self.window.screen.maximumFramesPerSecond;
+    uint64_t budgetUs = fps > 0 ? (uint64_t)lrint(1000000.0 / (double)fps) : 16667uLL;
+    NSString *app = NSBundle.mainBundle.bundleIdentifier;
+    if (app.length == 0) app = NSProcessInfo.processInfo.processName;
+    if (app.length == 0) app = @"blood-mobile";
+    NSString *osVersion = UIDevice.currentDevice.systemVersion;
+    if (osVersion.length == 0) osVersion = @"unknown";
+    [self traceEmitPrefix:@"BLOOD_BENCH_META" object:@{
+        @"protocol": @1,
+        @"source": bloodBenchTraceSource(),
+        @"frame_budget_us": @(budgetUs),
+        @"capture": @{
+            @"platform": @"ios",
+            @"device": bloodBenchDeviceName(),
+            @"os_version": osVersion,
+            @"app": app,
+            @"build_mode": bloodBenchBuildMode(),
+            @"clock": @"clock_uptime_raw",
+            @"captured_at": bloodBenchUtcIsoTimestamp(),
+        },
+    }];
+    uint64_t launchUs = _traceLaunchAtUs;
+    _traceLastAtUs = launchUs;
+    _traceLastPresentedUs = launchUs;
+    _traceLaunched = YES;
+    [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{@"kind": @"launch", @"at_us": @(launchUs)}];
+}
+
+- (void)traceRecordResume {
+    if (!_traceEnabled || !self.window || _traceResumed) return;
+    [self traceEnsureLaunched];
+    uint64_t atUs = [self traceNextAtUs:bloodBenchNowUs()];
+    _traceResumed = YES;
+    [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{@"kind": @"resume", @"at_us": @(atUs)}];
+}
+
+- (void)traceRecordSuspend {
+    if (!_traceEnabled || !_traceResumed) return;
+    uint64_t atUs = [self traceNextAtUs:bloodBenchNowUs()];
+    _traceResumed = NO;
+    [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{@"kind": @"suspend", @"at_us": @(atUs)}];
+}
+
+- (void)traceRecordInput {
+    if (!_traceEnabled || !_traceResumed) return;
+    uint64_t atUs = [self traceNextAtUs:bloodBenchNowUs()];
+    [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{@"kind": @"input", @"at_us": @(atUs)}];
+}
+
+- (void)traceRecordFrameStartUs:(uint64_t)startUs endUs:(uint64_t)endUs {
+    if (!_traceEnabled || !_traceResumed) return;
+    uint64_t atUs = [self traceNextAtUs:startUs];
+    uint64_t presentedUs = endUs < atUs ? atUs : endUs;
+    if (presentedUs < _traceLastPresentedUs) presentedUs = _traceLastPresentedUs;
+    _traceLastPresentedUs = presentedUs;
+    [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{
+        @"kind": @"frame",
+        @"at_us": @(atUs),
+        @"presented_us": @(presentedUs),
+    }];
+    uint64_t memBytes = bloodBenchMemoryBytes();
+    if (memBytes > 0uLL) {
+        uint64_t memAtUs = [self traceNextAtUs:bloodBenchNowUs()];
+        [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{
+            @"kind": @"memory",
+            @"at_us": @(memAtUs),
+            @"bytes": @(memBytes),
+        }];
+    }
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
+    const char *tracePath = getenv("BLOOD_BENCH_TRACE_PATH");
+    const char *traceFlag = getenv("BLOOD_BENCH_TRACE");
+    BOOL wantsLog = traceFlag && (strcmp(traceFlag, "1") == 0 || strcmp(traceFlag, "log") == 0 || strcmp(traceFlag, "true") == 0);
+    if ((tracePath && tracePath[0] != '\0') || wantsLog) {
+        if (tracePath && tracePath[0] != '\0') {
+            _traceFile = fopen(tracePath, "a");
+            if (!_traceFile) NSLog(@"Blood iOS: cannot open BLOOD_BENCH_TRACE_PATH=%s", tracePath);
+        }
+        _traceToLog = wantsLog;
+        if (_traceFile || _traceToLog) {
+            _traceEnabled = YES;
+            _traceLaunchAtUs = bloodBenchNowUs();
+        }
+    }
     // Only the system input session lives here. Blood paints the entire field.
     _input = [[UITextField alloc] initWithFrame:CGRectZero];
     _input.autocorrectionType = UITextAutocorrectionTypeNo;
@@ -203,6 +386,12 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 
 - (void)dealloc {
+    [self traceRecordSuspend];
+    if (_traceFile) {
+        fflush(_traceFile);
+        fclose(_traceFile);
+        _traceFile = NULL;
+    }
     if (_handle) blood_ios_close(_handle);
     if (_renderer) ui_metal_destroy(_renderer);
 }
@@ -212,12 +401,14 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _finger = nil;
     _suspended = YES;
     _link.paused = YES;
+    [self traceRecordSuspend];
 }
 
 - (void)resume:(NSNotification *)notification {
     (void)notification;
     _suspended = NO;
     _size = CGSizeZero;
+    [self traceRecordResume];
     [self setNeedsLayout];
 }
 
@@ -255,6 +446,9 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     NSNumber *key = @(handle);
     NSMapTable<NSNumber *, BloodSurface *> *active = activeSurfaces();
     if ([active objectForKey:key]) return NO;
+    if (_traceEnabled && bloodBenchIsInputEvent(kind)) {
+        [self traceRecordInput];
+    }
     _inFlight = YES;
     [active setObject:self forKey:key];
     uint32_t requests = blood_ios_event(handle, kind, mods, a, b, (uint64_t)(CACurrentMediaTime() * 1e9),
