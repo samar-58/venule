@@ -38,4 +38,35 @@ describe("bm CLI", () => {
     expect(payload.ok).toBe(false);
     expect(payload.code).toBe("E_COMPILER_UNAVAILABLE");
   });
+
+  test("reports benchmark metrics from a trace and artifact", async () => {
+    const trace = "tools/bench/fixtures/counter.trace.json";
+    const artifact = `${import.meta.dir}/index.ts`;
+    const result = await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${artifact} --json`.text();
+    const payload = JSON.parse(result) as {
+      ok: boolean;
+      source: string;
+      complete: boolean;
+      metrics: { startup: { value: number }; binary_size: { value: number } };
+    };
+    expect(payload.ok).toBe(true);
+    expect(payload.source).toBe("synthetic");
+    expect(payload.complete).toBe(true);
+    expect(payload.metrics.startup.value).toBe(61000);
+    expect(payload.metrics.binary_size.value).toBe(Bun.file(artifact).size);
+  });
+
+  test.each([
+    ["E_BENCH_INPUT", []],
+    ["E_BENCH_INPUT", ["--trace"]],
+    ["E_BENCH_TRACE", ["--trace", "missing.trace.json"]],
+    ["E_BENCH_TRACE", ["--trace", "package.json"]],
+    ["E_BENCH_ARTIFACT", ["--artifact", "tools"]],
+  ])("reports structured benchmark error %s for %p", async (code, args) => {
+    const result = await Bun.$`bun ${import.meta.dir}/index.ts bench ${args} --json`.quiet().nothrow();
+    const payload = JSON.parse(result.stdout.toString()) as { ok: boolean; code: string };
+    expect(result.exitCode).toBe(2);
+    expect(payload.ok).toBe(false);
+    expect(payload.code).toBe(code);
+  });
 });

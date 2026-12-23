@@ -16,6 +16,10 @@
       "name": "@blood-mobile/bridge",
       "version": "0.0.1",
     },
+    "tools/bench": {
+      "name": "@blood-mobile/bench",
+      "version": "0.0.1",
+    },
     "tools/cli": {
       "name": "@blood-mobile/cli",
       "version": "0.0.1",
@@ -23,11 +27,19 @@
         "bm": "src/index.ts",
       },
     },
+    "tools/codegen": {
+      "name": "@blood-mobile/codegen",
+      "version": "0.0.1",
+    },
   },
   "packages": {
+    "@blood-mobile/bench": ["@blood-mobile/bench@workspace:tools/bench"],
+
     "@blood-mobile/bridge": ["@blood-mobile/bridge@workspace:runtime/bridge"],
 
     "@blood-mobile/cli": ["@blood-mobile/cli@workspace:tools/cli"],
+
+    "@blood-mobile/codegen": ["@blood-mobile/codegen@workspace:tools/codegen"],
 
     "@blood-mobile/haptics": ["@blood-mobile/haptics@workspace:modules/haptics"],
 

@@ -1,6 +1,7 @@
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { validateModuleSchema, type ModuleSchema } from "../../../runtime/bridge/src/index.ts";
+import { BenchError, benchmark, validateTrace, type BenchTrace } from "../../bench/src/index.ts";
 import { generateArtifacts } from "../../codegen/src/index.ts";
 
 const root = join(import.meta.dir, "../../..");
@@ -184,6 +185,53 @@ async function build(args: readonly string[], json: boolean): Promise<number> {
   return result.ok ? 0 : exitCode || 1;
 }
 
+function benchPath(args: readonly string[], name: string): string | undefined {
+  if (!args.includes(name)) return undefined;
+  const value = optionValue(args, name, "");
+  if (value.length === 0 || value.startsWith("--")) {
+    throw new BenchError("E_BENCH_INPUT", `${name} requires a path`);
+  }
+  return value.startsWith("/") ? value : join(root, value);
+}
+
+async function loadTrace(path: string): Promise<BenchTrace> {
+  let value: unknown;
+  try {
+    value = await Bun.file(path).json();
+  } catch {
+    throw new BenchError("E_BENCH_TRACE", `Trace is not readable JSON: ${path}`);
+  }
+  return validateTrace(value);
+}
+
+async function artifactSize(path: string): Promise<number> {
+  const artifact = await stat(path).catch(() => undefined);
+  if (!artifact?.isFile()) {
+    throw new BenchError("E_BENCH_ARTIFACT", `Artifact is not a file: ${path}`);
+  }
+  return artifact.size;
+}
+
+async function bench(args: readonly string[], json: boolean): Promise<number> {
+  try {
+    const tracePath = benchPath(args, "--trace");
+    const artifactPath = benchPath(args, "--artifact");
+    if (tracePath === undefined && artifactPath === undefined) {
+      throw new BenchError("E_BENCH_INPUT", "Provide --trace, --artifact, or both");
+    }
+    const report = benchmark({
+      trace: tracePath === undefined ? undefined : await loadTrace(tracePath),
+      artifactBytes: artifactPath === undefined ? undefined : await artifactSize(artifactPath),
+    });
+    output({ ok: true, command: "bench", ...report }, json);
+    return 0;
+  } catch (error) {
+    if (!(error instanceof BenchError)) throw error;
+    output({ ok: false, command: "bench", code: error.code, message: error.message }, json);
+    return 2;
+  }
+}
+
 interface ReleaseCheck {
   readonly name: string;
   readonly ok: boolean;
@@ -199,6 +247,7 @@ async function releaseCheck(json: boolean): Promise<number> {
   const modules = await loadModuleSchemas();
   const workspacePackagePaths = [
     "runtime/bridge/package.json",
+    "tools/bench/package.json",
     "tools/cli/package.json",
     "tools/codegen/package.json",
     "modules/haptics/package.json",
@@ -267,6 +316,7 @@ async function main(): Promise<number> {
   if (command === "inspect") return inspect(json);
   if (command === "codegen") return codegen(args, json);
   if (command === "build") return build(args, json);
+  if (command === "bench") return bench(args, json);
   if (command === "release") return releaseCheck(json);
   output({ ok: false, code: "E_COMMAND", message: `Unknown command: ${command}` }, json);
   return 2;

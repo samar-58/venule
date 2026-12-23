@@ -1,0 +1,20 @@
+{
+  "protocol": 1,
+  "source": "synthetic",
+  "frame_budget_us": 16667,
+  "events": [
+    { "kind": "launch", "at_us": 1000 },
+    { "kind": "resume", "at_us": 41000 },
+    { "kind": "frame", "at_us": 50000, "presented_us": 62000 },
+    { "kind": "memory", "at_us": 63000, "bytes": 25165824 },
+    { "kind": "input", "at_us": 70000 },
+    { "kind": "frame", "at_us": 72000, "presented_us": 80000 },
+    { "kind": "input", "at_us": 90000 },
+    { "kind": "input", "at_us": 94000 },
+    { "kind": "frame", "at_us": 95000, "presented_us": 115000 },
+    { "kind": "memory", "at_us": 116000, "bytes": 31457280 },
+    { "kind": "input", "at_us": 120000 },
+    { "kind": "suspend", "at_us": 121000 },
+    { "kind": "memory", "at_us": 130000, "bytes": 27262976 }
+  ]
+}

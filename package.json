@@ -12,6 +12,7 @@
     "modules/*"
   ],
   "scripts": {
+    "bench": "bun tools/cli/src/index.ts bench --json",
     "check": "bun run typecheck && bun run hygiene",
     "codegen": "bun tools/cli/src/index.ts codegen --json",
     "hygiene": "bun tools/cli/src/index.ts doctor --json",
