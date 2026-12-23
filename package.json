@@ -19,6 +19,7 @@
     "inspect": "bun tools/cli/src/index.ts inspect --json",
     "build": "bun tools/cli/src/index.ts build",
     "release:check": "bun tools/cli/src/index.ts release --json",
+    "release:dry-run": "bun tools/cli/src/index.ts release --dry-run --json",
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit",
     "ios:check": "ios/build.sh check",

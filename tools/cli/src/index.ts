@@ -1,5 +1,5 @@
 import { cp, mkdir, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { validateModuleSchema, type ModuleSchema } from "../../../runtime/bridge/src/index.ts";
 import { BenchError, benchmark, validateTrace, type BenchTrace } from "../../bench/src/index.ts";
 import { generateArtifacts } from "../../codegen/src/index.ts";
@@ -9,6 +9,11 @@ import {
   stageAndroidCdylibPackage,
   validateAndroidHost,
 } from "./android.ts";
+import {
+  createReleaseManifest,
+  validateIosHost,
+  writeReleaseManifest,
+} from "./release.ts";
 
 const root = join(import.meta.dir, "../../..");
 
@@ -544,9 +549,19 @@ function isReleaseVersion(value: unknown): value is string {
   return typeof value === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value);
 }
 
-async function releaseCheck(json: boolean): Promise<number> {
+async function releaseCheck(args: readonly string[], json: boolean): Promise<number> {
   const rootPackage = (await Bun.file(join(root, "package.json")).json()) as { version?: unknown };
   const modules = await loadModuleSchemas();
+  const version = isReleaseVersion(rootPackage.version) ? rootPackage.version : null;
+  const dryRun = args.includes("--dry-run");
+  const outArg = optionValue(args, "--out", "");
+  const manifestPath = outArg.length > 0 ? resolve(root, outArg) : null;
+  const iosHost = await validateIosHost(root);
+  const androidHost = await validateAndroidHost(root);
+  const manifest = await createReleaseManifest(root, version, manifestPath === null ? [] : [manifestPath]);
+  const repeatedManifest = await createReleaseManifest(root, version, manifestPath === null ? [] : [manifestPath]);
+  const manifestIsDeterministic = JSON.stringify(manifest) === JSON.stringify(repeatedManifest);
+  if (manifestPath !== null) await writeReleaseManifest(manifestPath, manifest);
   const workspacePackagePaths = [
     "runtime/bridge/package.json",
     "tools/bench/package.json",
@@ -560,7 +575,6 @@ async function releaseCheck(json: boolean): Promise<number> {
       return { path, version: packageJson.version };
     }),
   );
-  const version = rootPackage.version;
   const checks: ReleaseCheck[] = [
     {
       name: "semantic_version",
@@ -599,12 +613,35 @@ async function releaseCheck(json: boolean): Promise<number> {
       }),
       detail: `${modules.length} module${modules.length === 1 ? "" : "s"}`,
     },
+    {
+      name: "ios_host_contract",
+      ok: iosHost.ok,
+      detail: iosHost.ok ? "UIKit and Metal host inputs are present" : iosHost.errors.join("; "),
+    },
+    {
+      name: "android_host_contract",
+      ok: androidHost.ok,
+      detail: androidHost.ok ? "NativeActivity and Vulkan host inputs are present" : androidHost.errors.join("; "),
+    },
+    {
+      name: "artifact_manifest",
+      ok: manifest.artifacts.every((artifact) => artifact.files.length > 0 && artifact.files.every((file) => /^[0-9a-f]{64}$/.test(file.sha256))),
+      detail: `${manifest.artifacts[0]?.files.length ?? 0} source files with SHA-256 checksums`,
+    },
+    {
+      name: "reproducible_manifest",
+      ok: manifestIsDeterministic,
+      detail: "identical input scans produce identical manifest output",
+    },
   ];
   const result = {
     ok: checks.every((check) => check.ok),
     project: "blood-mobile",
-    version: isReleaseVersion(version) ? version : null,
+    version,
     checks,
+    dry_run: dryRun,
+    manifest_path: manifestPath,
+    ...(dryRun || manifestPath !== null ? { manifest } : {}),
   };
   output(result, json);
   return result.ok ? 0 : 1;
@@ -619,7 +656,7 @@ async function main(): Promise<number> {
   if (command === "codegen") return codegen(args, json);
   if (command === "build") return build(args, json);
   if (command === "bench") return bench(args, json);
-  if (command === "release") return releaseCheck(json);
+  if (command === "release") return releaseCheck(args, json);
   output({ ok: false, code: "E_COMMAND", message: `Unknown command: ${command}` }, json);
   return 2;
 }

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 describe("bm CLI", () => {
   test("has a machine-readable entry point", async () => {
@@ -30,6 +33,32 @@ describe("bm CLI", () => {
     expect(payload.ok).toBe(true);
     expect(payload.version).toBe("0.0.1");
     expect(payload.checks.every((check) => check.ok)).toBe(true);
+  });
+
+  test("dry-run release emits checksummed host artifacts and can write a manifest", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "blood-release-"));
+    try {
+      const manifestPath = join(temp, "release-manifest.json");
+      const result = await Bun.$`bun ${import.meta.dir}/index.ts release --dry-run --out ${manifestPath} --json`.text();
+      const payload = JSON.parse(result) as {
+        ok: boolean;
+        dry_run: boolean;
+        manifest_path: string;
+        manifest: { artifacts: Array<{ name: string; files: Array<{ sha256: string }> }> };
+      };
+      expect(payload.ok).toBe(true);
+      expect(payload.dry_run).toBe(true);
+      expect(payload.manifest_path).toBe(manifestPath);
+      expect(await Bun.file(manifestPath).exists()).toBe(true);
+      expect(payload.manifest.artifacts.map((artifact) => artifact.name)).toEqual([
+        "blood-mobile-source",
+        "blood-mobile-ios-host",
+        "blood-mobile-android-host",
+      ]);
+      expect(payload.manifest.artifacts.every((artifact) => artifact.files.every((file) => /^[0-9a-f]{64}$/.test(file.sha256)))).toBe(true);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
   });
 
   test("reports a structured compiler setup error", async () => {
