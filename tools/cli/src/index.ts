@@ -1,5 +1,4 @@
 import { cp, mkdir, readdir, stat } from "node:fs/promises";
-<<<<<<< HEAD
 import { dirname, join, resolve } from "node:path";
 import { validateModuleSchema, type ModuleSchema } from "../../../runtime/bridge/src/index.ts";
 import {
