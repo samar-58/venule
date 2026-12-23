@@ -200,6 +200,32 @@ pub fn nav_back<Route, SheetRoute>(mut stack: Stack<Route>, mut sheet: Sheet<She
     stack.pop()
 }
 
+/// Makes everything `body` draws one button. Screen readers announce `label` in its place, with `flags`
+/// such as `ui.SELECTED`. `look` styles the button: its fill, pressed fill and corners.
+@inline
+pub fn tappable<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    flags: u8,
+    layout: ui.Box,
+    look: ui.Style,
+    move msg: Msg,
+    body: (mut ui.View<Msg>) -> (),
+) {
+    v.stack(key, ui.Box { w: layout.w, h: layout.h, min_w: layout.min_w, min_h: layout.min_h }) { mut v =>
+        // The button's own text is its accessible name, so it holds the label at a size that draws nothing.
+        let action = v.scope_id().child("action")
+        let action_st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), pad: ui.Insets.zero(), focus_for: action, ..look })
+        v.button_box("action", label, .Fill, .Fill, action_st, move msg)
+        v.describe(flags, "")
+        v.col("content", ui.Box { min_w: 0.0, min_h: layout.min_h, w: layout.w, h: layout.h }) { mut v =>
+            v.decorative()
+            body(mut v)
+        }
+    }
+}
+
 /// Draws a phone-sized navigation header (52 pt tall) below the host's safe area:
 /// optional back button (44x44+ target with SF Symbol `"chevron.left"`), 17 pt semibold title,
 /// optional trailing controls, and a 1 pt bottom divider.
@@ -221,30 +247,21 @@ pub fn nav_header<Msg>(
         font: ui.Font.sized(TITLE_FONT_PT, ui.FACE_SEMIBOLD)
         color: .Some(t.text)
     })
-    let back_st = v.style(ui.Style {
+    let back_look = ui.Style {
         radius: 8.0
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(t.text.with_alpha(0.08))
         pressed_bg: .Some(t.text.with_alpha(0.14))
-        color: .Some(t.accent)
-    })
+    }
 
     v.col(key, ui.Box { w: .Fill, h: .Hug, style: header_st }) { mut v =>
         v.row("bar", ui.Box { w: .Fill, h: .Fixed(HEADER_HEIGHT), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
             match move on_back {
                 .Some(back_msg) => {
-                    v.row("back", ui.Box {
-                        w: .Hug
-                        h: .Fixed(TOUCH_MIN)
-                        min_w: TOUCH_MIN
-                        align: .Center
-                        justify: .Center
-                        pad: ui.Insets.xy(10.0, 0.0)
-                        style: back_st
-                    }) { mut v =>
-                        v.on_click(move back_msg)
-                        v.describe(0u8, "Back")
-                        v.system_symbol("icon", "chevron.left", 20.0, 18.0, ui.FACE_SEMIBOLD, ui.IconTint.Color { color: t.accent })
+                    tappable(mut v, "back", "Back", 0u8, ui.Box { w: .Fixed(TOUCH_MIN), h: .Fixed(TOUCH_MIN) }, back_look, move back_msg) { mut v =>
+                        v.row("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.system_symbol("icon", "chevron.left", 20.0, 18.0, ui.FACE_SEMIBOLD, ui.IconTint.Color { color: t.accent })
+                        }
                     }
                 }
                 .None => {
@@ -372,33 +389,18 @@ pub fn tab_bar<Msg>(
                 let selected = tabs.is_selected(i)
                 let ink = if selected { t.accent } else { t.muted }
                 let bg = if selected { active_bg } else { ui.Color.clear() }
-                let item_st = v.style(ui.Style {
-                    radius: 8.0
-                    bg: .Some(bg)
-                    hover_bg: .Some(hover_bg)
-                    pressed_bg: .Some(pressed_bg)
-                    color: .Some(ink)
-                })
+                let item_look = ui.Style { radius: 8.0, bg: .Some(bg), hover_bg: .Some(hover_bg), pressed_bg: .Some(pressed_bg) }
+                let flags = if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
                 let weight: u8 = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
                 let label_st = v.style(ui.Style {
                     font: ui.Font.sized(TAB_LABEL_PT, weight)
                     color: .Some(ink)
                 })
-                v.col_ix(i, ui.Box {
-                    w: .Fill
-                    h: .Fill
-                    min_w: TOUCH_MIN
-                    min_h: TOUCH_MIN
-                    gap: 2.0
-                    align: .Center
-                    justify: .Center
-                    style: item_st
-                }) { mut v =>
-                    v.on_click(pick(i))
-                    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, items[i].label)
-                    v.system_symbol("icon", items[i].icon, 22.0, 18.0, weight, ui.IconTint.Color { color: ink })
-                    v.text("label", items[i].label, label_st)
-                    v.decorative()
+                tappable(mut v, "tab-$i", items[i].label, flags, ui.Box { w: .Fill, h: .Fill }, item_look, pick(i)) { mut v =>
+                    v.col("stacked", ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .Center, justify: .Center }) { mut v =>
+                        v.system_symbol("icon", items[i].icon, 22.0, 18.0, weight, ui.IconTint.Color { color: ink })
+                        v.text("label", items[i].label, label_st)
+                    }
                 }
             }
         }

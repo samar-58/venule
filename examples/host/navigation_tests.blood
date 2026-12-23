@@ -294,7 +294,14 @@ priv fn settings_stack_id() -> ui.Id {
 }
 
 priv fn tab_item_id(index: u64) -> ui.Id {
-    ui.key("root").child("tabs").child("bar").child("items").index(index)
+    ui.key("root").child("tabs").child("bar").child("items").child("tab-$index").child("action")
+}
+
+/// What a screen reader calls the control `id`.
+priv fn name_of(w: ui.Scene<DemoMsg>, id: ui.Id) -> str {
+    let .Some(node) = w.a11y.node(id) else { return "" }
+    let at = node.label_at.to_u64()
+    std.text.from_utf8_lossy(w.a11y.curr.bytes[at..at + node.label_len.to_u64()])
 }
 
 // ---------------------------------------------------------------------------
@@ -397,7 +404,7 @@ test "tabs state enforces bounds and reports selection changes" {
 test "typed route data renders in header and body, and back button tap pops the screen" {
     let (w, sh, app) = open_demo(.Instant)
     let fstack = feed_stack_id()
-    let back_id = fstack.child("header").child("bar").child("back")
+    let back_id = fstack.child("header").child("bar").child("back").child("action")
 
     // Root screen has no back button and renders its title.
     assert w.slab.v.decl.find(back_id) is .None
@@ -417,6 +424,7 @@ test "typed route data renders in header and body, and back button tap pops the 
     assert back_rect.w >= 44.0 && back_rect.h >= 44.0
     let .Some(back_sem) = w.a11y.node(back_id) else { assert false; return }
     assert back_sem.role == .Button
+    assert name_of(w, back_id) == "Back"
 
     // Tapping the back button pops back to the root screen.
     tap_id(mut w, mut app, mut sh, back_id)
@@ -534,6 +542,8 @@ test "tab switching preserves each tab's stack and exposes >= 44 pt accessible t
     let .Some(s1) = w.a11y.node(tab1) else { assert false; return }
     assert s0.role == .Button && s0.flags == (ui.SELECTABLE | ui.SELECTED)
     assert s1.role == .Button && s1.flags == ui.SELECTABLE
+    assert name_of(w, tab0) == "Feed"
+    assert name_of(w, tab1) == "Settings"
 
     // Push deep on Tab 0 (Feed: Home -> Article #4 -> Author).
     let fstack = feed_stack_id()
