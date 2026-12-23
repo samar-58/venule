@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 export const PROJECT_NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
@@ -216,6 +216,7 @@ abi = ["arm64-v8a"]
     { path: `examples/${identifier}/android.blood`, content: androidSource },
     { path: "hosts/android/host.json", content: hostConfig },
     { path: "hosts/android/AndroidManifest.xml", content: androidManifest },
+    { path: "hosts/android/ndk-cc.sh", content: await template(root, "hosts/android/ndk-cc.sh") },
     { path: "hosts/android/res/values/strings.xml", content: strings },
     { path: "hosts/android/abi_check.c", content: await template(root, "hosts/android/abi_check.c") },
     { path: "ios/BloodViewController.h", content: await template(root, "ios/BloodViewController.h") },
@@ -256,6 +257,7 @@ export async function scaffoldProject(options: InitOptions): Promise<InitResult>
       const path = join(target, file.path);
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, file.content, { encoding: "utf8", flag: "wx" });
+      if (file.path === "hosts/android/ndk-cc.sh" || file.path === "ios/build.sh") await chmod(path, 0o755);
       written.push(file.path);
     }
   } catch (error) {
