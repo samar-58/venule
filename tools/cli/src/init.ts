@@ -1,0 +1,271 @@
+import { lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+
+export const PROJECT_NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
+
+export class InitError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+    this.name = "InitError";
+  }
+}
+
+export interface InitOptions {
+  readonly root: string;
+  readonly output: string;
+  readonly name?: string;
+}
+
+export interface InitResult {
+  readonly ok: true;
+  readonly command: "init";
+  readonly project: string;
+  readonly path: string;
+  readonly files: readonly string[];
+}
+
+interface TemplateFile {
+  readonly path: string;
+  readonly content: string;
+}
+
+function projectNameFromPath(path: string): string {
+  const name = basename(path);
+  // `basename("/")` is empty on POSIX. This also gives a useful validation
+  // error instead of ever trying to create a project at the filesystem root.
+  return name.length > 0 ? name : "";
+}
+
+function titleCaseName(name: string): string {
+  return name
+    .split("-")
+    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
+    .join(" ");
+}
+
+function packageIdentifier(name: string): string {
+  return name.replaceAll("-", "_");
+}
+
+function validateProjectName(name: string): void {
+  if (!PROJECT_NAME_PATTERN.test(name)) {
+    throw new InitError(
+      "E_INIT_NAME",
+      `Project name must start with a lowercase letter and contain only lowercase letters, numbers, and hyphens (got ${JSON.stringify(name)})`,
+    );
+  }
+}
+
+async function template(root: string, path: string): Promise<string> {
+  const file = Bun.file(join(root, path));
+  if (!(await file.exists())) throw new InitError("E_INIT_TEMPLATE", `Missing scaffold template: ${path}`);
+  return file.text();
+}
+
+async function renderTemplates(root: string, name: string): Promise<TemplateFile[]> {
+  const identifier = packageIdentifier(name);
+  const applicationId = `dev.bloodmobile.${identifier}`;
+  const libName = `blood_${identifier}`;
+  const displayName = titleCaseName(name);
+  const [attributes, toolchain, lock, gitignore, license, main, android] = await Promise.all([
+    template(root, ".gitattributes"),
+    template(root, "blood-toolchain.toml"),
+    template(root, "package.lock"),
+    template(root, ".gitignore"),
+    template(root, "LICENSE"),
+    template(root, "examples/counter/main.blood"),
+    template(root, "examples/counter/android.blood"),
+  ]);
+
+  const packageBlood = `Package {
+    name: "${name}"
+    toolchain: "0.0.19"
+    src: "examples"
+    entry: "blood_mobile.${identifier}.main"
+    ffi: .Some {
+        value: Ffi {
+            symbols: [
+                "blood_android_open",
+                "blood_android_close",
+                "blood_android_event",
+                "blood_android_snapshot",
+            ]
+        }
+    }
+    deps: [
+        Dep {
+            name: "ui"
+            source: .Blood
+            allow_ffi: true
+            allow_callbacks: ["blood_ui_live_relayout_cb"]
+        }
+        Dep { name: "ui.android", source: .Blood, allow_ffi: true }
+    ]
+}
+`;
+
+  const mobileManifest = `[app]
+name = "${name}"
+entry = "examples/${identifier}/main.blood"
+ui_package = "ui"
+
+[toolchain]
+compiler = "blood"
+version = "pinned-by-project"
+
+[targets.ios]
+minimum_os = "17.0"
+
+[targets.android]
+minimum_api = 28
+abi = ["arm64-v8a"]
+`;
+
+  const hostConfig = `{
+  "applicationId": "${applicationId}",
+  "libName": "${libName}",
+  "minSdk": 28,
+  "targetSdk": 35,
+  "abis": ["arm64-v8a"],
+  "bloodTarget": "android-arm64",
+  "hasCode": false,
+  "activityClass": "android.app.NativeActivity",
+  "renderer": "blood.pkg.ui.android.vulkan",
+  "abiHeader": "android/AndroidApp.h",
+  "exports": [
+    "blood_android_open",
+    "blood_android_close",
+    "blood_android_event",
+    "blood_android_snapshot"
+  ],
+  "nativeHostSources": [
+    "android/host/native_activity.c",
+    "android/host/vulkan_android.c",
+    "android/host/vulkan_text_android.c",
+    "android/host/text_android.c",
+    "android/host/text_atlas_android.c",
+    "android/host/bootstrap_android.c"
+  ],
+  "nativeHostLibs": ["android", "log", "m", "dl"]
+}
+`;
+
+  const androidManifest = `<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="${applicationId}"
+    android:versionCode="1"
+    android:versionName="0.0.1">
+
+    <uses-sdk
+        android:minSdkVersion="28"
+        android:targetSdkVersion="35" />
+
+    <uses-feature
+        android:name="android.hardware.vulkan.version"
+        android:version="0x401000"
+        android:required="true" />
+    <uses-feature
+        android:name="android.hardware.vulkan.level"
+        android:version="0"
+        android:required="false" />
+
+    <application
+        android:label="@string/app_name"
+        android:hasCode="false"
+        android:enableOnBackInvokedCallback="false">
+        <activity
+            android:name="android.app.NativeActivity"
+            android:label="@string/app_name"
+            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode"
+            android:exported="true">
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="${libName}" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+`;
+
+  const strings = `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">${displayName}</string>
+</resources>
+`;
+
+  const mainSource = main
+    .replace("namespace blood_mobile.counter", `namespace blood_mobile.${identifier}`)
+    .replaceAll("Counter", "App")
+    .replace('v.text("title", "Blood Mobile"', `v.text("title", "${displayName}"`);
+  const androidSource = android
+    .replace("namespace blood_mobile.counter", `namespace blood_mobile.${identifier}`)
+    .replaceAll("Counter", "App");
+
+  return [
+    { path: ".gitattributes", content: attributes },
+    { path: ".gitignore", content: gitignore },
+    { path: "LICENSE", content: license },
+    { path: "blood-toolchain.toml", content: toolchain },
+    { path: "blood.mobile.toml", content: mobileManifest },
+    { path: "package.blood", content: packageBlood },
+    { path: "package.lock", content: lock },
+    { path: `examples/${identifier}/main.blood`, content: mainSource },
+    { path: `examples/${identifier}/android.blood`, content: androidSource },
+    { path: "hosts/android/host.json", content: hostConfig },
+    { path: "hosts/android/AndroidManifest.xml", content: androidManifest },
+    { path: "hosts/android/res/values/strings.xml", content: strings },
+    { path: "hosts/android/abi_check.c", content: await template(root, "hosts/android/abi_check.c") },
+    { path: "ios/BloodViewController.h", content: await template(root, "ios/BloodViewController.h") },
+    { path: "ios/BloodViewController.m", content: await template(root, "ios/BloodViewController.m") },
+    { path: "ios/build.sh", content: await template(root, "ios/build.sh") },
+    { path: "ios/host.xcconfig", content: await template(root, "ios/host.xcconfig") },
+  ].sort((a, b) => a.path.localeCompare(b.path));
+}
+
+async function ensureTarget(target: string): Promise<boolean> {
+  try {
+    const info = await lstat(target);
+    if (info.isSymbolicLink()) throw new InitError("E_INIT_TARGET", `Refusing to initialize through a symlink: ${target}`);
+    if (!info.isDirectory()) throw new InitError("E_INIT_TARGET", `Output path is not a directory: ${target}`);
+    const entries = await readdir(target);
+    if (entries.length > 0) throw new InitError("E_INIT_EXISTS", `Output directory is not empty: ${target}`);
+    return false;
+  } catch (error) {
+    if (error instanceof InitError) throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    await mkdir(dirname(target), { recursive: true });
+    await mkdir(target);
+    return true;
+  }
+}
+
+export async function scaffoldProject(options: InitOptions): Promise<InitResult> {
+  const target = isAbsolute(options.output) ? resolve(options.output) : resolve(options.root, options.output);
+  const name = options.name ?? projectNameFromPath(target);
+  validateProjectName(name);
+  if (target === "/") throw new InitError("E_INIT_TARGET", "Refusing to initialize the filesystem root");
+
+  const files = await renderTemplates(options.root, name);
+  const createdTarget = await ensureTarget(target);
+  const written: string[] = [];
+  try {
+    for (const file of files) {
+      const path = join(target, file.path);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, file.content, { encoding: "utf8", flag: "wx" });
+      written.push(file.path);
+    }
+  } catch (error) {
+    await Promise.all(written.map((path) => rm(join(target, path), { force: true })));
+    if (createdTarget) await rm(target, { recursive: true, force: true });
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new InitError("E_INIT_EXISTS", `A scaffold file already exists in ${target}`);
+    }
+    throw error;
+  }
+
+  return { ok: true, command: "init", project: name, path: target, files: files.map((file) => file.path) };
+}

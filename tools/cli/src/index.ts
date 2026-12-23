@@ -29,6 +29,7 @@ import {
   validateIosHost,
   writeReleaseManifest,
 } from "./release.ts";
+import { InitError, scaffoldProject } from "./init.ts";
 
 const root = join(import.meta.dir, "../../..");
 
@@ -152,6 +153,22 @@ async function inspect(json: boolean): Promise<number> {
     json,
   );
   return 0;
+}
+
+async function init(args: readonly string[], json: boolean): Promise<number> {
+  const outputArg = optionValue(args, "--out", ".");
+  const nameArg = args.includes("--name") ? optionValue(args, "--name", "") : undefined;
+  try {
+    const result = await scaffoldProject({ root, output: outputArg, ...(nameArg === undefined ? {} : { name: nameArg }) });
+    output(result, json);
+    return 0;
+  } catch (error) {
+    if (!(error instanceof InitError)) throw error;
+    const failure = { ok: false, command: "init", code: error.code, message: error.message };
+    if (json) output(failure, true);
+    else console.error(`error[${error.code}]: ${error.message}`);
+    return 2;
+  }
 }
 
 async function codegen(args: readonly string[], json: boolean): Promise<number> {
@@ -883,6 +900,7 @@ async function main(): Promise<number> {
     if (invocation.kind === "help") return help(invocation.command, json);
     const args = optionArgs(invocation.options);
     if (invocation.command === "doctor") return doctor(json);
+    if (invocation.command === "init") return init(args, json);
     if (invocation.command === "inspect") return inspect(json);
     if (invocation.command === "codegen") return codegen(args, json);
     if (invocation.command === "build") return build(args, json);

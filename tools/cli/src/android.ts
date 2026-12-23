@@ -454,7 +454,25 @@ export async function stageAndroidCdylibPackage(
   // Blood package files are commonly read-only in the content-addressed cache.
   // Recreate the stage so repeated builds never inherit those permissions.
   await rm(stageDir, { recursive: true, force: true });
-  await mkdir(join(stageDir, "src/counter"), { recursive: true });
+
+  const rootBloodPkg = await Bun.file(join(root, "package.blood")).text();
+  const sourceRoot = /src:\s*"([^"]+)"/.exec(rootBloodPkg)?.[1];
+  const entry = /entry:\s*"([^"]+)"/.exec(rootBloodPkg)?.[1];
+  const namespace = entry?.replace(/\.main$/, "");
+  const modulePath = namespace?.startsWith("blood_mobile.")
+    ? namespace.slice("blood_mobile.".length).replaceAll(".", "/")
+    : undefined;
+  if (!sourceRoot || !modulePath || !entry) {
+    throw new Error("package.blood must declare src and a blood_mobile.*.main entry for Android staging");
+  }
+  const sourceDirectory = join(root, sourceRoot, modulePath);
+  for (const source of ["main.blood", "android.blood"]) {
+    if (!(await pathExists(join(sourceDirectory, source)))) {
+      throw new Error(`Blood app source is missing ${join(sourceRoot, modulePath, source)}`);
+    }
+  }
+
+  await mkdir(join(stageDir, "src", modulePath), { recursive: true });
   await mkdir(join(stageDir, "mac"), { recursive: true });
   await mkdir(join(stageDir, "android/host"), { recursive: true });
 
@@ -473,11 +491,10 @@ export async function stageAndroidCdylibPackage(
     await cp(src, join(stageDir, relativePath), { force: true });
   }
 
-  await cp(join(root, "examples/counter/main.blood"), join(stageDir, "src/counter/main.blood"), { force: true });
-  await cp(join(root, "examples/counter/android.blood"), join(stageDir, "src/counter/android.blood"), { force: true });
+  await cp(join(sourceDirectory, "main.blood"), join(stageDir, "src", modulePath, "main.blood"), { force: true });
+  await cp(join(sourceDirectory, "android.blood"), join(stageDir, "src", modulePath, "android.blood"), { force: true });
   await cp(join(root, "package.lock"), join(stageDir, "package.lock"), { force: true });
 
-  const rootBloodPkg = await Bun.file(join(root, "package.blood")).text();
   const toolchain = /toolchain:\s*"([^"]+)"/.exec(rootBloodPkg)?.[1] ?? "0.0.19";
 
   const symbolsList = config.exports.map((symbol) => `                "${symbol}",`).join("\n");
@@ -489,7 +506,7 @@ export async function stageAndroidCdylibPackage(
     `    name: "blood-mobile-android"`,
     `    toolchain: "${toolchain}"`,
     `    src: "src"`,
-    `    entry: "blood_mobile.counter.main"`,
+    `    entry: "${entry}"`,
     "    deps: [",
     "        Dep {",
     `            name: "ui"`,

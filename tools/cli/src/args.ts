@@ -21,6 +21,15 @@ const HELP_OPTION: OptionSpec = { name: "--help", summary: "Show help for this c
 
 export const COMMANDS = [
   { name: "doctor", summary: "Check the project, pinned toolchain, and platform SDKs (default)", options: [] },
+  {
+    name: "init",
+    summary: "Create a minimal Blood Mobile project scaffold",
+    usageCode: "E_INIT_INPUT",
+    options: [
+      { name: "--out", value: "dir", summary: "Project directory (default: current directory)" },
+      { name: "--name", value: "name", summary: "Project name (defaults to the output directory name)" },
+    ],
+  },
   { name: "inspect", summary: "Describe the renderer, hosts, and native modules", options: [] },
   {
     name: "codegen",
@@ -111,7 +120,15 @@ function parseOptions(spec: CommandSpec & { readonly name: CommandName }, args: 
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? "";
-    if (!arg.startsWith("-")) return fail(`Unexpected argument for ${spec.name}: ${arg}`);
+    if (!arg.startsWith("-")) {
+      // `bm init my-app` is a convenient shorthand for `bm init --out my-app`.
+      // Other commands remain strictly option-only, as they were before init.
+      if (spec.name === "init" && !values.has("--out")) {
+        values.set("--out", arg);
+        continue;
+      }
+      return fail(`Unexpected argument for ${spec.name}: ${arg}`);
+    }
 
     const equals = arg.indexOf("=");
     const name = equals < 0 ? arg : arg.slice(0, equals);

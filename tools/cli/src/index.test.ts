@@ -2,8 +2,55 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { validateAndroidHost } from "./android.ts";
 
 describe("bm CLI", () => {
+  test("initializes a deterministic, complete project scaffold without overwriting", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "blood-init-"));
+    try {
+      const first = join(temp, "first-app");
+      const second = join(temp, "second-app");
+      const firstResult = await Bun.$`bun ${import.meta.dir}/index.ts init --out ${first} --name sample-app --json`.text();
+      const secondResult = await Bun.$`bun ${import.meta.dir}/index.ts init ${second} --name sample-app --json`.text();
+      const firstPayload = JSON.parse(firstResult) as { ok: boolean; project: string; files: string[] };
+      const secondPayload = JSON.parse(secondResult) as { ok: boolean; files: string[] };
+
+      expect(firstPayload.ok).toBe(true);
+      expect(firstPayload.project).toBe("sample-app");
+      expect(secondPayload.files).toEqual(firstPayload.files);
+      for (const relative of firstPayload.files) {
+        expect(await Bun.file(join(first, relative)).exists()).toBe(true);
+        expect(await Bun.file(join(second, relative)).exists()).toBe(true);
+        expect(await Bun.file(join(first, relative)).text()).toBe(await Bun.file(join(second, relative)).text());
+      }
+      expect(await Bun.file(join(first, "blood.mobile.toml")).text()).toContain('entry = "examples/sample_app/main.blood"');
+      expect(await Bun.file(join(first, "package.blood")).text()).toContain('entry: "blood_mobile.sample_app.main"');
+      expect(await Bun.file(join(first, "hosts/android/AndroidManifest.xml")).text()).toContain('package="dev.bloodmobile.sample_app"');
+      const androidHost = await validateAndroidHost(first);
+      expect(androidHost.ok).toBe(true);
+      expect(androidHost.errors).toEqual([]);
+
+      const repeat = await Bun.$`bun ${import.meta.dir}/index.ts init --out ${first} --json`.quiet().nothrow();
+      expect(repeat.exitCode).toBe(2);
+      expect(JSON.parse(repeat.stdout.toString())).toMatchObject({ ok: false, code: "E_INIT_EXISTS" });
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects invalid init names before creating a target", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "blood-init-invalid-"));
+    try {
+      const target = join(temp, "invalid");
+      const result = await Bun.$`bun ${import.meta.dir}/index.ts init --out ${target} --name SampleApp --json`.quiet().nothrow();
+      expect(result.exitCode).toBe(2);
+      expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, code: "E_INIT_NAME" });
+      expect(await Bun.file(target).exists()).toBe(false);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
   test("has a machine-readable entry point", async () => {
     const result = await Bun.$`bun ${import.meta.dir}/index.ts inspect --json`.text();
     const payload = JSON.parse(result) as { protocol: number; renderer: string };
