@@ -7,7 +7,10 @@
 #import <stdio.h>
 #import <stdlib.h>
 #import <string.h>
+#import <sys/sysctl.h>
+#import <sys/time.h>
 #import <time.h>
+#import <unistd.h>
 
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
@@ -15,6 +18,19 @@ enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4 };
 
 static uint64_t bloodBenchNowUs(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000uLL;
+}
+
+/// Process start on CLOCK_UPTIME_RAW, so startup covers everything after the process launches.
+static uint64_t bloodBenchProcessStartUs(void) {
+    struct kinfo_proc info = {0};
+    size_t size = sizeof(info);
+    int query[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    struct timeval wall;
+    uint64_t nowUs = bloodBenchNowUs();
+    if (sysctl(query, 4, &info, &size, NULL, 0) != 0 || size == 0 || gettimeofday(&wall, NULL) != 0) return nowUs;
+    struct timeval start = info.kp_proc.p_starttime;
+    int64_t ageUs = ((int64_t)wall.tv_sec - start.tv_sec) * 1000000 + (int64_t)wall.tv_usec - start.tv_usec;
+    return ageUs > 0 && (uint64_t)ageUs < nowUs ? nowUs - (uint64_t)ageUs : nowUs;
 }
 
 static uint64_t bloodBenchMemoryBytes(void) {
@@ -87,7 +103,7 @@ static BOOL bloodBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) CGFloat scale;
 @property(nonatomic) BOOL traceEnabled, traceToLog, traceLaunched, traceResumed;
 @property(nonatomic) FILE *traceFile;
-@property(nonatomic) uint64_t traceLaunchAtUs, traceLastAtUs, traceLastPresentedUs;
+@property(nonatomic) uint64_t traceEventStartUs, traceLaunchAtUs, traceLastAtUs, traceLastPresentedUs;
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text;
 - (void)traceRecordFrameStartUs:(uint64_t)startUs endUs:(uint64_t)endUs;
 @end
@@ -175,7 +191,6 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
         CGColorSpaceRelease(space);
     }
     bool record_trace = s.traceEnabled && s.traceResumed && !offscreen;
-    uint64_t frame_start_us = record_trace ? bloodBenchNowUs() : 0uLL;
     uint64_t dropped = ui_metal_dropped_frames(s.renderer);
     uint64_t us = ui_metal_render_frame(s.renderer, q, (uint32_t)nq, tri, (uint32_t)nt, icons, (uint32_t)ni,
         runs, (uint32_t)nr, bytes, nb, lines, (uint32_t)nl, images, (uint32_t)nm, clips, (uint32_t)nc,
@@ -183,7 +198,7 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
     if (sync_tx) ui_metal_trace_sync_tx(s.renderer, 8u, false, 0uLL);
     s.retry = ui_metal_dropped_frames(s.renderer) != dropped;
     if (record_trace && !s.retry) {
-        [s traceRecordFrameStartUs:frame_start_us endUs:bloodBenchNowUs()];
+        [s traceRecordFrameStartUs:s.traceEventStartUs endUs:bloodBenchNowUs()];
     }
     return us;
 }
@@ -355,7 +370,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         _traceToLog = wantsLog;
         if (_traceFile || _traceToLog) {
             _traceEnabled = YES;
-            _traceLaunchAtUs = bloodBenchNowUs();
+            _traceLaunchAtUs = bloodBenchProcessStartUs();
         }
     }
     // Only the system input session lives here. Blood paints the entire field.
@@ -449,6 +464,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_traceEnabled && bloodBenchIsInputEvent(kind)) {
         [self traceRecordInput];
     }
+    if (_traceEnabled) _traceEventStartUs = bloodBenchNowUs();
     _inFlight = YES;
     [active setObject:self forKey:key];
     uint32_t requests = blood_ios_event(handle, kind, mods, a, b, (uint64_t)(CACurrentMediaTime() * 1e9),
