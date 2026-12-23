@@ -1,0 +1,7 @@
+[blood]
+repository = "https://github.com/anomalyco/blood.git"
+revision = "39f26323d945771e326f3aac4af6aa6faf2be27d2"
+
+[ui]
+package = "pkg/ui"
+renderer = "owned-native-gpu"

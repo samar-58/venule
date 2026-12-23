@@ -1,0 +1,29 @@
+node_modules/
+.DS_Store
+.env
+.env.*
+dist/
+build/
+coverage/
+.cache/
+.idea/
+.vscode/
+
+# Keep planning and agent material out of the repository.
+docs/
+reference/
+notes/
+AGENTS.md
+**/AGENTS.md
+*.md
+*.mdx
+*.rst
+*.adoc
+*.notes.*
+*.plan.*
+*_PLAN.md
+*_NOTES.md
+
+# Local Blood compiler output.
+.blood/
+blood-toolchain.local.toml

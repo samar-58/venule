@@ -1,0 +1,16 @@
+{
+  "name": "Haptics",
+  "version": 1,
+  "operations": [
+    {
+      "name": "impact",
+      "request": "ImpactRequest",
+      "response": "Unit",
+      "errors": ["Unavailable"]
+    }
+  ],
+  "platforms": {
+    "ios": "UIImpactFeedbackGenerator",
+    "android": "VibrationEffect"
+  }
+}

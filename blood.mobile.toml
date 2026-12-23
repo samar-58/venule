@@ -1,0 +1,15 @@
+[app]
+name = "blood-counter"
+entry = "examples/counter/main.blood"
+ui_package = "ui"
+
+[toolchain]
+compiler = "blood"
+version = "pinned-by-project"
+
+[targets.ios]
+minimum_os = "17.0"
+
+[targets.android]
+minimum_api = 28
+abi = ["arm64-v8a"]

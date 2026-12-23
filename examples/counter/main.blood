@@ -1,0 +1,23 @@
+namespace blood_mobile.counter
+
+@derive(Eq, Show, Copy)
+pub enum Msg { Increment }
+
+@derive(Copy)
+pub struct Counter { count: u64 = 0u64 }
+
+impl ui.App<Msg> for Counter {
+    fn draw(s: Counter, mut v: ui.View<Msg>) {
+        v.col("root", ui.Box {}, |mut v| {
+            v.text("title", "Blood Mobile", ui.StyleId.none())
+            v.text("count", "Count ${s.count}", ui.StyleId.none())
+            v.button("increment", "Increment", Msg.Increment)
+        })
+    }
+
+    fn on(mut s: Counter, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+        match msg {
+            Msg.Increment => { s.count += 1u64 }
+        }
+    }
+}
