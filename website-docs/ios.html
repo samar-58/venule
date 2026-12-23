@@ -55,7 +55,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
   <div class="eyebrow">Platform build</div>
 
 <h1>Build the iOS host against the pinned UI package.</h1>
-<p class="lede">The iOS shell is <code>ios/build.sh</code>. It locates the locked UI package, checks the UIKit/Metal inputs, and targets the iOS simulator. It does not create a signed device archive or an App Store upload.</p>
+<p class="lede">The iOS shell is <code>ios/build.sh</code>. It locates the locked UI package, checks the UIKit/Metal inputs, and builds for the iOS simulator or a physical iPhone. It does not create an App Store upload.</p>
 <h2>1. Check the host contract</h2>
 <pre><code>bun run ios:check</code></pre>
 <p>This runs <code>xcrun --sdk iphonesimulator clang</code> against the checked-in controller and the package's <code>mac/metal_mac.m</code>. It verifies the required UI package files and the iOS 17.0 deployment setting. The command does not need a Blood compiler because it uses a temporary ABI header.</p>
@@ -63,7 +63,13 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <pre><code>BLOOD_BIN=/path/to/blood ios/build.sh archive build/ios</code></pre>
 <p>The archive mode runs the pinned Blood compiler for <code>check</code>, then emits a frozen static library and generated <code>BloodApp.h</code>. Set <code>BLOOD_UI_PACKAGE</code> if the package cannot be discovered under <code>.blood/pkgs</code> or the linked worktree cache.</p>
 <h2>3. Build the simulator app</h2>
-<pre><code>BLOOD_BIN=/path/to/blood bun run ios:build</code></pre>
+<pre><code>BLOOD_BIN=/path/to/blood bun run ios:build
+
+# Physical iPhone. iOS only installs signed apps, so name your identity and profile.
+BLOOD_IOS_SIGN_IDENTITY="Apple Development: ..." \
+BLOOD_IOS_PROFILE=/path/to/profile.mobileprovision \
+BLOOD_IOS_BUNDLE_ID=com.example.myapp \
+BLOOD_BIN=/path/to/blood bun run bm build --platform ios --device --release</code></pre>
 <p>The <code>app</code> mode builds the static library, compiles <code>ios/main.m</code>, <code>BloodViewController.m</code>, and the Metal adapter, then links <code>build/ios/BloodMobile.app</code> for the simulator target. The current target defaults to <code>arm64-apple-ios17.0-simulator</code> and can be overridden with <code>BLOOD_IOS_TARGET</code>.</p>
 <h2>Other implemented modes</h2>
 <table><thead><tr><th>Mode</th><th>Purpose</th></tr></thead><tbody>
@@ -72,7 +78,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <tr><td><code>app [dir]</code></td><td>Link the simulator <code>BloodMobile.app</code>.</td></tr>
 <tr><td><code>objects [dir]</code></td><td>Compile the controller object when <code>BLOOD_APP_HEADER</code> is supplied.</td></tr>
 </tbody></table>
-<div class="callout warn"><strong>Availability boundary.</strong> The checked-in flow is simulator-oriented. Code signing, device provisioning, Xcode project generation, and distribution packaging are not implemented by this repository.</div>
+<div class="callout warn"><strong>Availability boundary.</strong> The device build compiles and links, but has not yet been run on a physical iPhone. Creating provisioning profiles, Xcode project generation, and App Store packaging are not implemented by this repository.</div>
 
 </main>
 <footer><div class="shell">Blood Mobile 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>

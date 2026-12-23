@@ -82,7 +82,13 @@ BLOOD_BIN=/path/to/blood bun run start -- --out build/blood-mobile-counter</code
 <pre><code>bun run bm init --out ../my-blood-app --name my-blood-app
 # or
 bun run bm init ../my-blood-app</code></pre>
-<p><code>init</code> refuses invalid names and does not overwrite an existing non-empty target. Paths in the CLI resolve from the project root unless an absolute path is supplied.</p>
+<h2>Build your app</h2>
+<pre><code>(cd tools/cli && bun link)   # puts bm on your PATH
+cd ../my-blood-app
+bm build                     # this machine
+bm build --android           # installable debug APK
+bm build --platform ios      # iOS simulator app</code></pre>
+<p><code>bm</code> works on the project you run it from: the nearest directory with a <code>blood.mobile.toml</code>. <code>init</code> refuses invalid names and does not overwrite an existing non-empty target. Paths in the CLI resolve from the project root unless an absolute path is supplied.</p>
 <div class="callout"><strong>Toolchain pin.</strong> <code>blood-toolchain.toml</code> locks the Blood repository revision. Do not describe a build as reproducible unless the compiler and the package lock used by the build match the checked-in pins.</div>
 
 </main>

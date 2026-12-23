@@ -55,7 +55,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
   <div class="eyebrow">Platform build</div>
 
 <h1>Package the NativeActivity/Vulkan Android host.</h1>
-<p class="lede">The Android path is implemented by <code>bm build --android</code>. It validates the manifest, packages resources with <code>aapt2</code>, stages the locked UI host, compiles the Blood app as a shared library, and adds that library to an APK.</p>
+<p class="lede">The Android path is implemented by <code>bm build --android</code>. It validates the manifest, packages resources with <code>aapt2</code>, stages the locked UI host, compiles the Blood app as a shared library, adds that library to an APK, and signs it.</p>
 <h2>Host contract</h2>
 <table><thead><tr><th>Setting</th><th>Checked-in value</th></tr></thead><tbody>
 <tr><td>Application ID</td><td><code>dev.bloodmobile.counter</code></td></tr>
@@ -70,12 +70,13 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <p>This is equivalent to <code>bm build --android --verify-host --json</code>. It packages the manifest/resources and stages the native host without compiling the app. The SDK must provide API 28 or newer and <code>aapt2</code>. A complete NDK is required for a full build.</p>
 <h2>2. Build the APK</h2>
 <pre><code>ANDROID_HOME=/path/to/android-sdk BLOOD_BIN=/path/to/blood   bun run build -- --android --out build/android</code></pre>
-<p>The implementation checks the staged Blood package, invokes the NDK C compiler through <code>hosts/android/ndk-cc.sh</code>, creates the shared library, inserts it into an unsigned APK, and applies <code>zipalign</code> when available. Set <code>ANDROID_NDK_HOME</code> or <code>BLOOD_CC</code> when the NDK compiler is outside the usual SDK layout.</p>
+<p>The implementation checks the staged Blood package, invokes the NDK C compiler through <code>hosts/android/ndk-cc.sh</code>, creates the shared library, inserts it into an APK, and applies <code>zipalign</code> and <code>apksigner</code> when available. Set <code>ANDROID_NDK_HOME</code> or <code>BLOOD_CC</code> when the NDK compiler is outside the usual SDK layout.</p>
 <h2>Output and limits</h2>
 <ul>
-  <li>Expected outputs include <code>libblood_counter.so</code>, an unsigned APK, and an aligned APK when <code>zipalign</code> is found.</li>
+  <li>Expected outputs include <code>libblood_counter.so</code>, unsigned and aligned APKs, and <code>blood_counter-debug.apk</code>, which is signed with the standard Android debug key and ready to install.</li>
+  <li><code>--release</code> optimizes the build. It is left unsigned unless you pass <code>--keystore</code> and set <code>BLOOD_ANDROID_KEYSTORE_PASSWORD</code>. Use <code>--key-alias</code> and <code>BLOOD_ANDROID_KEY_PASSWORD</code> when the keystore needs them.</li>
   <li>The manifest declares Vulkan as a required feature. Devices without the required Vulkan capability are outside the checked-in target.</li>
-  <li>Signing, keystore management, Play packaging, and multi-ABI builds are not implemented. The checked-in host lists only <code>arm64-v8a</code>.</li>
+  <li>Play Store bundles (AAB) and multi-ABI builds are not implemented. The checked-in host lists only <code>arm64-v8a</code>.</li>
 </ul>
 
 </main>

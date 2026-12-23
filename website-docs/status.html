@@ -74,8 +74,8 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </ul>
 <h2>Still pre-launch</h2>
 <ul>
-  <li>There is no signed iOS device archive, provisioning workflow, notarization, or App Store packaging.</li>
-  <li>Android output is an unsigned, single-ABI APK. Keystores, signing, Play packaging, and release distribution are absent.</li>
+  <li>iPhone device builds compile and can be signed with your own profile, but have not been run on a physical iPhone. There is no provisioning workflow or App Store packaging.</li>
+  <li>Android output is a single-ABI (arm64) APK, tested on an emulator and not yet on a physical phone. Play Store packaging and release distribution are absent.</li>
   <li>Only the counter example and one Haptics schema are checked in. A broader module catalog, app lifecycle coverage, and public API stability promise do not exist yet.</li>
   <li>Benchmark fixtures are synthetic. They validate the harness and cannot establish real-device performance, thermal behavior, or GPU compatibility.</li>
   <li>Native host integration depends on the locked Blood <code>ui</code> package and local Apple/Android toolchains. A green metadata check does not guarantee every machine can build.</li>

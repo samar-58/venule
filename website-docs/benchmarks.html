@@ -75,7 +75,9 @@ bun run bench:check
 bun run bench:capture:ios
 
 # Capture from a connected Android emulator or device
+adb shell setprop debug.blood_mobile.bench 1   # then relaunch the app
 bun run bench:capture:android</code></pre>
+<p>Startup runs from process start to the first presented frame. Frame time runs from the event that caused the frame, through Blood layout, to the return of the present call. Both hosts measure the same way.</p>
 <p><code>--ingest</code> accepts raw <code>BLOOD_BENCH_EVENT</code> host logs or Android <code>dumpsys gfxinfo ... framestats</code>. Host streams need provenance metadata such as source, platform, device, OS version, app, build mode, clock, capture time, and frame budget. Android framestats needs an observed <code>--launch-at-ns</code>; the harness will not invent startup.</p>
 <h2>Provenance rules</h2>
 <ul>
