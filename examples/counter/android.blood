@@ -2,10 +2,11 @@ namespace blood_mobile.counter
 
 /// NativeActivity's loader entrypoint is exported by Blood so the compiler keeps
 /// the C host object symbol in the final cdylib's dynamic symbol table.
+/// `saved_state` is NULL on a fresh launch. Blood traps on a NULL `MutPtr`, so it must stay an `Option`.
 priv extern service AndroidNativeHost {
     priv fn on_create(
         activity: std.ffi.MutPtr<u8>,
-        saved_state: std.ffi.MutPtr<u8>,
+        saved_state: Option<std.ffi.MutPtr<u8>>,
         saved_state_size: std.ffi.CSize,
     ) = "blood_android_native_activity_on_create"
 }
@@ -13,7 +14,7 @@ priv extern service AndroidNativeHost {
 @export("ANativeActivity_onCreate")
 pub fn android_native_activity_on_create(
     activity: std.ffi.MutPtr<u8>,
-    saved_state: std.ffi.MutPtr<u8>,
+    saved_state: Option<std.ffi.MutPtr<u8>>,
     saved_state_size: std.ffi.CSize,
 ) needs { AndroidNativeHost } {
     AndroidNativeHost.on_create(activity, saved_state, saved_state_size)

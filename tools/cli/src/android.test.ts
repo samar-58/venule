@@ -237,6 +237,13 @@ describe("Android host integration", () => {
     }
   });
 
+  test("NativeActivity entrypoint accepts the NULL saved state of a fresh launch", async () => {
+    // Blood traps on a NULL `MutPtr` before the host starts, which leaves a blank window.
+    const source = await Bun.file(join(import.meta.dir, "../../../examples/counter/android.blood")).text();
+    const savedStateTypes = [...source.matchAll(/saved_state: (.+),/g)].map((match) => match[1]);
+    expect(savedStateTypes).toEqual(["Option<std.ffi.MutPtr<u8>>", "Option<std.ffi.MutPtr<u8>>"]);
+  });
+
   test("CLI inspect reports Android NativeActivity Vulkan host metadata", async () => {
     const result = await Bun.$`bun ${import.meta.dir}/index.ts inspect --json`.text();
     const payload = JSON.parse(result) as {
