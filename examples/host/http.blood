@@ -1,0 +1,98 @@
+/// HTTP requests. Implemented in ios/PhoneHttp.m and hosts/android/phone_http.c.
+///
+/// Wire format:
+/// - `http.fetch`: args = [method, url, timeout_ms, max_body, name, value, name, value, ...], body = request body
+///   -> ok [status, name, value, name, value, ...], body = response body
+///   Failure reasons: "unreachable", "timeout", "bad-url", "tls", "too-large", or "failed: " and what the
+///   phone said. Any status the server sends, 404 and 500 included, is ok.
+///
+/// Both phones refuse plain http:// unless the app opts in (`usesCleartextTraffic` in AndroidManifest.xml,
+/// `NSAppTransportSecurity` in Info.plist). Neither keeps cookies or a cache.
+namespace blood_mobile_host
+
+@derive(Eq, Show)
+pub struct Header {
+    pub name: str
+    pub value: str
+}
+
+@derive(Eq, Show)
+pub struct HttpRequest {
+    pub method: str = "GET"
+    pub url: str
+    pub headers: Vec<Header> = []
+    pub body: Vec<u8> = []
+    /// How long to wait for a connection, and then between pieces of the response.
+    pub timeout_ms: u32 = 30_000u32
+    /// Gives up on a response body larger than this many bytes.
+    pub max_body: u32 = 16_777_216u32
+}
+
+@derive(Eq, Show)
+pub struct HttpResponse {
+    pub status: u32
+    pub headers: Vec<Header>
+    pub body: Vec<u8>
+}
+
+@derive(Eq, Show)
+pub enum HttpError {
+    /// No connection, no such server, or the connection dropped.
+    Unreachable
+    Timeout
+    BadUrl
+    /// The server's certificate can't be trusted.
+    Insecure
+    TooLarge
+    Failed { reason: str }
+}
+
+/// A GET with default settings.
+pub fn Phone.http_get(mut p: Phone, url: str) -> u32 { p.http(HttpRequest { url: url.clone() }) }
+
+pub fn Phone.http(mut p: Phone, request: HttpRequest) -> u32 {
+    let args: Vec<str> = [request.method.clone(), request.url.clone(), "${request.timeout_ms}", "${request.max_body}"]
+    for header in request.headers {
+        args.push(header.name.clone())
+        args.push(header.value.clone())
+    }
+    p.send("http.fetch", move args, request.body.clone())
+}
+
+/// Decodes a reply from `http` or `http_get`.
+pub fn http_reply(reply: Reply) -> Result<HttpResponse, HttpError> {
+    let first: str = if reply.values.len() > 0u64 { reply.values[0u64].clone() } else { "" }
+    if !reply.ok {
+        return .Err(match first {
+            "unreachable" => .Unreachable
+            "timeout" => .Timeout
+            "bad-url" => .BadUrl
+            "tls" => .Insecure
+            "too-large" => .TooLarge
+            _ => .Failed { reason: move first }
+        })
+    }
+    let parsed: Option<u32> = try std.num.parse_u32(first)
+    let .Some(status) = parsed else { return .Err(.Failed { reason: "malformed reply" }) }
+    let headers: Vec<Header> = []
+    let i = 1u64
+    while i + 1u64 < reply.values.len() {
+        headers.push(Header { name: reply.values[i].clone(), value: reply.values[i + 1u64].clone() })
+        i += 2u64
+    }
+    .Ok(HttpResponse { status, headers: move headers, body: reply.body.clone() })
+}
+
+/// The first header called `name`, ignoring case.
+pub fn HttpResponse.header(r: HttpResponse, name: str) -> Option<str> {
+    for header in r.headers {
+        if std.text.eq_ignore_ascii_case(header.name, name) { return .Some(header.value.clone()) }
+    }
+    .None
+}
+
+/// The body as text. Bytes that aren't UTF-8 become replacement characters.
+pub fn HttpResponse.text(r: HttpResponse) -> str { std.text.from_utf8_lossy(r.body[..]) }
+
+/// Whether the status is 200 to 299.
+pub fn HttpResponse.succeeded(r: HttpResponse) -> bool { r.status >= 200u32 && r.status < 300u32 }

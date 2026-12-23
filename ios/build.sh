@@ -70,7 +70,7 @@ else
 fi
 case "$mode" in dev|dev-code) blood_mode=--dev ;; esac
 clang_args="$clang_mode -std=c23 -fobjc-arc -Wall -Wextra -Werror -target $target"
-frameworks="-framework UIKit -framework Foundation -framework CoreFoundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface"
+frameworks="-framework UIKit -framework Foundation -framework CoreFoundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface -framework AVFoundation -framework CoreLocation -framework PhotosUI -framework Security -framework UserNotifications"
 
 # Hide a command's output unless it fails, so compiler errors reach the caller.
 quietly() {
@@ -200,8 +200,17 @@ EOF_STUB
             objects="$objects $object"
         done
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" -c "$tmp/android_stub.c" -o "$tmp/android_stub.o"
+        # The Keychain only serves apps that say who they are. A device build says it in its signature; the
+        # simulator reads it from the binary.
+        entitlements=
+        if [ "$mode" != device ]; then
+            bundle_id=${BLOOD_IOS_BUNDLE_ID:-$(plutil -extract CFBundleIdentifier raw -o - "$root/ios/Info.plist")}
+            plutil -create xml1 "$tmp/simulator.plist"
+            plutil -insert application-identifier -string "SIMULATOR.$bundle_id" "$tmp/simulator.plist"
+            entitlements="-Wl,-sectcreate,__TEXT,__entitlements,$tmp/simulator.plist"
+        fi
         # shellcheck disable=SC2086
-        xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" \
+        xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" $entitlements \
             $objects "$tmp/android_stub.o" $blood -Wl,-export_dynamic $frameworks -o "$tmp/BloodMobile"
         app="$out/BloodMobile.app"
         rm -rf "$app"

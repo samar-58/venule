@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <android/looper.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
@@ -35,9 +36,23 @@ typedef struct Finished {
     struct Finished *next;
 } Finished;
 
+typedef struct ResumeListener {
+    void (*callback)(void);
+    struct ResumeListener *next;
+} ResumeListener;
+
+typedef struct UiWork {
+    void (*work)(void *data);
+    void *data;
+    struct UiWork *next;
+} UiWork;
+
 static Registration *g_services;
+static ResumeListener *g_resume_listeners;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static Finished *g_first, *g_last; // Guarded by g_lock, as is g_wake.
+static Finished *g_first, *g_last; // Guarded by g_lock, as are g_work_first, g_work_last and g_wake.
+static UiWork *g_work_first, *g_work_last;
+static char g_files_folder[512];
 static int g_wake = -1;
 static void (*g_ready)(void);
 static JavaVM *g_vm;
@@ -47,6 +62,20 @@ void phone_register(const char *name, PhoneService service) {
     if (entry == NULL) return;
     *entry = (Registration){ .name = name, .service = service, .next = g_services };
     g_services = entry;
+}
+
+void phone_on_resume(void (*callback)(void)) {
+    if (callback == NULL) return;
+    ResumeListener *entry = malloc(sizeof(*entry));
+    if (entry == NULL) return;
+    *entry = (ResumeListener){ .callback = callback, .next = g_resume_listeners };
+    g_resume_listeners = entry;
+}
+
+void phone_notify_resume(void) {
+    for (ResumeListener *entry = g_resume_listeners; entry != NULL; entry = entry->next) {
+        entry->callback();
+    }
 }
 
 static uint32_t read_u32(const uint8_t *bytes) {
@@ -98,6 +127,24 @@ const uint8_t *phone_body(const PhoneCall *call, size_t *length) {
     return call->body;
 }
 
+/// Call with g_lock held.
+static void wake_ui_thread(void) {
+    if (g_wake >= 0) (void)write(g_wake, &(uint64_t){ 1u }, sizeof(uint64_t));
+}
+
+void phone_on_ui_thread(void (*work)(void *data), void *data) {
+    UiWork *item = malloc(sizeof(*item));
+    if (item == NULL) { PHONE_LOG("out of memory; dropped work for the UI thread"); return; }
+    *item = (UiWork){ .work = work, .data = data };
+    pthread_mutex_lock(&g_lock);
+    if (g_work_last != NULL) g_work_last->next = item; else g_work_first = item;
+    g_work_last = item;
+    wake_ui_thread();
+    pthread_mutex_unlock(&g_lock);
+}
+
+const char *phone_files_folder(void) { return g_files_folder; }
+
 static void finish(PhoneCall *call, bool ok, const char *const *values, size_t count, const uint8_t *body, size_t body_length) {
     size_t length = 4u + body_length;
     for (size_t i = 0u; i < count; i += 1u) length += 4u + strlen(values[i]);
@@ -124,7 +171,7 @@ static void finish(PhoneCall *call, bool ok, const char *const *values, size_t c
     pthread_mutex_lock(&g_lock);
     if (g_last != NULL) g_last->next = done; else g_first = done;
     g_last = done;
-    if (g_wake >= 0) (void)write(g_wake, &(uint64_t){ 1u }, sizeof(uint64_t));
+    wake_ui_thread();
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -165,12 +212,23 @@ static int on_wake(int fd, int events, void *data) {
     (void)data;
     uint64_t count;
     (void)read(fd, &count, sizeof(count));
+    pthread_mutex_lock(&g_lock);
+    UiWork *item = g_work_first;
+    g_work_first = g_work_last = NULL;
+    pthread_mutex_unlock(&g_lock);
+    while (item != NULL) {
+        UiWork *next = item->next;
+        item->work(item->data);
+        free(item);
+        item = next;
+    }
     g_ready();
     return 1; // Keep listening.
 }
 
-void phone_on_replies(JavaVM *vm, void (*ready)(void)) {
-    g_vm = vm;
+void phone_on_replies(ANativeActivity *activity, void (*ready)(void)) {
+    g_vm = activity->vm;
+    if (activity->internalDataPath != NULL) snprintf(g_files_folder, sizeof(g_files_folder), "%s", activity->internalDataPath);
     g_ready = ready;
     if (g_wake >= 0) return; // The UI thread and its looper outlive every activity.
     int wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);

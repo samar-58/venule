@@ -6,4 +6,4 @@ CLANG_ENABLE_OBJC_ARC = YES
 GCC_C_LANGUAGE_STANDARD = c23
 HEADER_SEARCH_PATHS = $(inherited) "$(BLOOD_UI_PACKAGE)" "$(BLOOD_UI_PACKAGE)/mac" "$(BLOOD_APP_HEADER_DIR)"
 OTHER_CFLAGS = $(inherited) -Wall -Wextra -Werror
-OTHER_LDFLAGS = $(inherited) -framework UIKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface
+OTHER_LDFLAGS = $(inherited) -framework UIKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface -framework AVFoundation -framework CoreLocation -framework PhotosUI -framework Security -framework UserNotifications

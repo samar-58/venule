@@ -788,6 +788,7 @@ static void *read_state(ANativeActivity *activity, size_t *size) {
 static void on_resume(ANativeActivity *activity) {
     blood_bench_android_record_resume(&g_trace);
     g_host.onResume(activity);
+    phone_notify_resume();
     if (g_handle != 0u) queue_event((AppEvent){ .kind = EV_FOREGROUND });
     flush_events();
 }
@@ -873,7 +874,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     g_handles_back = false;
     g_editing = false;
     g_typed_len = 0u;
-    phone_on_replies(activity->vm, on_replies);
+    phone_on_replies(activity, on_replies);
     g_host = *activity->callbacks;
     activity->callbacks->onResume = on_resume;
     activity->callbacks->onPause = on_pause;

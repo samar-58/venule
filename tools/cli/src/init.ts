@@ -184,6 +184,8 @@ abi = ["arm64-v8a"]
         android:minSdkVersion="28"
         android:targetSdkVersion="35" />
 
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <uses-feature
         android:name="android.hardware.vulkan.version"
         android:version="0x401000"

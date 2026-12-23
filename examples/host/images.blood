@@ -1,0 +1,54 @@
+/// Pictures from downloaded or stored bytes. Implemented in ios/PhoneImages.m and hosts/android/phone_images.c.
+///
+/// Wire format:
+/// - `image.load`: args = [key, max_side], body = the encoded image when `key` is empty -> ok [image, width, height]
+///   Failure reasons: "missing" (nothing stored under `key`), "not an image", "too many images", "out of memory"
+/// - `image.free`: args = [image] -> ok []
+///
+/// JPEG, PNG, WebP and GIF (first frame) work on both phones, and photos come out upright. A loaded image stays
+/// in memory until it is freed or the app ends, so don't save its id with the app's state: load it again.
+namespace blood_mobile_host
+
+// Every phone that runs the app can draw a picture this size.
+const LARGEST_SIDE: u32 = 4096u32
+
+@derive(Eq, Show, Copy)
+pub struct Picture {
+    pub image: ui.ImageId
+    pub width: u32
+    pub height: u32
+}
+
+/// Decodes `encoded`, shrinking it until its longer side is at most `max_side` pixels. Ask for no more than
+/// you will show: a decoded picture takes four bytes a pixel.
+pub fn Phone.load_image(mut p: Phone, move encoded: Vec<u8>, max_side: u32) -> u32 {
+    p.send("image.load", ["", "${side(max_side)}"], move encoded)
+}
+
+/// Like `load_image`, for bytes already saved with `store_set`.
+pub fn Phone.load_stored_image(mut p: Phone, key: str, max_side: u32) -> u32 {
+    p.send("image.load", [key.clone(), "${side(max_side)}"], [])
+}
+
+pub fn Phone.free_image(mut p: Phone, picture: Picture) -> u32 { p.send("image.free", ["${picture.image.raw}"], []) }
+
+priv fn side(max_side: u32) -> u32 { if max_side == 0u32 || max_side > LARGEST_SIDE { LARGEST_SIDE } else { max_side } }
+
+/// Decodes a reply from `load_image` or `load_stored_image`.
+pub fn picture_reply(reply: Reply) -> Result<Picture, str> {
+    if !reply.ok { return .Err(if reply.values.len() > 0u64 { reply.values[0u64].clone() } else { "failed" }) }
+    if reply.values.len() != 3u64 { return .Err("malformed reply") }
+    let image: Option<u32> = try std.num.parse_u32(reply.values[0u64])
+    let width: Option<u32> = try std.num.parse_u32(reply.values[1u64])
+    let height: Option<u32> = try std.num.parse_u32(reply.values[2u64])
+    match (image, width, height) {
+        (.Some(id), .Some(w), .Some(h)) => .Ok(Picture { image: ui.ImageId { raw: id }, width: w, height: h })
+        _ => .Err("malformed reply")
+    }
+}
+
+/// The size to draw `picture` at so it fits inside `width` by `height` without stretching.
+pub fn Picture.fit(p: Picture, width: f32, height: f32) -> ui.Size {
+    let scale = std.f32.min(width / p.width.to_f32(), height / p.height.to_f32())
+    ui.Size { w: p.width.to_f32() * scale, h: p.height.to_f32() * scale }
+}

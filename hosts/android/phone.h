@@ -24,8 +24,17 @@ void phone_fail(PhoneCall *call, const char *reason);
 /// Fails the call if no thread can start.
 void phone_in_background(PhoneCall *call, void (*work)(JNIEnv *env, PhoneCall *call));
 
+/// Runs `work(data)` on the UI thread soon.
+void phone_on_ui_thread(void (*work)(void *data), void *data);
+
+/// The app's private files folder, with no trailing slash. Any thread, once an activity has started.
+const char *phone_files_folder(void);
+
 /// The current activity, or NULL while there is none. UI thread only.
 ANativeActivity *phone_activity(void);
+
+/// Registers a callback invoked on the UI thread whenever the activity resumes.
+void phone_on_resume(void (*callback)(void));
 
 /// Handlers run on the UI thread and must not block it.
 typedef void (*PhoneService)(PhoneCall *call);
@@ -49,4 +58,7 @@ void phone_start(uint64_t handle, uint32_t request, const uint8_t *service, size
 bool phone_take_reply(uint64_t handle, uint32_t *request, bool *ok, uint8_t **bytes, size_t *length);
 
 /// Called on the UI thread, from the looper, whenever replies are waiting.
-void phone_on_replies(JavaVM *vm, void (*ready)(void));
+void phone_on_replies(ANativeActivity *activity, void (*ready)(void));
+
+/// Called by app_host.c on the UI thread from on_resume.
+void phone_notify_resume(void);

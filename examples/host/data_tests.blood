@@ -1,0 +1,73 @@
+/// Networking, storage and images: what each wrapper sends, and what it makes of the replies.
+namespace blood_mobile_host_tests
+
+fn reply(ok: bool, move values: Vec<str>, move body: Vec<u8>) -> blood_mobile_host.Reply {
+    blood_mobile_host.Reply { id: 1u32, ok, values: move values, body: move body }
+}
+
+test "http sends its settings, repeated headers and body" {
+    let phone = blood_mobile_host.Phone.new()
+    let header = blood_mobile_host.Header { name: "Accept", value: "a" }
+    let again = blood_mobile_host.Header { name: "Accept", value: "b" }
+    let _ = phone.http(blood_mobile_host.HttpRequest {
+        method: "POST", url: "https://example.com/x", headers: [header, again], body: [0u8, 255u8], timeout_ms: 1000u32, max_body: 64u32
+    })
+    let _ = phone.http_get("https://example.com")
+    let sent = phone.take()
+    assert sent[0u64].service == "http.fetch"
+    assert sent[0u64].args == ["POST", "https://example.com/x", "1000", "64", "Accept", "a", "Accept", "b"]
+    assert sent[0u64].body == [0u8, 255u8]
+    assert sent[1u64].args == ["GET", "https://example.com", "30000", "16777216"]
+}
+
+test "a 404 is a response, with headers found whatever their case" {
+    let .Ok(response) = blood_mobile_host.http_reply(reply(true, ["404", "content-type", "text/plain"], [104u8, 105u8])) else { assert false; return }
+    assert response.status == 404u32
+    assert !response.succeeded()
+    assert response.header("Content-Type") == .Some("text/plain")
+    assert response.header("etag") is .None
+    assert response.text() == "hi"
+}
+
+test "http failures say what went wrong" {
+    assert blood_mobile_host.http_reply(reply(false, ["unreachable"], [])) is .Err(.Unreachable)
+    assert blood_mobile_host.http_reply(reply(false, ["timeout"], [])) is .Err(.Timeout)
+    assert blood_mobile_host.http_reply(reply(false, ["bad-url"], [])) is .Err(.BadUrl)
+    assert blood_mobile_host.http_reply(reply(false, ["tls"], [])) is .Err(.Insecure)
+    assert blood_mobile_host.http_reply(reply(false, ["too-large"], [])) is .Err(.TooLarge)
+    assert blood_mobile_host.http_reply(reply(false, [], [])) is .Err(.Failed { .. })
+    assert blood_mobile_host.http_reply(reply(true, ["odd"], [])) is .Err(.Failed { .. })
+}
+
+test "storage tells an empty value from a missing one" {
+    assert blood_mobile_host.stored_reply(reply(true, ["missing"], [])) == .Ok(.None)
+    assert blood_mobile_host.stored_reply(reply(true, ["found"], [])) == .Ok(.Some([]))
+    assert blood_mobile_host.stored_reply(reply(false, ["the key is too long"], [])) == .Err("the key is too long")
+    assert blood_mobile_host.keys_reply(reply(true, ["a", "b"], [])) == .Ok(["a", "b"])
+}
+
+test "secrets go to their own actions as text" {
+    let phone = blood_mobile_host.Phone.new()
+    let _ = phone.secret_set("token", "né")
+    let _ = phone.store_set("token", [1u8])
+    let sent = phone.take()
+    assert sent[0u64].args == ["secret-set", "token"]
+    assert sent[0u64].body == [110u8, 195u8, 169u8]
+    assert sent[1u64].args == ["set", "token"]
+    assert blood_mobile_host.secret_reply(reply(true, ["found"], [110u8, 195u8, 169u8])) == .Ok(.Some("né"))
+    assert blood_mobile_host.secret_reply(reply(true, ["missing"], [])) == .Ok(.None)
+}
+
+test "images are capped to a size every phone can draw" {
+    let phone = blood_mobile_host.Phone.new()
+    let _ = phone.load_image([1u8], 0u32)
+    let _ = phone.load_stored_image("cover", 300u32)
+    let sent = phone.take()
+    assert sent[0u64].args == ["", "4096"]
+    assert sent[1u64].args == ["cover", "300"]
+    let .Ok(picture) = blood_mobile_host.picture_reply(reply(true, ["7", "400", "200"], [])) else { assert false; return }
+    assert picture.image.raw == 7u32
+    assert picture.fit(100.0, 100.0) == ui.Size { w: 100.0, h: 50.0 }
+    assert blood_mobile_host.picture_reply(reply(true, ["7", "wide", "200"], [])) is .Err(_)
+    assert blood_mobile_host.picture_reply(reply(false, ["not an image"], [])) == .Err("not an image")
+}

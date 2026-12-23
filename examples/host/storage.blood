@@ -1,0 +1,52 @@
+/// Data the app keeps on the phone. Implemented in ios/PhoneStorage.m and hosts/android/phone_storage.c.
+///
+/// Wire format:
+/// - `storage`: args = [action, key], body = the value for "set" and "secret-set"
+///   "set", "delete", "secret-set", "secret-delete" -> ok []
+///   "get", "secret-get" -> ok ["found" | "missing"], body = the value
+///   "keys" -> ok the stored keys that start with `key`, in no particular order
+///
+/// Actions take effect in the order they are sent, and a crash never leaves a half-written value. A key is
+/// at most 120 bytes; longer ones fail with "the key is too long".
+///
+/// Secrets are for small things like sign-in tokens. They are encrypted by the iOS Keychain or a key in
+/// the Android Keystore, and don't move to a new phone with a backup. iOS keeps them when the app is deleted
+/// and installed again; Android doesn't.
+namespace blood_mobile_host
+
+pub fn Phone.store_set(mut p: Phone, key: str, move value: Vec<u8>) -> u32 { p.send("storage", ["set", key.clone()], move value) }
+pub fn Phone.store_get(mut p: Phone, key: str) -> u32 { p.send("storage", ["get", key.clone()], []) }
+pub fn Phone.store_delete(mut p: Phone, key: str) -> u32 { p.send("storage", ["delete", key.clone()], []) }
+/// Lists the keys that start with `prefix`; an empty prefix lists them all.
+pub fn Phone.store_keys(mut p: Phone, prefix: str) -> u32 { p.send("storage", ["keys", prefix.clone()], []) }
+
+pub fn Phone.secret_set(mut p: Phone, key: str, value: str) -> u32 {
+    p.send("storage", ["secret-set", key.clone()], std.bytes.of_str(value))
+}
+pub fn Phone.secret_get(mut p: Phone, key: str) -> u32 { p.send("storage", ["secret-get", key.clone()], []) }
+pub fn Phone.secret_delete(mut p: Phone, key: str) -> u32 { p.send("storage", ["secret-delete", key.clone()], []) }
+
+/// Decodes a reply from `store_get`: the value, or `.None` if nothing is stored under that key.
+pub fn stored_reply(reply: Reply) -> Result<Option<Vec<u8>>, str> {
+    if !reply.ok { return .Err(failure(reply)) }
+    if reply.values.len() == 0u64 || reply.values[0u64] != "found" { return .Ok(.None) }
+    .Ok(.Some(reply.body.clone()))
+}
+
+/// Decodes a reply from `secret_get`.
+pub fn secret_reply(reply: Reply) -> Result<Option<str>, str> {
+    match stored_reply(reply) {
+        .Ok(.Some(bytes)) => .Ok(.Some(std.text.from_utf8_lossy(bytes[..])))
+        .Ok(.None) => .Ok(.None)
+        .Err(reason) => .Err(move reason)
+    }
+}
+
+/// Decodes a reply from `store_keys`.
+pub fn keys_reply(reply: Reply) -> Result<Vec<str>, str> {
+    if reply.ok { .Ok(reply.values.clone()) } else { .Err(failure(reply)) }
+}
+
+priv fn failure(reply: Reply) -> str {
+    if reply.values.len() > 0u64 { reply.values[0u64].clone() } else { "failed" }
+}
