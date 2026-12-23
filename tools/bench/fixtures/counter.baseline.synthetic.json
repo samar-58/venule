@@ -1,0 +1,44 @@
+{
+  "protocol": 1,
+  "source": "synthetic",
+  "complete": false,
+  "metrics": {
+    "startup": {
+      "status": "measured",
+      "unit": "us",
+      "value": 61000
+    },
+    "frame_timing": {
+      "status": "measured",
+      "unit": "us",
+      "samples": 3,
+      "p50": 12000,
+      "p95": 20000,
+      "p99": 20000,
+      "max": 20000,
+      "budget": 16667,
+      "over_budget": 1
+    },
+    "input_latency": {
+      "status": "measured",
+      "unit": "us",
+      "samples": 3,
+      "p50": 21000,
+      "p95": 25000,
+      "p99": 25000,
+      "max": 25000,
+      "unpresented": 1
+    },
+    "memory": {
+      "status": "measured",
+      "unit": "bytes",
+      "samples": 3,
+      "peak": 31457280,
+      "last": 27262976
+    },
+    "binary_size": {
+      "status": "unavailable",
+      "reason": "no_artifact"
+    }
+  }
+}

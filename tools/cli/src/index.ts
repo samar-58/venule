@@ -1,7 +1,20 @@
 import { cp, mkdir, readdir, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+<<<<<<< HEAD
+import { dirname, join, resolve } from "node:path";
 import { validateModuleSchema, type ModuleSchema } from "../../../runtime/bridge/src/index.ts";
-import { BenchError, benchmark, validateTrace, type BenchTrace } from "../../bench/src/index.ts";
+import {
+  BENCH_PROTOCOL,
+  BenchError,
+  benchmark,
+  compareReports,
+  evaluateBench,
+  validateReport,
+  validateThresholds,
+  validateTrace,
+  type BenchReport,
+  type BenchThresholds,
+  type BenchTrace,
+} from "../../bench/src/index.ts";
 import { generateArtifacts } from "../../codegen/src/index.ts";
 import {
   packageAndroidResources,
@@ -511,6 +524,26 @@ async function loadTrace(path: string): Promise<BenchTrace> {
   return validateTrace(value);
 }
 
+async function loadBaseline(path: string): Promise<BenchReport> {
+  let value: unknown;
+  try {
+    value = await Bun.file(path).json();
+  } catch {
+    throw new BenchError("E_BENCH_BASELINE", `Baseline is not readable JSON: ${path}`);
+  }
+  return validateReport(value);
+}
+
+async function loadThresholds(path: string): Promise<BenchThresholds> {
+  let value: unknown;
+  try {
+    value = await Bun.file(path).json();
+  } catch {
+    throw new BenchError("E_BENCH_THRESHOLDS", `Thresholds file is not readable JSON: ${path}`);
+  }
+  return validateThresholds(value);
+}
+
 async function artifactSize(path: string): Promise<number> {
   const artifact = await stat(path).catch(() => undefined);
   if (!artifact?.isFile()) {
@@ -523,19 +556,110 @@ async function bench(args: readonly string[], json: boolean): Promise<number> {
   try {
     const tracePath = benchPath(args, "--trace");
     const artifactPath = benchPath(args, "--artifact");
+    const baselinePath = benchPath(args, "--baseline");
+    const thresholdsPath = benchPath(args, "--thresholds");
+    const outPath = benchPath(args, "--out");
+    const failOnRegression = args.includes("--fail-on-regression");
+
     if (tracePath === undefined && artifactPath === undefined) {
       throw new BenchError("E_BENCH_INPUT", "Provide --trace, --artifact, or both");
     }
+    if (failOnRegression && baselinePath === undefined) {
+      throw new BenchError("E_BENCH_INPUT", "--fail-on-regression requires --baseline");
+    }
+
     const report = benchmark({
       trace: tracePath === undefined ? undefined : await loadTrace(tracePath),
       artifactBytes: artifactPath === undefined ? undefined : await artifactSize(artifactPath),
     });
-    output({ ok: true, command: "bench", ...report }, json);
-    return 0;
+    const baseline = baselinePath === undefined ? undefined : await loadBaseline(baselinePath);
+    const thresholds = thresholdsPath === undefined ? undefined : await loadThresholds(thresholdsPath);
+
+    if (outPath !== undefined) {
+      await mkdir(dirname(outPath), { recursive: true });
+      await Bun.write(outPath, `${JSON.stringify(report, null, 2)}\n`);
+    }
+
+    const comparison = baseline === undefined ? undefined : compareReports(baseline, report);
+    const evaluation =
+      thresholds === undefined ? undefined : evaluateBench({ report, thresholds, baseline, comparison });
+
+    const thresholdFailed = evaluation !== undefined && !evaluation.passed;
+    const regressionFailed =
+      failOnRegression && comparison !== undefined && (!comparison.comparable || comparison.regressed.length > 0);
+    const failed = thresholdFailed || regressionFailed;
+
+    const payload = {
+      ok: !failed,
+      command: "bench",
+      ...(failed ? { code: thresholdFailed ? "E_BENCH_GATE_FAILED" : "E_BENCH_REGRESSION" } : {}),
+      ...report,
+      ...(outPath === undefined ? {} : { output: outPath }),
+      ...(comparison === undefined ? {} : { comparison }),
+      ...(evaluation === undefined ? {} : { evaluation }),
+    };
+
+    output(payload, json);
+    return failed ? 1 : 0;
   } catch (error) {
     if (!(error instanceof BenchError)) throw error;
     output({ ok: false, command: "bench", code: error.code, message: error.message }, json);
     return 2;
+  }
+}
+
+async function verifyBenchHarness(): Promise<ReleaseCheck> {
+  try {
+    const trace = await loadTrace(join(root, "tools/bench/fixtures/counter.trace.json"));
+    const baseline = await loadBaseline(join(root, "tools/bench/fixtures/counter.baseline.synthetic.json"));
+    const thresholds = await loadThresholds(join(root, "tools/bench/fixtures/counter.thresholds.synthetic.json"));
+
+    const firstReport = benchmark({ trace });
+    const secondReport = benchmark({ trace });
+    const firstComparison = compareReports(baseline, firstReport);
+    const secondComparison = compareReports(baseline, secondReport);
+    const firstEvaluation = evaluateBench({ report: firstReport, thresholds, baseline, comparison: firstComparison });
+    const secondEvaluation = evaluateBench({ report: secondReport, thresholds, baseline, comparison: secondComparison });
+
+    const deviceGuard = validateThresholds({
+      protocol: BENCH_PROTOCOL,
+      label: "device-release-guard",
+      synthetic: false,
+      allowed_sources: ["device"],
+      require_complete: true,
+      require_capture_metadata: true,
+      metrics: { "startup.value": { max: 100000 } },
+    });
+    const guardEvaluation = evaluateBench({ report: firstReport, thresholds: deviceGuard });
+
+    const deterministic =
+      JSON.stringify(firstReport) === JSON.stringify(secondReport) &&
+      JSON.stringify(firstComparison) === JSON.stringify(secondComparison) &&
+      JSON.stringify(firstEvaluation) === JSON.stringify(secondEvaluation);
+
+    const ok =
+      deterministic &&
+      trace.source === "synthetic" &&
+      baseline.source === "synthetic" &&
+      thresholds.synthetic &&
+      firstComparison.comparable &&
+      firstComparison.regressed.length === 0 &&
+      firstEvaluation.passed &&
+      !guardEvaluation.passed;
+
+    return {
+      name: "bench_harness",
+      ok,
+      detail: ok
+        ? "synthetic fixture smoke gate verified (not device proof)"
+        : "benchmark harness fixture gate failed verification",
+    };
+  } catch (error) {
+    return {
+      name: "bench_harness",
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 
@@ -633,6 +757,7 @@ async function releaseCheck(args: readonly string[], json: boolean): Promise<num
       ok: manifestIsDeterministic,
       detail: "identical input scans produce identical manifest output",
     },
+    await verifyBenchHarness(),
   ];
   const result = {
     ok: checks.every((check) => check.ok),

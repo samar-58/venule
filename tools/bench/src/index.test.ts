@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { BenchError, benchmark, validateTrace } from "./index.ts";
+import {
+  BenchError,
+  benchmark,
+  compareReports,
+  evaluateBench,
+  validateReport,
+  validateThresholds,
+  validateTrace,
+} from "./index.ts";
 
 const launch = { kind: "launch", at_us: 0 };
 const resume = { kind: "resume", at_us: 10 };
@@ -110,7 +118,291 @@ describe("benchmark harness", () => {
       trace([launch, resume, { kind: "frame", at_us: 20, presented_us: 40 }, { kind: "frame", at_us: 21, presented_us: 39 }]),
     ],
     ["empty memory sample", trace([launch, { kind: "memory", at_us: 1, bytes: 0 }])],
+    ["duplicate resume", trace([launch, resume, { kind: "resume", at_us: 15 }])],
+    ["suspend before resume", trace([launch, { kind: "suspend", at_us: 5 }])],
+    ["duplicate suspend", trace([launch, resume, { kind: "suspend", at_us: 15 }, { kind: "suspend", at_us: 20 }])],
+    [
+      "suspend before previous frame presented",
+      trace([launch, resume, { kind: "frame", at_us: 20, presented_us: 40 }, { kind: "suspend", at_us: 35 }]),
+    ],
+    [
+      "capture metadata on synthetic trace",
+      trace([launch], {
+        capture: {
+          platform: "ios",
+          device: "Synthetic",
+          os_version: "18.0",
+          app: "blood-counter",
+          build_mode: "release",
+          clock: "mach_continuous_time",
+          captured_at: "2026-12-23T16:00:00Z",
+        },
+      }),
+    ],
+    [
+      "invalid capture platform",
+      trace([launch], {
+        source: "device",
+        capture: {
+          platform: "web",
+          device: "Test Device",
+          os_version: "18.0",
+          app: "blood-counter",
+          build_mode: "release",
+          clock: "mach_continuous_time",
+          captured_at: "2026-12-23T16:00:00Z",
+        },
+      }),
+    ],
+    [
+      "invalid capture timestamp rollover",
+      trace([launch], {
+        source: "device",
+        capture: {
+          platform: "ios",
+          device: "Test Device",
+          os_version: "18.0",
+          app: "blood-counter",
+          build_mode: "release",
+          clock: "mach_continuous_time",
+          captured_at: "2026-02-31T00:00:00Z",
+        },
+      }),
+    ],
   ])("rejects %s", (_name, value) => {
     expect(() => validateTrace(value)).toThrow(BenchError);
+  });
+
+  test("validates and preserves capture metadata for non-synthetic traces", () => {
+    const capture = {
+      platform: "ios",
+      device: "Test Hardware",
+      os_version: "18.2",
+      app: "blood-counter",
+      build_mode: "release",
+      clock: "mach_continuous_time",
+      captured_at: "2026-12-23T16:00:00.125Z",
+    } as const;
+    const validated = validateTrace(
+      trace(
+        [
+          launch,
+          resume,
+          { kind: "frame", at_us: 20, presented_us: 30 },
+          { kind: "input", at_us: 40 },
+          { kind: "frame", at_us: 45, presented_us: 55 },
+          { kind: "memory", at_us: 60, bytes: 1024 },
+        ],
+        { source: "device", capture },
+      ),
+    );
+    const report = benchmark({ trace: validated, artifactBytes: 2048 });
+    expect(report.source).toBe("device");
+    expect(report.complete).toBe(true);
+    expect(report.capture).toEqual(capture);
+    expect(validateReport(report)).toEqual(report);
+  });
+
+  test("validates baseline reports including bm bench CLI envelope and rejects malformed baselines", async () => {
+    const fixture = await Bun.file(`${import.meta.dir}/../fixtures/counter.trace.json`).json();
+    const report = benchmark({ trace: validateTrace(fixture), artifactBytes: 4096 });
+
+    expect(validateReport({ ok: true, command: "bench", ...report })).toEqual(report);
+
+    expect(() => validateReport({ ok: false, ...report })).toThrow(BenchError);
+    expect(() => validateReport({ ...report, complete: false })).toThrow(BenchError);
+    expect(() => validateReport({ ...report, source: null })).toThrow(BenchError);
+    expect(() =>
+      validateReport({
+        ...report,
+        metrics: {
+          ...report.metrics,
+          memory: { status: "measured", unit: "bytes", samples: 2, peak: 100, last: 200 },
+        },
+      }),
+    ).toThrow(BenchError);
+    expect(() =>
+      validateReport({
+        ...report,
+        metrics: {
+          ...report.metrics,
+          frame_timing: {
+            status: "measured",
+            unit: "us",
+            samples: 2,
+            p50: 50,
+            p95: 40,
+            p99: 60,
+            max: 60,
+            budget: 100,
+            over_budget: 0,
+          },
+        },
+      }),
+    ).toThrow(BenchError);
+  });
+
+  test("compares baseline and current reports with exact deltas and compatibility checks", async () => {
+    const fixture = await Bun.file(`${import.meta.dir}/../fixtures/counter.trace.json`).json();
+    const baseline = benchmark({ trace: validateTrace(fixture), artifactBytes: 1000 });
+    const regressedTrace = validateTrace(
+      trace(
+        [
+          { kind: "launch", at_us: 1000 },
+          { kind: "resume", at_us: 41000 },
+          { kind: "frame", at_us: 50000, presented_us: 68100 },
+          { kind: "memory", at_us: 69000, bytes: 25165824 },
+          { kind: "input", at_us: 70000 },
+          { kind: "frame", at_us: 72000, presented_us: 79000 },
+        ],
+        { frame_budget_us: 16667 },
+      ),
+    );
+    const current = benchmark({ trace: regressedTrace, artifactBytes: 1050 });
+    const comparison = compareReports(baseline, current);
+
+    expect(comparison.comparable).toBe(true);
+    expect(comparison.incompatibilities).toEqual([]);
+    expect(comparison.metrics["startup.value"]).toEqual({
+      status: "compared",
+      unit: "us",
+      baseline: 61000,
+      current: 67100,
+      delta: 6100,
+      delta_pct: 10,
+      direction: "regressed",
+    });
+    expect(comparison.metrics["binary_size.value"]).toEqual({
+      status: "compared",
+      unit: "bytes",
+      baseline: 1000,
+      current: 1050,
+      delta: 50,
+      delta_pct: 5,
+      direction: "regressed",
+    });
+    expect(comparison.metrics["input_latency.p50"]).toMatchObject({
+      status: "compared",
+      direction: "improved",
+    });
+    expect(comparison.regressed).toContain("startup.value");
+    expect(comparison.regressed).toContain("binary_size.value");
+    expect(comparison.improved).toContain("input_latency.p50");
+
+    const simulatorCurrent = benchmark({
+      trace: validateTrace(trace([launch, resume, { kind: "frame", at_us: 20, presented_us: 30 }], { source: "simulator", frame_budget_us: 8333 })),
+    });
+    const incompatible = compareReports(baseline, simulatorCurrent);
+    expect(incompatible.comparable).toBe(false);
+    expect(incompatible.incompatibilities).toEqual(["source_mismatch", "frame_budget_mismatch"]);
+  });
+
+  test("evaluates checked-in synthetic fixtures and rejects synthetic data under non-synthetic policy", async () => {
+    const fixture = await Bun.file(`${import.meta.dir}/../fixtures/counter.trace.json`).json();
+    const baselineFixture = await Bun.file(`${import.meta.dir}/../fixtures/counter.baseline.synthetic.json`).json();
+    const thresholdsFixture = await Bun.file(`${import.meta.dir}/../fixtures/counter.thresholds.synthetic.json`).json();
+
+    const report = benchmark({ trace: validateTrace(fixture) });
+    const baseline = validateReport(baselineFixture);
+    const thresholds = validateThresholds(thresholdsFixture);
+    const comparison = compareReports(baseline, report);
+    const evaluation = evaluateBench({ report, thresholds, baseline, comparison });
+
+    expect(thresholds.synthetic).toBe(true);
+    expect(comparison.comparable).toBe(true);
+    expect(comparison.regressed).toEqual([]);
+    expect(evaluation.passed).toBe(true);
+    expect(evaluation.checks_failed).toBe(0);
+
+    const devicePolicy = validateThresholds({
+      protocol: 1,
+      label: "device-release-north-star",
+      synthetic: false,
+      allowed_sources: ["device"],
+      require_complete: true,
+      require_capture_metadata: true,
+      allowed_platforms: ["ios", "android"],
+      required_build_mode: "release",
+      metrics: {
+        "startup.value": { max: 100000 },
+      },
+    });
+    const rejected = evaluateBench({ report, thresholds: devicePolicy });
+    expect(rejected.passed).toBe(false);
+    expect(rejected.failures.map((failure) => failure.rule)).toEqual([
+      "allowed_sources",
+      "require_complete",
+      "require_capture_metadata",
+      "allowed_platforms",
+      "required_build_mode",
+    ]);
+  });
+
+  test("enforces zero-baseline regressions, missing baselines, and unavailable metrics", () => {
+    const baseReport = benchmark({
+      trace: validateTrace(
+        trace([
+          launch,
+          resume,
+          { kind: "frame", at_us: 20, presented_us: 30 },
+          { kind: "input", at_us: 40 },
+          { kind: "frame", at_us: 45, presented_us: 55 },
+          { kind: "memory", at_us: 60, bytes: 1000 },
+        ]),
+      ),
+      artifactBytes: 1000,
+    });
+    const regressedReport = benchmark({
+      trace: validateTrace(
+        trace([
+          launch,
+          resume,
+          { kind: "frame", at_us: 20, presented_us: 150 },
+          { kind: "input", at_us: 160 },
+          { kind: "frame", at_us: 165, presented_us: 175 },
+          { kind: "memory", at_us: 180, bytes: 1000 },
+        ]),
+      ),
+      artifactBytes: 1051,
+    });
+
+    const policy = validateThresholds({
+      protocol: 1,
+      label: "synthetic-regression-bounds",
+      synthetic: true,
+      metrics: {
+        "frame_timing.over_budget": { max_regression_pct: 5 },
+        "binary_size.value": { max: 2000, max_regression_pct: 5, max_regression_delta: 50 },
+      },
+    });
+
+    const evalWithBaseline = evaluateBench({ report: regressedReport, baseline: baseReport, thresholds: policy });
+    expect(evalWithBaseline.passed).toBe(false);
+    expect(evalWithBaseline.failures.map((failure) => [failure.metric, failure.rule])).toEqual([
+      ["frame_timing.over_budget", "max_regression_pct"],
+      ["binary_size.value", "max_regression_pct"],
+      ["binary_size.value", "max_regression_delta"],
+    ]);
+
+    const evalWithoutBaseline = evaluateBench({ report: baseReport, thresholds: policy });
+    expect(evalWithoutBaseline.passed).toBe(false);
+    expect(evalWithoutBaseline.failures.every((failure) => failure.scope === "regression")).toBe(true);
+
+    const incompleteReport = benchmark({ trace: validateTrace(trace([launch])) });
+    const evalIncomplete = evaluateBench({ report: incompleteReport, thresholds: policy });
+    expect(evalIncomplete.passed).toBe(false);
+    expect(evalIncomplete.failures.some((failure) => failure.metric === "binary_size.value" && failure.rule === "max")).toBe(true);
+  });
+
+  test.each([
+    ["non-synthetic allowing synthetic", { protocol: 1, label: "bad", synthetic: false, allowed_sources: ["synthetic"], metrics: { "startup.value": { max: 1 } } }],
+    ["synthetic allowing device", { protocol: 1, label: "bad", synthetic: true, allowed_sources: ["device"], metrics: { "startup.value": { max: 1 } } }],
+    ["synthetic requiring capture", { protocol: 1, label: "bad", synthetic: true, require_capture_metadata: true, metrics: { "startup.value": { max: 1 } } }],
+    ["empty metrics", { protocol: 1, label: "bad", synthetic: true, metrics: {} }],
+    ["unknown metric key", { protocol: 1, label: "bad", synthetic: true, metrics: { "startup.p50": { max: 1 } } }],
+    ["unknown budget field", { protocol: 1, label: "bad", synthetic: true, metrics: { "startup.value": { max_us: 1 } } }],
+    ["excessive decimal precision", { protocol: 1, label: "bad", synthetic: true, metrics: { "startup.value": { max_regression_pct: 1.234 } } }],
+  ])("rejects invalid thresholds: %s", (_name, value) => {
+    expect(() => validateThresholds(value)).toThrow(BenchError);
   });
 });

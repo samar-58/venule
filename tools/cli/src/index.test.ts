@@ -28,11 +28,12 @@ describe("bm CLI", () => {
     const payload = JSON.parse(result) as {
       ok: boolean;
       version: string;
-      checks: Array<{ name: string; ok: boolean }>;
+      checks: Array<{ name: string; ok: boolean; detail?: string }>;
     };
     expect(payload.ok).toBe(true);
     expect(payload.version).toBe("0.0.1");
     expect(payload.checks.every((check) => check.ok)).toBe(true);
+    expect(payload.checks.find((check) => check.name === "bench_harness")?.detail).toContain("synthetic");
   });
 
   test("dry-run release emits checksummed host artifacts and can write a manifest", async () => {
@@ -88,14 +89,100 @@ describe("bm CLI", () => {
   test.each([
     ["E_BENCH_INPUT", []],
     ["E_BENCH_INPUT", ["--trace"]],
+    ["E_BENCH_INPUT", ["--baseline"]],
+    ["E_BENCH_INPUT", ["--thresholds"]],
+    ["E_BENCH_INPUT", ["--out"]],
+    ["E_BENCH_INPUT", ["--trace", "tools/bench/fixtures/counter.trace.json", "--fail-on-regression"]],
     ["E_BENCH_TRACE", ["--trace", "missing.trace.json"]],
     ["E_BENCH_TRACE", ["--trace", "package.json"]],
     ["E_BENCH_ARTIFACT", ["--artifact", "tools"]],
+    ["E_BENCH_BASELINE", ["--trace", "tools/bench/fixtures/counter.trace.json", "--baseline", "missing.baseline.json"]],
+    ["E_BENCH_BASELINE", ["--trace", "tools/bench/fixtures/counter.trace.json", "--baseline", "package.json"]],
+    ["E_BENCH_THRESHOLDS", ["--trace", "tools/bench/fixtures/counter.trace.json", "--thresholds", "missing.thresholds.json"]],
+    ["E_BENCH_THRESHOLDS", ["--trace", "tools/bench/fixtures/counter.trace.json", "--thresholds", "package.json"]],
   ])("reports structured benchmark error %s for %p", async (code, args) => {
     const result = await Bun.$`bun ${import.meta.dir}/index.ts bench ${args} --json`.quiet().nothrow();
     const payload = JSON.parse(result.stdout.toString()) as { ok: boolean; code: string };
     expect(result.exitCode).toBe(2);
     expect(payload.ok).toBe(false);
     expect(payload.code).toBe(code);
+  });
+
+  test("passes synthetic baseline and threshold gate and round-trips --out reports", async () => {
+    const trace = "tools/bench/fixtures/counter.trace.json";
+    const baseline = "tools/bench/fixtures/counter.baseline.synthetic.json";
+    const thresholds = "tools/bench/fixtures/counter.thresholds.synthetic.json";
+
+    const gateResult =
+      await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --baseline ${baseline} --thresholds ${thresholds} --json`.text();
+    const gatePayload = JSON.parse(gateResult) as {
+      ok: boolean;
+      source: string;
+      comparison: { comparable: boolean; regressed: string[] };
+      evaluation: { passed: boolean; synthetic: boolean; checks_failed: number };
+    };
+    expect(gatePayload.ok).toBe(true);
+    expect(gatePayload.source).toBe("synthetic");
+    expect(gatePayload.comparison.comparable).toBe(true);
+    expect(gatePayload.comparison.regressed).toEqual([]);
+    expect(gatePayload.evaluation.passed).toBe(true);
+    expect(gatePayload.evaluation.synthetic).toBe(true);
+    expect(gatePayload.evaluation.checks_failed).toBe(0);
+
+    const temp = await mkdtemp(join(tmpdir(), "blood-bench-cli-"));
+    try {
+      const savedBaseline = join(temp, "baseline.json");
+      const smallArtifact = join(temp, "small.bin");
+      const biggerArtifact = join(temp, "bigger.bin");
+      await Bun.write(smallArtifact, "1234");
+      await Bun.write(biggerArtifact, "12345678");
+
+      const saveResult =
+        await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${smallArtifact} --out ${savedBaseline} --json`.text();
+      expect((JSON.parse(saveResult) as { ok: boolean }).ok).toBe(true);
+
+      const noRegression =
+        await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${smallArtifact} --baseline ${savedBaseline} --fail-on-regression --json`.quiet().nothrow();
+      expect(noRegression.exitCode).toBe(0);
+
+      const regressed =
+        await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${biggerArtifact} --baseline ${savedBaseline} --fail-on-regression --json`.quiet().nothrow();
+      const regressedPayload = JSON.parse(regressed.stdout.toString()) as {
+        ok: boolean;
+        code: string;
+        comparison: { regressed: string[] };
+      };
+      expect(regressed.exitCode).toBe(1);
+      expect(regressedPayload.ok).toBe(false);
+      expect(regressedPayload.code).toBe("E_BENCH_REGRESSION");
+      expect(regressedPayload.comparison.regressed).toEqual(["binary_size.value"]);
+
+      const strictDevicePolicy = join(temp, "device.thresholds.json");
+      await Bun.write(
+        strictDevicePolicy,
+        JSON.stringify({
+          protocol: 1,
+          label: "device-release-gate",
+          synthetic: false,
+          allowed_sources: ["device"],
+          require_complete: true,
+          metrics: { "startup.value": { max: 100000 } },
+        }),
+      );
+      const gateFail =
+        await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --thresholds ${strictDevicePolicy} --json`.quiet().nothrow();
+      const gateFailPayload = JSON.parse(gateFail.stdout.toString()) as {
+        ok: boolean;
+        code: string;
+        evaluation: { passed: boolean; failures: Array<{ rule: string }> };
+      };
+      expect(gateFail.exitCode).toBe(1);
+      expect(gateFailPayload.ok).toBe(false);
+      expect(gateFailPayload.code).toBe("E_BENCH_GATE_FAILED");
+      expect(gateFailPayload.evaluation.passed).toBe(false);
+      expect(gateFailPayload.evaluation.failures.map((failure) => failure.rule)).toContain("allowed_sources");
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
   });
 });

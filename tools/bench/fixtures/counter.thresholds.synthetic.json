@@ -1,0 +1,62 @@
+{
+  "protocol": 1,
+  "label": "synthetic-counter-fixture-smoke",
+  "synthetic": true,
+  "allowed_sources": ["synthetic"],
+  "require_complete": false,
+  "require_comparable_baseline": true,
+  "metrics": {
+    "startup.value": {
+      "max": 61000,
+      "max_regression_pct": 0
+    },
+    "frame_timing.p50": {
+      "max": 12000,
+      "max_regression_pct": 0
+    },
+    "frame_timing.p95": {
+      "max": 20000,
+      "max_regression_pct": 0
+    },
+    "frame_timing.p99": {
+      "max": 20000,
+      "max_regression_pct": 0
+    },
+    "frame_timing.max": {
+      "max": 20000,
+      "max_regression_pct": 0
+    },
+    "frame_timing.over_budget": {
+      "max": 1,
+      "max_regression_delta": 0
+    },
+    "input_latency.p50": {
+      "max": 21000,
+      "max_regression_pct": 0
+    },
+    "input_latency.p95": {
+      "max": 25000,
+      "max_regression_pct": 0
+    },
+    "input_latency.p99": {
+      "max": 25000,
+      "max_regression_pct": 0
+    },
+    "input_latency.max": {
+      "max": 25000,
+      "max_regression_pct": 0
+    },
+    "input_latency.unpresented": {
+      "max": 1,
+      "max_regression_delta": 0
+    },
+    "memory.peak": {
+      "max": 31457280,
+      "max_regression_pct": 0
+    },
+    "memory.last": {
+      "max": 27262976,
+      "max_regression_pct": 0
+    }
+  }
+}
