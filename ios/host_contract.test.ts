@@ -21,6 +21,15 @@ describe("iOS host integration", () => {
     expect(config).toContain("$(BLOOD_UI_PACKAGE)/mac");
   });
 
+  test("keeps the Blood iOS entrypoints retained and free of same-symbol FFI recursion", async () => {
+    const app = await Bun.file(`${root}/../examples/counter/ios.blood`).text();
+    expect(app).toContain('@export("blood_ios_open")');
+    expect(app).toContain("std.hot.try_box_new<IosCounter>");
+    expect(app).toContain("ui.ios.route(mut inst.surface.window");
+    expect(app).not.toContain("extern service IosNativeHost");
+    expect(app).not.toContain('= "blood_ios_open"');
+  });
+
   test("uses the iOS deployment floor declared by the mobile manifest", async () => {
     const manifest = await Bun.file(`${root}/../blood.mobile.toml`).text();
     const config = await read("host.xcconfig");

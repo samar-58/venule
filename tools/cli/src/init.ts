@@ -91,6 +91,10 @@ async function renderTemplates(root: string, name: string): Promise<TemplateFile
                 "blood_android_snapshot",
                 "ANativeActivity_onCreate",
                 "blood_android_native_activity_on_create",
+                "blood_ios_open",
+                "blood_ios_close",
+                "blood_ios_event",
+                "blood_ios_snapshot",
             ]
         }
     }
