@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "check": "bun run typecheck && bun run hygiene",
+    "codegen": "bun tools/cli/src/index.ts codegen --json",
     "hygiene": "bun tools/cli/src/index.ts doctor --json",
     "inspect": "bun tools/cli/src/index.ts inspect --json",
     "test": "bun test",

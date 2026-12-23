@@ -14,6 +14,7 @@
   "include": [
     "runtime/**/*.ts",
     "tools/**/*.ts",
+    "tools/codegen/**/*.ts",
     "modules/**/*.ts"
   ]
 }
