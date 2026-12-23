@@ -1,0 +1,30 @@
+import { describe, expect, test } from "bun:test";
+
+const root = `${import.meta.dir}`;
+
+async function read(path: string): Promise<string> {
+  return Bun.file(`${root}/${path}`).text();
+}
+
+describe("iOS host integration", () => {
+  test("keeps the UIKit adapter on the pinned ui.ios and Metal ABI", async () => {
+    const source = await read("BloodViewController.m");
+    const build = await read("build.sh");
+    const config = await read("host.xcconfig");
+
+    expect(source).toContain('#import "ui_abi.h"');
+    expect(source).toContain("ui_metal_create");
+    expect(source).toContain("ui_metal_render_frame");
+    expect(source).toContain("blood_ui_present_frame");
+    expect(build).toContain("ios/surface.blood");
+    expect(build).toContain("mac/metal_mac.m");
+    expect(config).toContain("$(BLOOD_UI_PACKAGE)/mac");
+  });
+
+  test("uses the iOS deployment floor declared by the mobile manifest", async () => {
+    const manifest = await Bun.file(`${root}/../blood.mobile.toml`).text();
+    const config = await read("host.xcconfig");
+    expect(manifest).toContain('minimum_os = "17.0"');
+    expect(config).toContain("IPHONEOS_DEPLOYMENT_TARGET = 17.0");
+  });
+});

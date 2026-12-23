@@ -20,7 +20,8 @@
     "build": "bun tools/cli/src/index.ts build",
     "release:check": "bun tools/cli/src/index.ts release --json",
     "test": "bun test",
-    "typecheck": "bunx tsc --noEmit"
+    "typecheck": "bunx tsc --noEmit",
+    "ios:check": "ios/build.sh check"
   },
   "devDependencies": {
     "@types/bun": "latest",
