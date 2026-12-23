@@ -1,3 +1,4 @@
+/// Android entrypoints: the C functions hosts/android expects, forwarding to the shared host.
 namespace blood_mobile.todo
 
 /// NativeActivity's loader entrypoint is exported by Blood so the compiler keeps
@@ -20,109 +21,28 @@ pub fn android_native_activity_on_create(
     AndroidNativeHost.on_create(activity, saved_state, saved_state_size)
 }
 
-/// Keeps `TodoApp` clear of the system bars and display cutout. Android draws edge to edge.
-pub struct SafeTodo {
-    pub todo: TodoApp
-    pub insets: ui.android.Insets
-}
-
-impl ui.App<Msg> for SafeTodo {
-    fn draw(s: SafeTodo, mut v: ui.View<Msg>) {
-        let pad = ui.Insets { left: s.insets.left, top: s.insets.top, right: s.insets.right, bottom: s.insets.bottom }
-        v.col("safe-area", ui.Box { pad }, |mut v| { TodoApp.draw(s.todo, mut v) })
-    }
-
-    fn on(mut s: SafeTodo, msg: Msg, mut cmds: ui.Cmds<Msg>) {
-        TodoApp.on(mut s.todo, msg, mut cmds)
-    }
-}
-
-/// Retained per-activity Todo surface boxed behind a generational `std.hot` handle.
-pub struct AndroidTodo {
-    pub surface: ui.android.Surface<Msg>
-    pub app: SafeTodo
-}
-
-/// Steps one Android `HostEvent` against `handle` using the ambient `ui.WindowHost`.
-pub fn android_event_step(
-    handle: u64,
-    kind: u32,
-    mods: u32,
-    a: i32,
-    b: i32,
-    now_ns: u64,
-    reduce_motion: bool,
-    text: [u8],
-) -> u32 needs { ui.WindowHost } {
-    let res = std.hot.try_with_box_mut<AndroidTodo, u32>(handle) { mut inst =>
-        inst.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
-        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
-        blood_mobile_host.route(mut inst.surface.inner.window, mut inst.app, ev, text)
-        inst.surface.frame(inst.app, handle)
-        inst.surface.requests(blood_mobile_host.editor_bytes(inst.surface.inner.window), false)
-    }
-    res ?? 0u32
-}
-
-/// `AndroidApp.h`: `uint64_t blood_android_open(const uint8_t *snapshot, size_t snapshot_len);`
 @export("blood_android_open")
-pub fn android_open(snapshot: [u8]) -> u64 {
-    let _ = snapshot // Todos live in memory only.
-    let inst = AndroidTodo {
-        surface: ui.android.Surface.new<Msg>(64u64, .Dark)
-        app: SafeTodo { todo: TodoApp {}, insets: ui.android.Insets.zero() }
-    }
-    match std.hot.try_box_new<AndroidTodo>(move inst) {
-        .Ok(h) => h
-        .Err(_) => 0u64
-    }
-}
+pub fn android_open(saved: [u8]) -> u64 { blood_mobile_host.open_app<TodoApp, Msg>(TodoApp.open(saved)) }
 
-/// Called by `hosts/android/app_host.c` before a layout when the system bar insets change.
-/// Edges are 1/16 dp, like `HostEvent` coordinates. Returns `false` for an unknown handle.
-@export("blood_android_set_insets")
-pub fn android_set_insets(handle: u64, left: i32, top: i32, right: i32, bottom: i32) -> bool {
-    std.hot.try_with_box_mut<AndroidTodo, bool>(handle) { mut inst =>
-        let changed = inst.surface.set_insets(ui.android.Insets {
-            left: left.to_f32() / 16.0,
-            top: top.to_f32() / 16.0,
-            right: right.to_f32() / 16.0,
-            bottom: bottom.to_f32() / 16.0,
-        })
-        if changed {
-            inst.app.insets = inst.surface.insets
-            inst.surface.inner.window.invalidate()
-        }
-        true
-    } ?? false
-}
-
-/// `AndroidApp.h`: `bool blood_android_close(uint64_t handle);`
 @export("blood_android_close")
-pub fn android_close(handle: u64) -> bool {
-    std.hot.try_box_drop<AndroidTodo>(handle)
-}
+pub fn android_close(handle: u64) -> bool { blood_mobile_host.close_app<TodoApp, Msg>(handle) }
 
-/// `AndroidApp.h`: `uint32_t blood_android_event(...);`
 @export("blood_android_event")
 pub fn android_event(
-    handle: u64,
-    kind: u32,
-    mods: u32,
-    a: i32,
-    b: i32,
-    now_ns: u64,
-    reduce_motion: bool,
-    text: [u8],
+    handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8],
 ) -> u32 {
-    provide { ui.WindowHost } {
-        android_event_step(handle, kind, mods, a, b, now_ns, reduce_motion, text)
+    provide { ui.WindowHost, blood_mobile_host.PhoneHost, blood_mobile_host.NativeRequests } {
+        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        blood_mobile_host.step_app<TodoApp, Msg>(handle, ev, reduce_motion, text)
     }
 }
 
-/// `AndroidApp.h`: `uint64_t blood_android_snapshot(uint64_t handle, uint8_t *out, size_t cap);`
 @export("blood_android_snapshot")
 pub fn android_snapshot(handle: u64, mut out: [u8]) -> u64 {
-    let _ = (handle, out.len())
-    0u64
+    blood_mobile_host.save_app<TodoApp, Msg>(handle, mut out)
+}
+
+@export("blood_android_set_insets")
+pub fn android_set_insets(handle: u64, left: i32, top: i32, right: i32, bottom: i32) -> bool {
+    blood_mobile_host.inset_app<TodoApp, Msg>(handle, left, top, right, bottom)
 }

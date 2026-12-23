@@ -1,5 +1,6 @@
 #import "BloodViewController.h"
 #import "BloodApp.h"
+#import "PhoneServices.h"
 #import "ui_abi.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <TargetConditionals.h>
@@ -14,7 +15,9 @@
 
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
-enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4 };
+// Blood Mobile's own events, numbered as in examples/host/app.blood.
+enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground };
+enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4, HandlesBack = 8 };
 
 static uint64_t bloodBenchNowUs(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000uLL;
@@ -101,7 +104,7 @@ static BOOL bloodBenchIsInputEvent(uint32_t kind) {
 }
 @end
 
-@interface BloodSurface : UIView <UITextFieldDelegate>
+@interface BloodSurface : UIView <UITextFieldDelegate, PhoneSurface>
 @property(nonatomic) uint64_t handle;
 @property(nonatomic) UiMetal *renderer;
 @property(nonatomic) NSURL *snapshotURL;
@@ -109,6 +112,9 @@ static BOOL bloodBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) BloodInput *input;
 @property(nonatomic, copy) NSString *typed; // The part of `input` already sent to Blood.
 @property(nonatomic) BOOL composing, wantsKeyboard;
+@property(nonatomic) BOOL handlesBack, backSwipe; // The current touch began at the left edge.
+@property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies that arrived while suspended.
+@property(nonatomic) BOOL wasSuspended;
 @property(nonatomic) NSUInteger editorBytes;
 @property(nonatomic) NSDictionary<NSNumber *, UIAccessibilityElement *> *elements;
 @property(nonatomic, weak) UITouch *finger;
@@ -195,7 +201,6 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
     if (!s || (flags & ~known_flags) != 0uLL || sidebar || (nq | nt | ni | nr | nl | nc) > UINT32_MAX) return 0;
     bool offscreen = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
     bool sync_tx = ((flags & UI_PRESENT_SYNC_TX) != 0uLL) && [NSThread isMainThread];
-    if (nm) NSLog(@"Blood iOS: image uploads unavailable");
     // Extend a solid root behind the safe area, using the same linear sRGB as Metal.
     if (!offscreen && nq && q[0].fill[3] == 1 && q[0].rect[2] >= s.size.width && q[0].rect[3] >= s.size.height) {
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
@@ -216,6 +221,14 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
         [s traceRecordFrameStartUs:s.traceEventStartUs endUs:bloodBenchNowUs()];
     }
     return us;
+}
+
+void blood_mobile_request(uint64_t h, uint32_t request, const uint8_t *service, size_t service_len,
+    const uint8_t *args, size_t args_len, const uint8_t *body, size_t body_len) {
+    BloodSurface *s = surface(h);
+    if (!s) return;
+    PhoneStart(s, request, [[NSString alloc] initWithBytes:service length:service_len encoding:NSUTF8StringEncoding],
+               [NSData dataWithBytes:args length:args_len], [NSData dataWithBytes:body length:body_len]);
 }
 
 static NSString *span(const uint8_t *p, uint64_t n, uint32_t start, uint32_t size) {
@@ -399,6 +412,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _input.returnKeyType = UIReturnKeyDone;
     _input.delegate = self;
     [self addSubview:_input];
+    _waiting = [NSMutableArray array];
     [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(edited:) name:UITextFieldTextDidChangeNotification object:_input];
@@ -432,7 +446,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)suspend:(NSNotification *)notification {
     (void)notification;
     _finger = nil;
-    _suspended = YES;
+    if (!_suspended && _handle) [self send:PhoneBackground mods:0 a:0 b:0 text:nil];
+    _suspended = _wasSuspended = YES;
     _link.paused = YES;
     [self traceRecordSuspend];
 }
@@ -466,6 +481,33 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _size = size;
     _scale = scale;
     [self send:Resize mods:0 a:fixed(size.width) b:fixed(size.height) text:nil];
+    if (_wasSuspended) [self send:PhoneForeground mods:0 a:0 b:0 text:nil];
+    _wasSuspended = NO;
+    NSArray<void (^)(void)> *waiting = [_waiting copy];
+    [_waiting removeAllObjects];
+    for (void (^reply)(void) in waiting) reply();
+}
+
+- (void)deliverReply:(uint32_t)request ok:(BOOL)ok bytes:(NSData *)bytes {
+    if (_suspended || !_renderer) {
+        __weak BloodSurface *weakSelf = self;
+        [_waiting addObject:^{ [weakSelf deliverReply:request ok:ok bytes:bytes]; }];
+        return;
+    }
+    [self send:PhoneReply mods:0 a:(int32_t)request b:ok text:bytes];
+}
+
+- (UIViewController *)presenter {
+    UIViewController *top = self.window.rootViewController;
+    while (top.presentedViewController) top = top.presentedViewController;
+    return top;
+}
+
+- (uint32_t)setImage:(uint32_t)image rgba:(NSData *)rgba width:(uint32_t)width height:(uint32_t)height {
+    if (!_renderer) return 0;
+    if (rgba) return ui_metal_upload_image(_renderer, image, rgba.bytes, rgba.length, width, height);
+    ui_metal_release_image(_renderer, image);
+    return 0;
 }
 
 - (void)tick:(CADisplayLink *)link {
@@ -503,7 +545,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         if (!n || n > data.length || ![data writeToURL:_snapshotURL options:NSDataWritingAtomic error:&error])
             NSLog(@"Cannot save Blood snapshot: %@", error);
     }
-    _editorBytes = requests >> 8;
+    _editorBytes = requests >> 8; // The low byte is flags.
+    _handlesBack = (requests & HandlesBack) != 0;
     _wantsKeyboard = (requests & WantsKeyboard) != 0;
     [self syncKeyboard];
     return YES;
@@ -532,6 +575,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _finger = touches.anyObject;
     _origin = _previous = [_finger locationInView:self];
     _dragging = NO;
+    _backSwipe = _handlesBack && _origin.x < 24;
     [self finishTyping];
     [self point:Down at:_origin];
 }
@@ -541,7 +585,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         _dragging = YES;
         [self point:UI_EV_BLUR at:_origin];
     }
-    if (_dragging) {
+    if (_dragging && !_backSwipe) {
         // EV_SCROLL uses content-motion sign (+b moves content down, matching AppKit scrollingDeltaY).
         [self send:Scroll mods:0 a:0 b:fixed(p.y - _previous.y) text:nil];
         _previous = p;
@@ -558,6 +602,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     CGPoint end = [_finger locationInView:self];
     _finger = nil;
     if (!_dragging) [self point:Up at:end];
+    else if (_backSwipe && end.x - _origin.x > 60 && end.x - _origin.x > 2 * fabs(end.y - _origin.y))
+        [self send:PhoneBack mods:0 a:0 b:0 text:nil];
     [self syncKeyboard];
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {

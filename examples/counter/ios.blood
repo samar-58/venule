@@ -1,88 +1,23 @@
+/// iOS entrypoints: the C functions ios/BloodViewController.m expects, forwarding to the shared host.
 namespace blood_mobile.counter
 
-/// Retained iOS surface state. The UIKit adapter owns the native view and borrows
-/// it through WindowHost while Blood routes events and submits frames.
-pub struct IosCounter {
-    pub surface: ui.ios.Surface<Msg>
-    pub app: Counter
-    pub dirty: bool = false
-}
-
-/// Opens a retained counter surface. The snapshot argument is reserved for the
-/// persisted-state ABI and currently starts a fresh counter when absent/invalid.
 @export("blood_ios_open")
-pub fn ios_open(snapshot: [u8]) -> u64 {
-    let _ = snapshot
-    let inst = IosCounter {
-        surface: ui.ios.Surface.new<Msg>(64u64, .Dark)
-        app: Counter {}
-        dirty: false
-    }
-    match std.hot.try_box_new<IosCounter>(move inst) {
-        .Ok(h) => h
-        .Err(_) => 0u64
-    }
-}
+pub fn ios_open(saved: [u8]) -> u64 { blood_mobile_host.open_app<Counter, Msg>(Counter.open(saved)) }
 
 @export("blood_ios_close")
-pub fn ios_close(handle: u64) -> bool {
-    std.hot.try_box_drop<IosCounter>(handle)
-}
-
-/// Routes one UIKit host event, steps Blood, and presents any requested frame.
-pub fn ios_event_step(
-    handle: u64,
-    kind: u32,
-    mods: u32,
-    a: i32,
-    b: i32,
-    now_ns: u64,
-    reduce_motion: bool,
-    text: [u8],
-) -> u32 needs { ui.WindowHost } {
-    let res = std.hot.try_with_box_mut<IosCounter, u32>(handle) { mut inst =>
-        inst.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
-        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
-        blood_mobile_host.route(mut inst.surface.window, mut inst.app, ev, text)
-        inst.surface.frame(inst.app, handle)
-        inst.surface.requests(blood_mobile_host.editor_bytes(inst.surface.window), inst.dirty)
-    }
-    res ?? 0u32
-}
+pub fn ios_close(handle: u64) -> bool { blood_mobile_host.close_app<Counter, Msg>(handle) }
 
 @export("blood_ios_event")
 pub fn ios_event(
-    handle: u64,
-    kind: u32,
-    mods: u32,
-    a: i32,
-    b: i32,
-    now_ns: u64,
-    reduce_motion: bool,
-    text: [u8],
+    handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8],
 ) -> u32 {
-    provide { ui.WindowHost } {
-        ios_event_step(handle, kind, mods, a, b, now_ns, reduce_motion, text)
+    provide { ui.WindowHost, blood_mobile_host.PhoneHost, blood_mobile_host.NativeRequests } {
+        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        blood_mobile_host.step_app<Counter, Msg>(handle, ev, reduce_motion, text)
     }
 }
 
 @export("blood_ios_snapshot")
 pub fn ios_snapshot(handle: u64, mut out: [u8]) -> u64 {
-    let count_opt = std.hot.try_with_box_mut<IosCounter, u64>(handle) { mut inst => inst.app.count }
-    match count_opt {
-        .Some(count) => {
-            if out.len() >= 8u64 {
-                out[0u64] = (count & 0xFFu64).to_u8()
-                out[1u64] = ((count >> 8u64) & 0xFFu64).to_u8()
-                out[2u64] = ((count >> 16u64) & 0xFFu64).to_u8()
-                out[3u64] = ((count >> 24u64) & 0xFFu64).to_u8()
-                out[4u64] = ((count >> 32u64) & 0xFFu64).to_u8()
-                out[5u64] = ((count >> 40u64) & 0xFFu64).to_u8()
-                out[6u64] = ((count >> 48u64) & 0xFFu64).to_u8()
-                out[7u64] = ((count >> 56u64) & 0xFFu64).to_u8()
-            }
-            8u64
-        }
-        .None => 0u64
-    }
+    blood_mobile_host.save_app<Counter, Msg>(handle, mut out)
 }

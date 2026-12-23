@@ -1,0 +1,119 @@
+namespace blood_mobile_host_tests
+
+/// Asks the phone to echo what was typed, so one app covers requests, replies, Back and saving.
+struct Echo {
+    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    waiting: u32 = 0u32
+    shown: str = "Nothing yet"
+}
+
+enum Msg { Ask, Answer { text: str }, Clear }
+
+impl ui.App<Msg> for Echo {
+    fn draw(s: Echo, mut v: ui.View<Msg>) {
+        v.vstack(8.0, |mut v| {
+            v.button("ask", "Ask", .Ask)
+            v.text("shown", s.shown, ui.StyleId.none())
+        })
+    }
+
+    fn on(mut s: Echo, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Ask => { s.waiting = s.phone.send("echo", ["hi", ""], std.bytes.of_str("body")) }
+            .Answer { text } => { s.shown = text.clone() }
+            .Clear => { s.shown = "Nothing yet" }
+        }
+    }
+}
+
+impl blood_mobile_host.MobileApp<Msg> for Echo {
+    fn save(s: Echo) -> Vec<u8> { std.bytes.of_str(s.shown) }
+
+    fn requests(mut s: Echo) -> Vec<blood_mobile_host.Request> { s.phone.take() }
+
+    fn receive(s: Echo, event: blood_mobile_host.PhoneEvent) -> Option<Msg> {
+        match event {
+            .Reply { reply } => if reply.id == s.waiting { .Some(.Answer { text: reply.values[0u64].clone() }) } else { .None }
+            .Back => if s.shown == "Nothing yet" { .None } else { .Some(.Clear) }
+            _ => .None
+        }
+    }
+}
+
+/// Stands in for the phone and checks what the host hands over.
+layer Recorder: blood_mobile_host.Requests {
+    fn start(_handle: u64, request: blood_mobile_host.Request) {
+        assert request.id == 1u32
+        assert request.service == "echo"
+        assert request.args == ["hi", ""]
+        assert std.text.from_utf8_lossy(request.body.view_of()) == "body"
+    }
+}
+
+test "strings survive packing, and cut-short bytes are refused" {
+    let out = std.bytes.Bytes.new()
+    let items: Vec<str> = ["", "नमस्ते", "a"]
+    blood_mobile_host.pack_strings(items.view_of(), mut out)
+    let at = 0u64
+    assert blood_mobile_host.unpack_strings(out.view_of(), mut at) == .Some(items)
+    assert at == out.len()
+    for cut in 0u64..out.len() {
+        let from = 0u64
+        assert blood_mobile_host.unpack_strings(out.view_of()[0u64..cut], mut from) is .None
+    }
+}
+
+test "a request's reply becomes a message, and a stale reply is ignored" {
+    let phone = blood_mobile_host.TestPhone.start<Echo, Msg>(Echo {}, 390.0, 844.0)
+    assert phone.shows("Nothing yet")
+    assert phone.tap("Ask")
+    assert phone.requests.len() == 1u64
+    assert phone.requests[0u64].service == "echo"
+    assert !phone.reply(99u32, true, ["wrong"], [])
+    assert phone.reply(phone.requests[0u64].id, true, ["hello"], [])
+    assert phone.shows("hello")
+    assert !phone.tap("Missing")
+}
+
+test "Back is only handled while the app has something to go back from" {
+    let phone = blood_mobile_host.TestPhone.start<Echo, Msg>(Echo { shown: "x" }, 390.0, 844.0)
+    assert phone.event(.Back)
+    assert phone.shows("Nothing yet")
+    assert !phone.event(.Back)
+}
+
+test "the C-facing host sends requests, takes replies, reports Back, saves and insets" {
+    provide { ui.WindowHost, Recorder } {
+        let empty: Vec<u8> = []
+        let handle = blood_mobile_host.open_app<Echo, Msg>(Echo {})
+        assert handle != 0u64
+        let resize = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 390 * 16, b: 844 * 16, t_ns: 1u64 }
+        let first = blood_mobile_host.step_app<Echo, Msg>(handle, resize, true, empty.view_of())
+        assert (first & blood_mobile_host.REQ_HANDLES_BACK) == 0u32
+        assert blood_mobile_host.inset_app<Echo, Msg>(handle, 0, 48 * 16, 0, 0)
+        let _ = blood_mobile_host.step_app<Echo, Msg>(handle, resize, true, empty.view_of())
+
+        // The button sits below the 48 pt inset, so this tap would miss without it.
+        for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+            let ev = ui.engine.HostEvent { kind, mods: 0u32, a: 10 * 16, b: 58 * 16, t_ns: 2u64 }
+            let _ = blood_mobile_host.step_app<Echo, Msg>(handle, ev, true, empty.view_of())
+        }
+
+        let wire = std.bytes.Bytes.new()
+        let values: Vec<str> = ["hello"]
+        blood_mobile_host.pack_strings(values.view_of(), mut wire)
+        let answer = ui.engine.HostEvent { kind: blood_mobile_host.EV_REPLY, mods: 0u32, a: 1, b: 1, t_ns: 3u64 }
+        let after = blood_mobile_host.step_app<Echo, Msg>(handle, answer, true, wire.view_of())
+        assert (after & blood_mobile_host.REQ_HANDLES_BACK) != 0u32
+        assert (after & 4u32) != 0u32 // Asks the host to save.
+
+        let small: Vec<u8> = []
+        assert blood_mobile_host.save_app<Echo, Msg>(handle, mut small.slice_mut(0u64, 0u64)) == 5u64
+        let room: Vec<u8> = [0u8, 0u8, 0u8, 0u8, 0u8]
+        assert blood_mobile_host.save_app<Echo, Msg>(handle, mut room.slice_mut(0u64, 5u64)) == 5u64
+        assert std.text.from_utf8_lossy(room.view_of()) == "hello"
+
+        assert blood_mobile_host.close_app<Echo, Msg>(handle)
+        assert !blood_mobile_host.close_app<Echo, Msg>(handle)
+    }
+}

@@ -17,6 +17,7 @@ Package {
                 "blood_ios_close",
                 "blood_ios_event",
                 "blood_ios_snapshot",
+                "blood_mobile_request",
             ]
         }
     }

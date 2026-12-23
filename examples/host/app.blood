@@ -1,0 +1,129 @@
+/// The host both platforms share. Each app's android.blood and ios.blood export C functions that
+/// forward here; everything that isn't platform ABI lives in this file.
+namespace blood_mobile_host
+
+/// Host events beyond the ones `ui` defines. ios/BloodViewController.m and hosts/android/app_host.c
+/// send them with the same numbers.
+pub const EV_REPLY: u32 = 100u32 // a = request id, b = 1 for success, text = packed values then body
+pub const EV_BACK: u32 = 101u32
+pub const EV_FOREGROUND: u32 = 102u32
+pub const EV_BACKGROUND: u32 = 103u32
+
+/// Set in the returned request bits while the app would handle `Back`.
+pub const REQ_HANDLES_BACK: u32 = 8u32
+
+/// Where requests go. `NativeRequests` is the phone; tests provide their own layer.
+pub service Requests {
+    /// Starts the request's work and returns. The reply arrives later as `EV_REPLY`.
+    fn start(handle: u64, request: Request)
+}
+
+pub extern service PhoneHost {
+    fn request(handle: u64, id: u32, service: [u8], args: [u8], body: [u8]) = "blood_mobile_request"
+}
+
+pub layer NativeRequests: Requests needs { PhoneHost } {
+    fn start(handle: u64, request: Request) {
+        let args = std.bytes.Bytes.new()
+        pack_strings(request.args.view_of(), mut args)
+        let service = std.bytes.of_str(request.service)
+        PhoneHost.request(handle, request.id, service.view_of(), args.view_of(), request.body.view_of())
+    }
+}
+
+/// The app, padded clear of the system bars, display cutout and keyboard.
+pub struct Padded<A> {
+    pub app: A
+    pub insets: ui.Insets
+    /// A message may have changed the app since it was last saved.
+    pub changed: bool = false
+}
+
+impl<A: ui.App<Msg>, Msg> ui.App<Msg> for Padded<A> {
+    fn draw(s: Padded<A>, mut v: ui.View<Msg>) {
+        v.col("safe-area", ui.Box { h: .Fill, pad: s.insets }, |mut v| { ui.App.draw(s.app, mut v) })
+    }
+
+    fn on(mut s: Padded<A>, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        s.changed = true
+        ui.App.on(mut s.app, msg, mut cmds)
+    }
+}
+
+/// One running app and its drawing surface.
+pub struct Running<A, Msg> {
+    pub surface: ui.ios.Surface<Msg>
+    pub root: Padded<A>
+}
+
+/// Puts a new app on a surface and returns its handle, or 0 if it couldn't start.
+pub fn open_app<A: MobileApp<Msg> + std.Storable, Msg: std.Storable>(move app: A) -> u64 {
+    let running = Running<A, Msg> {
+        surface: ui.ios.Surface.new<Msg>(256u64, .Dark)
+        root: Padded { app: move app, insets: ui.Insets.zero() }
+    }
+    std.hot.try_box_new<Running<A, Msg>>(move running).ok() ?? 0u64
+}
+
+pub fn close_app<A: std.Storable, Msg: std.Storable>(handle: u64) -> bool { std.hot.try_box_drop<Running<A, Msg>>(handle) }
+
+/// Handles one host event, draws, and returns the `ui.ios.Surface.requests` bits.
+pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
+    handle: u64,
+    ev: ui.engine.HostEvent,
+    reduce_motion: bool,
+    text: [u8],
+) -> u32 needs { ui.WindowHost, Requests } {
+    let .Some(r) = std.hot.try_box_take<Running<A, Msg>>(handle) else { return 0u32 }
+    r.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
+    deliver(mut r, ev, text)
+    let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
+    r.surface.frame(r.root, handle)
+    let back = if MobileApp.receive(r.root.app, .Back) is .Some(_) { REQ_HANDLES_BACK } else { 0u32 }
+    let bits = r.surface.requests(editor_bytes(r.surface.window), r.root.changed) | back
+    std.hot.box_put<Running<A, Msg>>(handle, move r)
+    for request in requests { Requests.start(handle, request) }
+    bits
+}
+
+priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
+    mut r: Running<A, Msg>, ev: ui.engine.HostEvent, text: [u8],
+) {
+    let event: PhoneEvent = match ev.kind {
+        EV_REPLY => .Reply { reply: unpack_reply(ev.a.to_u32(), ev.b == 1, text) }
+        EV_BACK => .Back
+        EV_FOREGROUND => .Foreground
+        EV_BACKGROUND => .Background
+        _ => { route(mut r.surface.window, mut r.root, ev, text); return }
+    }
+    if MobileApp.receive(r.root.app, event) is .Some(msg) {
+        ui.dispatch(mut r.surface.window, mut r.root, msg)
+    }
+}
+
+/// Writes the saved state into `out` and returns its size. With too little room, only the size.
+pub fn save_app<A: MobileApp<Msg> + std.Storable, Msg: std.Storable>(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(r) = std.hot.try_box_take<Running<A, Msg>>(handle) else { return 0u64 }
+    let saved: Vec<u8> = MobileApp.save(r.root.app)
+    if saved.len() <= out.len() {
+        for i in 0u64..saved.len() { out[i] = saved[i] }
+        r.root.changed = false
+    }
+    std.hot.box_put<Running<A, Msg>>(handle, move r)
+    saved.len()
+}
+
+/// Moves the content clear of the system bars. Edges are 1/16 dp, like `HostEvent` coordinates.
+pub fn inset_app<A: std.Storable, Msg: std.Storable>(handle: u64, left: i32, top: i32, right: i32, bottom: i32) -> bool {
+    std.hot.try_with_box_mut<Running<A, Msg>, bool>(handle) { mut r =>
+        let edge = ui.Insets {
+            left: left.to_f32() / 16.0, top: top.to_f32() / 16.0,
+            right: right.to_f32() / 16.0, bottom: bottom.to_f32() / 16.0,
+        }
+        if edge != r.root.insets {
+            r.root.insets = edge
+            r.surface.window.invalidate()
+        }
+        true
+    } ?? false
+}

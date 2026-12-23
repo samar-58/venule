@@ -1,3 +1,4 @@
+/// Android entrypoints: the C functions hosts/android expects, forwarding to the shared host.
 namespace blood_mobile.counter
 
 /// NativeActivity's loader entrypoint is exported by Blood so the compiler keeps
@@ -20,174 +21,28 @@ pub fn android_native_activity_on_create(
     AndroidNativeHost.on_create(activity, saved_state, saved_state_size)
 }
 
-/// Serialized counter snapshot size: 4-byte magic/version ("BMC\x01") + 8-byte LE u64 count.
-pub const ANDROID_SNAPSHOT_BYTES: u64 = 12u64
-
-priv const SNAPSHOT_MAGIC_0: u8 = 0x42u8 // 'B'
-priv const SNAPSHOT_MAGIC_1: u8 = 0x4Du8 // 'M'
-priv const SNAPSHOT_MAGIC_2: u8 = 0x43u8 // 'C'
-priv const SNAPSHOT_VERSION: u8 = 1u8
-
-/// Keeps `Counter` clear of the system bars and display cutout. Android draws edge to edge.
-@derive(Copy)
-pub struct SafeCounter {
-    pub counter: Counter
-    pub insets: ui.android.Insets
-}
-
-impl ui.App<Msg> for SafeCounter {
-    fn draw(s: SafeCounter, mut v: ui.View<Msg>) {
-        let pad = ui.Insets { left: s.insets.left, top: s.insets.top, right: s.insets.right, bottom: s.insets.bottom }
-        v.col("safe-area", ui.Box { pad }, |mut v| { Counter.draw(s.counter, mut v) })
-    }
-
-    fn on(mut s: SafeCounter, msg: Msg, mut cmds: ui.Cmds<Msg>) {
-        Counter.on(mut s.counter, msg, mut cmds)
-    }
-}
-
-/// Retained per-activity counter surface boxed behind a generational `std.hot` handle.
-pub struct AndroidCounter {
-    pub surface: ui.android.Surface<Msg>
-    pub app: SafeCounter
-    pub dirty: bool = false
-}
-
-/// Encodes `count` into `out` when `out.len() >= ANDROID_SNAPSHOT_BYTES`.
-/// Always returns `ANDROID_SNAPSHOT_BYTES` so `(NULL, 0)` size queries match `AndroidApp.h`.
-pub fn encode_counter_snapshot(count: u64, mut out: [u8]) -> u64 {
-    if out.len() >= ANDROID_SNAPSHOT_BYTES {
-        out[0u64] = SNAPSHOT_MAGIC_0
-        out[1u64] = SNAPSHOT_MAGIC_1
-        out[2u64] = SNAPSHOT_MAGIC_2
-        out[3u64] = SNAPSHOT_VERSION
-        out[4u64] = (count & 0xFFu64).to_u8()
-        out[5u64] = ((count >> 8u64) & 0xFFu64).to_u8()
-        out[6u64] = ((count >> 16u64) & 0xFFu64).to_u8()
-        out[7u64] = ((count >> 24u64) & 0xFFu64).to_u8()
-        out[8u64] = ((count >> 32u64) & 0xFFu64).to_u8()
-        out[9u64] = ((count >> 40u64) & 0xFFu64).to_u8()
-        out[10u64] = ((count >> 48u64) & 0xFFu64).to_u8()
-        out[11u64] = ((count >> 56u64) & 0xFFu64).to_u8()
-    }
-    ANDROID_SNAPSHOT_BYTES
-}
-
-/// Decodes a counter snapshot produced by `encode_counter_snapshot`.
-pub fn decode_counter_snapshot(snapshot: [u8]) -> Option<u64> {
-    if snapshot.len() != ANDROID_SNAPSHOT_BYTES { return .None }
-    if snapshot[0u64] != SNAPSHOT_MAGIC_0
-        || snapshot[1u64] != SNAPSHOT_MAGIC_1
-        || snapshot[2u64] != SNAPSHOT_MAGIC_2
-        || snapshot[3u64] != SNAPSHOT_VERSION {
-        return .None
-    }
-    let count: u64 = snapshot[4u64].to_u64()
-        | (snapshot[5u64].to_u64() << 8u64)
-        | (snapshot[6u64].to_u64() << 16u64)
-        | (snapshot[7u64].to_u64() << 24u64)
-        | (snapshot[8u64].to_u64() << 32u64)
-        | (snapshot[9u64].to_u64() << 40u64)
-        | (snapshot[10u64].to_u64() << 48u64)
-        | (snapshot[11u64].to_u64() << 56u64)
-    .Some(count)
-}
-
-/// Steps one Android `HostEvent` against `handle` using the ambient `ui.WindowHost`.
-pub fn android_event_step(
-    handle: u64,
-    kind: u32,
-    mods: u32,
-    a: i32,
-    b: i32,
-    now_ns: u64,
-    reduce_motion: bool,
-    text: [u8],
-) -> u32 needs { ui.WindowHost } {
-    let res = std.hot.try_with_box_mut<AndroidCounter, u32>(handle) { mut inst =>
-        inst.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
-        let prev_count = inst.app.counter.count
-        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
-        blood_mobile_host.route(mut inst.surface.inner.window, mut inst.app, ev, text)
-        if inst.app.counter.count != prev_count {
-            inst.dirty = true
-        }
-        inst.surface.frame(inst.app, handle)
-        inst.surface.requests(blood_mobile_host.editor_bytes(inst.surface.inner.window), inst.dirty)
-    }
-    res ?? 0u32
-}
-
-/// `AndroidApp.h`: `uint64_t blood_android_open(const uint8_t *snapshot, size_t snapshot_len);`
 @export("blood_android_open")
-pub fn android_open(snapshot: [u8]) -> u64 {
-    let count = decode_counter_snapshot(snapshot) ?? 0u64
-    let inst = AndroidCounter {
-        surface: ui.android.Surface.new<Msg>(64u64, .Dark)
-        app: SafeCounter { counter: Counter { count }, insets: ui.android.Insets.zero() }
-        dirty: false
-    }
-    match std.hot.try_box_new<AndroidCounter>(move inst) {
-        .Ok(h) => h
-        .Err(_) => 0u64
-    }
-}
+pub fn android_open(saved: [u8]) -> u64 { blood_mobile_host.open_app<Counter, Msg>(Counter.open(saved)) }
 
-/// Called by `hosts/android/app_host.c` before a layout when the system bar insets change.
-/// Edges are 1/16 dp, like `HostEvent` coordinates. Returns `false` for an unknown handle.
-@export("blood_android_set_insets")
-pub fn android_set_insets(handle: u64, left: i32, top: i32, right: i32, bottom: i32) -> bool {
-    std.hot.try_with_box_mut<AndroidCounter, bool>(handle) { mut inst =>
-        let changed = inst.surface.set_insets(ui.android.Insets {
-            left: left.to_f32() / 16.0,
-            top: top.to_f32() / 16.0,
-            right: right.to_f32() / 16.0,
-            bottom: bottom.to_f32() / 16.0,
-        })
-        if changed {
-            inst.app.insets = inst.surface.insets
-            inst.surface.inner.window.invalidate()
-        }
-        true
-    } ?? false
-}
-
-/// `AndroidApp.h`: `bool blood_android_close(uint64_t handle);`
 @export("blood_android_close")
-pub fn android_close(handle: u64) -> bool {
-    std.hot.try_box_drop<AndroidCounter>(handle)
-}
+pub fn android_close(handle: u64) -> bool { blood_mobile_host.close_app<Counter, Msg>(handle) }
 
-/// `AndroidApp.h`: `uint32_t blood_android_event(...);`
 @export("blood_android_event")
 pub fn android_event(
-    handle: u64,
-    kind: u32,
-    mods: u32,
-    a: i32,
-    b: i32,
-    now_ns: u64,
-    reduce_motion: bool,
-    text: [u8],
+    handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8],
 ) -> u32 {
-    provide { ui.WindowHost } {
-        android_event_step(handle, kind, mods, a, b, now_ns, reduce_motion, text)
+    provide { ui.WindowHost, blood_mobile_host.PhoneHost, blood_mobile_host.NativeRequests } {
+        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        blood_mobile_host.step_app<Counter, Msg>(handle, ev, reduce_motion, text)
     }
 }
 
-/// `AndroidApp.h`: `uint64_t blood_android_snapshot(uint64_t handle, uint8_t *out, size_t cap);`
 @export("blood_android_snapshot")
 pub fn android_snapshot(handle: u64, mut out: [u8]) -> u64 {
-    let will_write = out.len() >= ANDROID_SNAPSHOT_BYTES
-    let count_opt = std.hot.try_with_box_mut<AndroidCounter, u64>(handle) { mut inst =>
-        let c = inst.app.counter.count
-        if will_write {
-            inst.dirty = false
-        }
-        c
-    }
-    match count_opt {
-        .Some(count) => encode_counter_snapshot(count, mut out)
-        .None => 0u64
-    }
+    blood_mobile_host.save_app<Counter, Msg>(handle, mut out)
+}
+
+@export("blood_android_set_insets")
+pub fn android_set_insets(handle: u64, left: i32, top: i32, right: i32, bottom: i32) -> bool {
+    blood_mobile_host.inset_app<Counter, Msg>(handle, left, top, right, bottom)
 }

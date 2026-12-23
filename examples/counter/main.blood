@@ -6,6 +6,19 @@ pub enum Msg { Increment }
 @derive(Copy)
 pub struct Counter { count: u64 = 0u64 }
 
+/// Starts from the saved count, or 0 on a first launch or if the saved text isn't a number.
+pub fn Counter.open(saved: [u8]) -> Counter {
+    Counter { count: std.num.parse_u64(std.text.from_utf8_lossy(saved)) catch { _ => 0u64 } }
+}
+
+impl blood_mobile_host.MobileApp<Msg> for Counter {
+    fn save(s: Counter) -> Vec<u8> { std.bytes.of_str("${s.count}") }
+
+    fn requests(mut _s: Counter) -> Vec<blood_mobile_host.Request> { [] }
+
+    fn receive(_s: Counter, _event: blood_mobile_host.PhoneEvent) -> Option<Msg> { .None }
+}
+
 impl ui.App<Msg> for Counter {
     fn draw(s: Counter, mut v: ui.View<Msg>) {
         v.col("root", ui.Box {}, |mut v| {

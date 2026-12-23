@@ -110,6 +110,7 @@ describe("Android host integration", () => {
       "blood_android_set_insets",
       "ANativeActivity_onCreate",
       "blood_android_native_activity_on_create",
+      "blood_mobile_request",
     ]);
     expect(validation.config.nativeHostSources).toEqual([
       "android/host/native_activity.c",
@@ -219,7 +220,7 @@ describe("Android host integration", () => {
       });
 
       expect(staged.uiHash).toBe(uiHash);
-      expect(staged.stagedSources).toEqual([...config.nativeHostSources, "android/host/app_host.c"]);
+      expect(staged.stagedSources).toEqual([...config.nativeHostSources, "android/host/app_host.c", "android/host/phone.c"]);
 
       const stagedManifest = await Bun.file(staged.manifestPath).text();
       expect(stagedManifest).toContain('name: "blood-mobile-android"');
@@ -228,7 +229,7 @@ describe("Android host integration", () => {
       expect(stagedManifest).toContain('"android/host/vulkan_android.c"');
       expect(stagedManifest).toContain('"android/host/bootstrap_android.c"');
       expect(stagedManifest).toContain(
-        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard"]',
+        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DAInputQueue_preDispatchEvent=blood_mobile_pre_dispatch", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard"]',
       );
       expect(stagedManifest).toContain('libs: ["android", "log", "m", "dl"]');
       expect(await Bun.file(join(stageDir, "src/counter/android.blood")).exists()).toBe(true);

@@ -5,17 +5,20 @@
 //     to Blood. The pinned host's own keyboard request fails because NativeActivity's view can't
 //     take focus, and it forwards no typed characters,
 //   - text measurement at raster size, so hinted glyph advances match what is drawn,
+//   - services (see phone.h), the Back button, foreground and background events, and saved state,
 //   - opt-in protocol-1 benchmark events.
 //
-// The staged build renames five symbols for every C source (see `stageAndroidCdylibPackage`):
+// The staged build renames six symbols for every C source (see `stageAndroidCdylibPackage`):
 //   ANativeActivity_onCreate -> blood_mobile_ui_android_on_create  (the pinned host's entrypoint)
 //   blood_android_event      -> blood_mobile_android_event         (the pinned host's calls to Blood)
 //   AKeyEvent_getKeyCode     -> blood_mobile_key_code              (the pinned host's key lookups)
+//   AInputQueue_preDispatchEvent -> blood_mobile_pre_dispatch      (tells when a key reaches the app)
 //   ANativeActivity_showSoftInput, ANativeActivity_hideSoftInput -> blood_mobile_show_keyboard, _hide_keyboard
 // All state below belongs to the UI thread, like the host it wraps.
 #undef ANativeActivity_onCreate
 #undef blood_android_event
 #undef AKeyEvent_getKeyCode
+#undef AInputQueue_preDispatchEvent
 #undef ANativeActivity_showSoftInput
 #undef ANativeActivity_hideSoftInput
 
@@ -37,9 +40,14 @@
 #include "../AndroidApp.h"
 #include "android_renderer.h"
 #include "bench_trace.h"
+#include "phone.h"
 #include "vulkan_android.h"
 
 #define BLOOD_MOBILE_BENCH_PROPERTY "debug.blood_mobile.bench"
+
+// Blood Mobile's own events and request bit, numbered as in examples/host/app.blood.
+enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND };
+#define REQ_HANDLES_BACK 8u
 
 typedef struct Edges { int32_t left, top, right, bottom; } Edges;
 
@@ -57,6 +65,10 @@ static float g_scale = 1.0f;
 static Edges g_insets_px;
 static uint64_t g_insets_handle; // Handle that last received g_insets_px; 0 forces delivery.
 static uint64_t g_frame_start_us;
+static uint64_t g_handle;    // The running app, once it has handled an event.
+static bool g_handles_back;
+static const AInputEvent *g_dispatching; // The key event that passed the keyboard and reached the app.
+static bool g_back_key;      // That event is a Back press the app wants.
 static bool g_editing;       // Blood has a focused text field.
 static uint8_t g_typed[4];   // UTF-8 for the key event the host is handling, if it types something.
 static size_t g_typed_len;
@@ -186,18 +198,90 @@ static size_t encode_utf8(uint32_t c, uint8_t out[4]) {
     return 4u;
 }
 
-/// The pinned host only forwards the few keys it has codes for. While a field is focused, report
-/// a hardware key that types something as Tab so it is dispatched with the host's usual lifecycle checks,
-/// then `blood_mobile_android_event` swaps the Tab for the text.
+int32_t blood_mobile_pre_dispatch(AInputQueue *queue, AInputEvent *event) {
+    int32_t consumed = AInputQueue_preDispatchEvent(queue, event);
+    g_dispatching = consumed == 0 ? event : NULL;
+    return consumed;
+}
+
+/// The pinned host only forwards the few keys it has codes for. A hardware key that types into the
+/// focused field, or a Back press the app wants, is reported as Tab so it is dispatched with the host's
+/// usual lifecycle checks; `blood_mobile_android_event` then swaps the Tab for what it stands for.
 int32_t blood_mobile_key_code(const AInputEvent *event) {
     int32_t code = AKeyEvent_getKeyCode(event);
     g_typed_len = 0u;
+    g_back_key = false;
+    if (event != g_dispatching) return code; // The keyboard may still take it, for example to close.
+    if (code == AKEYCODE_BACK && g_handles_back) {
+        g_back_key = true;
+        return AKEYCODE_TAB;
+    }
     if (!g_editing || AKeyEvent_getAction(event) != AKEY_EVENT_ACTION_DOWN ||
         (AKeyEvent_getMetaState(event) & (AMETA_CTRL_ON | AMETA_META_ON)) != 0) return code;
     g_typed_char = typed_character(event);
     if (g_typed_char == 0u) return code;
     g_typed_len = encode_utf8(g_typed_char, g_typed);
     return AKEYCODE_TAB;
+}
+
+// ---- Queued events ------------------------------------------------------------------------------
+//
+// Blood may only be called from inside the pinned host's dispatch, which has no entry point for our
+// events. They wait here until `flush_events` or the next ordinary event carries them in.
+
+typedef struct AppEvent {
+    uint32_t kind, mods;
+    int32_t a, b;
+    uint8_t *text; // Owned.
+    size_t len;
+} AppEvent;
+
+static AppEvent *g_events;
+static size_t g_events_len, g_events_cap;
+static bool g_flushing;
+
+static void queue_event(AppEvent event) {
+    if (g_events_len == g_events_cap) {
+        size_t cap = g_events_cap != 0u ? g_events_cap * 2u : 16u;
+        AppEvent *grown = realloc(g_events, cap * sizeof(*grown));
+        if (grown == NULL) { free(event.text); return; }
+        g_events = grown;
+        g_events_cap = cap;
+    }
+    g_events[g_events_len++] = event;
+}
+
+static void clear_events(void) {
+    for (size_t i = 0u; i < g_events_len; i += 1u) free(g_events[i].text);
+    g_events_len = 0u;
+}
+
+/// A redraw request makes the host dispatch a resize, which `blood_mobile_android_event` replaces with
+/// the queued events. While the app is paused nothing is dispatched and they stay queued.
+static void flush_events(void) {
+    if (g_events_len == 0u || g_activity == NULL || g_window == NULL) return;
+    g_flushing = true;
+    g_host.onNativeWindowRedrawNeeded(g_activity, g_window);
+    g_flushing = false;
+}
+
+static void on_replies(void) {
+    AppEvent event = { .kind = EV_REPLY };
+    uint32_t request = 0u;
+    bool ok = false;
+    while (phone_take_reply(g_handle, &request, &ok, &event.text, &event.len)) {
+        event.a = (int32_t)request;
+        event.b = ok;
+        queue_event(event);
+    }
+    flush_events();
+}
+
+ANativeActivity *phone_activity(void) { return g_activity; }
+
+void blood_mobile_request(uint64_t handle, uint32_t request, const uint8_t *service, size_t service_length,
+    const uint8_t *args, size_t args_length, const uint8_t *body, size_t body_length) {
+    phone_start(handle, request, service, service_length, args, args_length, body, body_length);
 }
 
 // ---- Keyboard session ---------------------------------------------------------------------------
@@ -209,39 +293,22 @@ int32_t blood_mobile_key_code(const AInputEvent *event) {
 
 #define SESSION_MAX 4096 // UTF-16 units
 
-typedef struct EditOp {
-    uint32_t kind, mods;
-    int32_t a;
-    uint8_t *text; // Owned.
-    size_t len;
-} EditOp;
-
 static jobject g_editor; // Global reference to the current activity's EditText.
 static jchar g_sent[SESSION_MAX];
 static jsize g_sent_len;
 static jchar g_preedit[SESSION_MAX];
 static jsize g_preedit_len;
-static EditOp *g_edit_ops;
-static size_t g_edit_ops_len, g_edit_ops_cap;
-static bool g_flushing;
 static bool g_poll_posted;
 static bool g_pointer_down;
 static int g_show_retries;  // Android refuses the keyboard until the window regains focus.
 static bool g_hide_pending; // The keyboard should close once the finger lifts.
 static int g_poll_linger; // Frames to keep watching insets after the keyboard starts closing.
 
-static void push_op(uint32_t kind, uint32_t mods, int32_t a, const jchar *units, jsize count) {
-    if (g_edit_ops_len == g_edit_ops_cap) {
-        size_t cap = g_edit_ops_cap != 0u ? g_edit_ops_cap * 2u : 16u;
-        EditOp *grown = realloc(g_edit_ops, cap * sizeof(*grown));
-        if (grown == NULL) return;
-        g_edit_ops = grown;
-        g_edit_ops_cap = cap;
-    }
-    EditOp op = { .kind = kind, .mods = mods, .a = a };
+static void push_edit(uint32_t kind, uint32_t mods, int32_t a, const jchar *units, jsize count) {
+    AppEvent event = { .kind = kind, .mods = mods, .a = a };
     if (units != NULL) {
-        op.text = malloc((size_t)count * 3u + 1u); // UTF-16 to UTF-8 grows by at most 3 bytes a unit.
-        if (op.text == NULL) return;
+        event.text = malloc((size_t)count * 3u + 1u); // UTF-16 to UTF-8 grows by at most 3 bytes a unit.
+        if (event.text == NULL) return;
         for (jsize i = 0; i < count; i += 1) {
             uint32_t c = units[i];
             if (c >= 0xD800u && c < 0xDC00u && i + 1 < count && units[i + 1] >= 0xDC00u && units[i + 1] < 0xE000u) {
@@ -249,16 +316,11 @@ static void push_op(uint32_t kind, uint32_t mods, int32_t a, const jchar *units,
             } else if (c >= 0xD800u && c < 0xE000u) {
                 c = 0xFFFDu;
             }
-            op.len += encode_utf8(c, op.text + op.len);
+            event.len += encode_utf8(c, event.text + event.len);
         }
-        op.a = (int32_t)op.len;
+        event.a = (int32_t)event.len;
     }
-    g_edit_ops[g_edit_ops_len++] = op;
-}
-
-static void clear_ops(void) {
-    for (size_t i = 0u; i < g_edit_ops_len; i += 1u) free(g_edit_ops[i].text);
-    g_edit_ops_len = 0u;
+    queue_event(event);
 }
 
 /// Counts the characters, as a reader sees them, from unit `*from` to the end of `units`, moving
@@ -317,18 +379,18 @@ static void collect_edits(JNIEnv *env, bool finish) {
     if (deleted == 0 && same == committed && same_preedit) return;
 
     if (composed && (deleted > 0 || same == committed) && preedit == 0) {
-        push_op(BLOOD_ANDROID_EV_PREEDIT, 0u, 0, now, 0);
+        push_edit(BLOOD_ANDROID_EV_PREEDIT, 0u, 0, now, 0);
     }
-    for (int i = 0; i < deleted; i += 1) push_op(BLOOD_ANDROID_EV_KEY, 0u, UI_KEY_BACKSPACE, NULL, 0);
+    for (int i = 0; i < deleted; i += 1) push_edit(BLOOD_ANDROID_EV_KEY, 0u, UI_KEY_BACKSPACE, NULL, 0);
     // The field is multi-line only so that Return arrives as a newline instead of an unseen callback.
     for (jsize at = same; at < committed;) {
         jsize end = at;
         while (end < committed && now[end] != '\n') end += 1;
-        if (end > at) push_op(BLOOD_ANDROID_EV_COMMIT, composed ? UI_COMMIT_COMPOSED : 0u, 0, now + at, end - at);
-        if (end < committed) push_op(BLOOD_ANDROID_EV_KEY, 0u, UI_KEY_ENTER, NULL, 0);
+        if (end > at) push_edit(BLOOD_ANDROID_EV_COMMIT, composed ? UI_COMMIT_COMPOSED : 0u, 0, now + at, end - at);
+        if (end < committed) push_edit(BLOOD_ANDROID_EV_KEY, 0u, UI_KEY_ENTER, NULL, 0);
         at = end + 1;
     }
-    if (preedit > 0) push_op(BLOOD_ANDROID_EV_PREEDIT, 0u, 0, now + committed, preedit);
+    if (preedit > 0) push_edit(BLOOD_ANDROID_EV_PREEDIT, 0u, 0, now + committed, preedit);
 
     memcpy(g_sent, now, (size_t)committed * sizeof(jchar));
     g_sent_len = committed;
@@ -385,13 +447,7 @@ static void poll_frame(long frame_time_ns, void *data) {
         with_session(step_show);
     }
     hide_if_released();
-    if (g_edit_ops_len > 0u) {
-        // Blood may only be called from inside the host's dispatch. A redraw request makes it
-        // dispatch a resize, which `blood_mobile_android_event` replaces with the queued edits.
-        g_flushing = true;
-        g_host.onNativeWindowRedrawNeeded(g_activity, g_window);
-        g_flushing = false;
-    }
+    flush_events();
     if (g_activity != NULL) redraw_if_insets_changed(g_activity);
     if (g_poll_posted) return;
     g_poll_posted = true;
@@ -489,7 +545,7 @@ void blood_mobile_hide_keyboard(ANativeActivity *activity, uint32_t flags) {
 }
 
 static void release_editor(ANativeActivity *activity) {
-    clear_ops();
+    clear_events();
     g_sent_len = 0;
     g_preedit_len = 0;
     g_pointer_down = false;
@@ -508,31 +564,32 @@ static bool is_input(uint32_t kind) {
            kind == BLOOD_ANDROID_EV_A11Y_ACTION;
 }
 
-/// Sends the queued edits. Returns the last request bits; stops at the first trap so the host sees it.
-static uint32_t send_edits(uint64_t handle, uint64_t now_ns, bool reduce_motion) {
-    EditOp *ops = g_edit_ops;
-    size_t count = g_edit_ops_len;
-    g_edit_ops = NULL;
-    g_edit_ops_len = g_edit_ops_cap = 0u;
+/// Sends the queued events. Returns the last request bits; stops at the first trap so the host sees it.
+static uint32_t send_events(uint64_t handle, uint64_t now_ns, bool reduce_motion) {
+    AppEvent *events = g_events;
+    size_t count = g_events_len;
+    g_events = NULL;
+    g_events_len = g_events_cap = 0u;
     uint32_t requests = 0u;
     bool trapped = false;
     for (size_t i = 0u; i < count; i += 1u) {
+        AppEvent *e = &events[i];
         if (!trapped) {
-            blood_bench_android_record_input(&g_trace);
+            if (is_input(e->kind)) blood_bench_android_record_input(&g_trace);
             if (g_trace.enabled) g_frame_start_us = blood_bench_android_now_us();
-            requests = blood_android_event(
-                handle, ops[i].kind, ops[i].mods, ops[i].a, 0, now_ns, reduce_motion, ops[i].text, ops[i].len);
+            requests = blood_android_event(handle, e->kind, e->mods, e->a, e->b, now_ns, reduce_motion, e->text, e->len);
             trapped = blood_last_trap_code() != 0;
         }
-        free(ops[i].text);
+        free(e->text);
     }
-    free(ops);
+    free(events);
     return requests;
 }
 
 uint32_t blood_mobile_android_event(
     uint64_t handle, uint32_t kind, uint32_t mods, int32_t a, int32_t b, uint64_t now_ns,
     bool reduce_motion, const uint8_t *text, size_t text_len) {
+    g_handle = handle;
     if (handle != 0u && (g_insets_handle != handle || kind == BLOOD_ANDROID_EV_RESIZE)) {
         (void)blood_android_set_insets(
             handle, fixed16(g_insets_px.left), fixed16(g_insets_px.top),
@@ -540,18 +597,21 @@ uint32_t blood_mobile_android_event(
         g_insets_handle = handle;
     }
     if (g_editing && (kind == BLOOD_ANDROID_EV_DOWN || kind == BLOOD_ANDROID_EV_KEY)) with_session(step_finish);
-
     if (kind == BLOOD_ANDROID_EV_DOWN) g_pointer_down = true;
     if (kind == BLOOD_ANDROID_EV_UP || kind == BLOOD_ANDROID_EV_BLUR) g_pointer_down = false;
 
     uint32_t requests = 0u;
     bool sent = false;
-    if (g_edit_ops_len > 0u) {
-        requests = send_edits(handle, now_ns, reduce_motion);
+    if (g_events_len > 0u) {
+        requests = send_events(handle, now_ns, reduce_motion);
         sent = blood_last_trap_code() != 0 || (g_flushing && kind == BLOOD_ANDROID_EV_RESIZE);
     }
     if (!sent) {
-        if (kind == BLOOD_ANDROID_EV_KEY && g_typed_len > 0u) {
+        if (g_back_key) {
+            // Act when the key is released. The press only has to be swallowed.
+            g_back_key = false;
+            kind = kind == BLOOD_ANDROID_EV_KEY_UP ? EV_BACK : BLOOD_ANDROID_EV_KEY_UP;
+        } else if (kind == BLOOD_ANDROID_EV_KEY && g_typed_len > 0u) {
             kind = BLOOD_ANDROID_EV_COMMIT;
             mods = 0u;
             a = (int32_t)g_typed_len;
@@ -565,6 +625,7 @@ uint32_t blood_mobile_android_event(
         requests = blood_android_event(handle, kind, mods, a, b, now_ns, reduce_motion, text, text_len);
     }
     g_editing = (requests & BLOOD_ANDROID_REQ_WANTS_KEYBOARD) != 0u;
+    g_handles_back = (requests & REQ_HANDLES_BACK) != 0u;
     if (g_editing) start_polling();
     return requests;
 }
@@ -582,7 +643,7 @@ static BloodAndroidRenderer *renderer_create(ANativeWindow *window, uint32_t w, 
 
 static void renderer_resize(BloodAndroidRenderer *r, uint32_t w, uint32_t h, float scale) {
     set_scale(scale);
-    // Forwarding typed text borrows the host's resize path; the surface itself is unchanged.
+    // Forwarding queued events borrows the host's resize path; the surface itself is unchanged.
     if (!g_flushing) g_ops.resize(r, w, h, scale);
 }
 
@@ -678,14 +739,65 @@ static void start_trace(ANativeActivity *activity) {
     blood_bench_android_emit_launch(&g_trace, is_emulator(), model, release, app, frame_budget_us(activity));
 }
 
+// ---- Saved state --------------------------------------------------------------------------------
+//
+// Android only restores an activity's state if the system ended it. A file also covers the user
+// swiping the app away, so an app's `save` means the same on both platforms.
+
+static bool state_path(ANativeActivity *activity, const char *suffix, char *out, size_t size) {
+    if (activity->internalDataPath == NULL) return false;
+    int length = snprintf(out, size, "%s/blood-state%s", activity->internalDataPath, suffix);
+    return length > 0 && (size_t)length < size;
+}
+
+static void write_state(ANativeActivity *activity) {
+    char path[512], partial[512];
+    if (g_handle == 0u || !state_path(activity, "", path, sizeof(path)) ||
+        !state_path(activity, ".partial", partial, sizeof(partial))) return;
+    size_t size = (size_t)blood_android_snapshot(g_handle, NULL, 0u);
+    if (size == 0u) { (void)unlink(path); return; }
+    uint8_t *bytes = malloc(size);
+    FILE *file = bytes != NULL ? fopen(partial, "wb") : NULL;
+    if (file != NULL) {
+        bool ok = blood_android_snapshot(g_handle, bytes, size) == size && fwrite(bytes, 1u, size, file) == size;
+        ok = fclose(file) == 0 && ok;
+        if (ok) (void)rename(partial, path); else (void)unlink(partial);
+    }
+    free(bytes);
+}
+
+/// Returns the saved bytes, or NULL. The caller frees them.
+static void *read_state(ANativeActivity *activity, size_t *size) {
+    char path[512];
+    FILE *file = state_path(activity, "", path, sizeof(path)) ? fopen(path, "rb") : NULL;
+    if (file == NULL) return NULL;
+    void *bytes = NULL;
+    if (fseek(file, 0, SEEK_END) == 0) {
+        long length = ftell(file);
+        rewind(file);
+        bytes = length > 0 ? malloc((size_t)length) : NULL;
+        if (bytes != NULL && fread(bytes, 1u, (size_t)length, file) != (size_t)length) { free(bytes); bytes = NULL; }
+        *size = bytes != NULL ? (size_t)length : 0u;
+    }
+    fclose(file);
+    return bytes;
+}
+
 // ---- Activity callbacks -------------------------------------------------------------------------
 
 static void on_resume(ANativeActivity *activity) {
     blood_bench_android_record_resume(&g_trace);
     g_host.onResume(activity);
+    if (g_handle != 0u) queue_event((AppEvent){ .kind = EV_FOREGROUND });
+    flush_events();
 }
 
 static void on_pause(ANativeActivity *activity) {
+    if (activity == g_activity && g_handle != 0u) {
+        queue_event((AppEvent){ .kind = EV_BACKGROUND });
+        flush_events();
+        write_state(activity);
+    }
     g_host.onPause(activity);
     blood_bench_android_record_suspend(&g_trace);
 }
@@ -747,7 +859,9 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     ops.present = renderer_present;
     blood_android_set_renderer_ops(&ops);
 
-    blood_mobile_ui_android_on_create(activity, saved_state, saved_state_size);
+    void *stored = saved_state == NULL ? read_state(activity, &saved_state_size) : NULL;
+    blood_mobile_ui_android_on_create(activity, stored != NULL ? stored : saved_state, saved_state_size);
+    free(stored);
     if (activity->instance == NULL) return; // The host logged why it could not start.
 
     if (g_activity != NULL) release_editor(activity); // The previous activity is still being torn down.
@@ -755,8 +869,11 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     g_window = NULL;
     g_insets_px = (Edges){ 0 };
     g_insets_handle = 0u;
+    g_handle = 0u;
+    g_handles_back = false;
     g_editing = false;
     g_typed_len = 0u;
+    phone_on_replies(activity->vm, on_replies);
     g_host = *activity->callbacks;
     activity->callbacks->onResume = on_resume;
     activity->callbacks->onPause = on_pause;

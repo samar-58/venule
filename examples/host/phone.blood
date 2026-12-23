@@ -1,0 +1,106 @@
+/// How an app talks to the phone. App code stays pure: it queues a `Request`, and the reply comes
+/// back later as a `PhoneEvent` that the app turns into one of its own messages. Tests can read the
+/// queue and make up replies, so no phone is needed to check an app's behavior.
+namespace blood_mobile_host
+
+/// Work for the native side. `service` names a handler registered in ios/Phone*.m and
+/// hosts/android/phone_*.c, which also define what its `args` and `body` mean.
+@derive(Eq, Show)
+pub struct Request {
+    pub id: u32
+    pub service: str
+    pub args: Vec<str>
+    pub body: Vec<u8>
+}
+
+/// The answer to the request with the same `id`. When `ok` is false, `values[0]` says why.
+@derive(Eq, Show)
+pub struct Reply {
+    pub id: u32
+    pub ok: bool
+    pub values: Vec<str>
+    pub body: Vec<u8>
+}
+
+pub enum PhoneEvent {
+    Reply { reply: Reply }
+    /// The system Back button or gesture.
+    Back
+    Foreground
+    Background
+}
+
+/// The queue an app keeps in its state. Request ids are never reused while the app runs.
+pub struct Phone {
+    priv last_id: u32 = 0u32
+    priv queue: Vec<Request> = []
+}
+
+pub fn Phone.new() -> Phone { Phone {} }
+
+/// Queues a request and returns its id, to match against `Reply.id`.
+pub fn Phone.send(mut p: Phone, service: str, move args: Vec<str>, move body: Vec<u8>) -> u32 {
+    p.last_id += 1u32
+    p.queue.push(Request { id: p.last_id, service: service.clone(), args: move args, body: move body })
+    p.last_id
+}
+
+/// Takes everything queued so far, oldest first.
+pub fn Phone.take(mut p: Phone) -> Vec<Request> {
+    std.mem.replace(mut p.queue, [])
+}
+
+/// What the hosts need from an app, on top of `ui.App`. An app also has a function that starts it
+/// from saved bytes (empty on a first launch), which its android.blood and ios.blood call.
+pub trait MobileApp<Msg> {
+    /// State to keep if the system ends the app in the background. Empty keeps nothing.
+    fn save(s: Self) -> Vec<u8>
+    /// Hands over queued requests, normally `s.phone.take()`.
+    fn requests(mut s: Self) -> Vec<Request>
+    /// The message an event should become, or `.None` to ignore it. Returning `.None` for `Back`
+    /// lets the system close the app.
+    fn receive(s: Self, event: PhoneEvent) -> Option<Msg>
+}
+
+// ---- Wire format ----------------------------------------------------------------------------------
+//
+// A list of strings is a u32 count, then each string as a u32 length and its bytes, little-endian.
+
+pub fn pack_strings(items: [str], mut out: std.bytes.Bytes) {
+    out.push_u32_le(items.len().to_u32())
+    for item in items {
+        out.push_u32_le(item.len().to_u32())
+        out.push_str(item)
+    }
+}
+
+/// Reads a list written by `pack_strings`, moving `at` past it. `.None` if the bytes are cut short.
+pub fn unpack_strings(bytes: [u8], mut at: u64) -> Option<Vec<str>> {
+    let .Some(count) = read_u32(bytes, mut at) else { return .None }
+    let items: Vec<str> = []
+    for _i in 0u32..count {
+        let .Some(size) = read_u32(bytes, mut at) else { return .None }
+        let end = at + size.to_u64()
+        if end > bytes.len() { return .None }
+        items.push(std.text.from_utf8_lossy(bytes[at..end]))
+        at = end
+    }
+    .Some(move items)
+}
+
+priv fn read_u32(bytes: [u8], mut at: u64) -> Option<u32> {
+    if at + 4u64 > bytes.len() { return .None }
+    let value = bytes[at].to_u32() | (bytes[at + 1u64].to_u32() << 8u32)
+        | (bytes[at + 2u64].to_u32() << 16u32) | (bytes[at + 3u64].to_u32() << 24u32)
+    at += 4u64
+    .Some(value)
+}
+
+/// Decodes a reply event: `id` and `ok` from the event, then the values and the rest as the body.
+pub fn unpack_reply(id: u32, ok: bool, bytes: [u8]) -> Reply {
+    let at = 0u64
+    let values = unpack_strings(bytes, mut at) ?? []
+    let body: Vec<u8> = []
+    for b in bytes[at..] { body.push(b) }
+    Reply { id, ok, values: move values, body: move body }
+}

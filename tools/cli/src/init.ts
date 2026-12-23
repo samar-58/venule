@@ -56,6 +56,11 @@ function validateProjectName(name: string): void {
   }
 }
 
+async function listFiles(root: string, directory: string, pattern: RegExp): Promise<string[]> {
+  const names = await readdir(join(root, directory));
+  return names.filter((name) => pattern.test(name)).map((name) => `${directory}/${name}`);
+}
+
 async function template(root: string, path: string): Promise<string> {
   const file = Bun.file(join(root, path));
   if (!(await file.exists())) throw new InitError("E_INIT_TEMPLATE", `Missing scaffold template: ${path}`);
@@ -72,7 +77,7 @@ async function renderTemplates(root: string, name: string): Promise<TemplateFile
   const applicationId = `dev.bloodmobile.${identifier}`;
   const libName = `blood_${identifier}`;
   const displayName = titleCaseName(name);
-  const [attributes, toolchain, lock, gitignore, license, main, android, ios] = await Promise.all([
+  const [attributes, toolchain, lock, gitignore, license, main, android, ios, tests] = await Promise.all([
     template(root, ".gitattributes"),
     template(root, "blood-toolchain.toml"),
     template(root, "package.lock"),
@@ -81,6 +86,7 @@ async function renderTemplates(root: string, name: string): Promise<TemplateFile
     template(root, "examples/counter/main.blood"),
     template(root, "examples/counter/android.blood"),
     template(root, "examples/counter/ios.blood"),
+    template(root, "examples/counter/counter_tests.blood"),
   ]);
 
   const packageBlood = `Package {
@@ -102,6 +108,7 @@ async function renderTemplates(root: string, name: string): Promise<TemplateFile
                 "blood_ios_close",
                 "blood_ios_event",
                 "blood_ios_snapshot",
+                "blood_mobile_request",
             ]
         }
     }
@@ -152,7 +159,8 @@ abi = ["arm64-v8a"]
     "blood_android_snapshot",
     "blood_android_set_insets",
     "ANativeActivity_onCreate",
-    "blood_android_native_activity_on_create"
+    "blood_android_native_activity_on_create",
+    "blood_mobile_request"
   ],
   "nativeHostSources": [
     "android/host/native_activity.c",
@@ -212,19 +220,22 @@ abi = ["arm64-v8a"]
 </resources>
 `;
 
-  const mainSource = main
-    .replace("namespace blood_mobile.counter", `namespace blood_mobile.${identifier}`)
-    .replaceAll("Counter", "App")
+  const rename = (source: string): string =>
+    source.replaceAll("blood_mobile.counter", `blood_mobile.${identifier}`).replaceAll("Counter", "App");
+  const mainSource = rename(main)
     .replace('v.text("title", "Blood Mobile"', `v.text("title", "${displayName}"`);
-  const iosSource = ios
-    .replace("namespace blood_mobile.counter", `namespace blood_mobile.${identifier}`)
-    .replaceAll("Counter", "App");
   const infoPlist = (await template(root, "ios/Info.plist"))
     .replace("dev.bloodmobile.counter", `dev.bloodmobile.${name}`)
     .replace("<string>Blood Mobile</string>", `<string>${displayName}</string>`);
-  const androidSource = android
-    .replace("namespace blood_mobile.counter", `namespace blood_mobile.${identifier}`)
-    .replaceAll("Counter", "App");
+
+  // Host files are the same in every app, so new ones ship without being listed here.
+  const hostFiles = await Promise.all(
+    [
+      ...(await listFiles(root, "examples/host", /(?<!_tests)\.blood$/)),
+      ...(await listFiles(root, "hosts/android", /\.(c|h|sh)$/)),
+      ...(await listFiles(root, "ios", /\.(m|h|sh|xcconfig)$/)),
+    ].map(async (path) => ({ path, content: await template(root, path) })),
+  );
 
   return [
     { path: ".gitattributes", content: attributes },
@@ -235,22 +246,14 @@ abi = ["arm64-v8a"]
     { path: "package.blood", content: packageBlood },
     { path: "package.lock", content: lock },
     { path: `examples/${identifier}/main.blood`, content: mainSource },
-    { path: `examples/${identifier}/android.blood`, content: androidSource },
-    { path: `examples/${identifier}/ios.blood`, content: iosSource },
-    { path: "examples/host/text_input.blood", content: await template(root, "examples/host/text_input.blood") },
-    { path: "hosts/android/app_host.c", content: await template(root, "hosts/android/app_host.c") },
-    { path: "hosts/android/bench_trace.h", content: await template(root, "hosts/android/bench_trace.h") },
+    { path: `examples/${identifier}/android.blood`, content: rename(android) },
+    { path: `examples/${identifier}/ios.blood`, content: rename(ios) },
+    { path: `examples/${identifier}/${identifier}_tests.blood`, content: rename(tests) },
     { path: "hosts/android/host.json", content: hostConfig },
     { path: "hosts/android/AndroidManifest.xml", content: androidManifest },
-    { path: "hosts/android/ndk-cc.sh", content: await template(root, "hosts/android/ndk-cc.sh") },
     { path: "hosts/android/res/values/strings.xml", content: strings },
-    { path: "hosts/android/abi_check.c", content: await template(root, "hosts/android/abi_check.c") },
-    { path: "ios/BloodViewController.h", content: await template(root, "ios/BloodViewController.h") },
-    { path: "ios/BloodViewController.m", content: await template(root, "ios/BloodViewController.m") },
     { path: "ios/Info.plist", content: infoPlist },
-    { path: "ios/main.m", content: await template(root, "ios/main.m") },
-    { path: "ios/build.sh", content: await template(root, "ios/build.sh") },
-    { path: "ios/host.xcconfig", content: await template(root, "ios/host.xcconfig") },
+    ...hostFiles,
   ].sort((a, b) => a.path.localeCompare(b.path));
 }
 

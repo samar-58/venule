@@ -433,11 +433,16 @@ const HOST_HEADER_FILES = [
   "android/host/vulkan_text_android.h",
 ] as const;
 
-/** Blood Mobile's own layer over the locked host, staged beside it. */
-const APP_HOST_SOURCE = "android/host/app_host.c";
+/** Blood Mobile's own C layer, staged beside the locked host. Every hosts/android file but this one. */
+const HOST_ABI_CHECK = "abi_check.c";
+
+async function appHostFiles(root: string): Promise<string[]> {
+  const names = await readdir(join(root, "hosts/android"));
+  return names.filter((name) => /\.[ch]$/.test(name) && name !== HOST_ABI_CHECK).sort();
+}
+
 /** Blood code shared by the iOS and Android entrypoints, inside the package source root. */
 const HOST_SUPPORT_DIRECTORY = "host";
-const APP_HOST_FILES = ["app_host.c", "bench_trace.h"] as const;
 
 const ROOT_ABI_HEADERS = [
   "ui_host_abi.h",
@@ -557,7 +562,12 @@ export async function stageAndroidCdylibPackage(
     await cp(src, join(stageDir, relativePath), { force: true });
   }
 
-  for (const file of APP_HOST_FILES) {
+  const appHost = await appHostFiles(root);
+  const sources = [
+    ...config.nativeHostSources,
+    ...appHost.filter((name) => name.endsWith(".c")).map((name) => `android/host/${name}`),
+  ];
+  for (const file of appHost) {
     await cp(join(root, "hosts/android", file), join(stageDir, "android/host", file), { force: true });
   }
 
@@ -569,7 +579,7 @@ export async function stageAndroidCdylibPackage(
   const toolchain = /toolchain:\s*"([^"]+)"/.exec(rootBloodPkg)?.[1] ?? "0.0.19";
 
   const symbolsList = config.exports.map((symbol) => `                "${symbol}",`).join("\n");
-  const sourcesList = [...config.nativeHostSources, APP_HOST_SOURCE].map((source) => `                    "${source}",`).join("\n");
+  const sourcesList = sources.map((source) => `                    "${source}",`).join("\n");
   const libsList = config.nativeHostLibs.map((lib) => `"${lib}"`).join(", ");
 
   const manifestContent = [
@@ -597,7 +607,7 @@ export async function stageAndroidCdylibPackage(
     sourcesList,
     "                ]",
     `                include_dirs: ["android"]`,
-    `                c_flags: ["-std=c23", ${release ? '"-O2", "-DNDEBUG", ' : ""}"-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard"]`,
+    `                c_flags: ["-std=c23", ${release ? '"-O2", "-DNDEBUG", ' : ""}"-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DAInputQueue_preDispatchEvent=blood_mobile_pre_dispatch", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard"]`,
     `                libs: [${libsList}]`,
     "            }",
     "        }",
@@ -614,7 +624,7 @@ export async function stageAndroidCdylibPackage(
     uiPackageDir: lockedUi.dir,
     uiHash: lockedUi.hash,
     manifestPath,
-    stagedSources: [...config.nativeHostSources, APP_HOST_SOURCE],
+    stagedSources: sources,
   };
 }
 

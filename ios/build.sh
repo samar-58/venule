@@ -151,7 +151,7 @@ EOF_CHECK
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang $clang_args \
             -I "$tmp" -I "$ui_package" -I "$ui_package/mac" \
-            "$tmp/ios_host_check.m" "$root/ios/BloodViewController.m" "$ui_package/mac/metal_mac.m" \
+            "$tmp/ios_host_check.m" "$root/ios/BloodViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m" \
             $frameworks -o "$tmp/blood-mobile-ios-host-check"
         file "$tmp/blood-mobile-ios-host-check"
         ;;
@@ -174,20 +174,19 @@ void blood_android_native_activity_on_create(uint8_t *activity, uint8_t *saved_s
 }
 EOF_STUB
         SDK=$(xcrun --sdk "$sdk" --show-sdk-path)
-        # shellcheck disable=SC2086
-        xcrun --sdk "$sdk" clang $clang_args -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
-            -c "$root/ios/main.m" -o "$tmp/main.o"
-        # shellcheck disable=SC2086
-        xcrun --sdk "$sdk" clang $clang_args -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
-            -c "$root/ios/BloodViewController.m" -o "$tmp/BloodViewController.o"
-        # shellcheck disable=SC2086
-        xcrun --sdk "$sdk" clang $clang_args -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
-            -c "$ui_package/mac/metal_mac.m" -o "$tmp/metal_mac.o"
+        # Every ios/Phone*.m registers its own services, so adding a file is enough to ship one.
+        objects=
+        for source in "$root/ios/main.m" "$root/ios/BloodViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m"; do
+            object="$tmp/$(basename "$source" .m).o"
+            # shellcheck disable=SC2086
+            xcrun --sdk "$sdk" clang $clang_args -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
+                -c "$source" -o "$object"
+            objects="$objects $object"
+        done
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" -c "$tmp/android_stub.c" -o "$tmp/android_stub.o"
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" \
-            "$tmp/main.o" "$tmp/BloodViewController.o" "$tmp/metal_mac.o" "$tmp/android_stub.o" \
-            "$out/libblood_mobile.a" $frameworks -o "$tmp/BloodMobile"
+            $objects "$tmp/android_stub.o" "$out/libblood_mobile.a" $frameworks -o "$tmp/BloodMobile"
         app="$out/BloodMobile.app"
         rm -rf "$app"
         mkdir -p "$app"

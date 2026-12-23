@@ -10,7 +10,10 @@
     (void)application;
     (void)options;
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    self.window.rootViewController = [[BloodViewController alloc] initWithSnapshotURL:nil];
+    NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
+        inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];
+    self.window.rootViewController =
+        [[BloodViewController alloc] initWithSnapshotURL:[support URLByAppendingPathComponent:@"blood-state"]];
     [self.window makeKeyAndVisible];
     return YES;
 }

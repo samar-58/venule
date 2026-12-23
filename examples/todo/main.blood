@@ -123,6 +123,17 @@ pub fn on(mut s: TodoApp, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     cmds
 }
 
+/// Starts with an empty list. Todos live in memory only.
+pub fn TodoApp.open(_saved: [u8]) -> TodoApp { TodoApp {} }
+
+impl blood_mobile_host.MobileApp<Msg> for TodoApp {
+    fn save(_s: TodoApp) -> Vec<u8> { [] }
+
+    fn requests(mut _s: TodoApp) -> Vec<blood_mobile_host.Request> { [] }
+
+    fn receive(_s: TodoApp, _event: blood_mobile_host.PhoneEvent) -> Option<Msg> { .None }
+}
+
 impl ui.App<Msg> for TodoApp {
     fn draw(s: TodoApp, mut v: ui.View<Msg>) { blood_mobile.todo.draw(s, mut v) }
 

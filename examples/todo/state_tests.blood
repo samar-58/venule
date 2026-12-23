@@ -29,54 +29,27 @@ test "adds, toggles, and clears todos through the app's own update" {
     assert app.todos.len() == 0u64
 }
 
-priv fn draft_center(handle: u64) -> Option<(i32, i32)> {
-    std.hot.try_with_box<blood_mobile.todo.AndroidTodo, Option<(i32, i32)>>(handle) { inst =>
-        let w = inst.surface.inner.window
-        let found: Option<(i32, i32)> = .None
-        for field in w.slab.v.fields {
-            for hit in w.slab.out.hits {
-                if hit.id == field.id {
-                    found = .Some((((hit.at.x + hit.at.w * 0.5) * 16.0).to_i32(), ((hit.at.y + hit.at.h * 0.5) * 16.0).to_i32()))
-                }
-            }
-        }
-        found
-    } ?? .None
-}
-
-priv fn draft_is(handle: u64, want: str) -> bool {
-    std.hot.try_with_box<blood_mobile.todo.AndroidTodo, bool>(handle) { inst => inst.app.todo.draft.value == want } ?? false
-}
-
-test "typed text, Backspace and Return reach the focused field through the host events" {
-    let empty: Vec<u8> = []
-    let handle = blood_mobile.todo.android_open(empty.view_of())
-    assert handle != 0u64
-    let closed = blood_mobile.todo.android_event(handle, ui.engine.EV_RESIZE, 0u32, 400 * 16, 800 * 16, 1000u64, true, empty.view_of())
-    assert (closed & ui.android.REQ_WANTS_KEYBOARD) == 0u32
-
+test "a todo is typed, added with Return or the button, completed and cleared" {
+    let phone = blood_mobile_host.TestPhone.start<blood_mobile.todo.TodoApp, blood_mobile.todo.Msg>(
+        blood_mobile.todo.TodoApp {}, 390.0, 844.0,
+    )
     // Text is ignored until a field has focus.
-    let _ = blood_mobile.todo.android_event(handle, ui.engine.EV_COMMIT, 0u32, 1, 0, 1000u64, true, std.bytes.of_str("x").view_of())
-    assert draft_is(handle, "")
+    phone.type_text("lost")
+    assert phone.shows("What needs doing?")
 
-    let (x, y) = draft_center(handle) ?? (0, 0)
-    assert x > 0
-    let _ = blood_mobile.todo.android_event(handle, ui.engine.EV_DOWN, 0u32, x, y, 1000u64, true, empty.view_of())
-    let focused = blood_mobile.todo.android_event(handle, ui.engine.EV_UP, 0u32, x, y, 1000u64, true, empty.view_of())
-    assert (focused & ui.android.REQ_WANTS_KEYBOARD) == ui.android.REQ_WANTS_KEYBOARD
-    assert (focused >> 8u32) == blood_mobile_host.EDITOR_BYTES
+    assert phone.tap("What needs doing?")
+    phone.type_text("你好")
+    phone.press(.Backspace)
+    assert phone.app.draft.value == "你"
+    phone.press(.Enter)
+    assert phone.shows("你")
 
-    // A composition is shown but not part of the value until it is committed.
-    let _ = blood_mobile.todo.android_event(handle, ui.engine.EV_PREEDIT, 0u32, 2, 0, 1000u64, true, std.bytes.of_str("ni").view_of())
-    assert draft_is(handle, "")
-    let _ = blood_mobile.todo.android_event(handle, ui.engine.EV_COMMIT, 0u32, 6, 0, 1000u64, true, std.bytes.of_str("你好").view_of())
-    assert draft_is(handle, "你好")
-    let _ = blood_mobile.todo.android_event(handle, ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_BACKSPACE, 0, 1000u64, true, empty.view_of())
-    assert draft_is(handle, "你")
+    phone.type_text("Second")
+    assert phone.tap("Add")
+    assert phone.shows("2 active · 0 completed")
 
-    let _ = blood_mobile.todo.android_event(handle, ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ENTER, 0, 1000u64, true, empty.view_of())
-    assert draft_is(handle, "")
-    let added = std.hot.try_with_box<blood_mobile.todo.AndroidTodo, u64>(handle) { inst => inst.app.todo.todos.len() } ?? 0u64
-    assert added == 1u64
-    assert blood_mobile.todo.android_close(handle)
+    assert phone.tap("○")
+    assert phone.tap("Clear done")
+    assert phone.shows("1 active · 0 completed")
+    assert !phone.shows("你")
 }

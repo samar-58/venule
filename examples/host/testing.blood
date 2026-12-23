@@ -1,0 +1,107 @@
+/// Drives an app without a phone. A test taps what it can see by its label, types, reads the
+/// requests the app made and makes up the replies.
+///
+///     let phone = blood_mobile_host.TestPhone.start<MyApp, Msg>(MyApp {}, 390.0, 844.0)
+///     assert phone.tap("Load")
+///     let request = phone.requests[0u64]
+///     phone.reply(request.id, true, ["200"], std.bytes.of_str("hello"))
+///     assert phone.shows("hello")
+namespace blood_mobile_host
+
+pub struct TestPhone<A, Msg> {
+    pub app: A
+    /// Every request so far, oldest first.
+    pub requests: Vec<Request> = []
+    pub scene: ui.Scene<Msg>
+    shell: ui.Window
+    now_ns: u64 = 0u64
+}
+
+/// Opens `app` on a screen `width` by `height` points and draws it once. Motion is reduced, so
+/// transitions finish at once.
+pub fn TestPhone.start<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(
+    move app: A, width: f32, height: f32,
+) -> TestPhone<A, Msg> {
+    let phone = TestPhone<A, Msg> {
+        app: move app
+        scene: ui.Scene.open<Msg>(256u64, width, height)
+        shell: ui.Window.headless(.Dark)
+    }
+    phone.scene.prefer(.Reduced)
+    phone.settle()
+    phone
+}
+
+/// Collects new requests and draws until nothing is pending.
+pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
+    let queued: Vec<Request> = MobileApp.requests(mut t.app)
+    t.requests.append_move(move queued)
+    for _i in 0u64..8u64 {
+        let _ = t.scene.step(t.app, mut t.shell, ui.OutlineText {})
+        if !t.scene.wants_frame_now() { return }
+    }
+}
+
+/// Lets `ms` milliseconds pass, firing any `Effect.After` that comes due.
+pub fn TestPhone.wait<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, ms: u64) {
+    t.now_ns += ms * 1_000_000u64
+    t.scene.input(mut t.app, .Tick { now_ns: t.now_ns })
+    t.settle()
+}
+
+/// The visible rectangle of the first element labelled `label`, a button before plain text.
+pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> Option<ui.Rect> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    ui.ios.visible(t.scene, mut nodes)
+    let names = t.scene.a11y.curr.bytes.view_of()
+    let found: Option<ui.Rect> = .None
+    for node in nodes {
+        let from = node.label_at.to_u64()
+        if std.text.from_utf8_lossy(names[from..from + node.label_len.to_u64()]) != label { continue }
+        let rect = ui.Rect.new(node.x, node.y, node.w, node.h)
+        if t.scene.control(ui.Id { bits: node.id }) is .Some(_) { return .Some(rect) }
+        if found is .None { found = .Some(rect) }
+    }
+    found
+}
+
+/// Whether an element labelled exactly `label` is visible.
+pub fn TestPhone.shows<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> bool { t.find(label) is .Some(_) }
+
+/// Taps the center of the element labelled `label`. False if it isn't visible.
+pub fn TestPhone.tap<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, label: str) -> bool {
+    let .Some(at) = t.find(label) else { return false }
+    let x = at.x + at.w * 0.5
+    let y = at.y + at.h * 0.5
+    t.scene.input(mut t.app, .Down { x, y })
+    t.settle()
+    t.scene.input(mut t.app, .Up { x, y })
+    t.settle()
+    true
+}
+
+/// Types into the focused field.
+pub fn TestPhone.type_text<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, text: str) {
+    t.scene.input(mut t.app, .Commit { text: text.clone() })
+    t.settle()
+}
+
+pub fn TestPhone.press<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, key: ui.KeyIn) {
+    t.scene.input(mut t.app, .Key { key })
+    t.settle()
+}
+
+/// Delivers an event as the hosts do. Returns whether the app used it.
+pub fn TestPhone.event<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, event: PhoneEvent) -> bool {
+    let .Some(msg) = MobileApp.receive(t.app, event) else { return false }
+    ui.dispatch(mut t.scene, mut t.app, msg)
+    t.settle()
+    true
+}
+
+/// Answers a request. Returns whether the app used the reply.
+pub fn TestPhone.reply<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(
+    mut t: TestPhone<A, Msg>, id: u32, ok: bool, move values: Vec<str>, move body: Vec<u8>,
+) -> bool {
+    t.event(.Reply { reply: Reply { id, ok, values: move values, body: move body } })
+}

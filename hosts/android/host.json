@@ -16,7 +16,8 @@
     "blood_android_snapshot",
     "blood_android_set_insets",
     "ANativeActivity_onCreate",
-    "blood_android_native_activity_on_create"
+    "blood_android_native_activity_on_create",
+    "blood_mobile_request"
   ],
   "nativeHostSources": [
     "android/host/native_activity.c",
