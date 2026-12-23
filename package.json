@@ -19,6 +19,7 @@
     "bench:capture:android": "bun tools/cli/src/index.ts bench --capture android --json",
     "check": "bun run typecheck && bun run hygiene",
     "codegen": "bun tools/cli/src/index.ts codegen --json",
+    "doctor": "bun tools/cli/src/index.ts doctor",
     "hygiene": "bun tools/cli/src/index.ts doctor --json",
     "inspect": "bun tools/cli/src/index.ts inspect --json",
     "build": "bun tools/cli/src/index.ts build",
