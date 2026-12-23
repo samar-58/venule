@@ -50,7 +50,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">Start here</div>
 
@@ -72,11 +72,11 @@ bun run doctor -- --json
 bun run inspect</code></pre>
 <p><code>bun run doctor</code> is the hygiene and setup check. Android SDK and NDK checks are optional while bootstrapping, but the Android build itself requires them. <code>bun run inspect</code> reports the renderer, Android host metadata, and discovered modules as JSON.</p>
 <h2>Build the host target</h2>
-<pre><code># Build a desktop/host executable using BLOOD_BIN or blood on PATH
-BLOOD_BIN=/path/to/blood bun run build -- --json --out build/blood-mobile-counter
+<pre><code># Build a desktop/host executable using BLOOD_BIN, blood on PATH, or ~/.blood/bin
+bun run build -- --json --out build/blood-mobile-counter
 
 # Build and launch the host target
-BLOOD_BIN=/path/to/blood bun run start -- --out build/blood-mobile-counter</code></pre>
+bun run start -- --out build/blood-mobile-counter</code></pre>
 <p>The host build runs <code>blood --json check</code> before <code>blood --json build --frozen</code>. The compiler process exit code is passed through. Use the platform pages for the iOS and Android flows.</p>
 <h2>Generate a project scaffold</h2>
 <pre><code>bun run bm init --out ../my-blood-app --name my-blood-app

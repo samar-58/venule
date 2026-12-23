@@ -50,7 +50,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">Read before shipping</div>
 
@@ -60,6 +60,10 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <ul>
   <li>Blood counter sample with shared app state, increment action, and platform entrypoints.</li>
   <li>Todo sample with text input, a scrolling list, and styling, run on the iOS simulator and an Android emulator.</li>
+  <li>Journal sample that combines photos, location, storage, networking, sharing and navigation, run on the iOS simulator and an Android emulator.</li>
+  <li>Networking, storage, secrets, pictures, camera, location, notifications and device services. The <a href="phone.html">phone page</a> lists what differs on Android.</li>
+  <li>Screen stacks, tabs and sheets, with the Android Back button and the iOS edge swipe.</li>
+  <li>Reloading a running app on save with <code>bm dev</code>.</li>
   <li>Images, icons, gradients, lines, curves and arcs on both platforms.</li>
   <li>System keyboard input on both platforms, including composed scripts such as Hindi and Chinese.</li>
   <li>Typed C ABI host contracts for iOS and Android open, close, event, and snapshot calls.</li>
@@ -77,11 +81,12 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </ul>
 <h2>Still pre-launch</h2>
 <ul>
-  <li>Emoji inside ordinary text draw in one color on Android and have not been confirmed on a physical iPhone. Emoji icons draw in full color on Android. Autocorrect is off.</li>
-  <li>Android draws its own versions of 57 common SF Symbols. Other symbol names draw nothing there.</li>
+  <li>Emoji in text draw in full color on Android, but have not been confirmed on iOS: the simulator used for testing cannot load the emoji font. Autocorrect is off.</li>
+  <li>Android draws its own versions of 59 common SF Symbols. Other symbol names draw nothing there.</li>
   <li>iPhone device builds compile and can be signed with your own profile, but have not been run on a physical iPhone. There is no provisioning workflow or App Store packaging.</li>
   <li>Android output is a single-ABI (arm64) APK, tested on an emulator and not yet on a physical phone. Play Store packaging and release distribution are absent.</li>
-  <li>Only the counter example and one Haptics schema are checked in. A broader module catalog, app lifecycle coverage, and public API stability promise do not exist yet.</li>
+  <li>Screen readers see nothing in Android apps, and choosing photos and delayed notifications are missing there. All three need Java, which Android apps here do not contain.</li>
+  <li>There are no push notifications, background work, video, audio, maps, databases or in-app purchases, and no promise that the API will stay the same.</li>
   <li>Benchmark fixtures are synthetic. They validate the harness and cannot establish real-device performance, thermal behavior, or GPU compatibility.</li>
   <li>Native host integration depends on the locked Blood <code>ui</code> package and local Apple/Android toolchains. A green metadata check does not guarantee every machine can build.</li>
   <li>The release command validates and writes manifests. It does not publish artifacts.</li>

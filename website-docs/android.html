@@ -50,7 +50,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">Platform build</div>
 
@@ -69,7 +69,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <pre><code>ANDROID_HOME=/path/to/android-sdk   bun run android:check</code></pre>
 <p>This is equivalent to <code>bm build --android --verify-host --json</code>. It packages the manifest/resources and stages the native host without compiling the app. The SDK must provide API 28 or newer and <code>aapt2</code>. A complete NDK is required for a full build.</p>
 <h2>2. Build the APK</h2>
-<pre><code>ANDROID_HOME=/path/to/android-sdk BLOOD_BIN=/path/to/blood   bun run build -- --android --out build/android</code></pre>
+<pre><code>ANDROID_HOME=/path/to/android-sdk bun run build -- --android --out build/android</code></pre>
 <p>The implementation checks the staged Blood package, invokes the NDK C compiler through <code>hosts/android/ndk-cc.sh</code>, creates the shared library, inserts it into an APK, and applies <code>zipalign</code> and <code>apksigner</code> when available. Set <code>ANDROID_NDK_HOME</code> or <code>BLOOD_CC</code> when the NDK compiler is outside the usual SDK layout.</p>
 <h2>Output and limits</h2>
 <ul>

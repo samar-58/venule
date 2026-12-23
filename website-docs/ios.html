@@ -50,7 +50,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">Platform build</div>
 
@@ -63,13 +63,13 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <pre><code>BLOOD_BIN=/path/to/blood ios/build.sh archive build/ios</code></pre>
 <p>The archive mode runs the pinned Blood compiler for <code>check</code>, then emits a frozen static library and generated <code>BloodApp.h</code>. Set <code>BLOOD_UI_PACKAGE</code> if the package cannot be discovered under <code>.blood/pkgs</code> or the linked worktree cache.</p>
 <h2>3. Build the simulator app</h2>
-<pre><code>BLOOD_BIN=/path/to/blood bun run ios:build
+<pre><code>bun run ios:build
 
 # Physical iPhone. iOS only installs signed apps, so name your identity and profile.
 BLOOD_IOS_SIGN_IDENTITY="Apple Development: ..." \
 BLOOD_IOS_PROFILE=/path/to/profile.mobileprovision \
 BLOOD_IOS_BUNDLE_ID=com.example.myapp \
-BLOOD_BIN=/path/to/blood bun run bm build --platform ios --device --release</code></pre>
+bun run bm build --platform ios --device --release</code></pre>
 <p>The <code>app</code> mode builds the static library, compiles <code>ios/main.m</code>, <code>BloodViewController.m</code>, and the Metal adapter, then links <code>build/ios/BloodMobile.app</code> for the simulator target. The current target defaults to <code>arm64-apple-ios17.0-simulator</code> and can be overridden with <code>BLOOD_IOS_TARGET</code>.</p>
 <h2>Other implemented modes</h2>
 <table><thead><tr><th>Mode</th><th>Purpose</th></tr></thead><tbody>
