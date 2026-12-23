@@ -1,0 +1,15 @@
+Package {
+    name: "blood-mobile"
+    toolchain: "0.0.19"
+    src: "examples"
+    entry: "blood_mobile.counter.main"
+    ffi: .Some { value: Ffi { symbols: [] } }
+    deps: [
+        Dep {
+            name: "ui"
+            source: .Blood
+            allow_ffi: true
+            allow_callbacks: ["blood_ui_live_relayout_cb"]
+        }
+    ]
+}

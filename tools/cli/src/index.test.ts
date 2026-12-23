@@ -19,4 +19,23 @@ describe("bm CLI", () => {
     expect(payload.module).toBe("Haptics");
     expect(payload.artifacts.blood.content).toContain("service Haptics");
   });
+
+  test("checks public release metadata", async () => {
+    const result = await Bun.$`bun ${import.meta.dir}/index.ts release --json`.text();
+    const payload = JSON.parse(result) as {
+      ok: boolean;
+      version: string;
+      checks: Array<{ name: string; ok: boolean }>;
+    };
+    expect(payload.ok).toBe(true);
+    expect(payload.version).toBe("0.0.1");
+    expect(payload.checks.every((check) => check.ok)).toBe(true);
+  });
+
+  test("reports a structured compiler setup error", async () => {
+    const result = await Bun.$`env -u BLOOD_BIN PATH=/usr/bin:/bin ${process.execPath} ${import.meta.dir}/index.ts build --json`.quiet().nothrow();
+    const payload = JSON.parse(result.stdout.toString()) as { ok: boolean; code: string };
+    expect(payload.ok).toBe(false);
+    expect(payload.code).toBe("E_COMPILER_UNAVAILABLE");
+  });
 });

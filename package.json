@@ -16,6 +16,8 @@
     "codegen": "bun tools/cli/src/index.ts codegen --json",
     "hygiene": "bun tools/cli/src/index.ts doctor --json",
     "inspect": "bun tools/cli/src/index.ts inspect --json",
+    "build": "bun tools/cli/src/index.ts build",
+    "release:check": "bun tools/cli/src/index.ts release --json",
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit"
   },

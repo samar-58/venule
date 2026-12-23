@@ -21,3 +21,12 @@ impl ui.App<Msg> for Counter {
         }
     }
 }
+
+pub fn main() -> u8 {
+    let text = ui.OutlineText {}
+    let sh = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(64u64, 360.0, 240.0)
+    let state = Counter {}
+    let _ = scene.step_with(state, mut sh, text, { s, mut v => { Counter.draw(s, mut v) } })
+    0u8
+}

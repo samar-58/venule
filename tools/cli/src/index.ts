@@ -60,10 +60,11 @@ async function doctor(json: boolean): Promise<number> {
   const generated = modules.every((module) => Object.values(generateArtifacts(module)).every((content) => content.length > 0));
   const checks = [
     { name: "manifest", ok: await Bun.file(join(root, "blood.mobile.toml")).exists() },
+    { name: "blood_package", ok: await Bun.file(join(root, "package.blood")).exists() && await Bun.file(join(root, "package.lock")).exists() },
     { name: "toolchain_pin", ok: /revision\s*=\s*"[0-9a-f]{40}"/.test(toolchain) },
     { name: "module_schemas", ok: modules.length > 0, count: modules.length },
     { name: "codegen", ok: generated },
-    { name: "blood_compiler", ok: Boolean(Bun.which("blood")), detail: "optional during bootstrap" },
+    { name: "blood_compiler", ok: bloodCompiler() !== undefined, detail: "optional during bootstrap" },
     { name: "repository_hygiene", ok: blockedFiles.length === 0, blocked_files: blockedFiles },
   ];
   const result = {
@@ -124,6 +125,140 @@ async function codegen(args: readonly string[], json: boolean): Promise<number> 
   return 0;
 }
 
+function bloodCompiler(): string | undefined {
+  const configured = Bun.env.BLOOD_BIN;
+  return configured && configured.length > 0 ? configured : Bun.which("blood") ?? undefined;
+}
+
+function parsedCompilerOutput(value: string): unknown {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
+
+async function build(args: readonly string[], json: boolean): Promise<number> {
+  const compiler = bloodCompiler();
+  if (compiler === undefined) {
+    output(
+      {
+        ok: false,
+        code: "E_COMPILER_UNAVAILABLE",
+        message: "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN.",
+      },
+      json,
+    );
+    return 2;
+  }
+
+  const outputPath = optionValue(args, "--out", join(root, "build/blood-mobile-counter"));
+  const artifactPath = outputPath.startsWith("/") ? outputPath : join(root, outputPath);
+  const process = Bun.spawn([compiler, "--json", "build", "--frozen", "-o", artifactPath], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(process.stdout).text(),
+    new Response(process.stderr).text(),
+    process.exited,
+  ]);
+  const result = {
+    ok: exitCode === 0,
+    command: "build",
+    compiler,
+    artifact: artifactPath,
+    compiler_result: parsedCompilerOutput(stdout),
+    stderr: stderr.trim() || null,
+  };
+  if (json) {
+    output(result, true);
+  } else {
+    if (stdout.trim().length > 0) console.log(stdout.trim());
+    if (stderr.trim().length > 0) console.error(stderr.trim());
+    console.log(result.ok ? `Built ${artifactPath}` : `Blood build failed with exit code ${exitCode}`);
+  }
+  return result.ok ? 0 : exitCode || 1;
+}
+
+interface ReleaseCheck {
+  readonly name: string;
+  readonly ok: boolean;
+  readonly detail?: string;
+}
+
+function isReleaseVersion(value: unknown): value is string {
+  return typeof value === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value);
+}
+
+async function releaseCheck(json: boolean): Promise<number> {
+  const rootPackage = (await Bun.file(join(root, "package.json")).json()) as { version?: unknown };
+  const modules = await loadModuleSchemas();
+  const workspacePackagePaths = [
+    "runtime/bridge/package.json",
+    "tools/cli/package.json",
+    "tools/codegen/package.json",
+    "modules/haptics/package.json",
+  ];
+  const workspaceVersions = await Promise.all(
+    workspacePackagePaths.map(async (path) => {
+      const packageJson = (await Bun.file(join(root, path)).json()) as { version?: unknown };
+      return { path, version: packageJson.version };
+    }),
+  );
+  const version = rootPackage.version;
+  const checks: ReleaseCheck[] = [
+    {
+      name: "semantic_version",
+      ok: isReleaseVersion(version),
+      detail: typeof version === "string" ? version : "missing root package version",
+    },
+    {
+      name: "workspace_versions",
+      ok: isReleaseVersion(version) && workspaceVersions.every((entry) => entry.version === version),
+      detail: workspaceVersions
+        .map((entry) => `${entry.path}=${typeof entry.version === "string" ? entry.version : "missing"}`)
+        .join(", "),
+    },
+    {
+      name: "license",
+      ok: await Bun.file(join(root, "LICENSE")).exists(),
+    },
+    {
+      name: "mobile_manifest",
+      ok: await Bun.file(join(root, "blood.mobile.toml")).exists(),
+    },
+    {
+      name: "blood_package",
+      ok: await Bun.file(join(root, "package.blood")).exists() && await Bun.file(join(root, "package.lock")).exists(),
+    },
+    {
+      name: "toolchain_pin",
+      ok: /revision\s*=\s*"[0-9a-f]{40}"/.test(await Bun.file(join(root, "blood-toolchain.toml")).text()),
+    },
+    {
+      name: "module_codegen",
+      ok: modules.every((module) => {
+        const first = generateArtifacts(module);
+        const second = generateArtifacts(module);
+        return JSON.stringify(first) === JSON.stringify(second) && Object.values(first).every((content) => content.length > 0);
+      }),
+      detail: `${modules.length} module${modules.length === 1 ? "" : "s"}`,
+    },
+  ];
+  const result = {
+    ok: checks.every((check) => check.ok),
+    project: "blood-mobile",
+    version: isReleaseVersion(version) ? version : null,
+    checks,
+  };
+  output(result, json);
+  return result.ok ? 0 : 1;
+}
+
 async function main(): Promise<number> {
   const [command = "doctor", ...args] = Bun.argv.slice(2);
   const json = args.includes("--json");
@@ -131,6 +266,8 @@ async function main(): Promise<number> {
   if (command === "doctor") return doctor(json);
   if (command === "inspect") return inspect(json);
   if (command === "codegen") return codegen(args, json);
+  if (command === "build") return build(args, json);
+  if (command === "release") return releaseCheck(json);
   output({ ok: false, code: "E_COMMAND", message: `Unknown command: ${command}` }, json);
   return 2;
 }
