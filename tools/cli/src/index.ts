@@ -154,7 +154,13 @@ async function inspect(json: boolean): Promise<number> {
 
 async function codegen(args: readonly string[], json: boolean): Promise<number> {
   const modulePath = optionValue(args, "--module", join(root, "modules/haptics/module.json"));
-  const schema = await loadModuleSchema(modulePath);
+  let schema: ModuleSchema;
+  try {
+    schema = await loadModuleSchema(modulePath);
+  } catch (error) {
+    output({ ok: false, command: "codegen", code: "E_MODULE_SCHEMA", message: `Cannot load module schema ${modulePath}: ${error instanceof Error ? error.message : String(error)}` }, json);
+    return 2;
+  }
   const artifacts = generateArtifacts(schema);
   const outputDirectory = args.includes("--out") ? optionValue(args, "--out", "") : "";
 
@@ -458,12 +464,18 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
 }
 
 async function build(args: readonly string[], json: boolean): Promise<number> {
+  if (args.includes("--verify-host") && !args.includes("--android") && optionValue(args, "--platform", "") !== "android") {
+    throw new UsageError("E_USAGE", "--verify-host requires the android platform", "build");
+  }
+  if (args.includes("--android") && optionValue(args, "--platform", "") === "host") {
+    throw new UsageError("E_USAGE", "--android conflicts with --platform host", "build");
+  }
   if (args.includes("--android") || optionValue(args, "--platform", "") === "android") {
     return buildAndroid(args, json);
   }
 
   const compiler = bloodCompiler();
-  if (compiler === undefined) {
+  if (compiler === undefined || !(await Bun.file(compiler).exists())) {
     output(
       {
         ok: false,
@@ -533,7 +545,7 @@ function optionArgs(options: ParsedOptions): string[] {
 
 async function runCommand(args: readonly string[], json: boolean): Promise<number> {
   const compiler = bloodCompiler();
-  if (compiler === undefined) {
+  if (compiler === undefined || !(await Bun.file(compiler).exists())) {
     output({ ok: false, command: "run", code: "E_COMPILER_UNAVAILABLE", message: "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN." }, json);
     return 2;
   }
@@ -861,8 +873,8 @@ async function main(): Promise<number> {
   } catch (error) {
     if (error instanceof UsageError) {
       const failure = { ok: false, ...(error.command === null ? {} : { command: error.command }), code: error.code, message: error.message };
-      output(failure, json);
-      if (!json) console.error(`error[${error.code}]: ${error.message}`);
+      if (json) output(failure, true);
+      else console.error(`error[${error.code}]: ${error.message}`);
       return 2;
     }
     throw error;
