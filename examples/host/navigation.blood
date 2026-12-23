@@ -1,0 +1,523 @@
+/// Pure-Blood navigation primitives for Blood Mobile apps: a typed screen stack (`Stack<Route>`),
+/// bottom tab bar (`Tabs`), modal bottom sheet (`Sheet<Route>`), and system Back dispatch (`nav_back`).
+///
+/// Usage overview:
+/// - Own `Stack<Route>`, `Tabs`, and `Sheet<SheetRoute>` as plain fields in your app state.
+/// - Draw the active screen with `nav_stack` (or `nav_stack_with_trailing`), tabs with `tab_scaffold`
+///   or `tab_bar`, and any modal sheet inside a filling `v.stack(...)` via `nav_sheet`.
+/// - Route Android Back and iOS edge-swipe through `nav_back(mut stack, mut sheet)` (closes the sheet
+///   first, then pops the stack; returns `false` at root so the host can exit the activity).
+///
+/// Safe-area insets are padded by the platform host (`Safe*` wrappers); headers and tab bars do not
+/// add their own inset padding.
+namespace blood_mobile_host
+
+/// Minimum phone touch target size in logical points.
+pub const TOUCH_MIN: f32 = 44.0
+
+/// Navigation header bar height in logical points (hosts 44 pt controls and a 17 pt title).
+pub const HEADER_HEIGHT: f32 = 52.0
+
+/// Bottom tab bar height in logical points (hosts >= 44 pt icon + label items).
+pub const TAB_BAR_HEIGHT: f32 = 56.0
+
+priv const BODY_FONT_PT: f32 = 17.0
+priv const TITLE_FONT_PT: f32 = 17.0
+priv const TAB_LABEL_PT: f32 = 12.0
+priv const SLIDE_OFFSET_PT: f32 = 24.0
+priv const SHEET_RADIUS: f32 = 16.0
+
+@budget(max_heap_allocs: 0)
+priv fn nav_theme(theme: ui.tokens.Theme) -> ui.Theme {
+    match theme {
+        ui.tokens.Theme.Dark => ui.Theme.dark()
+        ui.tokens.Theme.Light => ui.Theme.light()
+    }
+}
+
+@derive(Copy)
+priv struct StackEntry<Route> {
+    id: u64
+    route: Route
+}
+
+/// Typed screen stack owned by app state. Always contains at least one route (the root).
+///
+/// Each pushed, replaced, or reset entry receives a fresh stable `id` (`Stack.top_id`), keyed
+/// per stack entry rather than by stack depth, so `ui`'s `Ephemera` preserves each screen's scroll
+/// position across push/pop without leaking scroll state between distinct visits at the same depth.
+pub struct Stack<Route> {
+    priv entries: Vec<StackEntry<Route>>
+    priv next_id: u64 = 2u64
+    priv push_seq: u64 = 0u64
+}
+
+/// Creates a navigation stack rooted at `root`.
+pub fn Stack.new<Route>(move root: Route) -> Stack<Route> {
+    let entries: Vec<StackEntry<Route>> = []
+    entries.push(StackEntry { id: 1u64, route: move root })
+    Stack { entries: move entries, next_id: 2u64, push_seq: 0u64 }
+}
+
+/// Pushes `route` onto the stack with a fresh entry identity and advances the push transition counter.
+pub fn Stack.push<Route>(mut s: Stack<Route>, move route: Route) {
+    let id = s.next_id
+    s.next_id += 1u64
+    s.push_seq += 1u64
+    s.entries.push(StackEntry { id, route: move route })
+}
+
+/// Pops the top route and returns `true`. At the root screen (`depth == 1`), does nothing and
+/// returns `false` so hosts can let Android close the app.
+pub fn Stack.pop<Route>(mut s: Stack<Route>) -> bool {
+    let n = s.entries.len()
+    if n <= 1u64 { return false }
+    s.entries.truncate(n - 1u64)
+    true
+}
+
+/// Replaces the current top route in place with a fresh entry identity (resetting its scroll state).
+pub fn Stack.replace<Route>(mut s: Stack<Route>, move route: Route) {
+    let id = s.next_id
+    s.next_id += 1u64
+    let n = s.entries.len()
+    if n > 0u64 { s.entries.truncate(n - 1u64) }
+    s.entries.push(StackEntry { id, route: move route })
+}
+
+/// Clears the stack back to a single root route with a fresh entry identity.
+pub fn Stack.reset<Route>(mut s: Stack<Route>, move root: Route) {
+    let id = s.next_id
+    s.next_id += 1u64
+    s.entries.clear()
+    s.entries.push(StackEntry { id, route: move root })
+}
+
+/// Borrows the current top route.
+@budget(max_heap_allocs: 0)
+pub fn Stack.top<Route>(s: Stack<Route>) -> view Route from { s } {
+    s.entries[s.entries.len() - 1u64].route
+}
+
+/// Stable unique identity of the current top stack entry (distinct across visits at the same depth).
+@budget(max_heap_allocs: 0)
+pub fn Stack.top_id<Route>(s: Stack<Route>) -> u64 {
+    s.entries[s.entries.len() - 1u64].id
+}
+
+/// Number of screens currently on the stack (always >= 1).
+@budget(max_heap_allocs: 0)
+pub fn Stack.depth<Route>(s: Stack<Route>) -> u64 {
+    s.entries.len()
+}
+
+/// True when `pop` will navigate back (`depth > 1`).
+@budget(max_heap_allocs: 0)
+pub fn Stack.can_pop<Route>(s: Stack<Route>) -> bool {
+    s.entries.len() > 1u64
+}
+
+/// Handles a system Back action for a stack with no sheet: pops when possible and returns `true`,
+/// or returns `false` at the root screen.
+pub fn Stack.back<Route>(mut s: Stack<Route>) -> bool {
+    s.pop()
+}
+
+/// One item in a bottom tab bar: a symbol icon name (e.g. `"house"`) and a short label.
+pub struct TabItem {
+    pub icon: str
+    pub label: str
+}
+
+/// Plain state for bottom tab navigation: selected tab index and total tab count.
+@derive(Eq, Show, Copy)
+pub struct Tabs {
+    pub selected: u64 = 0u64
+    pub count: u64 = 0u64
+}
+
+/// Creates tab state with `count` tabs and tab `0` selected.
+@budget(max_heap_allocs: 0)
+pub fn Tabs.new(count: u64) -> Tabs {
+    Tabs { selected: 0u64, count }
+}
+
+/// Selects `index` when `index < t.count`. Returns `true` if the selected tab changed.
+@budget(max_heap_allocs: 0)
+pub fn Tabs.select(mut t: Tabs, index: u64) -> bool {
+    if index >= t.count || index == t.selected { return false }
+    t.selected = index
+    true
+}
+
+/// True when `index` is the active tab within bounds.
+@budget(max_heap_allocs: 0)
+pub fn Tabs.is_selected(t: Tabs, index: u64) -> bool {
+    index < t.count && t.selected == index
+}
+
+/// Optional modal sheet route state owned by the app.
+@derive(Copy)
+pub struct Sheet<Route> {
+    pub route: Option<Route> = .None
+}
+
+/// Creates a closed sheet.
+@budget(max_heap_allocs: 0)
+pub fn Sheet.closed<Route>() -> Sheet<Route> {
+    Sheet { route: .None }
+}
+
+/// Opens (or replaces) the sheet with `route`.
+pub fn Sheet.open<Route>(mut s: Sheet<Route>, move route: Route) {
+    s.route = .Some(move route)
+}
+
+/// Closes the sheet if open and returns `true`; returns `false` when already closed.
+pub fn Sheet.close<Route>(mut s: Sheet<Route>) -> bool {
+    if s.route is .None { return false }
+    s.route = .None
+    true
+}
+
+/// True while a sheet route is presented.
+@budget(max_heap_allocs: 0)
+pub fn Sheet.is_open<Route>(s: Sheet<Route>) -> bool {
+    s.route is .Some(_)
+}
+
+/// Borrows the open sheet route, if any.
+@budget(max_heap_allocs: 0)
+pub fn Sheet.current<Route>(s: Sheet<Route>) -> Option<view Route> from { s } {
+    if s.route is .Some(r) { .Some(r) } else { .None }
+}
+
+/// System Back handler for hosts (Android Back button / iOS edge swipe): closes `sheet` first,
+/// otherwise pops `stack`. Returns `true` if the action was handled, `false` if already at root
+/// with no sheet open.
+pub fn nav_back<Route, SheetRoute>(mut stack: Stack<Route>, mut sheet: Sheet<SheetRoute>) -> bool {
+    if sheet.close() { return true }
+    stack.pop()
+}
+
+/// Draws a phone-sized navigation header (52 pt tall) below the host's safe area:
+/// optional back button (44x44+ target with SF Symbol `"chevron.left"`), 17 pt semibold title,
+/// optional trailing controls, and a 1 pt bottom divider.
+///
+/// The title uses `.Hug` height inside a centered row so it stays below `2.2x` font size and
+/// stays vertically centered instead of top-aligning as a multi-line paragraph.
+@inline
+pub fn nav_header<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    title: str,
+    move on_back: Option<Msg>,
+    theme: ui.tokens.Theme,
+    trailing: (mut ui.View<Msg>) -> (),
+) {
+    let t = nav_theme(theme)
+    let header_st = v.style(ui.Style { bg: .Some(t.surface) })
+    let title_st = v.style(ui.Style {
+        font: ui.Font.sized(TITLE_FONT_PT, ui.FACE_SEMIBOLD)
+        color: .Some(t.text)
+    })
+    let back_st = v.style(ui.Style {
+        radius: 8.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(t.text.with_alpha(0.08))
+        pressed_bg: .Some(t.text.with_alpha(0.14))
+        color: .Some(t.accent)
+    })
+
+    v.col(key, ui.Box { w: .Fill, h: .Hug, style: header_st }) { mut v =>
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed(HEADER_HEIGHT), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            match move on_back {
+                .Some(back_msg) => {
+                    v.row("back", ui.Box {
+                        w: .Hug
+                        h: .Fixed(TOUCH_MIN)
+                        min_w: TOUCH_MIN
+                        align: .Center
+                        justify: .Center
+                        pad: ui.Insets.xy(10.0, 0.0)
+                        style: back_st
+                    }) { mut v =>
+                        v.on_click(move back_msg)
+                        v.describe(0u8, "Back")
+                        v.system_symbol("icon", "chevron.left", 20.0, 18.0, ui.FACE_SEMIBOLD, ui.IconTint.Color { color: t.accent })
+                    }
+                }
+                .None => {
+                    v.spacer("lead-pad", .Fixed(8.0), .Fixed(1.0))
+                }
+            }
+            v.text_box("title", title, .Fill, .Hug, title_st)
+            v.row("trailing", ui.Box { w: .Hug, h: .Fixed(TOUCH_MIN), gap: 6.0, align: .Center }) { mut v =>
+                trailing(mut v)
+            }
+        }
+        ui.kit.divider_h(mut v, "rule", theme)
+    }
+}
+
+/// Draws a navigation stack with header (title, automatic back button when `stack.can_pop()`,
+/// optional trailing header content) and only the visible top screen's body.
+///
+/// Transition notes (engine constraints):
+/// - Push slides the entering screen in from the right by 24 pt via `View.spring` (`ui.motion.SWIFT`),
+///   which snaps immediately to rest under `MotionPref.Reduced` and `MotionPref.Instant`.
+/// - Leaving screens dissolve via `Style.fade_exit` ghosts (excluded from layout and hit testing).
+///   `ui` has no paint-time `enter_dx` and exit ghosts cannot translate horizontally, so pop and
+///   replace use a clean fade rather than a glitchy negative-offset layout hack.
+@inline
+pub fn nav_stack_with_trailing<Route, Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    stack: Stack<Route>,
+    move on_back: Msg,
+    theme: ui.tokens.Theme,
+    title_of: Route -> str,
+    draw_trailing: (mut ui.View<Msg>, Route) -> (),
+    draw_body: (mut ui.View<Msg>, Route) -> (),
+) {
+    let t = nav_theme(theme)
+    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
+    let stage_st = v.style(ui.Style { bg: .Some(t.bg), clip_children: true })
+    let screen_st = v.style(ui.Style { bg: .Some(t.bg), fade_exit: true })
+    let back_opt: Option<Msg> = if stack.can_pop() { .Some(move on_back) } else { .None }
+    let top_id = stack.top_id()
+    let title = title_of(stack.top())
+
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        nav_header(mut v, "header", title, move back_opt, theme) { mut v =>
+            draw_trailing(mut v, stack.top())
+        }
+        let target = stack.push_seq.to_f32()
+        let pos = v.spring("slide", target, ui.motion.SWIFT)
+        let rem = target - pos
+        let clamped = if rem < 0.0 { 0.0 } else if rem > 1.0 { 1.0 } else { rem }
+        let dx = clamped * SLIDE_OFFSET_PT
+        v.row("stage", ui.Box { w: .Fill, h: .Fill, style: stage_st }) { mut v =>
+            if dx > 0.01 {
+                v.spacer("slide-lead", .Fixed(dx), .Fill)
+            }
+            v.col_at("screen", top_id, ui.Box { w: .Fill, h: .Fill, style: screen_st }) { mut v =>
+                draw_body(mut v, stack.top())
+            }
+        }
+    }
+}
+
+/// Draws a navigation stack with header (title and automatic back button) and the visible top
+/// screen's body, with no trailing header controls.
+@inline
+pub fn nav_stack<Route, Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    stack: Stack<Route>,
+    move on_back: Msg,
+    theme: ui.tokens.Theme,
+    title_of: Route -> str,
+    draw_body: (mut ui.View<Msg>, Route) -> (),
+) {
+    let t = nav_theme(theme)
+    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
+    let stage_st = v.style(ui.Style { bg: .Some(t.bg), clip_children: true })
+    let screen_st = v.style(ui.Style { bg: .Some(t.bg), fade_exit: true })
+    let back_opt: Option<Msg> = if stack.can_pop() { .Some(move on_back) } else { .None }
+    let top_id = stack.top_id()
+    let title = title_of(stack.top())
+
+    v.col(key, ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        nav_header(mut v, "header", title, move back_opt, theme) { mut _v => }
+        let target = stack.push_seq.to_f32()
+        let pos = v.spring("slide", target, ui.motion.SWIFT)
+        let rem = target - pos
+        let clamped = if rem < 0.0 { 0.0 } else if rem > 1.0 { 1.0 } else { rem }
+        let dx = clamped * SLIDE_OFFSET_PT
+        v.row("stage", ui.Box { w: .Fill, h: .Fill, style: stage_st }) { mut v =>
+            if dx > 0.01 {
+                v.spacer("slide-lead", .Fixed(dx), .Fill)
+            }
+            v.col_at("screen", top_id, ui.Box { w: .Fill, h: .Fill, style: screen_st }) { mut v =>
+                draw_body(mut v, stack.top())
+            }
+        }
+    }
+}
+
+/// Draws a bottom tab bar with equal-width icon + label tabs, >= 44 pt touch targets,
+/// `Role.Button` accessibility nodes, and `SELECTABLE` / `SELECTED` flags.
+/// Emits nothing when `items` is empty.
+@inline
+pub fn tab_bar<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    tabs: Tabs,
+    items: [TabItem],
+    theme: ui.tokens.Theme,
+    pick: u64 -> Msg,
+) {
+    if items.len() == 0u64 { return }
+    let t = nav_theme(theme)
+    let bar_st = v.style(ui.Style { bg: .Some(t.surface) })
+    let active_bg = t.accent.with_alpha(0.14)
+    let hover_bg = t.text.with_alpha(0.06)
+    let pressed_bg = t.text.with_alpha(0.12)
+
+    v.col(key, ui.Box { w: .Fill, h: .Hug, style: bar_st }) { mut v =>
+        ui.kit.divider_h(mut v, "rule", theme)
+        v.row("items", ui.Box { w: .Fill, h: .Fixed(TAB_BAR_HEIGHT), gap: 4.0, align: .Center, pad: ui.Insets.xy(4.0, 4.0) }) { mut v =>
+            for i in 0u64..items.len() {
+                let selected = tabs.is_selected(i)
+                let ink = if selected { t.accent } else { t.muted }
+                let bg = if selected { active_bg } else { ui.Color.clear() }
+                let item_st = v.style(ui.Style {
+                    radius: 8.0
+                    bg: .Some(bg)
+                    hover_bg: .Some(hover_bg)
+                    pressed_bg: .Some(pressed_bg)
+                    color: .Some(ink)
+                })
+                let weight: u8 = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+                let label_st = v.style(ui.Style {
+                    font: ui.Font.sized(TAB_LABEL_PT, weight)
+                    color: .Some(ink)
+                })
+                v.col_ix(i, ui.Box {
+                    w: .Fill
+                    h: .Fill
+                    min_w: TOUCH_MIN
+                    min_h: TOUCH_MIN
+                    gap: 2.0
+                    align: .Center
+                    justify: .Center
+                    style: item_st
+                }) { mut v =>
+                    v.on_click(pick(i))
+                    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, items[i].label)
+                    v.system_symbol("icon", items[i].icon, 22.0, 18.0, weight, ui.IconTint.Color { color: ink })
+                    v.text("label", items[i].label, label_st)
+                    v.decorative()
+                }
+            }
+        }
+    }
+}
+
+/// Draws a tabbed layout with the active tab's content filling the area above a bottom `tab_bar`.
+/// Only the active tab is drawn and laid out; give each tab's `nav_stack` its own `key` so
+/// per-tab scroll offsets and push-slide springs stay independent.
+@inline
+pub fn tab_scaffold<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    tabs: Tabs,
+    items: [TabItem],
+    theme: ui.tokens.Theme,
+    pick: u64 -> Msg,
+    body: (mut ui.View<Msg>, u64) -> (),
+) {
+    v.col(key, ui.Box.fill()) { mut v =>
+        v.col("content", ui.Box.fill()) { mut v =>
+            body(mut v, tabs.selected)
+        }
+        tab_bar(mut v, "bar", tabs, items, theme, { i => pick(i) })
+    }
+}
+
+/// Draws a modal bottom sheet over the current screen when `sheet.is_open()`.
+///
+/// Call this as a sibling after your main content inside a filling `v.stack(...)`.
+/// When closed, declares zero nodes. When open, draws a full-viewport dimmed backdrop
+/// (`overlay: true, blocks_input: true`, matching `ui.kit.drawer` scrim opacity) that closes on
+/// tap and blocks pointer, keyboard, and accessibility access behind it, plus a `Role.Dialog`
+/// bottom panel with a 17 pt title, an accessible >= 44 pt `"Close"` button, Escape dismissal,
+/// and the sheet content drawn by `draw_body`.
+@inline
+pub fn nav_sheet<Route, Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    key: str,
+    sheet: Sheet<Route>,
+    move on_close: Msg,
+    theme: ui.tokens.Theme,
+    title_of: Route -> str,
+    draw_body: (mut ui.View<Msg>, Route) -> (),
+) {
+    let .Some(route) = sheet.current() else {
+        let _ = move on_close
+        return
+    }
+    let t = nav_theme(theme)
+    let scrim_alpha: f32 = if theme is .Dark { 0.56 } else { 0.36 }
+    let scrim_base = if theme is .Dark { t.bg } else { t.text }
+    let scrim = scrim_base.with_alpha(scrim_alpha)
+    let border = t.subtle.with_alpha(0.35)
+    let vh = v.vp().h
+    let max_panel_h: f32 = if vh > 0.0 { vh * 0.85 } else { 0.0 }
+
+    let stack_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(scrim)
+    })
+    let backdrop_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        pad: ui.Insets.zero()
+    })
+    let panel_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(t.surface)
+        border_w: 1.0
+        border: .Some(border)
+        radii: .Some(ui.CornerRadii.new(SHEET_RADIUS, SHEET_RADIUS, 0.0, 0.0))
+        pad: ui.Insets.all(16.0)
+        shadow_blur: 16.0
+        shadow_alpha: 0.24
+    })
+    let title_st = v.style(ui.Style {
+        font: ui.Font.sized(TITLE_FONT_PT, ui.FACE_SEMIBOLD)
+        color: .Some(t.text)
+    })
+    // 17 pt font (~20.9 pt line) + 24 pt vertical pad -> >= 44 pt touch target while keeping inner text height <= 2.2x font size.
+    let close_st = v.style(ui.Style {
+        font: ui.Font.sized(BODY_FONT_PT, ui.FACE_MEDIUM)
+        pad: ui.Insets.xy(14.0, 12.0)
+        radius: 8.0
+        bg: .Some(t.accent.with_alpha(0.14))
+        hover_bg: .Some(t.accent.with_alpha(0.22))
+        pressed_bg: .Some(t.accent.with_alpha(0.30))
+        color: .Some(t.accent)
+    })
+
+    let title = title_of(route)
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: stack_st }) { mut v =>
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
+        v.on_click(on_close.clone())
+        v.decorative()
+        v.col("anchor", ui.Box.fill()) { mut v =>
+            v.spacer("scrim-gap", .Fixed(0.0), .Fill)
+            v.col("panel", ui.Box {
+                w: .Fill
+                h: .Hug
+                min_h: 120.0
+                max_h: max_panel_h
+                gap: 12.0
+                style: panel_st
+            }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, on_close.clone())
+                v.row("header", ui.Box { w: .Fill, h: .Hug, min_h: TOUCH_MIN, gap: 8.0, align: .Center }) { mut v =>
+                    v.text_box("title", title, .Fill, .Hug, title_st)
+                    v.button_box("close", "Close", .Hug, .Hug, close_st, on_close.clone())
+                }
+                ui.kit.divider_h(mut v, "rule", theme)
+                v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                    draw_body(mut v, route)
+                }
+            }
+        }
+    }
+    let _ = move on_close
+}

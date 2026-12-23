@@ -1,0 +1,739 @@
+/// Headless tests and a compact complete reference app for `blood_mobile_host`'s navigation library.
+namespace blood_mobile_host_navigation_tests
+
+// ---------------------------------------------------------------------------
+// Complete reference app: tabs (each with its own typed stack), header with
+// trailing button, scrollable screens, modal sheet, and host Back handler.
+// ---------------------------------------------------------------------------
+
+@derive(Eq, Show)
+pub enum FeedRoute {
+    Home
+    Article { id: u64, title: str }
+    Author { name: str }
+}
+
+@derive(Eq, Show)
+pub enum SettingsRoute {
+    Menu
+    Detail { section: str }
+}
+
+@derive(Eq, Show)
+pub enum SheetRoute {
+    Share { title: str }
+    About
+}
+
+pub enum DemoMsg {
+    SelectTab { index: u64 }
+    OpenArticle { id: u64, title: str }
+    OpenAuthor { name: str }
+    OpenSettingsDetail { section: str }
+    OpenSheet { route: SheetRoute }
+    CloseSheet
+    Back
+    RecordHit { tag: str }
+}
+
+pub struct DemoApp {
+    pub tabs: blood_mobile_host.Tabs = blood_mobile_host.Tabs.new(2u64)
+    pub feed: blood_mobile_host.Stack<FeedRoute> = blood_mobile_host.Stack.new<FeedRoute>(.Home)
+    pub settings: blood_mobile_host.Stack<SettingsRoute> = blood_mobile_host.Stack.new<SettingsRoute>(.Menu)
+    pub sheet: blood_mobile_host.Sheet<SheetRoute> = blood_mobile_host.Sheet.closed<SheetRoute>()
+    pub theme: ui.tokens.Theme = .Dark
+    pub hits: Vec<str> = []
+}
+
+/// Host entry point for Android Back / iOS edge-swipe: closes the sheet first, then pops the
+/// active tab's stack. Returns `false` at root with no sheet so Android can close the activity.
+pub fn DemoApp.handle_back(mut s: DemoApp) -> bool {
+    match s.tabs.selected {
+        0u64 => blood_mobile_host.nav_back(mut s.feed, mut s.sheet)
+        1u64 => blood_mobile_host.nav_back(mut s.settings, mut s.sheet)
+        _ => s.sheet.close()
+    }
+}
+
+priv fn demo_tab_items() -> [blood_mobile_host.TabItem; 2] {
+    [
+        blood_mobile_host.TabItem { icon: "house", label: "Feed" },
+        blood_mobile_host.TabItem { icon: "gearshape", label: "Settings" },
+    ]
+}
+
+priv fn feed_title(r: FeedRoute) -> str {
+    match r {
+        .Home => "Feed"
+        .Article { id: _, title } => title.clone()
+        .Author { name } => name.clone()
+    }
+}
+
+priv fn settings_title(r: SettingsRoute) -> str {
+    match r {
+        .Menu => "Settings"
+        .Detail { section } => section.clone()
+    }
+}
+
+priv fn sheet_title(r: SheetRoute) -> str {
+    match r {
+        .Share { title } => "Share $title"
+        .About => "About"
+    }
+}
+
+priv fn phone_row_style(mut v: ui.View<DemoMsg>, theme: ui.tokens.Theme) -> ui.StyleId {
+    let t = match theme { .Dark => ui.Theme.dark(), .Light => ui.Theme.light() }
+    // 17 pt font (~20.9 pt line) + 24 pt vertical padding -> >= 44 pt touch target while keeping inner text height <= 2.2x font size.
+    v.style(ui.Style {
+        font: ui.Font.sized(17.0, ui.FACE_REGULAR)
+        pad: ui.Insets.xy(14.0, 12.0)
+        radius: 10.0
+        bg: .Some(t.surface)
+        hover_bg: .Some(t.text.with_alpha(0.08))
+        pressed_bg: .Some(t.text.with_alpha(0.14))
+        color: .Some(t.text)
+    })
+}
+
+priv fn demo_draw(s: DemoApp, mut v: ui.View<DemoMsg>) {
+    let t = match s.theme { .Dark => ui.Theme.dark(), .Light => ui.Theme.light() }
+    let body_st = v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_REGULAR), color: .Some(t.text) })
+    let action_st = v.style(ui.Style {
+        font: ui.Font.sized(17.0, ui.FACE_MEDIUM)
+        pad: ui.Insets.xy(12.0, 12.0)
+        radius: 8.0
+        bg: .Some(t.accent.with_alpha(0.14))
+        color: .Some(t.accent)
+    })
+    let row_st = phone_row_style(mut v, s.theme)
+    let tab_items = demo_tab_items()
+
+    v.stack("root", ui.Box.fill()) { mut v =>
+        blood_mobile_host.tab_scaffold(mut v, "tabs", s.tabs, tab_items, s.theme, { i => DemoMsg.SelectTab { index: i } }) { mut v, active =>
+            match active {
+                0u64 => {
+                    blood_mobile_host.nav_stack_with_trailing(
+                        mut v,
+                        "feed-stack",
+                        s.feed,
+                        .Back,
+                        s.theme,
+                        { r => feed_title(r) },
+                        { mut v, route =>
+                            match route {
+                                .Home => v.button_box("about", "About", .Hug, .Hug, action_st, .OpenSheet { route: .About })
+                                .Article { id: _, title } => v.button_box("share", "Share", .Hug, .Hug, action_st, .OpenSheet { route: .Share { title: title.clone() } })
+                                .Author { .. } => ()
+                            }
+                        },
+                        { mut v, route =>
+                            match route {
+                                .Home => {
+                                    v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+                                        v.button_box("root-action", "Root Ping", .Fill, .Hug, row_st, .RecordHit { tag: "root" })
+                                        for i in 1u64..=20u64 {
+                                            v.button_box(
+                                                "article-$i",
+                                                "Article #$i",
+                                                .Fill,
+                                                .Hug,
+                                                row_st,
+                                                .OpenArticle { id: i, title: "Story $i" },
+                                            )
+                                        }
+                                    }
+                                }
+                                .Article { id, title } => {
+                                    v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+                                        v.button_box("detail-action", "Detail Ping #$id", .Fill, .Hug, row_st, .RecordHit { tag: "detail-$id" })
+                                        v.text("summary", "Reading $title (id=$id)", body_st)
+                                        v.button_box("author", "View Author", .Fill, .Hug, row_st, .OpenAuthor { name: "Ada #$id" })
+                                        for i in 1u64..=18u64 {
+                                            v.button_box("para-$i", "Paragraph $i", .Fill, .Hug, row_st, .RecordHit { tag: "p-$i" })
+                                        }
+                                    }
+                                }
+                                .Author { name } => {
+                                    v.col("author-body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+                                        v.text("bio", "Profile for $name", body_st)
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+                1u64 => {
+                    blood_mobile_host.nav_stack(mut v, "settings-stack", s.settings, .Back, s.theme, { r => settings_title(r) }) { mut v, route =>
+                        match route {
+                            .Menu => {
+                                v.col("menu", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+                                    v.button_box("open-display", "Display", .Fill, .Hug, row_st, .OpenSettingsDetail { section: "Display" })
+                                }
+                            }
+                            .Detail { section } => {
+                                v.col("detail", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+                                    v.text("section", "Options for $section", body_st)
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => ()
+            }
+        }
+        blood_mobile_host.nav_sheet(mut v, "sheet", s.sheet, .CloseSheet, s.theme, { r => sheet_title(r) }) { mut v, route =>
+            match route {
+                .Share { title } => {
+                    v.text("share-msg", "Sharing $title", body_st)
+                    v.button_box("confirm-share", "Copy Link", .Fill, .Hug, row_st, .RecordHit { tag: "share:$title" })
+                }
+                .About => {
+                    v.text("about-msg", "Blood Mobile Navigation Demo", body_st)
+                    v.button_box("confirm-about", "OK", .Fill, .Hug, row_st, .CloseSheet)
+                }
+            }
+        }
+    }
+}
+
+priv fn demo_on(mut s: DemoApp, move msg: DemoMsg, move cmds: ui.Cmds<DemoMsg>) -> ui.Cmds<DemoMsg> {
+    match move msg {
+        .SelectTab { index } => { let _ = s.tabs.select(index) }
+        .OpenArticle { id, title } => s.feed.push(.Article { id, title: move title })
+        .OpenAuthor { name } => s.feed.push(.Author { name: move name })
+        .OpenSettingsDetail { section } => s.settings.push(.Detail { section: move section })
+        .OpenSheet { route } => s.sheet.open(move route)
+        .CloseSheet => { let _ = s.sheet.close() }
+        .Back => { let _ = s.handle_back() }
+        .RecordHit { tag } => s.hits.push(move tag)
+    }
+    cmds
+}
+
+impl ui.App<DemoMsg> for DemoApp {
+    fn draw(s: DemoApp, mut v: ui.View<DemoMsg>) { demo_draw(s, mut v) }
+    fn on(mut s: DemoApp, msg: DemoMsg, mut cmds: ui.Cmds<DemoMsg>) {
+        cmds = demo_on(mut s, msg.clone(), move cmds)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Headless test helpers
+// ---------------------------------------------------------------------------
+
+priv const FRAME_NS: u64 = 16_666_667u64
+
+priv fn open_demo(pref: ui.MotionPref) -> (ui.Scene<DemoMsg>, ui.Window, DemoApp) {
+    let w = ui.Scene.open<DemoMsg>(256u64, 390.0, 720.0)
+    w.prefer(pref)
+    let sh = ui.Window.headless(.Dark)
+    let app = DemoApp {}
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    (move w, move sh, move app)
+}
+
+priv fn step_at(mut w: ui.Scene<DemoMsg>, mut app: DemoApp, mut sh: ui.Window, now_ns: u64) -> ui.engine.FrameKind {
+    w.input(mut app, .Tick { now_ns })
+    w.step(app, mut sh, ui.OutlineText {})
+}
+
+priv fn tap_xy(mut w: ui.Scene<DemoMsg>, mut app: DemoApp, mut sh: ui.Window, x: f32, y: f32) {
+    w.input(mut app, .Move { x, y })
+    w.input(mut app, .Down { x, y })
+    w.input(mut app, .Up { x, y })
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+}
+
+priv fn tap_id(mut w: ui.Scene<DemoMsg>, mut app: DemoApp, mut sh: ui.Window, id: ui.Id) {
+    let .Some(r) = w.rect_of(id) else {
+        assert false
+        return
+    }
+    tap_xy(mut w, mut app, mut sh, r.x + r.w * 0.5, r.y + r.h * 0.5)
+}
+
+priv fn bytes_eq_span(buf: [u8], off: u32, len: u32, want: [u8]) -> bool {
+    let a = off.to_u64()
+    let n = len.to_u64()
+    if n != want.len() || a > buf.len() || n > buf.len() - a { return false }
+    for i in 0u64..n {
+        if buf[a + i] != want[i] { return false }
+    }
+    true
+}
+
+priv fn frame_bytes(w: ui.Scene<DemoMsg>, sh: ui.Window) -> [u8] {
+    if sh.core.fb.text.len() > 0u64 { sh.core.fb.text.view_of() } else { w.slab.v.decl.bytes.view_of() }
+}
+
+priv fn has_text_run(w: ui.Scene<DemoMsg>, sh: ui.Window, want: str) -> bool {
+    let buf = frame_bytes(w, sh)
+    for r in sh.core.fb.runs {
+        if bytes_eq_span(buf, r.byte_off, r.byte_len, want) { return true }
+    }
+    false
+}
+
+priv fn has_icon_symbol(w: ui.Scene<DemoMsg>, sh: ui.Window, want: str) -> bool {
+    let buf = frame_bytes(w, sh)
+    for ic in sh.core.fb.icons {
+        if bytes_eq_span(buf, ic.byte_off, ic.byte_len, want) { return true }
+    }
+    false
+}
+
+priv fn feed_stack_id() -> ui.Id {
+    ui.key("root").child("tabs").child("content").child("feed-stack")
+}
+
+priv fn settings_stack_id() -> ui.Id {
+    ui.key("root").child("tabs").child("content").child("settings-stack")
+}
+
+priv fn tab_item_id(index: u64) -> ui.Id {
+    ui.key("root").child("tabs").child("bar").child("items").index(index)
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+test "stack push, pop, replace, reset, top, depth, can_pop, and back semantics" {
+    let s = blood_mobile_host.Stack.new<FeedRoute>(.Home)
+    assert s.depth() == 1u64
+    assert !s.can_pop()
+    assert s.top() == .Home
+    let root_id = s.top_id()
+
+    // Popping or calling back on the root screen is a no-op returning false.
+    assert !s.pop()
+    assert !s.back()
+    assert s.depth() == 1u64
+    assert s.top_id() == root_id
+
+    // Push typed route data and verify depth, top, and fresh entry id.
+    s.push(.Article { id: 42u64, title: "Hello" })
+    assert s.depth() == 2u64
+    assert s.can_pop()
+    assert s.top() == .Article { id: 42u64, title: "Hello" }
+    let first_visit_id = s.top_id()
+    assert first_visit_id != root_id
+
+    // Replace swaps top in place at the same depth with a fresh entry id.
+    s.replace(.Article { id: 99u64, title: "Replaced" })
+    assert s.depth() == 2u64
+    assert s.top() == .Article { id: 99u64, title: "Replaced" }
+    let replaced_id = s.top_id()
+    assert replaced_id != first_visit_id && replaced_id != root_id
+
+    // Push deeper, then pop returns true and restores the previous entry and its id.
+    s.push(.Author { name: "Grace" })
+    assert s.depth() == 3u64
+    assert s.pop()
+    assert s.depth() == 2u64
+    assert s.top_id() == replaced_id
+    assert s.top() == .Article { id: 99u64, title: "Replaced" }
+
+    // Popping back to root restores root's original entry id.
+    assert s.back()
+    assert s.depth() == 1u64
+    assert !s.can_pop()
+    assert s.top_id() == root_id
+
+    // Pushing again at depth 2 gets a brand-new id (not reused from earlier visits).
+    s.push(.Article { id: 42u64, title: "Hello" })
+    assert s.top_id() != first_visit_id && s.top_id() != replaced_id
+
+    // Reset collapses back to a single new root entry.
+    s.reset(.Author { name: "Fresh Root" })
+    assert s.depth() == 1u64
+    assert !s.can_pop()
+    assert s.top() == .Author { name: "Fresh Root" }
+    assert s.top_id() != root_id
+}
+
+test "nav_back closes sheet first, then pops stack, then returns false at root" {
+    let stack = blood_mobile_host.Stack.new<FeedRoute>(.Home)
+    let sheet = blood_mobile_host.Sheet.closed<SheetRoute>()
+
+    assert !sheet.is_open()
+    assert !blood_mobile_host.nav_back(mut stack, mut sheet)
+
+    stack.push(.Article { id: 7u64, title: "Deep" })
+    sheet.open(.Share { title: "Deep" })
+    assert sheet.is_open()
+
+    // First Back closes sheet without popping stack.
+    assert blood_mobile_host.nav_back(mut stack, mut sheet)
+    assert !sheet.is_open()
+    assert stack.depth() == 2u64
+    assert stack.top() == .Article { id: 7u64, title: "Deep" }
+
+    // Second Back pops stack to root.
+    assert blood_mobile_host.nav_back(mut stack, mut sheet)
+    assert stack.depth() == 1u64
+    assert stack.top() == .Home
+
+    // Third Back at root with no sheet returns false.
+    assert !blood_mobile_host.nav_back(mut stack, mut sheet)
+}
+
+test "tabs state enforces bounds and reports selection changes" {
+    let tabs = blood_mobile_host.Tabs.new(3u64)
+    assert tabs.selected == 0u64
+    assert tabs.is_selected(0u64)
+    assert !tabs.is_selected(1u64)
+    assert !tabs.select(0u64)
+    assert !tabs.select(3u64)
+    assert tabs.select(2u64)
+    assert tabs.selected == 2u64
+    assert tabs.is_selected(2u64)
+    assert !tabs.is_selected(0u64)
+}
+
+test "typed route data renders in header and body, and back button tap pops the screen" {
+    let (w, sh, app) = open_demo(.Instant)
+    let fstack = feed_stack_id()
+    let back_id = fstack.child("header").child("bar").child("back")
+
+    // Root screen has no back button and renders its title.
+    assert w.slab.v.decl.find(back_id) is .None
+    assert has_text_run(w, sh, "Feed")
+
+    // Tap Article #3 to push a typed route carrying id=3 and title="Story 3".
+    let root_screen = fstack.child("stage").child("screen").index(app.feed.top_id())
+    tap_id(mut w, mut app, mut sh, root_screen.child("list").child("article-3"))
+    assert app.feed.depth() == 2u64
+    assert app.feed.top() == .Article { id: 3u64, title: "Story 3" }
+    assert has_text_run(w, sh, "Story 3")
+    assert has_text_run(w, sh, "Reading Story 3 (id=3)")
+
+    // Back button appears with symbol "chevron.left", >= 44x44 touch target, and Role.Button.
+    assert has_icon_symbol(w, sh, "chevron.left")
+    let .Some(back_rect) = w.rect_of(back_id) else { assert false; return }
+    assert back_rect.w >= 44.0 && back_rect.h >= 44.0
+    let .Some(back_sem) = w.a11y.node(back_id) else { assert false; return }
+    assert back_sem.role == .Button
+
+    // Tapping the back button pops back to the root screen.
+    tap_id(mut w, mut app, mut sh, back_id)
+    assert app.feed.depth() == 1u64
+    assert app.feed.top() == .Home
+    assert w.slab.v.decl.find(back_id) is .None
+}
+
+test "only the top screen is laid out and receives taps" {
+    let (w, sh, app) = open_demo(.Instant)
+    let fstack = feed_stack_id()
+    let root_id = app.feed.top_id()
+    let root_btn = fstack.child("stage").child("screen").index(root_id).child("list").child("root-action")
+    let .Some(root_rect) = w.rect_of(root_btn) else { assert false; return }
+    assert root_rect.h >= 44.0
+
+    // Tap root button while root is on top.
+    tap_xy(mut w, mut app, mut sh, root_rect.x + root_rect.w * 0.5, root_rect.y + root_rect.h * 0.5)
+    assert app.hits.len() == 1u64 && app.hits[0u64] == "root"
+
+    // Push Article #5 (its top button sits in the exact same coordinates as root-action).
+    tap_id(mut w, mut app, mut sh, fstack.child("stage").child("screen").index(root_id).child("list").child("article-5"))
+    let detail_id = app.feed.top_id()
+    assert detail_id != root_id
+
+    // Hidden root screen is NOT declared or laid out.
+    assert w.slab.v.decl.find(fstack.child("stage").child("screen").index(root_id)) is .None
+    assert w.slab.v.decl.find(fstack.child("stage").child("screen").index(detail_id)) is .Some(_)
+
+    // Tapping the exact coordinates of root-action now hits ONLY the top screen's detail-action.
+    tap_xy(mut w, mut app, mut sh, root_rect.x + root_rect.w * 0.5, root_rect.y + root_rect.h * 0.5)
+    assert app.hits.len() == 2u64
+    assert app.hits[1u64] == "detail-5"
+}
+
+test "sheet blocks taps behind it, closes on backdrop tap, and has an accessible close action" {
+    let (w, sh, app) = open_demo(.Instant)
+    let fstack = feed_stack_id()
+    let sheet_id = ui.key("root").child("sheet")
+    let panel_id = sheet_id.child("anchor").child("panel")
+    let close_id = panel_id.child("header").child("close")
+    let root_btn = fstack.child("stage").child("screen").index(app.feed.top_id()).child("list").child("root-action")
+    let .Some(root_rect) = w.rect_of(root_btn) else { assert false; return }
+
+    // Closed sheet emits zero nodes.
+    assert w.slab.v.decl.find(sheet_id) is .None
+
+    // Open sheet via the header's trailing "About" button.
+    tap_id(mut w, mut app, mut sh, fstack.child("header").child("bar").child("trailing").child("about"))
+    assert app.sheet.is_open()
+    assert has_text_run(w, sh, "About")
+    assert has_text_run(w, sh, "Blood Mobile Navigation Demo")
+
+    // Accessibility: panel is Role.Dialog, close button is Role.Button with >= 44 pt touch target.
+    let .Some(panel_sem) = w.a11y.node(panel_id) else { assert false; return }
+    assert panel_sem.role == .Dialog
+    let .Some(close_sem) = w.a11y.node(close_id) else { assert false; return }
+    assert close_sem.role == .Button && close_sem.label_len == 5u32
+    let .Some(close_rect) = w.rect_of(close_id) else { assert false; return }
+    assert close_rect.w >= 44.0 && close_rect.h >= 44.0
+
+    // Tapping inside the sheet panel (away from close) does NOT dismiss it.
+    let .Some(panel_rect) = w.rect_of(panel_id) else { assert false; return }
+    tap_xy(mut w, mut app, mut sh, panel_rect.x + 12.0, panel_rect.y + 12.0)
+    assert app.sheet.is_open()
+
+    // Tapping the coordinates of the background root-action button is BLOCKED by the backdrop
+    // and dismisses the sheet instead of firing root-action.
+    assert root_rect.y + root_rect.h * 0.5 < panel_rect.y
+    tap_xy(mut w, mut app, mut sh, root_rect.x + root_rect.w * 0.5, root_rect.y + root_rect.h * 0.5)
+    assert !app.sheet.is_open()
+    assert app.hits.len() == 0u64
+    assert w.slab.v.decl.find(sheet_id) is .None
+
+    // Open a typed Share sheet and verify both an in-sheet action and the Close button work.
+    tap_id(mut w, mut app, mut sh, fstack.child("stage").child("screen").index(app.feed.top_id()).child("list").child("article-2"))
+    tap_id(mut w, mut app, mut sh, fstack.child("header").child("bar").child("trailing").child("share"))
+    assert app.sheet.is_open()
+    assert has_text_run(w, sh, "Share Story 2")
+
+    tap_id(mut w, mut app, mut sh, panel_id.child("body").child("confirm-share"))
+    assert app.hits.len() == 1u64 && app.hits[0u64] == "share:Story 2"
+    assert app.sheet.is_open()
+
+    tap_id(mut w, mut app, mut sh, close_id)
+    assert !app.sheet.is_open()
+
+    // Escape key also dismisses an open sheet, and Light theme renders cleanly.
+    app.theme = .Light
+    app.sheet.open(.About)
+    w.invalidate()
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    assert app.sheet.is_open()
+    w.input(mut app, .Key { key: .Escape })
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    assert !app.sheet.is_open()
+}
+
+test "tab switching preserves each tab's stack and exposes >= 44 pt accessible tab items" {
+    let (w, sh, app) = open_demo(.Instant)
+    let tab0 = tab_item_id(0u64)
+    let tab1 = tab_item_id(1u64)
+
+    // Both tab targets are >= 44x44 pt, carry icons + labels, and expose Role.Button + SELECTED state.
+    let .Some(r0) = w.rect_of(tab0) else { assert false; return }
+    let .Some(r1) = w.rect_of(tab1) else { assert false; return }
+    assert r0.w >= 44.0 && r0.h >= 44.0
+    assert r1.w >= 44.0 && r1.h >= 44.0
+    assert has_icon_symbol(w, sh, "house")
+    assert has_icon_symbol(w, sh, "gearshape")
+    assert has_text_run(w, sh, "Feed")
+    assert has_text_run(w, sh, "Settings")
+
+    let .Some(s0) = w.a11y.node(tab0) else { assert false; return }
+    let .Some(s1) = w.a11y.node(tab1) else { assert false; return }
+    assert s0.role == .Button && s0.flags == (ui.SELECTABLE | ui.SELECTED)
+    assert s1.role == .Button && s1.flags == ui.SELECTABLE
+
+    // Push deep on Tab 0 (Feed: Home -> Article #4 -> Author).
+    let fstack = feed_stack_id()
+    tap_id(mut w, mut app, mut sh, fstack.child("stage").child("screen").index(app.feed.top_id()).child("list").child("article-4"))
+    tap_id(mut w, mut app, mut sh, fstack.child("stage").child("screen").index(app.feed.top_id()).child("list").child("author"))
+    assert app.feed.depth() == 3u64
+    assert app.feed.top() == .Author { name: "Ada #4" }
+
+    // Switch to Tab 1 (Settings); Tab 0 stack is no longer laid out, selected state moves.
+    tap_id(mut w, mut app, mut sh, tab1)
+    assert app.tabs.selected == 1u64
+    assert w.slab.v.decl.find(fstack) is .None
+    let sstack = settings_stack_id()
+    assert w.slab.v.decl.find(sstack) is .Some(_)
+
+    let .Some(s0b) = w.a11y.node(tab0) else { assert false; return }
+    let .Some(s1b) = w.a11y.node(tab1) else { assert false; return }
+    assert s0b.flags == ui.SELECTABLE
+    assert s1b.flags == (ui.SELECTABLE | ui.SELECTED)
+
+    // Push on Tab 1 (Settings: Menu -> Detail("Display")).
+    tap_id(mut w, mut app, mut sh, sstack.child("stage").child("screen").index(app.settings.top_id()).child("menu").child("open-display"))
+    assert app.settings.depth() == 2u64
+    assert app.settings.top() == .Detail { section: "Display" }
+
+    // Switch back to Tab 0 -> Tab 0 still sits at depth 3 (Author "Ada #4").
+    tap_id(mut w, mut app, mut sh, tab0)
+    assert app.tabs.selected == 0u64
+    assert app.feed.depth() == 3u64
+    assert app.feed.top() == .Author { name: "Ada #4" }
+    assert has_text_run(w, sh, "Profile for Ada #4")
+
+    // Switch back to Tab 1 -> Tab 1 still sits at depth 2 (Detail "Display").
+    tap_id(mut w, mut app, mut sh, tab1)
+    assert app.settings.depth() == 2u64
+    assert app.settings.top() == .Detail { section: "Display" }
+    assert has_text_run(w, sh, "Options for Display")
+}
+
+test "scroll position survives push then pop and does not leak to a fresh push at the same depth" {
+    let (w, sh, app) = open_demo(.Instant)
+    let fstack = feed_stack_id()
+    let root_id = app.feed.top_id()
+    let root_scroll = fstack.child("stage").child("screen").index(root_id).child("list")
+    let .Some(sr) = w.rect_of(root_scroll) else { assert false; return }
+
+    // Scroll root list down by 180 pt.
+    w.input(mut app, .Wheel { x: sr.x + 20.0, y: sr.y + 40.0, dy: 180.0 })
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    let saved_root_scroll = w.scroll_of(root_scroll)
+    assert saved_root_scroll > 100.0
+
+    // Push Article #1 (depth 2, fresh entry id) and verify its scroll starts at 0.
+    app.feed.push(.Article { id: 1u64, title: "Story 1" })
+    w.invalidate()
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    let first_detail_id = app.feed.top_id()
+    let first_detail_scroll = fstack.child("stage").child("screen").index(first_detail_id).child("list")
+    assert w.scroll_of(first_detail_scroll) == 0.0
+
+    // Scroll the pushed screen to a distinct offset.
+    w.input(mut app, .Wheel { x: sr.x + 20.0, y: sr.y + 40.0, dy: 90.0 })
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    assert w.scroll_of(first_detail_scroll) > 50.0
+
+    // Pop back to root -> root's scroll offset is preserved intact.
+    assert app.feed.pop()
+    w.invalidate()
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    assert w.scroll_of(root_scroll) == saved_root_scroll
+
+    // Push another screen at depth 2 -> fresh entry id starts at scroll 0, not 90.
+    app.feed.push(.Article { id: 1u64, title: "Story 1" })
+    w.invalidate()
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    let second_detail_id = app.feed.top_id()
+    assert second_detail_id != first_detail_id
+    let second_detail_scroll = fstack.child("stage").child("screen").index(second_detail_id).child("list")
+    assert w.scroll_of(second_detail_scroll) == 0.0
+
+    // Scroll second detail, then replace it in place -> fresh entry id starts at scroll 0.
+    w.input(mut app, .Wheel { x: sr.x + 20.0, y: sr.y + 40.0, dy: 70.0 })
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    assert w.scroll_of(second_detail_scroll) > 40.0
+    app.feed.replace(.Article { id: 8u64, title: "Story 8" })
+    w.invalidate()
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    let replaced_scroll = fstack.child("stage").child("screen").index(app.feed.top_id()).child("list")
+    assert app.feed.top_id() != second_detail_id
+    assert w.scroll_of(replaced_scroll) == 0.0
+}
+
+test "push transition slides horizontally under Full motion and snaps cleanly under Reduced and Instant" {
+    // Full motion: push starts shifted right by 24 pt and slides smoothly to stage.x.
+    let (wf, shf, appf) = open_demo(.Full)
+    let _ = step_at(mut wf, mut appf, mut shf, FRAME_NS)
+    let fstack = feed_stack_id()
+    let stage = fstack.child("stage")
+    let .Some(stage_rect) = wf.rect_of(stage) else { assert false; return }
+
+    appf.feed.push(.Article { id: 10u64, title: "Sliding" })
+    wf.invalidate()
+    let _ = step_at(mut wf, mut appf, mut shf, FRAME_NS)
+    let pushed_screen = stage.child("screen").index(appf.feed.top_id())
+    let .Some(r_start) = wf.rect_of(pushed_screen) else { assert false; return }
+    assert r_start.x > stage_rect.x + 20.0
+    assert wf.wants_frame_now()
+
+    // Mid-flight: moves left toward stage.x.
+    let _ = step_at(mut wf, mut appf, mut shf, FRAME_NS * 4u64)
+    let .Some(r_mid) = wf.rect_of(pushed_screen) else { assert false; return }
+    assert r_mid.x < r_start.x && r_mid.x > stage_rect.x
+
+    // Leaving screen ghost exists out of hit testing during fade_exit, then settles cleanly.
+    let _ = step_at(mut wf, mut appf, mut shf, 3_000_000_000u64)
+    let .Some(r_end) = wf.rect_of(pushed_screen) else { assert false; return }
+    assert r_end.x == stage_rect.x && r_end.w == stage_rect.w
+    assert !wf.wants_frame_now()
+
+    // Reduced motion: horizontal slide snaps immediately to stage.x on frame 0 (zero spatial slide).
+    let (wr, shr, appr) = open_demo(.Reduced)
+    let _ = step_at(mut wr, mut appr, mut shr, FRAME_NS)
+    appr.feed.push(.Article { id: 10u64, title: "Reduced" })
+    wr.invalidate()
+    let _ = step_at(mut wr, mut appr, mut shr, FRAME_NS)
+    let r_pushed = stage.child("screen").index(appr.feed.top_id())
+    let .Some(rr) = wr.rect_of(r_pushed) else { assert false; return }
+    assert rr.x == stage_rect.x && rr.w == stage_rect.w
+    assert wr.slab.v.decl.find(stage.child("slide-lead")) is .None
+
+    // Instant motion: snaps both geometry and fade immediately with zero ghosts.
+    let (wi, shi, appi) = open_demo(.Instant)
+    let _ = step_at(mut wi, mut appi, mut shi, FRAME_NS)
+    appi.feed.push(.Article { id: 10u64, title: "Instant" })
+    wi.invalidate()
+    let _ = step_at(mut wi, mut appi, mut shi, FRAME_NS)
+    let i_pushed = stage.child("screen").index(appi.feed.top_id())
+    let .Some(ri) = wi.rect_of(i_pushed) else { assert false; return }
+    assert ri.x == stage_rect.x && ri.w == stage_rect.w
+    assert !wi.wants_frame_now()
+    assert wi.slab.shown.exiting_from.to_u64() == wi.slab.shown.id.len()
+}
+
+priv fn empty_tabs_draw(tabs: blood_mobile_host.Tabs, mut v: ui.View<u64>) {
+    let empty_items: Vec<blood_mobile_host.TabItem> = []
+    v.col("root", ui.Box.fill()) { mut v =>
+        blood_mobile_host.tab_bar(mut v, "bar", tabs, empty_items, .Dark, { i => i })
+    }
+}
+
+test "empty tab_bar emits zero nodes" {
+    let w = ui.Scene.open<u64>(32u64, 390.0, 720.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(blood_mobile_host.Tabs.new(0u64), mut sh, ui.OutlineText {}, empty_tabs_draw)
+    assert w.slab.v.decl.len() == 1u64
+    assert w.slab.v.decl.find(ui.key("root").child("bar")) is .None
+}
+
+test "complete reference app end-to-end flow: tabs, stack, sheet, scroll, and host Back" {
+    let (w, sh, app) = open_demo(.Instant)
+    let fstack = feed_stack_id()
+    let root_id = app.feed.top_id()
+    let root_scroll = fstack.child("stage").child("screen").index(root_id).child("list")
+    let .Some(sr) = w.rect_of(root_scroll) else { assert false; return }
+
+    // 1. Scroll Feed, push Article #2, open Share sheet from trailing header button.
+    w.input(mut app, .Wheel { x: sr.x + 20.0, y: sr.y + 40.0, dy: 120.0 })
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    let saved = w.scroll_of(root_scroll)
+    assert saved > 80.0
+
+    app.feed.push(.Article { id: 2u64, title: "Story 2" })
+    w.invalidate()
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    tap_id(mut w, mut app, mut sh, fstack.child("header").child("bar").child("trailing").child("share"))
+    assert app.sheet.is_open()
+
+    // 2. Host Back closes the sheet first without popping the Article screen.
+    assert app.handle_back()
+    w.invalidate()
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    assert !app.sheet.is_open() && app.feed.depth() == 2u64
+
+    // 3. Switch to Settings tab, push Display, host Back pops Settings back to Menu.
+    tap_id(mut w, mut app, mut sh, tab_item_id(1u64))
+    let sstack = settings_stack_id()
+    tap_id(mut w, mut app, mut sh, sstack.child("stage").child("screen").index(app.settings.top_id()).child("menu").child("open-display"))
+    assert app.settings.depth() == 2u64
+    assert app.handle_back()
+    assert app.settings.depth() == 1u64
+    assert !app.handle_back()
+
+    // 4. Switch back to Feed, host Back pops Article #2 back to Home with scroll intact, then returns false.
+    tap_id(mut w, mut app, mut sh, tab_item_id(0u64))
+    assert app.feed.depth() == 2u64
+    assert app.handle_back()
+    w.invalidate()
+    let _ = w.step(app, mut sh, ui.OutlineText {})
+    assert app.feed.depth() == 1u64
+    assert w.scroll_of(root_scroll) == saved
+    assert !app.handle_back()
+}
