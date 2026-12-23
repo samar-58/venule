@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { access, cp, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { chmod, access, cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -608,6 +608,11 @@ export async function stageAndroidCdylibPackage(
   for (const file of appHost) {
     await cp(join(root, "hosts/android", file), join(stageDir, "android/host", file), { force: true });
   }
+  // The pinned renderer is private to its file, so our drawing is hooked in with a small patch.
+  const renderer = join(stageDir, "android/host/vulkan_android.c");
+  await chmod(renderer, 0o644); // The package cache is read-only.
+  const patchError = await runTool(["patch", "-s", renderer, join(root, "hosts/android/vulkan_android.patch")]);
+  if (patchError !== null) throw new Error(`hosts/android/vulkan_android.patch does not fit the locked ui package: ${patchError}`);
 
   await cp(join(root, "package.lock"), join(stageDir, "package.lock"), { force: true });
 

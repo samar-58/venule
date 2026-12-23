@@ -545,23 +545,23 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _inFlight = NO;
     if (blood_last_trap_code()) { NSLog(@"Blood frame failed: %s", blood_last_trap_msg()); _link.paused = YES; return NO; }
     _link.paused = !_retry && !(requests & WantsFrame);
-    if (requests & Snapshot) {
-        NSMutableData *data = [NSMutableData dataWithLength:8192];
-        uint64_t n = blood_ios_snapshot(_handle, data.mutableBytes, data.length);
-        if (n > data.length) {
-            data.length = n;
-            n = blood_ios_snapshot(_handle, data.mutableBytes, data.length);
-        }
-        NSError *error = nil;
-        if (n && n <= data.length) data.length = n;
-        if (!n || n > data.length || ![data writeToURL:_snapshotURL options:NSDataWritingAtomic error:&error])
-            NSLog(@"Cannot save Blood snapshot: %@", error);
-    }
+    if (requests & Snapshot) [self saveState];
     _editorBytes = requests >> 8; // The low byte is flags.
     _handlesBack = (requests & HandlesBack) != 0;
     _wantsKeyboard = (requests & WantsKeyboard) != 0;
     [self syncKeyboard];
     return YES;
+}
+
+- (void)saveState {
+    NSError *error = nil;
+    NSMutableData *data = [NSMutableData dataWithLength:blood_ios_snapshot(_handle, NULL, 0)];
+    if (data.length) {
+        blood_ios_snapshot(_handle, data.mutableBytes, data.length);
+        if (![data writeToURL:_snapshotURL options:NSDataWritingAtomic error:&error]) NSLog(@"Cannot save app state: %@", error);
+    } else {
+        [NSFileManager.defaultManager removeItemAtURL:_snapshotURL error:nil];
+    }
 }
 
 /// Closing the keyboard resizes the surface, which cancels a press in progress. Wait for the finger

@@ -92,6 +92,18 @@ describe("Android NDK compiler shim", () => {
   });
 });
 
+/** The smallest file a unified diff applies to: its context and removed lines, at their line numbers. */
+function patchTarget(patch: string): string {
+  const lines: string[] = [];
+  let at = 0;
+  for (const line of patch.split("\n")) {
+    const hunk = /^@@ -(\d+)/.exec(line);
+    if (hunk) at = Number(hunk[1]) - 1;
+    else if (at > 0 && /^[ -]/.test(line)) lines[at++] = line.slice(1);
+  }
+  return `${Array.from(lines, (line) => line ?? "").join("\n")}\n`;
+}
+
 describe("Android host integration", () => {
   test("validates Android host manifest against blood.mobile.toml, package.blood, and package.lock", async () => {
     const validation = await validateAndroidHost(root);
@@ -213,6 +225,8 @@ describe("Android host integration", () => {
       ]) {
         await Bun.write(join(fakeUi, rel), `// stub ${rel}\n`);
       }
+      const patch = await Bun.file(join(root, "hosts/android/vulkan_android.patch")).text();
+      await Bun.write(join(fakeUi, "android/host/vulkan_android.c"), patchTarget(patch));
 
       const stageDir = join(temp, "stage");
       const staged = await stageAndroidCdylibPackage(root, stageDir, config, {
@@ -221,7 +235,7 @@ describe("Android host integration", () => {
       });
 
       expect(staged.uiHash).toBe(uiHash);
-      expect(staged.stagedSources).toEqual([...config.nativeHostSources, "android/host/app_host.c", "android/host/phone.c"]);
+      expect(staged.stagedSources).toEqual([...config.nativeHostSources, "android/host/app_host.c", "android/host/phone.c", "android/host/shapes.c", "android/host/symbols.c"]);
 
       const stagedManifest = await Bun.file(staged.manifestPath).text();
       expect(stagedManifest).toContain('name: "blood-mobile-android"');
@@ -235,6 +249,7 @@ describe("Android host integration", () => {
       expect(stagedManifest).toContain('libs: ["android", "log", "m", "dl"]');
       expect(await Bun.file(join(stageDir, "src/counter/android.blood")).exists()).toBe(true);
       expect(await Bun.file(join(stageDir, "package.lock")).exists()).toBe(true);
+      expect(await Bun.file(join(stageDir, "android/host/vulkan_android.c")).text()).toContain("shapes_draw(");
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
