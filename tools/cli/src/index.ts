@@ -18,6 +18,7 @@ import {
 } from "../../bench/src/index.ts";
 import { generateArtifacts } from "../../codegen/src/index.ts";
 import {
+  androidBuildEnv,
   packageAndroidResources,
   probeAndroidToolchain,
   stageAndroidCdylibPackage,
@@ -321,7 +322,8 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
     return 1;
   }
 
-  if (!toolchain.ndk.available) {
+  const ndkCc = toolchain.ndk.cc;
+  if (!toolchain.ndk.available || ndkCc === null) {
     output(
       {
         ok: false,
@@ -376,6 +378,7 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
     [compiler, "--json", "build", "--frozen", "--emit", "cdylib", "--target", config.bloodTarget, "-o", soPath],
     {
       cwd: staged.stageDir,
+      env: androidBuildEnv(root, ndkCc),
       stdout: "pipe",
       stderr: "pipe",
     },
