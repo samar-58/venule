@@ -52,9 +52,20 @@ export const COMMANDS = [
     options: [
       { name: "--trace", value: "path", summary: "Benchmark trace JSON" },
       { name: "--artifact", value: "path", summary: "Built artifact to measure" },
+      { name: "--baseline", value: "path", summary: "Baseline benchmark report" },
+      { name: "--thresholds", value: "path", summary: "Benchmark threshold policy" },
+      { name: "--out", value: "path", summary: "Write the benchmark report to this path" },
+      { name: "--fail-on-regression", summary: "Fail when the baseline regresses" },
     ],
   },
-  { name: "release", summary: "Check that release metadata is consistent", options: [] },
+  {
+    name: "release",
+    summary: "Check release metadata and artifact reproducibility",
+    options: [
+      { name: "--dry-run", summary: "Validate release inputs without publishing" },
+      { name: "--out", value: "path", summary: "Write the artifact manifest to this path" },
+    ],
+  },
 ] as const satisfies readonly CommandSpec[];
 
 export type CommandName = (typeof COMMANDS)[number]["name"];

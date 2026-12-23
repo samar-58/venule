@@ -477,6 +477,25 @@ async function build(args: readonly string[], json: boolean): Promise<number> {
 
   const outputPath = optionValue(args, "--out", join(root, "build/blood-mobile-counter"));
   const artifactPath = outputPath.startsWith("/") ? outputPath : join(root, outputPath);
+  const checkProcess = Bun.spawn([compiler, "--json", "check"], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const [checkStdout, checkStderr, checkExitCode] = await Promise.all([
+    new Response(checkProcess.stdout).text(),
+    new Response(checkProcess.stderr).text(),
+    checkProcess.exited,
+  ]);
+  if (checkExitCode !== 0) {
+    const result = {
+      ok: false,
+      command: "build",
+      code: "E_BLOOD_CHECK_FAILED",
+      compiler,
+      artifact: artifactPath,
+      compiler_result: parsedCompilerOutput(checkStdout),
+      stderr: checkStderr.trim() || null,
+    };
+    output(result, json);
+    return checkExitCode || 1;
+  }
   const process = Bun.spawn([compiler, "--json", "build", "--frozen", "-o", artifactPath], {
     cwd: root,
     stdout: "pipe",
@@ -503,6 +522,47 @@ async function build(args: readonly string[], json: boolean): Promise<number> {
     console.log(result.ok ? `Built ${artifactPath}` : `Blood build failed with exit code ${exitCode}`);
   }
   return result.ok ? 0 : exitCode || 1;
+}
+
+function optionArgs(options: ParsedOptions): string[] {
+  const args: string[] = [];
+  for (const [name, value] of options.values) args.push(name, value);
+  for (const flag of options.flags) if (flag !== "--json") args.push(flag);
+  return args;
+}
+
+async function runCommand(args: readonly string[], json: boolean): Promise<number> {
+  const compiler = bloodCompiler();
+  if (compiler === undefined) {
+    output({ ok: false, command: "run", code: "E_COMPILER_UNAVAILABLE", message: "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN." }, json);
+    return 2;
+  }
+  const outputPath = optionValue(args, "--out", join(root, "build/blood-mobile-counter"));
+  const artifactPath = outputPath.startsWith("/") ? outputPath : join(root, outputPath);
+  const check = Bun.spawn([compiler, "--json", "check"], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const [checkStdout, checkStderr, checkExit] = await Promise.all([
+    new Response(check.stdout).text(), new Response(check.stderr).text(), check.exited,
+  ]);
+  if (checkExit !== 0) {
+    output({ ok: false, command: "run", code: "E_BLOOD_CHECK_FAILED", compiler, artifact: artifactPath, compiler_result: parsedCompilerOutput(checkStdout), stderr: checkStderr.trim() || null }, json);
+    return checkExit || 1;
+  }
+  const buildProcess = Bun.spawn([compiler, "--json", "build", "--frozen", "-o", artifactPath], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const [buildStdout, buildStderr, buildExit] = await Promise.all([
+    new Response(buildProcess.stdout).text(), new Response(buildProcess.stderr).text(), buildProcess.exited,
+  ]);
+  if (buildExit !== 0) {
+    output({ ok: false, command: "run", code: "E_BLOOD_BUILD_FAILED", compiler, artifact: artifactPath, compiler_result: parsedCompilerOutput(buildStdout), stderr: buildStderr.trim() || null }, json);
+    return buildExit || 1;
+  }
+  const app = Bun.spawn([artifactPath], { cwd: root, stdin: "inherit", stdout: json ? "pipe" : "inherit", stderr: json ? "pipe" : "inherit" });
+  if (!json) {
+    console.error(`Running ${artifactPath}`);
+    return app.exited;
+  }
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(app.stdout).text(), new Response(app.stderr).text(), app.exited]);
+  output({ ok: exitCode === 0, command: "run", ...(exitCode === 0 ? {} : { code: "E_APP_EXIT", message: `App exited with code ${exitCode}` }), compiler, artifact: artifactPath, app: { exit_code: exitCode, signal: app.signalCode, stdout, stderr } }, true);
+  return exitCode;
 }
 
 function benchPath(args: readonly string[], name: string): string | undefined {
@@ -772,17 +832,41 @@ async function releaseCheck(args: readonly string[], json: boolean): Promise<num
   return result.ok ? 0 : 1;
 }
 
-async function main(): Promise<number> {
-  const [command = "doctor", ...args] = Bun.argv.slice(2);
-  const json = args.includes("--json");
+async function help(command: Parameters<typeof helpData>[0], json: boolean): Promise<number> {
+  if (json) output({ ok: true, command: "help", commands: helpData(command) }, true);
+  else console.log(helpText(command));
+  return 0;
+}
 
-  if (command === "doctor") return doctor(json);
-  if (command === "inspect") return inspect(json);
-  if (command === "codegen") return codegen(args, json);
-  if (command === "build") return build(args, json);
-  if (command === "bench") return bench(args, json);
-  if (command === "release") return releaseCheck(args, json);
-  output({ ok: false, code: "E_COMMAND", message: `Unknown command: ${command}` }, json);
+async function main(): Promise<number> {
+  const argv = Bun.argv.slice(2);
+  const json = argv.includes("--json");
+  try {
+    const invocation = parseInvocation(argv);
+    if (invocation.kind === "version") {
+      const manifest = (await Bun.file(join(import.meta.dir, "../package.json")).json()) as { version: string };
+      if (json) output({ ok: true, command: "version", version: manifest.version }, true);
+      else console.log(manifest.version);
+      return 0;
+    }
+    if (invocation.kind === "help") return help(invocation.command, json);
+    const args = optionArgs(invocation.options);
+    if (invocation.command === "doctor") return doctor(json);
+    if (invocation.command === "inspect") return inspect(json);
+    if (invocation.command === "codegen") return codegen(args, json);
+    if (invocation.command === "build") return build(args, json);
+    if (invocation.command === "run") return runCommand(args, json);
+    if (invocation.command === "bench") return bench(args, json);
+    if (invocation.command === "release") return releaseCheck(args, json);
+  } catch (error) {
+    if (error instanceof UsageError) {
+      const failure = { ok: false, ...(error.command === null ? {} : { command: error.command }), code: error.code, message: error.message };
+      output(failure, json);
+      if (!json) console.error(`error[${error.code}]: ${error.message}`);
+      return 2;
+    }
+    throw error;
+  }
   return 2;
 }
 
