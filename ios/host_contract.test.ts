@@ -18,6 +18,8 @@ describe("iOS host integration", () => {
     expect(source).toContain("blood_ui_present_frame");
     expect(build).toContain("ios/surface.blood");
     expect(build).toContain("mac/metal_mac.m");
+    expect(build).toContain("archive");
+    expect(build).toContain("app");
     expect(config).toContain("$(BLOOD_UI_PACKAGE)/mac");
   });
 

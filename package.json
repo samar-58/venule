@@ -28,6 +28,7 @@
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit",
     "ios:check": "ios/build.sh check",
+    "ios:build": "ios/build.sh app",
     "android:check": "bun tools/cli/src/index.ts build --android --verify-host --json"
   },
   "devDependencies": {

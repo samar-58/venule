@@ -2,8 +2,8 @@
 set -eu
 
 # Build the UIKit adapter against the exact ui package selected by Blood. The
-# renderer and host ABI stay in that package. This script only supplies the
-# generated app entry declarations used by the adapter's smoke link.
+# renderer and host ABI stay in that package. The app/archive modes also build
+# the checked-in Blood entrypoint for the iOS simulator.
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mode=${1:-check}
@@ -54,15 +54,32 @@ for required in \
 done
 
 sdk=iphonesimulator
-target=arm64-apple-ios17.0-simulator
+target=${BLOOD_IOS_TARGET:-arm64-apple-ios17.0-simulator}
 clang_args="-std=c23 -fobjc-arc -Wall -Wextra -Werror -target $target"
-frameworks="-framework UIKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface"
+frameworks="-framework UIKit -framework Foundation -framework CoreFoundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface"
+
+build_archive() {
+    out=$1
+    compiler=${BLOOD_BIN:-}
+    if [ -z "$compiler" ]; then
+        echo "BLOOD_BIN must point at the pinned Blood compiler for archive/app builds." >&2
+        exit 2
+    fi
+    [ -x "$compiler" ] || {
+        echo "Blood compiler is not executable: $compiler" >&2
+        exit 2
+    }
+    mkdir -p "$out"
+    "$compiler" --json check >/dev/null
+    "$compiler" --json build --frozen --emit staticlib --target "$target" \
+        --emit-header "$out/BloodApp.h" -o "$out/libblood_mobile.a" >/dev/null
+}
 
 case "$mode" in
     check)
         tmp=$(mktemp -d "${TMPDIR:-/tmp}/blood-mobile-ios.XXXXXX")
         trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-        cat > "$tmp/BloodApp.h" <<'EOF'
+        cat > "$tmp/BloodApp.h" <<'EOF_HEADER'
 #include <stdbool.h>
 #include <stdint.h>
 uint64_t blood_ios_open(const void *snapshot, uint64_t snapshot_len);
@@ -72,8 +89,8 @@ uint32_t blood_ios_event(uint64_t handle, uint32_t kind, uint32_t mods, int32_t 
 uint64_t blood_ios_snapshot(uint64_t handle, void *out, uint64_t capacity);
 uint64_t blood_last_trap_code(void);
 const char *blood_last_trap_msg(void);
-EOF
-        cat > "$tmp/ios_host_check.m" <<'EOF'
+EOF_HEADER
+        cat > "$tmp/ios_host_check.m" <<'EOF_CHECK'
 #include <stdbool.h>
 #include <stdint.h>
 uint64_t blood_ios_open(const void *p, uint64_t n) { (void)p; (void)n; return 1; }
@@ -87,7 +104,7 @@ uint64_t blood_ios_snapshot(uint64_t h, void *out, uint64_t cap) { (void)h; (voi
 uint64_t blood_last_trap_code(void) { return 0; }
 const char *blood_last_trap_msg(void) { return ""; }
 int main(void) { return 0; }
-EOF
+EOF_CHECK
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang $clang_args \
             -I "$tmp" -I "$ui_package" -I "$ui_package/mac" \
@@ -95,12 +112,50 @@ EOF
             $frameworks -o "$tmp/blood-mobile-ios-host-check"
         file "$tmp/blood-mobile-ios-host-check"
         ;;
+    archive)
+        out=${2:-"$root/build/ios"}
+        build_archive "$out"
+        file "$out/libblood_mobile.a"
+        printf '%s\n' "$out/libblood_mobile.a"
+        ;;
+    app)
+        out=${2:-"$root/build/ios"}
+        build_archive "$out"
+        tmp=$(mktemp -d "${TMPDIR:-/tmp}/blood-mobile-ios-app.XXXXXX")
+        trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+        cat > "$tmp/android_stub.c" <<'EOF_STUB'
+#include <stdint.h>
+/* Blood 0.0.19 emits the Android loader export in a multi-platform archive. */
+void blood_android_native_activity_on_create(uint8_t *activity, uint8_t *saved_state, uint64_t saved_state_size) {
+    (void)activity; (void)saved_state; (void)saved_state_size;
+}
+EOF_STUB
+        SDK=$(xcrun --sdk "$sdk" --show-sdk-path)
+        # shellcheck disable=SC2086
+        xcrun --sdk "$sdk" clang $clang_args -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
+            -c "$root/ios/main.m" -o "$tmp/main.o"
+        # shellcheck disable=SC2086
+        xcrun --sdk "$sdk" clang $clang_args -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
+            -c "$root/ios/BloodViewController.m" -o "$tmp/BloodViewController.o"
+        # shellcheck disable=SC2086
+        xcrun --sdk "$sdk" clang $clang_args -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
+            -c "$ui_package/mac/metal_mac.m" -o "$tmp/metal_mac.o"
+        xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" -c "$tmp/android_stub.c" -o "$tmp/android_stub.o"
+        # shellcheck disable=SC2086
+        xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" \
+            "$tmp/main.o" "$tmp/BloodViewController.o" "$tmp/metal_mac.o" "$tmp/android_stub.o" \
+            "$out/libblood_mobile.a" $frameworks -o "$tmp/BloodMobile"
+        app="$out/BloodMobile.app"
+        rm -rf "$app"
+        mkdir -p "$app"
+        cp "$tmp/BloodMobile" "$app/BloodMobile"
+        cp "$root/ios/Info.plist" "$app/Info.plist"
+        file "$app/BloodMobile"
+        printf '%s\n' "$app"
+        ;;
     objects)
         out=${2:-"$root/build/ios"}
         mkdir -p "$out"
-        # BLOOD_APP_HEADER points at the header emitted beside the Blood app
-        # archive. Keeping it explicit prevents a stale generated ABI from
-        # silently entering a host build.
         : "${BLOOD_APP_HEADER:?set BLOOD_APP_HEADER to the pinned Blood-generated header}"
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang $clang_args \
@@ -109,7 +164,7 @@ EOF
         echo "$out/BloodViewController.o"
         ;;
     *)
-        echo "usage: $0 [check|objects [output-directory]]" >&2
+        echo "usage: $0 [check|archive [output-directory]|app [output-directory]|objects [output-directory]]" >&2
         exit 64
         ;;
 esac
