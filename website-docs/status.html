@@ -59,6 +59,8 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <h2>Implemented now</h2>
 <ul>
   <li>Blood counter sample with shared app state, increment action, and platform entrypoints.</li>
+  <li>Todo sample with text input, a scrolling list, and styling, run on the iOS simulator and an Android emulator.</li>
+  <li>System keyboard input on both platforms, including composed scripts such as Hindi and Chinese.</li>
   <li>Typed C ABI host contracts for iOS and Android open, close, event, and snapshot calls.</li>
   <li>TypeScript host bridge lifecycle and request validation.</li>
   <li>CLI commands for scaffolding, inspection, code generation, host/build flows, benchmarking, and release checks.</li>
@@ -74,6 +76,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </ul>
 <h2>Still pre-launch</h2>
 <ul>
+  <li>Emoji can be typed and are stored correctly, but the renderer draws them as missing-glyph boxes on iOS and in one color on Android. Autocorrect is off.</li>
   <li>iPhone device builds compile and can be signed with your own profile, but have not been run on a physical iPhone. There is no provisioning workflow or App Store packaging.</li>
   <li>Android output is a single-ABI (arm64) APK, tested on an emulator and not yet on a physical phone. Play Store packaging and release distribution are absent.</li>
   <li>Only the counter example and one Haptics schema are checked in. A broader module catalog, app lifecycle coverage, and public API stability promise do not exist yet.</li>
