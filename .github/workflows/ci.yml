@@ -46,7 +46,7 @@ jobs:
       - run: bun run bench:check
 
   blood-build:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
