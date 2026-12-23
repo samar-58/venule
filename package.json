@@ -12,6 +12,7 @@
     "modules/*"
   ],
   "scripts": {
+    "bm": "bun tools/cli/src/index.ts",
     "bench": "bun tools/cli/src/index.ts bench --json",
     "bench:check": "bun tools/cli/src/index.ts bench --trace tools/bench/fixtures/counter.trace.json --baseline tools/bench/fixtures/counter.baseline.synthetic.json --thresholds tools/bench/fixtures/counter.thresholds.synthetic.json --json",
     "check": "bun run typecheck && bun run hygiene",
@@ -19,6 +20,7 @@
     "hygiene": "bun tools/cli/src/index.ts doctor --json",
     "inspect": "bun tools/cli/src/index.ts inspect --json",
     "build": "bun tools/cli/src/index.ts build",
+    "start": "bun tools/cli/src/index.ts run",
     "release:check": "bun tools/cli/src/index.ts release --json",
     "release:dry-run": "bun tools/cli/src/index.ts release --dry-run --json",
     "test": "bun test",

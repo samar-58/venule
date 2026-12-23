@@ -1,0 +1,192 @@
+/** The public `bm` command surface: parsing, validation, and help all derive from `COMMANDS`. */
+
+export interface OptionSpec {
+  readonly name: `--${string}`;
+  /** Placeholder for the option's value. Options without one are boolean flags. */
+  readonly value?: string;
+  readonly choices?: readonly string[];
+  readonly summary: string;
+}
+
+export interface CommandSpec {
+  readonly name: string;
+  readonly summary: string;
+  readonly options: readonly OptionSpec[];
+  /** Error code for rejected arguments. Defaults to `E_USAGE`. */
+  readonly usageCode?: string;
+}
+
+const JSON_OPTION: OptionSpec = { name: "--json", summary: "Print one machine-readable JSON document on stdout" };
+const HELP_OPTION: OptionSpec = { name: "--help", summary: "Show help for this command" };
+
+export const COMMANDS = [
+  { name: "doctor", summary: "Check the project, pinned toolchain, and platform SDKs (default)", options: [] },
+  { name: "inspect", summary: "Describe the renderer, hosts, and native modules", options: [] },
+  {
+    name: "codegen",
+    summary: "Generate native module bindings from a module schema",
+    options: [
+      { name: "--module", value: "path", summary: "Module schema (default: modules/haptics/module.json)" },
+      { name: "--out", value: "dir", summary: "Write the generated files to this directory" },
+    ],
+  },
+  {
+    name: "build",
+    summary: "Build the app with the pinned Blood compiler",
+    options: [
+      { name: "--platform", value: "name", choices: ["host", "android"], summary: "Target platform (default: host)" },
+      { name: "--android", summary: "Shorthand for --platform android" },
+      { name: "--verify-host", summary: "Android only: check host packaging without compiling the app" },
+      { name: "--out", value: "path", summary: "Host executable, or Android output directory (default: under build/)" },
+    ],
+  },
+  {
+    name: "run",
+    summary: "Build the app for this machine, then launch it",
+    options: [{ name: "--out", value: "path", summary: "Host executable (default: build/blood-mobile-counter)" }],
+  },
+  {
+    name: "bench",
+    summary: "Report benchmark metrics from a trace, an artifact, or both",
+    usageCode: "E_BENCH_INPUT",
+    options: [
+      { name: "--trace", value: "path", summary: "Benchmark trace JSON" },
+      { name: "--artifact", value: "path", summary: "Built artifact to measure" },
+    ],
+  },
+  { name: "release", summary: "Check that release metadata is consistent", options: [] },
+] as const satisfies readonly CommandSpec[];
+
+export type CommandName = (typeof COMMANDS)[number]["name"];
+
+export class UsageError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly command: CommandName | null = null,
+  ) {
+    super(message);
+    this.name = "UsageError";
+  }
+}
+
+export interface ParsedOptions {
+  readonly flags: ReadonlySet<string>;
+  readonly values: ReadonlyMap<string, string>;
+}
+
+export type Invocation =
+  | { readonly kind: "command"; readonly command: CommandName; readonly options: ParsedOptions }
+  | { readonly kind: "help"; readonly command: CommandName | null }
+  | { readonly kind: "version" };
+
+function findCommand(name: string): (CommandSpec & { readonly name: CommandName }) | undefined {
+  return COMMANDS.find((command) => command.name === name);
+}
+
+function requireCommand(name: string): CommandSpec & { readonly name: CommandName } {
+  const spec = findCommand(name);
+  if (spec === undefined) throw new UsageError("E_COMMAND", `Unknown command: ${name}`);
+  return spec;
+}
+
+function parseOptions(spec: CommandSpec & { readonly name: CommandName }, args: readonly string[]): ParsedOptions {
+  const fail = (message: string): never => {
+    throw new UsageError(spec.usageCode ?? "E_USAGE", message, spec.name);
+  };
+  const available = [...spec.options, JSON_OPTION];
+  const flags = new Set<string>();
+  const values = new Map<string, string>();
+
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (!arg.startsWith("-")) return fail(`Unexpected argument for ${spec.name}: ${arg}`);
+
+    const equals = arg.indexOf("=");
+    const name = equals < 0 ? arg : arg.slice(0, equals);
+    const inlineValue = equals < 0 ? undefined : arg.slice(equals + 1);
+    const option = available.find((candidate) => candidate.name === name);
+    if (option === undefined) return fail(`Unknown option for ${spec.name}: ${name}`);
+
+    if (option.value === undefined) {
+      if (inlineValue !== undefined) return fail(`${name} does not take a value`);
+      flags.add(name);
+      continue;
+    }
+
+    // A following option is never a value: `--out --json` must not write to a path named "--json".
+    const next = args[index + 1];
+    const value = inlineValue ?? (next?.startsWith("--") ? undefined : next);
+    if (value === undefined || value.length === 0) return fail(`${name} requires a ${option.value}`);
+    if (option.choices !== undefined && !option.choices.includes(value)) {
+      return fail(`${name} must be one of: ${option.choices.join(", ")} (got ${value})`);
+    }
+    if (values.has(name)) return fail(`${name} was given more than once`);
+    values.set(name, value);
+    if (inlineValue === undefined) index += 1;
+  }
+
+  return { flags, values };
+}
+
+export function parseInvocation(argv: readonly string[]): Invocation {
+  const [first = "doctor", ...rest] = argv;
+  if (first === "--version" || first === "-v") return { kind: "version" };
+  if (first === "help" || first === "--help" || first === "-h") {
+    const topic = rest.find((arg) => !arg.startsWith("-"));
+    return { kind: "help", command: topic === undefined ? null : requireCommand(topic).name };
+  }
+
+  const spec = requireCommand(first);
+  if (rest.includes("--help") || rest.includes("-h")) return { kind: "help", command: spec.name };
+  return { kind: "command", command: spec.name, options: parseOptions(spec, rest) };
+}
+
+function table(rows: ReadonlyArray<readonly [string, string]>): string[] {
+  const width = Math.max(...rows.map(([label]) => label.length));
+  return rows.map(([label, summary]) => `  ${label.padEnd(width)}  ${summary}`);
+}
+
+function optionLabel(option: OptionSpec): string {
+  if (option.value === undefined) return option.name;
+  return `${option.name} <${option.choices?.join("|") ?? option.value}>`;
+}
+
+export function helpText(name: CommandName | null): string {
+  const spec = name === null ? undefined : findCommand(name);
+  if (spec === undefined) {
+    return [
+      "Usage: bm <command> [options]",
+      "",
+      "Commands:",
+      ...table(COMMANDS.map((command) => [command.name, command.summary] as const)),
+      "",
+      "Options:",
+      ...table([
+        [JSON_OPTION.name, JSON_OPTION.summary],
+        [HELP_OPTION.name, "Show help, or help for one command: bm <command> --help"],
+        ["--version", "Print the bm version"],
+      ]),
+      "",
+      "Relative paths resolve from the project root.",
+      "Exit codes: 0 success, 1 failed check or build, 2 invalid usage or missing toolchain.",
+      "Failed compiler processes and apps launched by run pass their own exit code through.",
+    ].join("\n");
+  }
+  return [
+    `Usage: bm ${spec.name} [options]`,
+    "",
+    spec.summary,
+    "",
+    "Options:",
+    ...table([...spec.options, JSON_OPTION, HELP_OPTION].map((option) => [optionLabel(option), option.summary] as const)),
+  ].join("\n");
+}
+
+export function helpData(name: CommandName | null): readonly CommandSpec[] {
+  return COMMANDS.filter((command) => name === null || command.name === name).map((command: CommandSpec) => ({
+    name: command.name,
+    summary: command.summary,
+    options: [...command.options, JSON_OPTION],
+  }));
+}
