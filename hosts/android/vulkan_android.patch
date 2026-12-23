@@ -1,15 +1,16 @@
-Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the build is staged.
+Calls shapes.c and paragraphs.c from the pinned ui package's Vulkan renderer. Applied when the build is staged.
 --- a/vulkan_android.c
 +++ b/vulkan_android.c
-@@ -52,6 +52,7 @@
+@@ -52,6 +52,8 @@
  #include "../../ui_clips.h"
  #include "shaders_spv.h"
  #include "vulkan_text_android.h"
++#include "paragraphs.h"
 +#include "shapes.h"
  
  #define BLOOD_VK_FRAMES                     2u
  #define BLOOD_VK_INITIAL_QUADS              256u
-@@ -174,6 +175,7 @@
+@@ -174,6 +176,7 @@
      VkPipelineLayout pipeline_layout;
      VkPipeline pipeline;
      BloodVkText *text_pass;
@@ -17,7 +18,7 @@ Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the bu
      QuadInst *quad_scratch;
      BloodVkFrame frames[BLOOD_VK_FRAMES];
      uint64_t dropped_frames;
-@@ -693,6 +695,7 @@
+@@ -693,6 +696,7 @@
      r->view_format = VK_FORMAT_UNDEFINED;
      if (!vk_create_render_pass(r, view_fmt) || !vk_create_pipeline(r)) return false;
      r->view_format = view_fmt;
@@ -25,7 +26,7 @@ Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the bu
      bool text_dev_lost = false;
      if (r->text_pass != NULL && !r->text_disabled && !blood_vk_text_rebuild_pipeline(r->text_pass, r->render_pass, &text_dev_lost)) {
          if (text_dev_lost) {
-@@ -1002,6 +1005,7 @@
+@@ -1002,6 +1006,7 @@
      if (tprep->has_upload) {
          blood_vk_text_record_upload(r->text_pass, f->cmd_buf, frame_idx, tprep->upload_y0, tprep->upload_y1);
      }
@@ -33,7 +34,7 @@ Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the bu
      const VkClearValue clear = { .color = { .float32 = { 0.0f, 0.0f, 0.0f, 1.0f } } };
      const VkRenderPassBeginInfo rp = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = r->render_pass, .framebuffer = r->framebuffers[img_idx], .renderArea = { .extent = r->extent }, .clearValueCount = 1u, .pClearValues = &clear };
      const VkViewport vp = { 0.0f, 0.0f, (float)r->extent.width, (float)r->extent.height, 0.0f, 1.0f };
-@@ -1009,7 +1013,7 @@
+@@ -1009,7 +1014,7 @@
      r->vk.CmdBeginRenderPass(f->cmd_buf, &rp, VK_SUBPASS_CONTENTS_INLINE);
      r->vk.CmdSetViewport(f->cmd_buf, 0u, 1u, &vp);
      r->vk.CmdSetScissor(f->cmd_buf, 0u, 1u, &sc);
@@ -42,7 +43,7 @@ Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the bu
          float s = (isfinite(r->scale) && r->scale > 0.0f) ? r->scale : 1.0f;
          bool swap_axes = vk_transform_swaps_axes(r->pre_transform);
          float vp_w = (float)(swap_axes ? r->extent.height : r->extent.width) / s;
-@@ -1030,6 +1034,7 @@
+@@ -1030,6 +1035,7 @@
                  r->vk.CmdDraw(f->cmd_buf, 6u, quad_bands[b], 0u, q_off);
                  q_off += quad_bands[b];
              }
@@ -50,7 +51,7 @@ Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the bu
              if (tprep->band_counts[b] > 0u) {
                  if (bound != 2u) {
                      blood_vk_text_bind(r->text_pass, f->cmd_buf, frame_idx, &tpc);
-@@ -1140,6 +1145,8 @@
+@@ -1140,6 +1146,8 @@
              safe_to_destroy = acq_ok && (wait_rc == VK_SUCCESS || wait_rc == VK_ERROR_DEVICE_LOST);
          }
          if (safe_to_destroy) {
@@ -59,7 +60,7 @@ Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the bu
              blood_vk_text_destroy(r->text_pass, true);
              r->text_pass = NULL;
              vk_destroy_swapchain(r);
-@@ -1160,6 +1167,8 @@
+@@ -1160,6 +1168,8 @@
              __android_log_print(ANDROID_LOG_WARN, BLOOD_VK_LOG_TAG, "skipping Vulkan teardown: %s",
                  r->vk.DestroyDevice == NULL ? "DestroyDevice missing" : "idle wait failed");
  #endif
@@ -68,7 +69,7 @@ Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the bu
              blood_vk_text_destroy(r->text_pass, false);
              r->text_pass = NULL;
              free(r->framebuffers);
-@@ -1219,6 +1228,7 @@
+@@ -1219,6 +1229,7 @@
  #define BLOOD_VK_COPY_TEXT_FN(s) tvk.s = r->vk.s;
          BLOOD_VK_TEXT_FNS(BLOOD_VK_COPY_TEXT_FN)
  #undef BLOOD_VK_COPY_TEXT_FN
@@ -76,7 +77,22 @@ Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the bu
          bool text_dev_lost = false;
          r->text_pass = blood_vk_text_create(
              vm, scale, r->max_image_dim_2d, &tvk, r->render_pass, &text_dev_lost);
-@@ -1250,7 +1260,6 @@
+@@ -1245,12 +1256,21 @@
+     if (r->text_pass != NULL && !r->text_disabled) blood_vk_text_set_scale(r->text_pass, scale);
+ }
+ 
++/// Measures at the size the glyphs are drawn, as `ui` does. Other sizes round differently.
++static float paragraph_measure(void *renderer, const uint8_t *text, uint32_t length, float size, uint32_t face) {
++    BloodAndroidRenderer *r = renderer;
++    return blood_vk_text_measure(r->text_pass, text, length, size * r->scale, face, NULL, 0u) / r->scale;
++}
++
++static bool paragraph_metrics(void *renderer, float size, uint32_t face, float out[4]) {
++    return blood_vk_text_font_metrics(((BloodAndroidRenderer *)renderer)->text_pass, size, face, out);
++}
++
+ static uint64_t blood_vk_present(
+     BloodAndroidRenderer *r, const QuadInst *q, uint32_t nq, const TriInst *tri, uint32_t nt,
      const IconRun *icons, uint32_t ni, const TextRun *runs, uint32_t nr, const uint8_t *bytes,
      uint64_t nb, const StrokeInst *lines, uint32_t nl, const ImageInst *images, uint32_t nm,
      const ClipRect *clips, uint32_t nc, bool offscreen) {
@@ -84,7 +100,25 @@ Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the bu
      if (r == NULL || offscreen || r->device_lost || (nq > 0u && q == NULL)) return 0uLL;
  
      struct timespec t0 = { 0 };
-@@ -1314,6 +1323,13 @@
+@@ -1291,6 +1311,17 @@
+     }
+     BloodVkTextFramePrep tprep = { 0 };
+     if (r->text_pass != NULL && !r->text_disabled) {
++        const ParagraphSource source = {
++            .context = r, .measure = paragraph_measure, .metrics = paragraph_metrics, .scale = r->scale,
++        };
++        ParagraphFrame lines = {
++            .runs = runs, .run_count = nr, .icons = icons, .icon_count = ni,
++            .text = bytes, .text_length = nb, .clips = clips, .clip_count = nc,
++        };
++        paragraphs_split(&source, &lines);
++        runs = lines.runs; nr = lines.run_count;
++        icons = lines.icons; ni = lines.icon_count;
++        bytes = lines.text; nb = lines.text_length;
+         bool text_ok = blood_vk_text_prepare(r->text_pass, r->frame_index, runs, nr, bytes, nb, clips, nc, &tprep);
+         if (tprep.device_lost) {
+             r->device_lost = true;
+@@ -1314,6 +1345,13 @@
          }
      }
  
@@ -98,7 +132,7 @@ Calls shapes.c from the pinned ui package's Vulkan renderer. Applied when the bu
      if (f->acquire_fence_pending) {
          rc = r->vk.WaitForFences(r->device, 1u, &f->acquire_fence, VK_TRUE, UINT64_MAX);
          if (rc != VK_SUCCESS) { vk_note_err(r, rc); goto drop; }
-@@ -1373,6 +1389,7 @@
+@@ -1373,6 +1411,7 @@
          if (!r->device_lost) r->swapchain_dirty = true;
          goto drop;
      }

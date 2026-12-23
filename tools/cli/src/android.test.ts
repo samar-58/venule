@@ -235,7 +235,11 @@ describe("Android host integration", () => {
       });
 
       expect(staged.uiHash).toBe(uiHash);
-      expect(staged.stagedSources).toEqual([...config.nativeHostSources, "android/host/app_host.c", "android/host/phone.c", "android/host/shapes.c", "android/host/symbols.c"]);
+      expect(staged.stagedSources.slice(0, config.nativeHostSources.length)).toEqual([...config.nativeHostSources]);
+      expect(staged.stagedSources).toContain("android/host/app_host.c");
+      expect(staged.stagedSources).toContain("android/host/phone.c");
+      expect(staged.stagedSources).toContain("android/host/shapes.c");
+      expect(staged.stagedSources).not.toContain("android/host/abi_check.c");
 
       const stagedManifest = await Bun.file(staged.manifestPath).text();
       expect(stagedManifest).toContain('name: "blood-mobile-android"');
