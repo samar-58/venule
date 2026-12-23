@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 import { cp, mkdir, readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { helpData, helpText, parseInvocation, UsageError, type ParsedOptions } from "./args.ts";
@@ -158,7 +159,9 @@ async function codegen(args: readonly string[], json: boolean): Promise<number> 
   try {
     schema = await loadModuleSchema(modulePath);
   } catch (error) {
-    output({ ok: false, command: "codegen", code: "E_MODULE_SCHEMA", message: `Cannot load module schema ${modulePath}: ${error instanceof Error ? error.message : String(error)}` }, json);
+    const failure = { ok: false, command: "codegen", code: "E_MODULE_SCHEMA", message: `Cannot load module schema ${modulePath}: ${error instanceof Error ? error.message : String(error)}` };
+    if (json) output(failure, true);
+    else console.error(`error[E_MODULE_SCHEMA]: ${failure.message}`);
     return 2;
   }
   const artifacts = generateArtifacts(schema);
@@ -465,10 +468,14 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
 
 async function build(args: readonly string[], json: boolean): Promise<number> {
   if (args.includes("--verify-host") && !args.includes("--android") && optionValue(args, "--platform", "") !== "android") {
-    throw new UsageError("E_USAGE", "--verify-host requires the android platform", "build");
+    if (json) output({ ok: false, command: "build", code: "E_USAGE", message: "--verify-host requires the android platform" }, true);
+    else console.error("error[E_USAGE]: --verify-host requires the android platform");
+    return 2;
   }
   if (args.includes("--android") && optionValue(args, "--platform", "") === "host") {
-    throw new UsageError("E_USAGE", "--android conflicts with --platform host", "build");
+    if (json) output({ ok: false, command: "build", code: "E_USAGE", message: "--android conflicts with --platform host" }, true);
+    else console.error("error[E_USAGE]: --android conflicts with --platform host");
+    return 2;
   }
   if (args.includes("--android") || optionValue(args, "--platform", "") === "android") {
     return buildAndroid(args, json);
