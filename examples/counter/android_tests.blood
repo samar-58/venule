@@ -93,7 +93,7 @@ test "ui.android.Surface routes button activation and marks REQ_SNAPSHOT until s
     )
 
     // Locate the "increment" button hit rect inside the laid-out scene.
-    let btn_id = ui.Id.child(ui.Id.child(ui.Id.root(), "root"), "increment")
+    let btn_id = ui.Id.child(ui.Id.child(ui.Id.child(ui.Id.root(), "safe-area"), "root"), "increment")
     let center = std.hot.try_with_box<blood_mobile.counter.AndroidCounter, Option<(i32, i32)>>(handle) { inst =>
         let found: Option<(i32, i32)> = .None
         for hit in inst.surface.inner.window.slab.out.hits {
@@ -125,4 +125,37 @@ test "ui.android.Surface routes button activation and marks REQ_SNAPSHOT until s
     assert (req_after_save & ui.android.REQ_SNAPSHOT) == 0u32
 
     assert blood_mobile.counter.android_close(handle)
+}
+
+priv fn increment_origin(handle: u64) -> Option<(f32, f32)> {
+    let btn_id = ui.Id.child(ui.Id.child(ui.Id.child(ui.Id.root(), "safe-area"), "root"), "increment")
+    std.hot.try_with_box<blood_mobile.counter.AndroidCounter, Option<(f32, f32)>>(handle) { inst =>
+        let found: Option<(f32, f32)> = .None
+        for hit in inst.surface.inner.window.slab.out.hits {
+            if hit.id == btn_id { found = .Some((hit.at.x, hit.at.y)) }
+        }
+        found
+    } ?? .None
+}
+
+test "android_set_insets moves content clear of the system bars" {
+    let empty: Vec<u8> = []
+    let handle = blood_mobile.counter.android_open(empty.view_of())
+    assert handle != 0u64
+    let _ = blood_mobile.counter.android_event(
+        handle, ui.engine.EV_RESIZE, 0u32, 360 * 16, 640 * 16, 1000u64, true, empty.view_of(),
+    )
+    let before = increment_origin(handle) ?? (-1.0, -1.0)
+
+    // 12 dp left, 48 dp top, applied by the next event even though the window size is unchanged.
+    assert blood_mobile.counter.android_set_insets(handle, 12 * 16, 48 * 16, 0, 24 * 16)
+    let _ = blood_mobile.counter.android_event(
+        handle, ui.engine.EV_RESIZE, 0u32, 360 * 16, 640 * 16, 2000u64, true, empty.view_of(),
+    )
+    let after = increment_origin(handle) ?? (-1.0, -1.0)
+    assert after.0 == before.0 + 12.0
+    assert after.1 == before.1 + 48.0
+
+    assert blood_mobile.counter.android_close(handle)
+    assert !blood_mobile.counter.android_set_insets(handle, 0, 0, 0, 0)
 }

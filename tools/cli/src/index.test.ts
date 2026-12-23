@@ -30,6 +30,20 @@ describe("bm CLI", () => {
       expect(androidHost.ok).toBe(true);
       expect(androidHost.errors).toEqual([]);
 
+      // Commands act on the project they run from, not on the Blood Mobile checkout.
+      const nested = join(first, "examples");
+      const inspected = await Bun.$`bun ${import.meta.dir}/index.ts inspect --json`.cwd(nested).json();
+      expect(inspected.hosts.android.applicationId).toBe("dev.bloodmobile.sample_app");
+      const doctor = await Bun.$`bun ${import.meta.dir}/index.ts doctor --json`.cwd(first).json();
+      expect(doctor).toMatchObject({ ok: true, project: "sample-app" });
+
+      // Everything ios/build.sh and the Android stage read has to be in the scaffold.
+      for (const path of ["ios/main.m", "ios/Info.plist", "examples/sample_app/ios.blood", "hosts/android/app_host.c", "hosts/android/bench_trace.h"]) {
+        expect(firstPayload.files).toContain(path);
+      }
+      expect(await Bun.file(join(first, "ios/Info.plist")).text()).toContain("dev.bloodmobile.sample-app");
+      expect(await Bun.file(join(first, ".gitignore")).text()).not.toContain("*.md");
+
       const repeat = await Bun.$`bun ${import.meta.dir}/index.ts init --out ${first} --json`.quiet().nothrow();
       expect(repeat.exitCode).toBe(2);
       expect(JSON.parse(repeat.stdout.toString())).toMatchObject({ ok: false, code: "E_INIT_EXISTS" });

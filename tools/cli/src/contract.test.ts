@@ -41,7 +41,7 @@ describe("bm command contract", () => {
   test("shows command help instead of running the command", async () => {
     const result = await bm(["build", "--help"]);
     expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain("--platform <host|android>");
+    expect(result.stdout).toContain("--platform <host|android|ios>");
 
     const benchHelp = await bm(["bench", "--help"]);
     expect(benchHelp.exitCode).toBe(0);
@@ -56,9 +56,12 @@ describe("bm command contract", () => {
     ["E_COMMAND", ["biuld"]],
     ["E_COMMAND", ["help", "biuld"]],
     ["E_USAGE", ["build", "--andriod"]],
-    ["E_USAGE", ["build", "--platform", "ios"]],
+    ["E_USAGE", ["build", "--platform", "windows"]],
     ["E_USAGE", ["build", "--verify-host"]],
     ["E_USAGE", ["build", "--android", "--platform=host"]],
+    ["E_USAGE", ["build", "--android", "--platform=ios"]],
+    ["E_USAGE", ["build", "--device"]],
+    ["E_USAGE", ["build", "--platform=ios", "--keystore", "release.keystore"]],
     ["E_USAGE", ["build", "extra"]],
     ["E_USAGE", ["build", "--out", "a", "--out", "b"]],
     ["E_USAGE", ["codegen", "--out"]],

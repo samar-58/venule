@@ -62,12 +62,17 @@ async function template(root: string, path: string): Promise<string> {
   return file.text();
 }
 
+/** Drops this repository's no-documentation rule: an app may well want a README. */
+function appGitignore(source: string): string {
+  return source.replace(/# Keep planning and agent material out of the repository\.\n[\s\S]*?\n\n/, "");
+}
+
 async function renderTemplates(root: string, name: string): Promise<TemplateFile[]> {
   const identifier = packageIdentifier(name);
   const applicationId = `dev.bloodmobile.${identifier}`;
   const libName = `blood_${identifier}`;
   const displayName = titleCaseName(name);
-  const [attributes, toolchain, lock, gitignore, license, main, android] = await Promise.all([
+  const [attributes, toolchain, lock, gitignore, license, main, android, ios] = await Promise.all([
     template(root, ".gitattributes"),
     template(root, "blood-toolchain.toml"),
     template(root, "package.lock"),
@@ -75,6 +80,7 @@ async function renderTemplates(root: string, name: string): Promise<TemplateFile
     template(root, "LICENSE"),
     template(root, "examples/counter/main.blood"),
     template(root, "examples/counter/android.blood"),
+    template(root, "examples/counter/ios.blood"),
   ]);
 
   const packageBlood = `Package {
@@ -89,6 +95,7 @@ async function renderTemplates(root: string, name: string): Promise<TemplateFile
                 "blood_android_close",
                 "blood_android_event",
                 "blood_android_snapshot",
+                "blood_android_set_insets",
                 "ANativeActivity_onCreate",
                 "blood_android_native_activity_on_create",
                 "blood_ios_open",
@@ -143,6 +150,7 @@ abi = ["arm64-v8a"]
     "blood_android_close",
     "blood_android_event",
     "blood_android_snapshot",
+    "blood_android_set_insets",
     "ANativeActivity_onCreate",
     "blood_android_native_activity_on_create"
   ],
@@ -208,13 +216,19 @@ abi = ["arm64-v8a"]
     .replace("namespace blood_mobile.counter", `namespace blood_mobile.${identifier}`)
     .replaceAll("Counter", "App")
     .replace('v.text("title", "Blood Mobile"', `v.text("title", "${displayName}"`);
+  const iosSource = ios
+    .replace("namespace blood_mobile.counter", `namespace blood_mobile.${identifier}`)
+    .replaceAll("Counter", "App");
+  const infoPlist = (await template(root, "ios/Info.plist"))
+    .replace("dev.bloodmobile.counter", `dev.bloodmobile.${name}`)
+    .replace("<string>Blood Mobile</string>", `<string>${displayName}</string>`);
   const androidSource = android
     .replace("namespace blood_mobile.counter", `namespace blood_mobile.${identifier}`)
     .replaceAll("Counter", "App");
 
   return [
     { path: ".gitattributes", content: attributes },
-    { path: ".gitignore", content: gitignore },
+    { path: ".gitignore", content: appGitignore(gitignore) },
     { path: "LICENSE", content: license },
     { path: "blood-toolchain.toml", content: toolchain },
     { path: "blood.mobile.toml", content: mobileManifest },
@@ -222,6 +236,9 @@ abi = ["arm64-v8a"]
     { path: "package.lock", content: lock },
     { path: `examples/${identifier}/main.blood`, content: mainSource },
     { path: `examples/${identifier}/android.blood`, content: androidSource },
+    { path: `examples/${identifier}/ios.blood`, content: iosSource },
+    { path: "hosts/android/app_host.c", content: await template(root, "hosts/android/app_host.c") },
+    { path: "hosts/android/bench_trace.h", content: await template(root, "hosts/android/bench_trace.h") },
     { path: "hosts/android/host.json", content: hostConfig },
     { path: "hosts/android/AndroidManifest.xml", content: androidManifest },
     { path: "hosts/android/ndk-cc.sh", content: await template(root, "hosts/android/ndk-cc.sh") },
@@ -229,6 +246,8 @@ abi = ["arm64-v8a"]
     { path: "hosts/android/abi_check.c", content: await template(root, "hosts/android/abi_check.c") },
     { path: "ios/BloodViewController.h", content: await template(root, "ios/BloodViewController.h") },
     { path: "ios/BloodViewController.m", content: await template(root, "ios/BloodViewController.m") },
+    { path: "ios/Info.plist", content: infoPlist },
+    { path: "ios/main.m", content: await template(root, "ios/main.m") },
     { path: "ios/build.sh", content: await template(root, "ios/build.sh") },
     { path: "ios/host.xcconfig", content: await template(root, "ios/host.xcconfig") },
   ].sort((a, b) => a.path.localeCompare(b.path));

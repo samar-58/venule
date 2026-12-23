@@ -28,10 +28,28 @@ priv const SNAPSHOT_MAGIC_1: u8 = 0x4Du8 // 'M'
 priv const SNAPSHOT_MAGIC_2: u8 = 0x43u8 // 'C'
 priv const SNAPSHOT_VERSION: u8 = 1u8
 
+/// Keeps `Counter` clear of the system bars and display cutout. Android draws edge to edge.
+@derive(Copy)
+pub struct SafeCounter {
+    pub counter: Counter
+    pub insets: ui.android.Insets
+}
+
+impl ui.App<Msg> for SafeCounter {
+    fn draw(s: SafeCounter, mut v: ui.View<Msg>) {
+        let pad = ui.Insets { left: s.insets.left, top: s.insets.top, right: s.insets.right, bottom: s.insets.bottom }
+        v.col("safe-area", ui.Box { pad }, |mut v| { Counter.draw(s.counter, mut v) })
+    }
+
+    fn on(mut s: SafeCounter, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        Counter.on(mut s.counter, msg, mut cmds)
+    }
+}
+
 /// Retained per-activity counter surface boxed behind a generational `std.hot` handle.
 pub struct AndroidCounter {
     pub surface: ui.android.Surface<Msg>
-    pub app: Counter
+    pub app: SafeCounter
     pub dirty: bool = false
 }
 
@@ -89,10 +107,10 @@ pub fn android_event_step(
     let _ = text
     let res = std.hot.try_with_box_mut<AndroidCounter, u32>(handle) { mut inst =>
         inst.surface.inner.window.prefer(if reduce_motion { .Reduced } else { .Full })
-        let prev_count = inst.app.count
+        let prev_count = inst.app.counter.count
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
         ui.android.route(mut inst.surface.inner.window, mut inst.app, ev)
-        if inst.app.count != prev_count {
+        if inst.app.counter.count != prev_count {
             inst.dirty = true
         }
         inst.surface.frame(inst.app, handle)
@@ -107,13 +125,32 @@ pub fn android_open(snapshot: [u8]) -> u64 {
     let count = decode_counter_snapshot(snapshot) ?? 0u64
     let inst = AndroidCounter {
         surface: ui.android.Surface.new<Msg>(64u64, .Dark)
-        app: Counter { count }
+        app: SafeCounter { counter: Counter { count }, insets: ui.android.Insets.zero() }
         dirty: false
     }
     match std.hot.try_box_new<AndroidCounter>(move inst) {
         .Ok(h) => h
         .Err(_) => 0u64
     }
+}
+
+/// Called by `hosts/android/app_host.c` before a layout when the system bar insets change.
+/// Edges are 1/16 dp, like `HostEvent` coordinates. Returns `false` for an unknown handle.
+@export("blood_android_set_insets")
+pub fn android_set_insets(handle: u64, left: i32, top: i32, right: i32, bottom: i32) -> bool {
+    std.hot.try_with_box_mut<AndroidCounter, bool>(handle) { mut inst =>
+        let changed = inst.surface.set_insets(ui.android.Insets {
+            left: left.to_f32() / 16.0,
+            top: top.to_f32() / 16.0,
+            right: right.to_f32() / 16.0,
+            bottom: bottom.to_f32() / 16.0,
+        })
+        if changed {
+            inst.app.insets = inst.surface.insets
+            inst.surface.inner.window.invalidate()
+        }
+        true
+    } ?? false
 }
 
 /// `AndroidApp.h`: `bool blood_android_close(uint64_t handle);`
@@ -144,7 +181,7 @@ pub fn android_event(
 pub fn android_snapshot(handle: u64, mut out: [u8]) -> u64 {
     let will_write = out.len() >= ANDROID_SNAPSHOT_BYTES
     let count_opt = std.hot.try_with_box_mut<AndroidCounter, u64>(handle) { mut inst =>
-        let c = inst.app.count
+        let c = inst.app.counter.count
         if will_write {
             inst.dirty = false
         }

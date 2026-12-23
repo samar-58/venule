@@ -43,10 +43,14 @@ export const COMMANDS = [
     name: "build",
     summary: "Build the app with the pinned Blood compiler",
     options: [
-      { name: "--platform", value: "name", choices: ["host", "android"], summary: "Target platform (default: host)" },
+      { name: "--platform", value: "name", choices: ["host", "android", "ios"], summary: "Target platform (default: host)" },
       { name: "--android", summary: "Shorthand for --platform android" },
+      { name: "--device", summary: "iOS only: build for a physical iPhone instead of the simulator" },
+      { name: "--release", summary: "Optimize the build. Android release builds need --keystore to be signed" },
+      { name: "--keystore", value: "path", summary: "Android only: sign with this keystore (password: $BLOOD_ANDROID_KEYSTORE_PASSWORD)" },
+      { name: "--key-alias", value: "name", summary: "Android only: key to use from --keystore" },
       { name: "--verify-host", summary: "Android only: check host packaging without compiling the app" },
-      { name: "--out", value: "path", summary: "Host executable, or Android output directory (default: under build/)" },
+      { name: "--out", value: "path", summary: "Host executable, or mobile output directory (default: under build/)" },
     ],
   },
   {

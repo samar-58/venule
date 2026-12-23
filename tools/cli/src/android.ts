@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { access, cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export interface AndroidHostConfig {
   readonly applicationId: string;
@@ -433,6 +433,10 @@ const HOST_HEADER_FILES = [
   "android/host/vulkan_text_android.h",
 ] as const;
 
+/** Blood Mobile's own layer over the locked host, staged beside it. */
+const APP_HOST_SOURCE = "android/host/app_host.c";
+const APP_HOST_FILES = ["app_host.c", "bench_trace.h"] as const;
+
 const ROOT_ABI_HEADERS = [
   "ui_host_abi.h",
   "ui_host_abi_gen.h",
@@ -440,11 +444,71 @@ const ROOT_ABI_HEADERS = [
   "mac/ui_types.h",
 ] as const;
 
+export interface AndroidSigningKey {
+  readonly kind: "debug" | "custom";
+  readonly keystore: string;
+  readonly alias?: string;
+}
+
+export const KEYSTORE_PASSWORD_ENV = "BLOOD_ANDROID_KEYSTORE_PASSWORD";
+export const KEY_PASSWORD_ENV = "BLOOD_ANDROID_KEY_PASSWORD";
+
+const DEBUG_KEY = { alias: "androiddebugkey", password: "android" } as const;
+
+async function runTool(cmd: string[], env: Record<string, string | undefined> = Bun.env): Promise<string | null> {
+  const proc = Bun.spawn(cmd, { env, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return exitCode === 0 ? null : stderr.trim() || stdout.trim() || `${cmd[0]} exited with ${exitCode}`;
+}
+
+/** The standard Android debug key, created on first use exactly as Android Studio does. */
+export async function ensureDebugKey(env: Record<string, string | undefined> = Bun.env): Promise<AndroidSigningKey> {
+  const keystore = join(env.HOME ?? homedir(), ".android/debug.keystore");
+  if (!(await pathExists(keystore))) {
+    await mkdir(dirname(keystore), { recursive: true });
+    const error = await runTool([
+      "keytool", "-genkeypair", "-keystore", keystore, "-alias", DEBUG_KEY.alias,
+      "-storepass", DEBUG_KEY.password, "-keypass", DEBUG_KEY.password,
+      "-dname", "CN=Android Debug,O=Android,C=US", "-keyalg", "RSA", "-keysize", "2048", "-validity", "10950",
+    ]);
+    if (error !== null) throw new Error(`Could not create the Android debug keystore: ${error}`);
+  }
+  return { kind: "debug", keystore, alias: DEBUG_KEY.alias };
+}
+
+/** Signs `input` into `output` and verifies it. Custom passwords stay in the environment, never in argv. */
+export async function signApk(
+  apksigner: string,
+  key: AndroidSigningKey,
+  input: string,
+  output: string,
+  env: Record<string, string | undefined> = Bun.env,
+): Promise<void> {
+  const passwords = key.kind === "debug"
+    ? ["--ks-pass", `pass:${DEBUG_KEY.password}`, "--key-pass", `pass:${DEBUG_KEY.password}`]
+    : ["--ks-pass", `env:${KEYSTORE_PASSWORD_ENV}`,
+       ...(env[KEY_PASSWORD_ENV] ? ["--key-pass", `env:${KEY_PASSWORD_ENV}`] : [])];
+  const error =
+    (await runTool([
+      apksigner, "sign", "--ks", key.keystore, ...(key.alias ? ["--ks-key-alias", key.alias] : []),
+      ...passwords, "--out", output, input,
+    ], env)) ?? (await runTool([apksigner, "verify", output], env));
+  if (error !== null) {
+    await rm(output, { force: true });
+    throw new Error(error);
+  }
+}
+
 export async function stageAndroidCdylibPackage(
   root: string,
   stageDir: string,
   config: AndroidHostConfig,
   env: Record<string, string | undefined> = Bun.env,
+  release = false,
 ): Promise<StagedAndroidPackage> {
   const lockedUi = await resolveLockedUiPackage(root, env);
   if (!lockedUi) {
@@ -491,6 +555,10 @@ export async function stageAndroidCdylibPackage(
     await cp(src, join(stageDir, relativePath), { force: true });
   }
 
+  for (const file of APP_HOST_FILES) {
+    await cp(join(root, "hosts/android", file), join(stageDir, "android/host", file), { force: true });
+  }
+
   await cp(join(sourceDirectory, "main.blood"), join(stageDir, "src", modulePath, "main.blood"), { force: true });
   await cp(join(sourceDirectory, "android.blood"), join(stageDir, "src", modulePath, "android.blood"), { force: true });
   await cp(join(root, "package.lock"), join(stageDir, "package.lock"), { force: true });
@@ -498,7 +566,7 @@ export async function stageAndroidCdylibPackage(
   const toolchain = /toolchain:\s*"([^"]+)"/.exec(rootBloodPkg)?.[1] ?? "0.0.19";
 
   const symbolsList = config.exports.map((symbol) => `                "${symbol}",`).join("\n");
-  const sourcesList = config.nativeHostSources.map((source) => `                    "${source}",`).join("\n");
+  const sourcesList = [...config.nativeHostSources, APP_HOST_SOURCE].map((source) => `                    "${source}",`).join("\n");
   const libsList = config.nativeHostLibs.map((lib) => `"${lib}"`).join(", ");
 
   const manifestContent = [
@@ -526,7 +594,7 @@ export async function stageAndroidCdylibPackage(
     sourcesList,
     "                ]",
     `                include_dirs: ["android"]`,
-    `                c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_android_native_activity_on_create"]`,
+    `                c_flags: ["-std=c23", ${release ? '"-O2", "-DNDEBUG", ' : ""}"-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event"]`,
     `                libs: [${libsList}]`,
     "            }",
     "        }",
@@ -543,7 +611,7 @@ export async function stageAndroidCdylibPackage(
     uiPackageDir: lockedUi.dir,
     uiHash: lockedUi.hash,
     manifestPath,
-    stagedSources: [...config.nativeHostSources],
+    stagedSources: [...config.nativeHostSources, APP_HOST_SOURCE],
   };
 }
 

@@ -14,22 +14,23 @@ find_ui_package() {
         return 0
     fi
 
-    candidates="$root/.blood/pkgs"
+    # package.lock names the exact ui package by content hash. Caches can hold several versions.
+    hash=$(awk '/name: "ui"/ { found = 1 } found && /hash: "blake3:/ { sub(/.*blake3:/, ""); sub(/".*/, ""); print; exit }' \
+        "$root/package.lock")
+    [ -n "$hash" ] || return 1
+
+    common=
     if git_common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null); then
         case "$git_common" in
             /*) ;;
             *) git_common="$root/$git_common" ;;
         esac
-        common_blood="$(dirname "$git_common")/.blood/pkgs"
-    else
-        common_blood=""
+        common="$(dirname "$git_common")/.blood"
     fi
 
-    for candidate in "$candidates" "$common_blood"; do
-        [ -d "$candidate" ] || continue
-        match=$(find "$candidate" -type f -path '*/ios/surface.blood' -print -quit 2>/dev/null || true)
-        if [ -n "$match" ]; then
-            dirname "$(dirname "$match")"
+    for cache in "$root/.blood" "$common" "${BLOOD_CACHE:-}" "$HOME/.cache/blood"; do
+        if [ -n "$cache" ] && [ -f "$cache/pkgs/$hash/ios/surface.blood" ]; then
+            printf '%s\n' "$cache/pkgs/$hash"
             return 0
         fi
     done
@@ -53,9 +54,21 @@ for required in \
     }
 done
 
-sdk=iphonesimulator
-target=${BLOOD_IOS_TARGET:-arm64-apple-ios17.0-simulator}
-clang_args="-std=c23 -fobjc-arc -Wall -Wextra -Werror -target $target"
+if [ "$mode" = device ]; then
+    sdk=iphoneos
+    target=${BLOOD_IOS_TARGET:-arm64-apple-ios17.0}
+else
+    sdk=iphonesimulator
+    target=${BLOOD_IOS_TARGET:-arm64-apple-ios17.0-simulator}
+fi
+if [ -n "${BLOOD_IOS_RELEASE:-}" ]; then
+    blood_mode=--release
+    clang_mode="-O2 -DNDEBUG"
+else
+    blood_mode=
+    clang_mode=
+fi
+clang_args="$clang_mode -std=c23 -fobjc-arc -Wall -Wextra -Werror -target $target"
 frameworks="-framework UIKit -framework Foundation -framework CoreFoundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface"
 
 build_archive() {
@@ -71,8 +84,30 @@ build_archive() {
     }
     mkdir -p "$out"
     "$compiler" --json check >/dev/null
-    "$compiler" --json build --frozen --emit staticlib --target "$target" \
+    # shellcheck disable=SC2086
+    "$compiler" --json build --frozen $blood_mode --emit staticlib --target "$target" \
         --emit-header "$out/BloodApp.h" -o "$out/libblood_mobile.a" >/dev/null
+}
+
+# Sign a device build with a development identity and a provisioning profile that covers its
+# bundle ID. iOS refuses to install unsigned apps; the simulator needs none of this.
+sign_app() {
+    app=$1
+    tmp=$2
+    if [ -z "${BLOOD_IOS_SIGN_IDENTITY:-}" ] || [ -z "${BLOOD_IOS_PROFILE:-}" ]; then
+        echo "signed: no (set BLOOD_IOS_SIGN_IDENTITY and BLOOD_IOS_PROFILE to install on an iPhone)"
+        return 0
+    fi
+    security cms -D -i "$BLOOD_IOS_PROFILE" -o "$tmp/profile.plist"
+    plutil -extract Entitlements xml1 -o "$tmp/entitlements.plist" "$tmp/profile.plist"
+    team=$(plutil -extract TeamIdentifier.0 raw -o - "$tmp/profile.plist")
+    bundle_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")
+    # A wildcard profile grants TEAM.*, but the signature must name the exact app.
+    plutil -replace application-identifier -string "$team.$bundle_id" "$tmp/entitlements.plist"
+    cp "$BLOOD_IOS_PROFILE" "$app/embedded.mobileprovision"
+    codesign --force --sign "$BLOOD_IOS_SIGN_IDENTITY" --entitlements "$tmp/entitlements.plist" "$app"
+    codesign --verify --strict "$app"
+    echo "signed: yes"
 }
 
 case "$mode" in
@@ -118,8 +153,8 @@ EOF_CHECK
         file "$out/libblood_mobile.a"
         printf '%s\n' "$out/libblood_mobile.a"
         ;;
-    app)
-        out=${2:-"$root/build/ios"}
+    app|device)
+        if [ "$mode" = device ]; then out=${2:-"$root/build/ios-device"}; else out=${2:-"$root/build/ios"}; fi
         build_archive "$out"
         tmp=$(mktemp -d "${TMPDIR:-/tmp}/blood-mobile-ios-app.XXXXXX")
         trap 'rm -rf "$tmp"' EXIT HUP INT TERM
@@ -150,6 +185,13 @@ EOF_STUB
         mkdir -p "$app"
         cp "$tmp/BloodMobile" "$app/BloodMobile"
         cp "$root/ios/Info.plist" "$app/Info.plist"
+        if [ -n "${BLOOD_IOS_BUNDLE_ID:-}" ]; then
+            plutil -replace CFBundleIdentifier -string "$BLOOD_IOS_BUNDLE_ID" "$app/Info.plist"
+        fi
+        if [ "$mode" = device ]; then
+            plutil -insert CFBundleSupportedPlatforms -json '["iPhoneOS"]' "$app/Info.plist"
+            sign_app "$app" "$tmp"
+        fi
         file "$app/BloodMobile"
         printf '%s\n' "$app"
         ;;
@@ -164,7 +206,7 @@ EOF_STUB
         echo "$out/BloodViewController.o"
         ;;
     *)
-        echo "usage: $0 [check|archive [output-directory]|app [output-directory]|objects [output-directory]]" >&2
+        echo "usage: $0 [check|archive [output-directory]|app [output-directory]|device [output-directory]|objects [output-directory]]" >&2
         exit 64
         ;;
 esac

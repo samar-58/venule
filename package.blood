@@ -10,6 +10,7 @@ Package {
                 "blood_android_close",
                 "blood_android_event",
                 "blood_android_snapshot",
+                "blood_android_set_insets",
                 "ANativeActivity_onCreate",
                 "blood_android_native_activity_on_create",
                 "blood_ios_open",

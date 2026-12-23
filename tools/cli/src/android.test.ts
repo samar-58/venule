@@ -107,6 +107,7 @@ describe("Android host integration", () => {
       "blood_android_close",
       "blood_android_event",
       "blood_android_snapshot",
+      "blood_android_set_insets",
       "ANativeActivity_onCreate",
       "blood_android_native_activity_on_create",
     ]);
@@ -218,7 +219,7 @@ describe("Android host integration", () => {
       });
 
       expect(staged.uiHash).toBe(uiHash);
-      expect(staged.stagedSources).toEqual(config.nativeHostSources);
+      expect(staged.stagedSources).toEqual([...config.nativeHostSources, "android/host/app_host.c"]);
 
       const stagedManifest = await Bun.file(staged.manifestPath).text();
       expect(stagedManifest).toContain('name: "blood-mobile-android"');
@@ -227,7 +228,7 @@ describe("Android host integration", () => {
       expect(stagedManifest).toContain('"android/host/vulkan_android.c"');
       expect(stagedManifest).toContain('"android/host/bootstrap_android.c"');
       expect(stagedManifest).toContain(
-        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_android_native_activity_on_create"]',
+        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event"]',
       );
       expect(stagedManifest).toContain('libs: ["android", "log", "m", "dl"]');
       expect(await Bun.file(join(stageDir, "src/counter/android.blood")).exists()).toBe(true);

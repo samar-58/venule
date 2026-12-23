@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { helpData, helpText, parseInvocation, UsageError, type ParsedOptions } from "./args.ts";
@@ -28,8 +29,12 @@ import {
 import { generateArtifacts } from "../../codegen/src/index.ts";
 import {
   androidBuildEnv,
+  ensureDebugKey,
+  KEYSTORE_PASSWORD_ENV,
   packageAndroidResources,
   probeAndroidToolchain,
+  signApk,
+  type AndroidSigningKey,
   stageAndroidCdylibPackage,
   validateAndroidHost,
 } from "./android.ts";
@@ -41,7 +46,28 @@ import {
 } from "./release.ts";
 import { InitError, scaffoldProject } from "./init.ts";
 
-const root = join(import.meta.dir, "../../..");
+/** The Blood Mobile checkout this CLI runs from: scaffold templates and benchmark fixtures. */
+const toolRoot = join(import.meta.dir, "../../..");
+/** The project being worked on: the nearest directory above the caller with a `blood.mobile.toml`. */
+const root = findProjectRoot(process.cwd()) ?? toolRoot;
+
+function findProjectRoot(start: string): string | null {
+  for (let directory = resolve(start); ; directory = dirname(directory)) {
+    if (existsSync(join(directory, "blood.mobile.toml"))) return directory;
+    if (directory === dirname(directory)) return null;
+  }
+}
+
+async function projectName(): Promise<string> {
+  const manifest = Bun.file(join(root, "blood.mobile.toml"));
+  const name = (await manifest.exists()) ? /^name\s*=\s*"([^"]+)"/m.exec(await manifest.text())?.[1] : undefined;
+  return name ?? "blood-mobile";
+}
+
+async function hostExecutable(args: readonly string[]): Promise<string> {
+  const name = root === toolRoot ? "blood-mobile-counter" : await projectName();
+  return resolve(root, optionValue(args, "--out", join("build", name)));
+}
 
 function output(value: unknown, json: boolean): void {
   if (json) {
@@ -53,6 +79,7 @@ function output(value: unknown, json: boolean): void {
 
 async function loadModuleSchemas(): Promise<ModuleSchema[]> {
   const modulesDirectory = join(root, "modules");
+  if (!existsSync(modulesDirectory)) return []; // Native modules are optional in an app.
   const moduleNames = (await readdir(modulesDirectory, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
@@ -93,7 +120,8 @@ function forbiddenTrackedFiles(files: readonly string[]): string[] {
 
 async function doctor(json: boolean): Promise<number> {
   const modules = await loadModuleSchemas();
-  const blockedFiles = forbiddenTrackedFiles(await trackedFiles());
+  // Keeping documentation out of the tree is this repository's rule, not one for every app.
+  const blockedFiles = root === toolRoot ? forbiddenTrackedFiles(await trackedFiles()) : [];
   const toolchain = await Bun.file(join(root, "blood-toolchain.toml")).text();
   const generated = modules.every((module) => Object.values(generateArtifacts(module)).every((content) => content.length > 0));
   const androidHost = await validateAndroidHost(root);
@@ -102,7 +130,7 @@ async function doctor(json: boolean): Promise<number> {
     { name: "manifest", ok: await Bun.file(join(root, "blood.mobile.toml")).exists() },
     { name: "blood_package", ok: await Bun.file(join(root, "package.blood")).exists() && await Bun.file(join(root, "package.lock")).exists() },
     { name: "toolchain_pin", ok: /revision\s*=\s*"[0-9a-f]{40}"/.test(toolchain) },
-    { name: "module_schemas", ok: modules.length > 0, count: modules.length },
+    { name: "module_schemas", ok: modules.length > 0 || root !== toolRoot, count: modules.length },
     { name: "codegen", ok: generated },
     { name: "android_host", ok: androidHost.ok, errors: androidHost.errors },
     {
@@ -125,7 +153,7 @@ async function doctor(json: boolean): Promise<number> {
   const optionalChecks = new Set(["blood_compiler", "android_sdk", "android_ndk"]);
   const result = {
     ok: checks.every((check) => check.ok || optionalChecks.has(check.name)),
-    project: "blood-mobile",
+    project: root === toolRoot ? "blood-mobile" : await projectName(),
     checks,
   };
   output(result, json);
@@ -169,7 +197,7 @@ async function init(args: readonly string[], json: boolean): Promise<number> {
   const outputArg = optionValue(args, "--out", ".");
   const nameArg = args.includes("--name") ? optionValue(args, "--name", "") : undefined;
   try {
-    const result = await scaffoldProject({ root, output: outputArg, ...(nameArg === undefined ? {} : { name: nameArg }) });
+    const result = await scaffoldProject({ root: toolRoot, output: resolve(outputArg), ...(nameArg === undefined ? {} : { name: nameArg }) });
     output(result, json);
     return 0;
   } catch (error) {
@@ -182,7 +210,7 @@ async function init(args: readonly string[], json: boolean): Promise<number> {
 }
 
 async function codegen(args: readonly string[], json: boolean): Promise<number> {
-  const modulePath = optionValue(args, "--module", join(root, "modules/haptics/module.json"));
+  const modulePath = optionValue(args, "--module", join(existsSync(join(root, "modules")) ? root : toolRoot, "modules/haptics/module.json"));
   let schema: ModuleSchema;
   try {
     schema = await loadModuleSchema(modulePath);
@@ -255,6 +283,16 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
   const outRootArg = optionValue(args, "--out", join(root, "build/android"));
   const outDir = outRootArg.startsWith("/") ? outRootArg : join(root, outRootArg);
   const verifyHostOnly = args.includes("--verify-host");
+  const release = args.includes("--release");
+  const keystore = optionValue(args, "--keystore", "");
+  const signingError = (message: string): number => {
+    output({ ok: false, command: "build", platform: "android", code: "E_ANDROID_SIGNING", message }, json);
+    return 1;
+  };
+  if (keystore !== "" && !verifyHostOnly) {
+    if (!(await Bun.file(resolve(root, keystore)).exists())) return signingError(`Keystore not found: ${keystore}`);
+    if (!Bun.env[KEYSTORE_PASSWORD_ENV]) return signingError(`Set ${KEYSTORE_PASSWORD_ENV} to the keystore password.`);
+  }
 
   if (!toolchain.sdk.available) {
     output(
@@ -291,7 +329,7 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
   let staged = null;
   let stageError: string | null = null;
   try {
-    staged = await stageAndroidCdylibPackage(root, join(outDir, "cdylib-pkg"), config);
+    staged = await stageAndroidCdylibPackage(root, join(outDir, "cdylib-pkg"), config, Bun.env, release);
   } catch (error) {
     stageError = error instanceof Error ? error.message : String(error);
   }
@@ -402,7 +440,7 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
   }
 
   const buildProc = Bun.spawn(
-    [compiler, "--json", "build", "--frozen", "--emit", "cdylib", "--target", config.bloodTarget, "-o", soPath],
+    [compiler, "--json", "build", "--frozen", ...(release ? ["--release"] : []), "--emit", "cdylib", "--target", config.bloodTarget, "-o", soPath],
     {
       cwd: staged.stageDir,
       env: androidBuildEnv(root, ndkCc),
@@ -478,6 +516,28 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
     finalApk = alignedApk;
   }
 
+  // Debug builds install straight away with the shared debug key. A release build is only ever
+  // signed with a key the developer names, so it can't ship under the debug key by accident.
+  let signing: AndroidSigningKey["kind"] | null = null;
+  if (keystore !== "" || !release) {
+    if (!toolchain.sdk.zipalign || !toolchain.sdk.apksigner) {
+      if (keystore !== "") return signingError("Signing needs zipalign and apksigner from Android build-tools.");
+    } else {
+      try {
+        const alias = optionValue(args, "--key-alias", "");
+        const key: AndroidSigningKey = keystore === ""
+          ? await ensureDebugKey()
+          : { kind: "custom", keystore: resolve(root, keystore), ...(alias === "" ? {} : { alias }) };
+        const signedApk = join(outDir, `${config.libName}-${release ? "release" : "debug"}.apk`);
+        await signApk(toolchain.sdk.apksigner, key, finalApk, signedApk);
+        finalApk = signedApk;
+        signing = key.kind;
+      } catch (error) {
+        return signingError(error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+
   output(
     {
       ok: true,
@@ -486,6 +546,8 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
       compiler,
       library: soPath,
       artifact: finalApk,
+      mode: release ? "release" : "debug",
+      signing,
       sdk: toolchain.sdk,
       ndk: toolchain.ndk,
       compiler_result: parsedCompilerOutput(buildOut),
@@ -496,20 +558,68 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
   return 0;
 }
 
+async function buildIos(args: readonly string[], json: boolean): Promise<number> {
+  const compiler = bloodCompiler();
+  if (compiler === undefined || !(await Bun.file(compiler).exists())) {
+    output({ ok: false, command: "build", platform: "ios", code: "E_COMPILER_UNAVAILABLE", message: "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN." }, json);
+    return 2;
+  }
+  const device = args.includes("--device");
+  const release = args.includes("--release");
+  const outDir = resolve(root, optionValue(args, "--out", device ? "build/ios-device" : "build/ios"));
+  const proc = Bun.spawn([join(root, "ios/build.sh"), device ? "device" : "app", outDir], {
+    cwd: root,
+    env: { ...Bun.env, BLOOD_BIN: compiler, BLOOD_IOS_RELEASE: release ? "1" : "" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  const artifact = join(outDir, "BloodMobile.app");
+  output(
+    {
+      ok: exitCode === 0,
+      command: "build",
+      platform: "ios",
+      target: device ? "device" : "simulator",
+      mode: release ? "release" : "debug",
+      ...(exitCode === 0
+        ? { artifact, signed: stdout.includes("signed: yes") }
+        : { code: "E_IOS_BUILD_FAILED", message: stderr.trim() || stdout.trim() }),
+    },
+    json,
+  );
+  return exitCode;
+}
+
 async function build(args: readonly string[], json: boolean): Promise<number> {
+  const platform = args.includes("--android") ? "android" : optionValue(args, "--platform", "host");
+  const misplaced = [
+    ...(platform === "ios" ? [] : ["--device"]),
+    ...(platform === "android" ? [] : ["--keystore", "--key-alias"]),
+  ].find((name) => args.includes(name));
+  if (misplaced !== undefined) {
+    const message = `${misplaced} requires --platform ${misplaced === "--device" ? "ios" : "android"}`;
+    if (json) output({ ok: false, command: "build", code: "E_USAGE", message }, true);
+    else console.error(`error[E_USAGE]: ${message}`);
+    return 2;
+  }
   if (args.includes("--verify-host") && !args.includes("--android") && optionValue(args, "--platform", "") !== "android") {
     if (json) output({ ok: false, command: "build", code: "E_USAGE", message: "--verify-host requires the android platform" }, true);
     else console.error("error[E_USAGE]: --verify-host requires the android platform");
     return 2;
   }
-  if (args.includes("--android") && optionValue(args, "--platform", "") === "host") {
-    if (json) output({ ok: false, command: "build", code: "E_USAGE", message: "--android conflicts with --platform host" }, true);
-    else console.error("error[E_USAGE]: --android conflicts with --platform host");
+  const named = optionValue(args, "--platform", "android");
+  if (args.includes("--android") && named !== "android") {
+    if (json) output({ ok: false, command: "build", code: "E_USAGE", message: `--android conflicts with --platform ${named}` }, true);
+    else console.error(`error[E_USAGE]: --android conflicts with --platform ${named}`);
     return 2;
   }
-  if (args.includes("--android") || optionValue(args, "--platform", "") === "android") {
-    return buildAndroid(args, json);
-  }
+  if (platform === "android") return buildAndroid(args, json);
+  if (platform === "ios") return buildIos(args, json);
 
   const compiler = bloodCompiler();
   if (compiler === undefined || !(await Bun.file(compiler).exists())) {
@@ -524,8 +634,7 @@ async function build(args: readonly string[], json: boolean): Promise<number> {
     return 2;
   }
 
-  const outputPath = optionValue(args, "--out", join(root, "build/blood-mobile-counter"));
-  const artifactPath = outputPath.startsWith("/") ? outputPath : join(root, outputPath);
+  const artifactPath = await hostExecutable(args);
   const checkProcess = Bun.spawn([compiler, "--json", "check"], { cwd: root, stdout: "pipe", stderr: "pipe" });
   const [checkStdout, checkStderr, checkExitCode] = await Promise.all([
     new Response(checkProcess.stdout).text(),
@@ -545,7 +654,8 @@ async function build(args: readonly string[], json: boolean): Promise<number> {
     output(result, json);
     return checkExitCode || 1;
   }
-  const process = Bun.spawn([compiler, "--json", "build", "--frozen", "-o", artifactPath], {
+  const release = args.includes("--release") ? ["--release"] : [];
+  const process = Bun.spawn([compiler, "--json", "build", "--frozen", ...release, "-o", artifactPath], {
     cwd: root,
     stdout: "pipe",
     stderr: "pipe",
@@ -586,8 +696,7 @@ async function runCommand(args: readonly string[], json: boolean): Promise<numbe
     output({ ok: false, command: "run", code: "E_COMPILER_UNAVAILABLE", message: "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN." }, json);
     return 2;
   }
-  const outputPath = optionValue(args, "--out", join(root, "build/blood-mobile-counter"));
-  const artifactPath = outputPath.startsWith("/") ? outputPath : join(root, outputPath);
+  const artifactPath = await hostExecutable(args);
   const check = Bun.spawn([compiler, "--json", "check"], { cwd: root, stdout: "pipe", stderr: "pipe" });
   const [checkStdout, checkStderr, checkExit] = await Promise.all([
     new Response(check.stdout).text(), new Response(check.stderr).text(), check.exited,
@@ -892,9 +1001,9 @@ async function bench(args: readonly string[], json: boolean): Promise<number> {
 
 async function verifyBenchHarness(): Promise<ReleaseCheck> {
   try {
-    const trace = await loadTrace(join(root, "tools/bench/fixtures/counter.trace.json"));
-    const baseline = await loadBaseline(join(root, "tools/bench/fixtures/counter.baseline.synthetic.json"));
-    const thresholds = await loadThresholds(join(root, "tools/bench/fixtures/counter.thresholds.synthetic.json"));
+    const trace = await loadTrace(join(toolRoot, "tools/bench/fixtures/counter.trace.json"));
+    const baseline = await loadBaseline(join(toolRoot, "tools/bench/fixtures/counter.baseline.synthetic.json"));
+    const thresholds = await loadThresholds(join(toolRoot, "tools/bench/fixtures/counter.thresholds.synthetic.json"));
 
     const firstReport = benchmark({ trace });
     const secondReport = benchmark({ trace });
@@ -982,6 +1091,10 @@ function isReleaseVersion(value: unknown): value is string {
 }
 
 async function releaseCheck(args: readonly string[], json: boolean): Promise<number> {
+  if (root !== toolRoot) {
+    output({ ok: false, command: "release", code: "E_RELEASE_PROJECT", message: "bm release checks the Blood Mobile repository itself. To ship an app, use bm build --release." }, json);
+    return 2;
+  }
   const rootPackage = (await Bun.file(join(root, "package.json")).json()) as { version?: unknown };
   const modules = await loadModuleSchemas();
   const version = isReleaseVersion(rootPackage.version) ? rootPackage.version : null;
