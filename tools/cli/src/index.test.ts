@@ -124,7 +124,7 @@ describe("bm CLI", () => {
   });
 
   test("reports a structured compiler setup error", async () => {
-    const result = await Bun.$`env -u BLOOD_BIN PATH=/usr/bin:/bin ${process.execPath} ${import.meta.dir}/index.ts build --json`.quiet().nothrow();
+    const result = await Bun.$`env -u BLOOD_BIN HOME=/nonexistent PATH=/usr/bin:/bin ${process.execPath} ${import.meta.dir}/index.ts build --json`.quiet().nothrow();
     const payload = JSON.parse(result.stdout.toString()) as { ok: boolean; code: string };
     expect(payload.ok).toBe(false);
     expect(payload.code).toBe("E_COMPILER_UNAVAILABLE");

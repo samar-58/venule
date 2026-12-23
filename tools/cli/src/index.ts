@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { homedir } from "node:os";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -249,9 +250,10 @@ async function codegen(args: readonly string[], json: boolean): Promise<number> 
   return 0;
 }
 
+/** $BLOOD_BIN, then PATH, then where Blood installs itself, which many shells don't have on PATH. */
 function bloodCompiler(): string | undefined {
-  const configured = Bun.env.BLOOD_BIN;
-  return configured && configured.length > 0 ? configured : Bun.which("blood") ?? undefined;
+  if (Bun.env.BLOOD_BIN) return Bun.env.BLOOD_BIN;
+  return Bun.which("blood") ?? Bun.which(join(homedir(), ".blood/bin/blood")) ?? undefined;
 }
 
 function parsedCompilerOutput(value: string): unknown {
