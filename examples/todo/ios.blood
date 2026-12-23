@@ -1,0 +1,71 @@
+namespace blood_mobile.todo
+
+/// Retained iOS surface state. The UIKit adapter owns the native view and borrows
+/// it through WindowHost while Blood routes events and submits frames.
+pub struct IosTodo {
+    pub surface: ui.ios.Surface<Msg>
+    pub app: TodoApp
+}
+
+/// Opens a retained Todo surface. The snapshot argument is reserved for the
+/// persisted-state ABI and currently starts a fresh list when absent/invalid.
+@export("blood_ios_open")
+pub fn ios_open(snapshot: [u8]) -> u64 {
+    let _ = snapshot
+    let inst = IosTodo {
+        surface: ui.ios.Surface.new<Msg>(64u64, .Dark)
+        app: TodoApp {}
+    }
+    match std.hot.try_box_new<IosTodo>(move inst) {
+        .Ok(h) => h
+        .Err(_) => 0u64
+    }
+}
+
+@export("blood_ios_close")
+pub fn ios_close(handle: u64) -> bool {
+    std.hot.try_box_drop<IosTodo>(handle)
+}
+
+/// Routes one UIKit host event, steps Blood, and presents any requested frame.
+pub fn ios_event_step(
+    handle: u64,
+    kind: u32,
+    mods: u32,
+    a: i32,
+    b: i32,
+    now_ns: u64,
+    reduce_motion: bool,
+    text: [u8],
+) -> u32 needs { ui.WindowHost } {
+    let res = std.hot.try_with_box_mut<IosTodo, u32>(handle) { mut inst =>
+        inst.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
+        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        blood_mobile_host.route(mut inst.surface.window, mut inst.app, ev, text)
+        inst.surface.frame(inst.app, handle)
+        inst.surface.requests(blood_mobile_host.editor_bytes(inst.surface.window), false)
+    }
+    res ?? 0u32
+}
+
+@export("blood_ios_event")
+pub fn ios_event(
+    handle: u64,
+    kind: u32,
+    mods: u32,
+    a: i32,
+    b: i32,
+    now_ns: u64,
+    reduce_motion: bool,
+    text: [u8],
+) -> u32 {
+    provide { ui.WindowHost } {
+        ios_event_step(handle, kind, mods, a, b, now_ns, reduce_motion, text)
+    }
+}
+
+@export("blood_ios_snapshot")
+pub fn ios_snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let _ = (handle, out.len())
+    0u64
+}

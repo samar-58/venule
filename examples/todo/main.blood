@@ -1,0 +1,141 @@
+/// In-memory Todo app: text input, a scrolling list, filters and styling. The repository builds the
+/// counter by default. To run this one, `bm init ../todo --name todo`, then copy this directory's
+/// main, android and ios sources over the new project's `examples/todo/`.
+namespace blood_mobile.todo
+
+@derive(Eq, Show, Copy)
+pub enum Filter { All, Active, Completed }
+
+pub struct Todo {
+    pub id: u64
+    pub title: str
+    pub done: bool = false
+}
+
+pub struct TodoApp {
+    pub next_id: u64 = 1u64
+    pub draft: ui.TextField = ui.TextField {}
+    pub todos: Vec<Todo> = []
+    pub filter: Filter = .All
+}
+
+pub enum Msg {
+    Draft { change: ui.FieldChange }
+    Add
+    Toggle { id: u64 }
+    Delete { id: u64 }
+    SetFilter { filter: Filter }
+    ClearCompleted
+}
+
+fn draft_changed(move change: ui.FieldChange) -> Msg { .Draft { change: move change } }
+
+pub fn visible(todo: Todo, filter: Filter) -> bool {
+    match filter {
+        .All => true
+        .Active => !todo.done
+        .Completed => todo.done
+    }
+}
+
+pub fn active_count(todos: [Todo]) -> u64 {
+    let count = 0u64
+    for todo in todos { if !todo.done { count += 1u64 } }
+    count
+}
+
+pub fn completed_count(todos: [Todo]) -> u64 {
+    let count = 0u64
+    for todo in todos { if todo.done { count += 1u64 } }
+    count
+}
+
+fn draw(s: TodoApp, mut v: ui.View<Msg>) {
+    // Phone sizes: 17 pt text, and buttons tall enough to tap.
+    let body = ui.Font.sized(17.0, 0u8)
+    let title = v.style(ui.Style { font: ui.Font.sized(28.0, 2u8) })
+    let text = v.style(ui.Style { font: body })
+    let button = v.style(ui.Style { font: body, pad: ui.Insets.xy(14.0, 10.0), radius: 8.0 })
+
+    v.vstack_box(ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(20.0) }, |mut v| {
+        v.text("title", "Todo", title)
+
+        v.hstack_box(ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            v.text_field("draft", "What needs doing?", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(37.0), font: .Some(body) }, draft_changed)
+            v.on_key(.Enter, ui.Mods {}, .Add)
+            v.button_box("add", "Add", .Hug, .Hug, button, .Add)
+        })
+
+        v.hstack(8.0, |mut v| {
+            v.button_box("all", "All", .Hug, .Hug, button, .SetFilter { filter: .All })
+            v.button_box("active", "Active", .Hug, .Hug, button, .SetFilter { filter: .Active })
+            v.button_box("completed", "Completed", .Hug, .Hug, button, .SetFilter { filter: .Completed })
+        })
+
+        v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.vstack(8.0, |mut v| {
+                for todo in s.todos {
+                    if visible(todo, s.filter) {
+                        v.row("todo-${todo.id}", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                            v.button_box("toggle", if todo.done { "✓" } else { "○" }, .Hug, .Hug, button, .Toggle { id: todo.id })
+                            v.text_box("title", todo.title, .Fill, .Hug, text)
+                            v.button_box("delete", "Delete", .Hug, .Hug, button, .Delete { id: todo.id })
+                        }
+                    }
+                }
+            })
+        }
+
+        v.hstack_box(ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
+            v.text_box("counts", "${active_count(s.todos.view_of())} active · ${completed_count(s.todos.view_of())} completed", .Fill, .Hug, text)
+            v.button_box("clear", "Clear done", .Hug, .Hug, button, .ClearCompleted)
+        })
+    })
+}
+
+pub fn on(mut s: TodoApp, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Draft { change } => { let _ = s.draft.apply_change(change) }
+        .Add => {
+            if s.draft.value.len > 0u64 {
+                s.todos.push(Todo { id: s.next_id, title: s.draft.value.clone() })
+                s.next_id += 1u64
+                s.draft = ui.TextField {}
+            }
+        }
+        .Toggle { id } => {
+            for i in 0u64..s.todos.len() {
+                if s.todos[i].id == id { s.todos[i].done = !s.todos[i].done }
+            }
+        }
+        .Delete { id } => {
+            let kept: Vec<Todo> = []
+            for todo in s.todos { if todo.id != id { kept.push(todo.clone()) } }
+            s.todos = kept
+        }
+        .SetFilter { filter } => { s.filter = filter }
+        .ClearCompleted => {
+            let kept: Vec<Todo> = []
+            for todo in s.todos { if !todo.done { kept.push(todo.clone()) } }
+            s.todos = kept
+        }
+    }
+    cmds
+}
+
+impl ui.App<Msg> for TodoApp {
+    fn draw(s: TodoApp, mut v: ui.View<Msg>) { blood_mobile.todo.draw(s, mut v) }
+
+    fn on(mut s: TodoApp, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        cmds = blood_mobile.todo.on(mut s, msg.clone(), move cmds)
+    }
+}
+
+pub fn main() -> u8 {
+    let text = ui.OutlineText {}
+    let sh = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(128u64, 390.0, 720.0)
+    let state = TodoApp {}
+    let _ = scene.step_with(state, mut sh, text, draw)
+    0u8
+}
