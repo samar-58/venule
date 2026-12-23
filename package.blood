@@ -3,7 +3,16 @@ Package {
     toolchain: "0.0.19"
     src: "examples"
     entry: "blood_mobile.counter.main"
-    ffi: .Some { value: Ffi { symbols: [] } }
+    ffi: .Some {
+        value: Ffi {
+            symbols: [
+                "blood_android_open",
+                "blood_android_close",
+                "blood_android_event",
+                "blood_android_snapshot",
+            ]
+        }
+    }
     deps: [
         Dep {
             name: "ui"
@@ -11,5 +20,6 @@ Package {
             allow_ffi: true
             allow_callbacks: ["blood_ui_live_relayout_cb"]
         }
+        Dep { name: "ui.android", source: .Blood, allow_ffi: true }
     ]
 }

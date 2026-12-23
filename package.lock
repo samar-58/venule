@@ -21,6 +21,17 @@ Lock {
       allow_callbacks: ["blood_ui_live_relayout_cb"]
     }
     LockedDep {
+      name: "ui.android"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.19"
+      commit: "2d107f137191b2c89b36998034017627a48fbf34"
+      hash: "blake3:3c31885ae98161d17130f5cd680148de86bcd0f99001cc79eefa8d3b611bc8a8"
+      path: "pkg/ui/android"
+      deps: ["ui", "ui.tokens"]
+      allow_ffi: true
+    }
+    LockedDep {
       name: "ui.authority"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

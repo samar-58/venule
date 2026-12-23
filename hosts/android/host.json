@@ -1,0 +1,27 @@
+{
+  "applicationId": "dev.bloodmobile.counter",
+  "libName": "blood_counter",
+  "minSdk": 28,
+  "targetSdk": 35,
+  "abis": ["arm64-v8a"],
+  "bloodTarget": "android-arm64",
+  "hasCode": false,
+  "activityClass": "android.app.NativeActivity",
+  "renderer": "blood.pkg.ui.android.vulkan",
+  "abiHeader": "android/AndroidApp.h",
+  "exports": [
+    "blood_android_open",
+    "blood_android_close",
+    "blood_android_event",
+    "blood_android_snapshot"
+  ],
+  "nativeHostSources": [
+    "android/host/native_activity.c",
+    "android/host/vulkan_android.c",
+    "android/host/vulkan_text_android.c",
+    "android/host/text_android.c",
+    "android/host/text_atlas_android.c",
+    "android/host/bootstrap_android.c"
+  ],
+  "nativeHostLibs": ["android", "log", "m", "dl"]
+}

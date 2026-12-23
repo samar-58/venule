@@ -1,8 +1,14 @@
-import { mkdir, readdir, stat } from "node:fs/promises";
+import { cp, mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { validateModuleSchema, type ModuleSchema } from "../../../runtime/bridge/src/index.ts";
 import { BenchError, benchmark, validateTrace, type BenchTrace } from "../../bench/src/index.ts";
 import { generateArtifacts } from "../../codegen/src/index.ts";
+import {
+  packageAndroidResources,
+  probeAndroidToolchain,
+  stageAndroidCdylibPackage,
+  validateAndroidHost,
+} from "./android.ts";
 
 const root = join(import.meta.dir, "../../..");
 
@@ -59,17 +65,35 @@ async function doctor(json: boolean): Promise<number> {
   const blockedFiles = forbiddenTrackedFiles(await trackedFiles());
   const toolchain = await Bun.file(join(root, "blood-toolchain.toml")).text();
   const generated = modules.every((module) => Object.values(generateArtifacts(module)).every((content) => content.length > 0));
+  const androidHost = await validateAndroidHost(root);
+  const androidToolchain = await probeAndroidToolchain(androidHost.config.minSdk);
   const checks = [
     { name: "manifest", ok: await Bun.file(join(root, "blood.mobile.toml")).exists() },
     { name: "blood_package", ok: await Bun.file(join(root, "package.blood")).exists() && await Bun.file(join(root, "package.lock")).exists() },
     { name: "toolchain_pin", ok: /revision\s*=\s*"[0-9a-f]{40}"/.test(toolchain) },
     { name: "module_schemas", ok: modules.length > 0, count: modules.length },
     { name: "codegen", ok: generated },
+    { name: "android_host", ok: androidHost.ok, errors: androidHost.errors },
+    {
+      name: "android_sdk",
+      ok: androidToolchain.sdk.available,
+      detail: androidToolchain.sdk.available
+        ? `platform=android-${androidToolchain.sdk.platformApi}, build_tools=${androidToolchain.sdk.buildToolsVersion}`
+        : "optional unless building Android host",
+    },
+    {
+      name: "android_ndk",
+      ok: androidToolchain.ndk.available,
+      detail: androidToolchain.ndk.available
+        ? `source=${androidToolchain.ndk.source}, cc=${androidToolchain.ndk.cc}`
+        : `missing: ${androidToolchain.ndk.missing.join(", ")}`,
+    },
     { name: "blood_compiler", ok: bloodCompiler() !== undefined, detail: "optional during bootstrap" },
     { name: "repository_hygiene", ok: blockedFiles.length === 0, blocked_files: blockedFiles },
   ];
+  const optionalChecks = new Set(["blood_compiler", "android_sdk", "android_ndk"]);
   const result = {
-    ok: checks.every((check) => check.ok || check.name === "blood_compiler"),
+    ok: checks.every((check) => check.ok || optionalChecks.has(check.name)),
     project: "blood-mobile",
     checks,
   };
@@ -79,11 +103,25 @@ async function doctor(json: boolean): Promise<number> {
 
 async function inspect(json: boolean): Promise<number> {
   const modules = await loadModuleSchemas();
+  const androidHost = await validateAndroidHost(root);
   output(
     {
       protocol: 1,
       renderer: "blood.pkg.ui",
       hostBoundary: "typed-c-abi",
+      hosts: {
+        android: {
+          applicationId: androidHost.config.applicationId,
+          libName: androidHost.config.libName,
+          minSdk: androidHost.config.minSdk,
+          targetSdk: androidHost.config.targetSdk,
+          abis: androidHost.config.abis,
+          bloodTarget: androidHost.config.bloodTarget,
+          activityClass: androidHost.config.activityClass,
+          renderer: androidHost.config.renderer,
+          abiHeader: androidHost.config.abiHeader,
+        },
+      },
       modules: modules.map((module) => ({
         name: module.name,
         version: module.version,
@@ -141,7 +179,271 @@ function parsedCompilerOutput(value: string): unknown {
   }
 }
 
+async function buildAndroid(args: readonly string[], json: boolean): Promise<number> {
+  const validation = await validateAndroidHost(root);
+  if (!validation.ok) {
+    output(
+      {
+        ok: false,
+        command: "build",
+        platform: "android",
+        code: "E_ANDROID_HOST_INVALID",
+        errors: validation.errors,
+      },
+      json,
+    );
+    return 1;
+  }
+
+  const config = validation.config;
+  const toolchain = await probeAndroidToolchain(config.minSdk);
+  const outRootArg = optionValue(args, "--out", join(root, "build/android"));
+  const outDir = outRootArg.startsWith("/") ? outRootArg : join(root, outRootArg);
+  const verifyHostOnly = args.includes("--verify-host");
+
+  if (!toolchain.sdk.available) {
+    output(
+      {
+        ok: false,
+        command: "build",
+        platform: "android",
+        code: "E_ANDROID_SDK_UNAVAILABLE",
+        message: `Android SDK (API ${config.minSdk}+ with build-tools aapt2) not found. Set ANDROID_HOME or ANDROID_SDK_ROOT.`,
+        sdk: toolchain.sdk,
+        ndk: toolchain.ndk,
+      },
+      json,
+    );
+    return 2;
+  }
+
+  const resources = await packageAndroidResources(root, toolchain.sdk, outDir, config.libName);
+  if (!resources.ok) {
+    output(
+      {
+        ok: false,
+        command: "build",
+        platform: "android",
+        code: "E_ANDROID_RESOURCE_PACKAGING",
+        message: resources.stderr ?? "Failed to package Android manifest and resources via aapt2.",
+        sdk: toolchain.sdk,
+      },
+      json,
+    );
+    return 1;
+  }
+
+  let staged = null;
+  let stageError: string | null = null;
+  try {
+    staged = await stageAndroidCdylibPackage(root, join(outDir, "cdylib-pkg"), config);
+  } catch (error) {
+    stageError = error instanceof Error ? error.message : String(error);
+  }
+
+  if (verifyHostOnly) {
+    const ok = resources.ok && staged !== null;
+    output(
+      {
+        ok,
+        command: "build",
+        platform: "android",
+        mode: "verify-host",
+        host: config,
+        sdk: toolchain.sdk,
+        ndk: toolchain.ndk,
+        resources,
+        staged,
+        stage_error: stageError,
+      },
+      json,
+    );
+    return ok ? 0 : 1;
+  }
+
+  const compiler = bloodCompiler();
+  if (compiler === undefined) {
+    output(
+      {
+        ok: false,
+        command: "build",
+        platform: "android",
+        code: "E_COMPILER_UNAVAILABLE",
+        message: "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN.",
+        sdk: toolchain.sdk,
+        ndk: toolchain.ndk,
+        resources,
+        staged,
+      },
+      json,
+    );
+    return 2;
+  }
+
+  if (!staged) {
+    output(
+      {
+        ok: false,
+        command: "build",
+        platform: "android",
+        code: "E_ANDROID_HOST_STAGE",
+        message: stageError ?? "Failed to stage Blood Android native host sources from locked pkg/ui.",
+      },
+      json,
+    );
+    return 1;
+  }
+
+  if (!toolchain.ndk.available) {
+    output(
+      {
+        ok: false,
+        command: "build",
+        platform: "android",
+        code: "E_ANDROID_NDK_UNAVAILABLE",
+        message:
+          `Complete Android NDK (API ${config.minSdk}+) not found (${toolchain.ndk.missing.join(", ")}). ` +
+          "Install an NDK under $ANDROID_HOME/ndk or set ANDROID_NDK_HOME / BLOOD_CC.",
+        sdk: toolchain.sdk,
+        ndk: toolchain.ndk,
+        resources,
+        staged,
+      },
+      json,
+    );
+    return 2;
+  }
+
+  const abi = config.abis[0] ?? "arm64-v8a";
+  const abiDir = join(outDir, "apk-stage/lib", abi);
+  await mkdir(abiDir, { recursive: true });
+  const soPath = join(abiDir, `lib${config.libName}.so`);
+
+  const checkProc = Bun.spawn([compiler, "--json", "check"], {
+    cwd: staged.stageDir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [checkOut, checkErr, checkExit] = await Promise.all([
+    new Response(checkProc.stdout).text(),
+    new Response(checkProc.stderr).text(),
+    checkProc.exited,
+  ]);
+  if (checkExit !== 0) {
+    output(
+      {
+        ok: false,
+        command: "build",
+        platform: "android",
+        code: "E_BLOOD_CHECK_FAILED",
+        compiler,
+        compiler_result: parsedCompilerOutput(checkOut),
+        stderr: checkErr.trim() || null,
+      },
+      json,
+    );
+    return checkExit || 1;
+  }
+
+  const buildProc = Bun.spawn(
+    [compiler, "--json", "build", "--frozen", "--emit", "cdylib", "--target", config.bloodTarget, "-o", soPath],
+    {
+      cwd: staged.stageDir,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [buildOut, buildErr, buildExit] = await Promise.all([
+    new Response(buildProc.stdout).text(),
+    new Response(buildProc.stderr).text(),
+    buildProc.exited,
+  ]);
+  if (buildExit !== 0) {
+    output(
+      {
+        ok: false,
+        command: "build",
+        platform: "android",
+        code: "E_ANDROID_CDYLIB_BUILD_FAILED",
+        compiler,
+        library: soPath,
+        compiler_result: parsedCompilerOutput(buildOut),
+        stderr: buildErr.trim() || null,
+      },
+      json,
+    );
+    return buildExit || 1;
+  }
+
+  const unsignedApk = join(outDir, `${config.libName}-unsigned.apk`);
+  await cp(resources.apkPath!, unsignedApk, { force: true });
+  const zipProc = Bun.spawn(["zip", "-0", "-u", unsignedApk, `lib/${abi}/lib${config.libName}.so`], {
+    cwd: join(outDir, "apk-stage"),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [zipErr, zipExit] = await Promise.all([new Response(zipProc.stderr).text(), zipProc.exited]);
+  if (zipExit !== 0) {
+    output(
+      {
+        ok: false,
+        command: "build",
+        platform: "android",
+        code: "E_ANDROID_APK_PACKAGING",
+        message: zipErr.trim() || "Failed to pack native shared library into APK.",
+      },
+      json,
+    );
+    return 1;
+  }
+
+  let finalApk = unsignedApk;
+  if (toolchain.sdk.zipalign) {
+    const alignedApk = join(outDir, `${config.libName}-aligned.apk`);
+    const alignProc = Bun.spawn([toolchain.sdk.zipalign, "-f", "-p", "4", unsignedApk, alignedApk], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [alignErr, alignExit] = await Promise.all([new Response(alignProc.stderr).text(), alignProc.exited]);
+    if (alignExit !== 0) {
+      output(
+        {
+          ok: false,
+          command: "build",
+          platform: "android",
+          code: "E_ANDROID_ZIPALIGN",
+          message: alignErr.trim() || "zipalign failed.",
+        },
+        json,
+      );
+      return 1;
+    }
+    finalApk = alignedApk;
+  }
+
+  output(
+    {
+      ok: true,
+      command: "build",
+      platform: "android",
+      compiler,
+      library: soPath,
+      artifact: finalApk,
+      sdk: toolchain.sdk,
+      ndk: toolchain.ndk,
+      compiler_result: parsedCompilerOutput(buildOut),
+      stderr: buildErr.trim() || null,
+    },
+    json,
+  );
+  return 0;
+}
+
 async function build(args: readonly string[], json: boolean): Promise<number> {
+  if (args.includes("--android") || optionValue(args, "--platform", "") === "android") {
+    return buildAndroid(args, json);
+  }
+
   const compiler = bloodCompiler();
   if (compiler === undefined) {
     output(

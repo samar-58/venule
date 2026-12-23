@@ -1,0 +1,578 @@
+import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+export interface AndroidHostConfig {
+  readonly applicationId: string;
+  readonly libName: string;
+  readonly minSdk: number;
+  readonly targetSdk: number;
+  readonly abis: readonly string[];
+  readonly bloodTarget: string;
+  readonly hasCode: boolean;
+  readonly activityClass: string;
+  readonly renderer: string;
+  readonly abiHeader: string;
+  readonly exports: readonly string[];
+  readonly nativeHostSources: readonly string[];
+  readonly nativeHostLibs: readonly string[];
+}
+
+export interface LockedBloodDep {
+  readonly name: string;
+  readonly commit: string;
+  readonly hash: string;
+  readonly path: string;
+}
+
+export interface AndroidSdkProbe {
+  readonly available: boolean;
+  readonly root: string | null;
+  readonly platformApi: number | null;
+  readonly androidJar: string | null;
+  readonly buildToolsVersion: string | null;
+  readonly aapt2: string | null;
+  readonly zipalign: string | null;
+  readonly apksigner: string | null;
+  readonly adb: string | null;
+}
+
+export interface AndroidNdkProbe {
+  readonly available: boolean;
+  readonly root: string | null;
+  readonly source: "BLOOD_CC" | "ANDROID_NDK_HOME" | "ANDROID_NDK_ROOT" | "NDK_HOME" | "ANDROID_HOME" | null;
+  readonly cc: string | null;
+  readonly missing: readonly string[];
+}
+
+export interface AndroidToolchainProbe {
+  readonly sdk: AndroidSdkProbe;
+  readonly ndk: AndroidNdkProbe;
+}
+
+export interface AndroidHostValidation {
+  readonly ok: boolean;
+  readonly config: AndroidHostConfig;
+  readonly errors: readonly string[];
+}
+
+export interface StagedAndroidPackage {
+  readonly stageDir: string;
+  readonly uiPackageDir: string;
+  readonly uiHash: string;
+  readonly manifestPath: string;
+  readonly stagedSources: readonly string[];
+}
+
+export interface PackagedAndroidResources {
+  readonly ok: boolean;
+  readonly apkPath: string | null;
+  readonly badging: string | null;
+  readonly stderr: string | null;
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function compareNumericVersions(a: string, b: string): number {
+  const partsA = a.split(".").map((part) => Number.parseInt(part, 10) || 0);
+  const partsB = b.split(".").map((part) => Number.parseInt(part, 10) || 0);
+  const maxLen = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const diff = (partsB[i] ?? 0) - (partsA[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return b.localeCompare(a);
+}
+
+export async function loadAndroidHostConfig(root: string): Promise<AndroidHostConfig> {
+  const raw = (await Bun.file(join(root, "hosts/android/host.json")).json()) as Partial<AndroidHostConfig>;
+  if (
+    typeof raw.applicationId !== "string" ||
+    typeof raw.libName !== "string" ||
+    typeof raw.minSdk !== "number" ||
+    typeof raw.targetSdk !== "number" ||
+    !Array.isArray(raw.abis) ||
+    typeof raw.bloodTarget !== "string" ||
+    typeof raw.hasCode !== "boolean" ||
+    typeof raw.activityClass !== "string" ||
+    typeof raw.renderer !== "string" ||
+    typeof raw.abiHeader !== "string" ||
+    !Array.isArray(raw.exports) ||
+    !Array.isArray(raw.nativeHostSources) ||
+    !Array.isArray(raw.nativeHostLibs)
+  ) {
+    throw new Error("Invalid hosts/android/host.json configuration");
+  }
+  return raw as AndroidHostConfig;
+}
+
+export function parseLockedBloodDeps(lockText: string): LockedBloodDep[] {
+  const deps: LockedBloodDep[] = [];
+  const blockPattern = /LockedDep\s*\{([\s\S]*?)\n\s*\}/g;
+  for (const match of lockText.matchAll(blockPattern)) {
+    const body = match[1] ?? "";
+    const name = /name:\s*"([^"]+)"/.exec(body)?.[1];
+    const commit = /commit:\s*"([^"]+)"/.exec(body)?.[1];
+    const hash = /hash:\s*"blake3:([0-9a-f]{64})"/.exec(body)?.[1];
+    const path = /path:\s*"([^"]+)"/.exec(body)?.[1];
+    if (name && commit && hash && path) {
+      deps.push({ name, commit, hash, path });
+    }
+  }
+  return deps;
+}
+
+export async function validateAndroidHost(root: string): Promise<AndroidHostValidation> {
+  const config = await loadAndroidHostConfig(root);
+  const errors: string[] = [];
+
+  const [mobileToml, manifestXml, lockText, packageBlood] = await Promise.all([
+    Bun.file(join(root, "blood.mobile.toml")).text(),
+    Bun.file(join(root, "hosts/android/AndroidManifest.xml")).text(),
+    Bun.file(join(root, "package.lock")).text(),
+    Bun.file(join(root, "package.blood")).text(),
+  ]);
+
+  const androidSection = /\[targets\.android\]([\s\S]*?)(?:\n\[|$)/.exec(mobileToml)?.[1] ?? "";
+  const minApiMatch = /minimum_api\s*=\s*(\d+)/.exec(androidSection)?.[1];
+  if (minApiMatch !== String(config.minSdk)) {
+    errors.push(`blood.mobile.toml minimum_api (${minApiMatch ?? "missing"}) does not match host.json minSdk (${config.minSdk})`);
+  }
+
+  for (const abi of config.abis) {
+    if (!androidSection.includes(`"${abi}"`)) {
+      errors.push(`blood.mobile.toml targets.android.abi is missing ${abi}`);
+    }
+  }
+
+  if (!manifestXml.includes(`package="${config.applicationId}"`)) {
+    errors.push(`AndroidManifest.xml package does not match ${config.applicationId}`);
+  }
+  if (!manifestXml.includes(`android:minSdkVersion="${config.minSdk}"`)) {
+    errors.push(`AndroidManifest.xml minSdkVersion does not match ${config.minSdk}`);
+  }
+  if (!manifestXml.includes(`android:targetSdkVersion="${config.targetSdk}"`)) {
+    errors.push(`AndroidManifest.xml targetSdkVersion does not match ${config.targetSdk}`);
+  }
+  if (!manifestXml.includes(`android:hasCode="${String(config.hasCode)}"`)) {
+    errors.push(`AndroidManifest.xml hasCode does not match ${String(config.hasCode)}`);
+  }
+  if (!manifestXml.includes(`android:name="${config.activityClass}"`)) {
+    errors.push(`AndroidManifest.xml activity does not reference ${config.activityClass}`);
+  }
+  if (!manifestXml.includes(`android:value="${config.libName}"`)) {
+    errors.push(`AndroidManifest.xml android.app.lib_name does not match ${config.libName}`);
+  }
+
+  const locked = parseLockedBloodDeps(lockText);
+  if (!locked.some((dep) => dep.name === "ui")) {
+    errors.push("package.lock is missing locked ui dependency");
+  }
+  if (!locked.some((dep) => dep.name === "ui.android")) {
+    errors.push("package.lock is missing locked ui.android dependency");
+  }
+
+  for (const symbol of config.exports) {
+    if (!packageBlood.includes(`"${symbol}"`)) {
+      errors.push(`package.blood ffi.symbols is missing required AndroidApp.h export ${symbol}`);
+    }
+  }
+
+  return { ok: errors.length === 0, config, errors };
+}
+
+export async function resolveLockedUiPackage(
+  root: string,
+  env: Record<string, string | undefined> = Bun.env,
+): Promise<{ readonly hash: string; readonly dir: string } | null> {
+  const lockText = await Bun.file(join(root, "package.lock")).text();
+  const uiDep = parseLockedBloodDeps(lockText).find((dep) => dep.name === "ui");
+  if (!uiDep) return null;
+
+  const home = env.HOME ?? homedir();
+  const candidates = [
+    join(root, ".blood/pkgs", uiDep.hash),
+    ...(env.BLOOD_CACHE ? [join(env.BLOOD_CACHE, "pkgs", uiDep.hash)] : []),
+    join(home, ".cache/blood/pkgs", uiDep.hash),
+  ];
+
+  for (const dir of candidates) {
+    if (await pathExists(join(dir, "android/AndroidApp.h"))) {
+      return { hash: uiDep.hash, dir };
+    }
+  }
+  return null;
+}
+
+async function probeNdkDirectory(
+  ndkRoot: string,
+  source: Exclude<AndroidNdkProbe["source"], null | "BLOOD_CC">,
+  minSdk: number,
+): Promise<AndroidNdkProbe> {
+  const prebuiltDir = join(ndkRoot, "toolchains/llvm/prebuilt");
+  const missing: string[] = [];
+  if (!(await pathExists(prebuiltDir))) {
+    return {
+      available: false,
+      root: ndkRoot,
+      source,
+      cc: null,
+      missing: ["toolchains/llvm/prebuilt", "clang", "ld.lld", "sysroot/usr/include", `API ${minSdk} crtbegin_so.o`],
+    };
+  }
+
+  const hostTags = (await readdir(prebuiltDir, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  const hostTag = hostTags[0];
+  if (!hostTag) {
+    return {
+      available: false,
+      root: ndkRoot,
+      source,
+      cc: null,
+      missing: ["llvm prebuilt host directory", "clang", "ld.lld", "sysroot/usr/include", `API ${minSdk} crtbegin_so.o`],
+    };
+  }
+
+  const llvmRoot = join(prebuiltDir, hostTag);
+  const cc = join(llvmRoot, "bin", `aarch64-linux-android${minSdk}-clang`);
+  const lld = join(llvmRoot, "bin/ld.lld");
+  const sysrootInclude = join(llvmRoot, "sysroot/usr/include");
+  const crtBegin = join(llvmRoot, `sysroot/usr/lib/aarch64-linux-android/${minSdk}/crtbegin_so.o`);
+
+  if (!(await pathExists(cc))) missing.push(`aarch64-linux-android${minSdk}-clang`);
+  if (!(await pathExists(lld))) missing.push("ld.lld");
+  if (!(await pathExists(sysrootInclude))) missing.push("sysroot/usr/include");
+  if (!(await pathExists(crtBegin))) missing.push(`API ${minSdk} crtbegin_so.o`);
+
+  return {
+    available: missing.length === 0,
+    root: ndkRoot,
+    source,
+    cc: missing.length === 0 ? cc : null,
+    missing,
+  };
+}
+
+export async function probeAndroidToolchain(
+  minSdk: number,
+  env: Record<string, string | undefined> = Bun.env,
+): Promise<AndroidToolchainProbe> {
+  const home = env.HOME ?? homedir();
+  const sdkCandidates = [
+    env.ANDROID_HOME,
+    env.ANDROID_SDK_ROOT,
+    join(home, "Library/Android/sdk"),
+    join(home, "Android/Sdk"),
+  ].filter((value): value is string => typeof value === "string" && value.length > 0);
+
+  let sdkRoot: string | null = null;
+  for (const candidate of sdkCandidates) {
+    if (await pathExists(candidate)) {
+      sdkRoot = candidate;
+      break;
+    }
+  }
+
+  let platformApi: number | null = null;
+  let androidJar: string | null = null;
+  let buildToolsVersion: string | null = null;
+  let aapt2: string | null = null;
+  let zipalign: string | null = null;
+  let apksigner: string | null = null;
+  let adb: string | null = null;
+
+  if (sdkRoot) {
+    const platformsDir = join(sdkRoot, "platforms");
+    if (await pathExists(platformsDir)) {
+      const apis = (await readdir(platformsDir, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => /^android-(\d+)$/.exec(entry.name)?.[1])
+        .filter((value): value is string => value !== undefined)
+        .map((value) => Number.parseInt(value, 10))
+        .filter((api) => api >= minSdk)
+        .sort((a, b) => b - a);
+      for (const api of apis) {
+        const jar = join(platformsDir, `android-${api}/android.jar`);
+        if (await pathExists(jar)) {
+          platformApi = api;
+          androidJar = jar;
+          break;
+        }
+      }
+    }
+
+    const buildToolsDir = join(sdkRoot, "build-tools");
+    if (await pathExists(buildToolsDir)) {
+      const versions = (await readdir(buildToolsDir, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort(compareNumericVersions);
+      for (const version of versions) {
+        const dir = join(buildToolsDir, version);
+        const candidateAapt2 = join(dir, "aapt2");
+        if (await pathExists(candidateAapt2)) {
+          buildToolsVersion = version;
+          aapt2 = candidateAapt2;
+          const candidateZipalign = join(dir, "zipalign");
+          const candidateApksigner = join(dir, "apksigner");
+          zipalign = (await pathExists(candidateZipalign)) ? candidateZipalign : null;
+          apksigner = (await pathExists(candidateApksigner)) ? candidateApksigner : null;
+          break;
+        }
+      }
+    }
+
+    const candidateAdb = join(sdkRoot, "platform-tools/adb");
+    adb = (await pathExists(candidateAdb)) ? candidateAdb : null;
+  }
+
+  const sdk: AndroidSdkProbe = {
+    available: sdkRoot !== null && androidJar !== null && aapt2 !== null,
+    root: sdkRoot,
+    platformApi,
+    androidJar,
+    buildToolsVersion,
+    aapt2,
+    zipalign,
+    apksigner,
+    adb,
+  };
+
+  if (env.BLOOD_CC && env.BLOOD_CC.length > 0) {
+    const ccExists = await pathExists(env.BLOOD_CC);
+    return {
+      sdk,
+      ndk: {
+        available: ccExists,
+        root: null,
+        source: "BLOOD_CC",
+        cc: ccExists ? env.BLOOD_CC : null,
+        missing: ccExists ? [] : [`BLOOD_CC (${env.BLOOD_CC})`],
+      },
+    };
+  }
+
+  const envNdkSources: ReadonlyArray<readonly [Exclude<AndroidNdkProbe["source"], null | "BLOOD_CC" | "ANDROID_HOME">, string | undefined]> = [
+    ["ANDROID_NDK_HOME", env.ANDROID_NDK_HOME],
+    ["ANDROID_NDK_ROOT", env.ANDROID_NDK_ROOT],
+    ["NDK_HOME", env.NDK_HOME],
+  ];
+  for (const [source, ndkPath] of envNdkSources) {
+    if (ndkPath && ndkPath.length > 0 && (await pathExists(ndkPath))) {
+      return { sdk, ndk: await probeNdkDirectory(ndkPath, source, minSdk) };
+    }
+  }
+
+  if (sdkRoot) {
+    const ndkBase = join(sdkRoot, "ndk");
+    if (await pathExists(ndkBase)) {
+      const versions = (await readdir(ndkBase, { withFileTypes: true }))
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+        .sort(compareNumericVersions);
+      if (versions[0]) {
+        return { sdk, ndk: await probeNdkDirectory(join(ndkBase, versions[0]), "ANDROID_HOME", minSdk) };
+      }
+    }
+  }
+
+  return {
+    sdk,
+    ndk: {
+      available: false,
+      root: null,
+      source: null,
+      cc: null,
+      missing: [
+        `Android NDK (API ${minSdk}+)`,
+        `aarch64-linux-android${minSdk}-clang`,
+        "ld.lld",
+        "sysroot/usr/include",
+        `API ${minSdk} crtbegin_so.o`,
+      ],
+    },
+  };
+}
+
+const HOST_HEADER_FILES = [
+  "android/host/android_renderer.h",
+  "android/host/shaders_spv.h",
+  "android/host/shaders_text_spv.h",
+  "android/host/text_android.h",
+  "android/host/text_atlas_android.h",
+  "android/host/vulkan_android.h",
+  "android/host/vulkan_text_android.h",
+] as const;
+
+const ROOT_ABI_HEADERS = [
+  "ui_host_abi.h",
+  "ui_host_abi_gen.h",
+  "ui_clips.h",
+  "mac/ui_types.h",
+] as const;
+
+export async function stageAndroidCdylibPackage(
+  root: string,
+  stageDir: string,
+  config: AndroidHostConfig,
+  env: Record<string, string | undefined> = Bun.env,
+): Promise<StagedAndroidPackage> {
+  const lockedUi = await resolveLockedUiPackage(root, env);
+  if (!lockedUi) {
+    throw new Error("Locked Blood pkg/ui package not found in .blood/pkgs or ~/.cache/blood/pkgs; run `blood check` first.");
+  }
+
+  // Blood package files are commonly read-only in the content-addressed cache.
+  // Recreate the stage so repeated builds never inherit those permissions.
+  await rm(stageDir, { recursive: true, force: true });
+  await mkdir(join(stageDir, "src/counter"), { recursive: true });
+  await mkdir(join(stageDir, "mac"), { recursive: true });
+  await mkdir(join(stageDir, "android/host"), { recursive: true });
+
+  const filesToCopy: string[] = [
+    ...ROOT_ABI_HEADERS,
+    config.abiHeader,
+    ...config.nativeHostSources,
+    ...HOST_HEADER_FILES,
+  ];
+
+  for (const relativePath of filesToCopy) {
+    const src = join(lockedUi.dir, relativePath);
+    if (!(await pathExists(src))) {
+      throw new Error(`Locked pkg/ui is missing required Android host file: ${relativePath}`);
+    }
+    await cp(src, join(stageDir, relativePath), { force: true });
+  }
+
+  await cp(join(root, "examples/counter/main.blood"), join(stageDir, "src/counter/main.blood"), { force: true });
+  await cp(join(root, "examples/counter/android.blood"), join(stageDir, "src/counter/android.blood"), { force: true });
+  await cp(join(root, "package.lock"), join(stageDir, "package.lock"), { force: true });
+
+  const rootBloodPkg = await Bun.file(join(root, "package.blood")).text();
+  const toolchain = /toolchain:\s*"([^"]+)"/.exec(rootBloodPkg)?.[1] ?? "0.0.19";
+
+  const symbolsList = config.exports.map((symbol) => `                "${symbol}",`).join("\n");
+  const sourcesList = config.nativeHostSources.map((source) => `                    "${source}",`).join("\n");
+  const libsList = config.nativeHostLibs.map((lib) => `"${lib}"`).join(", ");
+
+  const manifestContent = [
+    "Package {",
+    `    name: "blood-mobile-android"`,
+    `    toolchain: "${toolchain}"`,
+    `    src: "src"`,
+    `    entry: "blood_mobile.counter.main"`,
+    "    deps: [",
+    "        Dep {",
+    `            name: "ui"`,
+    "            source: .Blood",
+    "            allow_ffi: true",
+    `            allow_callbacks: ["blood_ui_live_relayout_cb"]`,
+    "        }",
+    `        Dep { name: "ui.android", source: .Blood, allow_ffi: true }`,
+    "    ]",
+    "    ffi: .Some {",
+    "        value: Ffi {",
+    "            symbols: [",
+    symbolsList,
+    "            ]",
+    "            common: Link {",
+    "                c_sources: [",
+    sourcesList,
+    "                ]",
+    `                include_dirs: ["android"]`,
+    `                c_flags: ["-std=c23"]`,
+    `                libs: [${libsList}]`,
+    "            }",
+    "        }",
+    "    }",
+    "}",
+    "",
+  ].join("\n");
+
+  const manifestPath = join(stageDir, "package.blood");
+  await Bun.write(manifestPath, manifestContent);
+
+  return {
+    stageDir,
+    uiPackageDir: lockedUi.dir,
+    uiHash: lockedUi.hash,
+    manifestPath,
+    stagedSources: [...config.nativeHostSources],
+  };
+}
+
+export async function packageAndroidResources(
+  root: string,
+  sdk: AndroidSdkProbe,
+  outDir: string,
+  libName: string,
+): Promise<PackagedAndroidResources> {
+  if (!sdk.available || !sdk.aapt2 || !sdk.androidJar) {
+    return {
+      ok: false,
+      apkPath: null,
+      badging: null,
+      stderr: "Android SDK with platforms/android-28+ and build-tools aapt2 is required.",
+    };
+  }
+
+  await mkdir(outDir, { recursive: true });
+  const compiledRes = join(outDir, "res.zip");
+  const apkPath = join(outDir, `${libName}-resources.apk`);
+
+  const compileProc = Bun.spawn(
+    [sdk.aapt2, "compile", "--dir", join(root, "hosts/android/res"), "-o", compiledRes],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [compileErr, compileExit] = await Promise.all([
+    new Response(compileProc.stderr).text(),
+    compileProc.exited,
+  ]);
+  if (compileExit !== 0) {
+    return { ok: false, apkPath: null, badging: null, stderr: compileErr.trim() || "aapt2 compile failed" };
+  }
+
+  const linkProc = Bun.spawn(
+    [
+      sdk.aapt2,
+      "link",
+      "-I",
+      sdk.androidJar,
+      "--manifest",
+      join(root, "hosts/android/AndroidManifest.xml"),
+      compiledRes,
+      "-o",
+      apkPath,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [linkErr, linkExit] = await Promise.all([
+    new Response(linkProc.stderr).text(),
+    linkProc.exited,
+  ]);
+  if (linkExit !== 0) {
+    return { ok: false, apkPath: null, badging: null, stderr: linkErr.trim() || "aapt2 link failed" };
+  }
+
+  const dumpProc = Bun.spawn([sdk.aapt2, "dump", "badging", apkPath], { stdout: "pipe", stderr: "pipe" });
+  const [badging, dumpErr, dumpExit] = await Promise.all([
+    new Response(dumpProc.stdout).text(),
+    new Response(dumpProc.stderr).text(),
+    dumpProc.exited,
+  ]);
+  if (dumpExit !== 0) {
+    return { ok: false, apkPath, badging: null, stderr: dumpErr.trim() || "aapt2 dump badging failed" };
+  }
+
+  return { ok: true, apkPath, badging: badging.trim(), stderr: null };
+}

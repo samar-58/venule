@@ -1,0 +1,128 @@
+namespace blood_mobile.counter_android_tests
+
+test "snapshot codec round-trips u64 count and rejects malformed bytes" {
+    let empty: Vec<u8> = []
+    assert blood_mobile.counter.decode_counter_snapshot(empty.view_of()) is .None
+
+    let buf: Vec<u8> = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let written = blood_mobile.counter.encode_counter_snapshot(42u64, mut buf.slice_mut(0u64, 12u64))
+    assert written == blood_mobile.counter.ANDROID_SNAPSHOT_BYTES
+    assert blood_mobile.counter.decode_counter_snapshot(buf.view_of()) == .Some(42u64)
+
+    // Querying required size with an empty buffer returns the required byte length.
+    let small: Vec<u8> = []
+    assert blood_mobile.counter.encode_counter_snapshot(99u64, mut small.slice_mut(0u64, 0u64)) == 12u64
+
+    // Corrupted version fails decoding cleanly.
+    buf[3u64] = 99u8
+    assert blood_mobile.counter.decode_counter_snapshot(buf.view_of()) is .None
+}
+
+test "android_open, android_event, android_snapshot, and android_close follow AndroidApp.h contract" {
+    let empty: Vec<u8> = []
+    let handle = blood_mobile.counter.android_open(empty.view_of())
+    assert handle != 0u64
+
+    // Query snapshot length with empty buffer, then serialize.
+    let zero_buf: Vec<u8> = []
+    let needed = blood_mobile.counter.android_snapshot(handle, mut zero_buf.slice_mut(0u64, 0u64))
+    assert needed == blood_mobile.counter.ANDROID_SNAPSHOT_BYTES
+
+    // Initial resize event (360x640 dp in 1/16 dp fixed-point) steps ui.android.Surface.
+    let _req = blood_mobile.counter.android_event(
+        handle,
+        ui.engine.EV_RESIZE,
+        0u32,
+        360 * 16,
+        640 * 16,
+        1000u64,
+        false,
+        empty.view_of(),
+    )
+
+    // Snapshot captures count == 0.
+    let snap: Vec<u8> = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let got = blood_mobile.counter.android_snapshot(handle, mut snap.slice_mut(0u64, 12u64))
+    assert got == 12u64
+    assert blood_mobile.counter.decode_counter_snapshot(snap.view_of()) == .Some(0u64)
+
+    // Close succeeds once and rejects subsequent close/event/snapshot cleanly.
+    assert blood_mobile.counter.android_close(handle)
+    assert !blood_mobile.counter.android_close(handle)
+    assert blood_mobile.counter.android_event(
+        handle,
+        ui.engine.EV_TICK,
+        0u32,
+        0,
+        0,
+        2000u64,
+        false,
+        empty.view_of(),
+    ) == 0u32
+    assert blood_mobile.counter.android_snapshot(handle, mut snap.slice_mut(0u64, 12u64)) == 0u64
+}
+
+test "android_open restores persisted counter count across activity recreation" {
+    let seed: Vec<u8> = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let _ = blood_mobile.counter.encode_counter_snapshot(7u64, mut seed.slice_mut(0u64, 12u64))
+
+    let handle = blood_mobile.counter.android_open(seed.view_of())
+    assert handle != 0u64
+
+    let roundtrip: Vec<u8> = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    assert blood_mobile.counter.android_snapshot(handle, mut roundtrip.slice_mut(0u64, 12u64)) == 12u64
+    assert blood_mobile.counter.decode_counter_snapshot(roundtrip.view_of()) == .Some(7u64)
+    assert blood_mobile.counter.android_close(handle)
+}
+
+test "ui.android.Surface routes button activation and marks REQ_SNAPSHOT until saved" {
+    let empty: Vec<u8> = []
+    let handle = blood_mobile.counter.android_open(empty.view_of())
+    assert handle != 0u64
+
+    // First resize builds the scene so hit boxes are populated.
+    let _ = blood_mobile.counter.android_event(
+        handle,
+        ui.engine.EV_RESIZE,
+        0u32,
+        360 * 16,
+        640 * 16,
+        1000u64,
+        true,
+        empty.view_of(),
+    )
+
+    // Locate the "increment" button hit rect inside the laid-out scene.
+    let btn_id = ui.Id.child(ui.Id.child(ui.Id.root(), "root"), "increment")
+    let center = std.hot.try_with_box<blood_mobile.counter.AndroidCounter, Option<(i32, i32)>>(handle) { inst =>
+        let found: Option<(i32, i32)> = .None
+        for hit in inst.surface.inner.window.slab.out.hits {
+            if hit.id == btn_id {
+                let cx = ((hit.at.x + hit.at.w * 0.5) * 16.0).to_i32()
+                let cy = ((hit.at.y + hit.at.h * 0.5) * 16.0).to_i32()
+                found = .Some((cx, cy))
+            }
+        }
+        found
+    } ?? .None
+    let .Some((bx, by)) = center else {
+        assert false
+        let _ = blood_mobile.counter.android_close(handle)
+        return
+    }
+
+    // Tap down + tap up on the increment button increments count and sets REQ_SNAPSHOT.
+    let _ = blood_mobile.counter.android_event(handle, ui.engine.EV_DOWN, 0u32, bx, by, 2000u64, true, empty.view_of())
+    let req_after_tap = blood_mobile.counter.android_event(handle, ui.engine.EV_UP, 0u32, bx, by, 3000u64, true, empty.view_of())
+    assert (req_after_tap & ui.android.REQ_SNAPSHOT) == ui.android.REQ_SNAPSHOT
+
+    // Saving snapshot returns count == 1 and clears dirty (REQ_SNAPSHOT).
+    let snap: Vec<u8> = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    assert blood_mobile.counter.android_snapshot(handle, mut snap.slice_mut(0u64, 12u64)) == 12u64
+    assert blood_mobile.counter.decode_counter_snapshot(snap.view_of()) == .Some(1u64)
+
+    let req_after_save = blood_mobile.counter.android_event(handle, ui.engine.EV_TICK, 0u32, 0, 0, 4000u64, true, empty.view_of())
+    assert (req_after_save & ui.android.REQ_SNAPSHOT) == 0u32
+
+    assert blood_mobile.counter.android_close(handle)
+}
