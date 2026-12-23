@@ -21,7 +21,8 @@
     "release:check": "bun tools/cli/src/index.ts release --json",
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit",
-    "ios:check": "ios/build.sh check"
+    "ios:check": "ios/build.sh check",
+    "android:check": "bun tools/cli/src/index.ts build --android --verify-host --json"
   },
   "devDependencies": {
     "@types/bun": "latest",
