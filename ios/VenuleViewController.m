@@ -889,9 +889,11 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [self send:PhoneTouch mods:phase a:fixed(p.x) b:fixed(p.y) text:nil];
 }
 - (void)typed:(NSString *)text caretFrom:(CGFloat)top to:(CGFloat)bottom height:(CGFloat)height {
-    if ([self send:PhoneEdit mods:(uint32_t)fixed(height) a:fixed(top) b:fixed(bottom) text:[text dataUsingEncoding:NSUTF8StringEncoding]] || _suspended) return;
-    __weak VenuleSurface *weakSelf = self; // The app is in the middle of an event. Tell it after that.
-    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf typed:text caretFrom:top to:bottom height:height]; });
+    __weak VenuleSurface *weakSelf = self;
+    void (^again)(void) = ^{ [weakSelf typed:text caretFrom:top to:bottom height:height]; };
+    if (self.paused) { [_waiting addObject:again]; return; } // Such as a password filled in behind the Face ID prompt.
+    if ([self send:PhoneEdit mods:(uint32_t)fixed(height) a:fixed(top) b:fixed(bottom) text:[text dataUsingEncoding:NSUTF8StringEncoding]] || _failed) return;
+    dispatch_async(dispatch_get_main_queue(), again); // The app is in the middle of an event. Tell it after that.
 }
 - (void)placeTyping:(PhoneCall *)call {
     [_typing place:call.args body:call.body];
