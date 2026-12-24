@@ -411,7 +411,7 @@ public final class Socket {
             closed.set(true);
             connections.remove(id, this);
             closeQuietly(socket);
-            writer.shutdownNow();
+            writer.shutdown(); // What still waits to be sent finds the socket closed, and says so.
         }
     }
 
