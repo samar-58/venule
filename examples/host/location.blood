@@ -14,6 +14,11 @@
 ///   without an exemption. Force-stopping kills the service until the user opens the app again.
 ///   https://developer.android.com/develop/background-work/services/fgs/service-types#location
 ///
+/// The app hears of each fix at once, on the screen or not, and what it makes of it is saved: see background.blood.
+/// If the phone ends the app during a run to have its memory, Android soon starts it again. iOS does so once the
+/// phone has moved some 500 meters, and only for an app allowed to use the location "Always". The app then has to
+/// ask for `watch_location_in_background` again in `open`, as it does when its user opens it.
+///
 /// Wire formats:
 /// - `location.current`: args = [timeout_ms], body = [] -> ok [latitude, longitude, accuracy, timestamp_ms]
 ///   timeout_ms: decimal u64 milliseconds ("0" uses the platform default of 10000 ms)

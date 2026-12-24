@@ -18,6 +18,8 @@ pub struct TestPhone<A, Msg> {
     priv touch: Touch = Touch.new()
     wall_ms: i64 = TEST_EPOCH_MS
     text_scale: f32 = 1.0
+    /// The app isn't on the screen. See `hide`.
+    hidden: bool = false
 }
 
 /// Opens `app` on a screen `width` by `height` points and draws it once. Motion is reduced, so
@@ -34,6 +36,41 @@ pub fn TestPhone.start<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Sto
     MobileApp.clock(mut phone.app, phone.wall_ms)
     phone.settle()
     phone
+}
+
+/// Opens `app` as the phone does by itself, without a screen: for a background refresh, a finished transfer, or to
+/// go on following a run after the system had ended the app. `show` puts it on the screen.
+pub fn TestPhone.start_hidden<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(
+    move app: A, width: f32, height: f32,
+) -> TestPhone<A, Msg> {
+    let phone = TestPhone<A, Msg> {
+        app: move app
+        scene: ui.Scene.open<Msg>(256u64, width, height)
+        shell: ui.Window.headless(.Dark)
+        hidden: true
+    }
+    phone.scene.prefer(.Reduced)
+    MobileApp.clock(mut phone.app, phone.wall_ms)
+    phone.settle()
+    phone
+}
+
+/// Takes the app off the screen, as when its user goes home or locks the phone. It still gets replies, its timers
+/// go on with `wait`, and what it asks for is in `requests`, but nobody sees it: don't rely on `find` and `shows`
+/// until `show`. `tap` does nothing.
+pub fn TestPhone.hide<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
+    if t.hidden { return }
+    let _ = t.event(.Background)
+    t.hidden = true
+}
+
+/// Puts the app back on the screen and draws it.
+pub fn TestPhone.show<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
+    if !t.hidden { return }
+    let _ = t.event(.Foreground)
+    t.hidden = false
+    t.scene.invalidate()
+    t.settle()
 }
 
 /// The test phone's current wall-clock UTC time in Unix epoch milliseconds.
@@ -79,6 +116,10 @@ pub fn TestPhone.set_text_size<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone +
 
 /// Collects new requests and draws until nothing is pending.
 pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
+    if t.hidden && !MobileApp.asks_in_draw(t.app) {
+        t.requests.append_move(MobileApp.requests(mut t.app))
+        return
+    }
     // After a message `ui` has drawn the app by itself, at the usual size.
     if allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) != 1.0 { t.scene.invalidate() }
     let moved: Vec<Scrolled> = []
@@ -169,6 +210,7 @@ pub fn TestPhone.shows<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -
 
 /// Taps the center of the element labelled `label`. False if it isn't visible.
 pub fn TestPhone.tap<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, label: str) -> bool {
+    if t.hidden { return false }
     let .Some(at) = t.find(label) else { return false }
     let x = at.x + at.w * 0.5
     let y = at.y + at.h * 0.5

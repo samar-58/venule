@@ -86,3 +86,20 @@ test "background refresh decoders parse status, schedule, list, outcomes, and er
     assert venule.background_ack_reply(venule.Reply { id: 5u32, ok: false, values: ["not found"], body: [] }).err()
         == .Some("not found")
 }
+
+test "watch_refreshes tells which refresh ran, and what came of it" {
+    let phone = venule.Phone.new()
+    let id = phone.watch_refreshes()
+    assert phone.take()[0u64].service == "background.watch_refreshes"
+
+    let ran = venule.Reply { id, ok: true, values: ["feed", "ok", "200", "1700000000000", "false"], body: std.bytes.of_str("news"), more: true }
+    let .Ok(refreshed) = venule.watch_refreshes_reply(ran) else { assert false; return }
+    assert refreshed.id == "feed"
+    assert refreshed.outcome.text() == "news"
+
+    let failed = venule.Reply { id, ok: true, values: ["feed", "error", "timeout", "5"], body: [], more: true }
+    assert venule.watch_refreshes_reply(failed) == .Ok(venule.Refreshed { id: "feed", outcome: .Failed { reason: "timeout", fetched_at_ms: 5i64 } })
+    assert venule.watch_refreshes_reply(venule.Reply { id, ok: true, values: ["feed"], body: [], more: true }) is .Err(_)
+    assert venule.watch_refreshes_reply(venule.Reply { id, ok: true, values: ["feed", "none"], body: [], more: true }) is .Err(_)
+    assert venule.watch_refreshes_reply(venule.Reply { id, ok: false, values: ["cancelled"], body: [] }) == .Err("cancelled")
+}

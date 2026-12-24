@@ -6,9 +6,7 @@
 /// Official platform limits for background audio:
 /// - iOS: Requires `UIBackgroundModes` entry `"audio"`. Audio continues while the session is active;
 ///   stopping or finishing clears Now Playing and deactivates the session. Force-quitting stops
-///   playback immediately. Note: Venule queues replies while the UI is suspended, so lock-screen
-///   play/pause/seek/stop act natively at once while `watch_sound_events` delivers button and
-///   interruption notifications to Blood when the app next steps.
+///   playback immediately.
 ///   https://developer.apple.com/documentation/avfaudio/avaudiosession
 ///   https://developer.apple.com/documentation/mediaplayer/mpnowplayinginfocenter
 /// - Android: Runs inside a foreground service (`Sound$PlaybackService`) with a MediaSession
@@ -16,6 +14,9 @@
 ///   API 34+, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`). Starting from the background is blocked on
 ///   Android 12+ (API 31+) without an exemption. Force-stopping stops playback immediately.
 ///   https://developer.android.com/develop/background-work/services/fgs/service-types#media-playback
+///
+/// While the app isn't on the screen it hears "next track" and that a track is over at once, and has ten seconds to
+/// start another before the phone takes the lock screen's controls away. No `Position` is sent meanwhile.
 ///
 /// Wire formats:
 /// - `sound.play`: args = [stored_name, loop, volume], body = audio bytes when `stored_name` is empty

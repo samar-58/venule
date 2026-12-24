@@ -7,6 +7,11 @@ namespace venule
 pub const EV_REPLY: u32 = 100u32 // a = request id, b = 0 failed, 1 done or 2 more to come, text = packed values then body
 /// In the mods of `EV_REPLY`: another reply follows at once, so nothing needs to be drawn yet.
 pub const REPLY_MORE_FOLLOW: u32 = 1u32
+/// Added to the mods of any event while the app isn't on the screen. The app hears of it and what it asks for is
+/// done, but nothing reaches the screen or its GPU, so this works before there ever was a window. What comes back then is
+/// `REQ_CHANGED`, and from bit 8 up in how many milliseconds the app's next `cmds.after` is due, 0 for none.
+/// The host has to wake it with an `EV_TICK`.
+pub const STEP_HIDDEN: u32 = 0x4000_0000u32
 pub const EV_BACK: u32 = 101u32
 pub const EV_FOREGROUND: u32 = 102u32
 pub const EV_BACKGROUND: u32 = 103u32
@@ -14,8 +19,14 @@ pub const EV_APPEARANCE: u32 = 105u32 // a = 1 for dark, b = text size in percen
 pub const EV_EDIT: u32 = 106u32 // text = everything now in the field being typed in, a, b = the caret, mods = the text's height. See typing.blood.
 pub const EV_CLOCK: u32 = 107u32 // a = low 32 bits, b = high 32 bits of UTC epoch ms at ev.t_ns. See clock.blood.
 
+/// The app goes on in another window than before, which knows nothing of the text field, web pages and videos the
+/// last one showed. Only Android sends it, when an app outlived its activity.
+pub const EV_NEW_WINDOW: u32 = 110u32
+
 /// Set in the returned request bits while another frame is needed. `ui.ios.Surface.requests` uses it too.
 pub const REQ_WANTS_FRAME: u32 = 1u32
+/// Set in the returned request bits while the app may have changed since it was last saved.
+pub const REQ_CHANGED: u32 = 4u32
 /// Set in the returned request bits while the app would handle `Back`.
 pub const REQ_HANDLES_BACK: u32 = 8u32
 
@@ -91,6 +102,8 @@ pub struct Running<A, Msg> {
     pub clock_anchor: Option<ClockAnchor> = .None
     /// How large the phone's owner wants text, 1.0 being usual.
     pub text_wanted: f32 = 1.0
+    /// It was last drawn out of sight.
+    pub unseen: bool = false
 }
 
 /// Puts a new app on a surface and returns its handle, or 0 if it couldn't start.
@@ -107,10 +120,12 @@ pub fn close_app<A: std.Storable, Msg: std.Storable>(handle: u64) -> bool { std.
 /// Handles one host event, draws, and returns the `ui.ios.Surface.requests` bits.
 pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
     handle: u64,
-    ev: ui.engine.HostEvent,
+    event: ui.engine.HostEvent,
     reduce_motion: bool,
     text: [u8],
 ) -> u32 needs { ui.WindowHost, Requests } {
+    let hidden = (event.mods & STEP_HIDDEN) != 0u32
+    let ev = if hidden { ui.engine.HostEvent { mods: event.mods - STEP_HIDDEN, ..event } } else { event }
     let .Some(r) = std.hot.try_box_take<Running<A, Msg>>(handle) else { return 0u32 }
     if ev.kind == EV_CLOCK {
         let anchor = ClockAnchor.from_event(ev.a, ev.b, ev.t_ns)
@@ -121,7 +136,23 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     }
     if r.clock_anchor is .Some(anchor) { MobileApp.clock(mut r.root.app, anchor.now_ms(ev.t_ns)) }
     r.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
-    deliver(mut r, ev, text)
+    if hidden {
+        // `ui` counts `cmds.after` from its last tick, which can be hours ago.
+        ui.ios.route(mut r.surface.window, mut r.root, ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0u32, a: 0, b: 0, t_ns: ev.t_ns })
+    }
+    if !hidden || ev.kind != ui.engine.EV_TICK { deliver(mut r, ev, text) }
+    if hidden {
+        if MobileApp.asks_in_draw(r.root.app) { look_unseen(mut r) }
+        let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
+        let bits = (if r.root.changed { REQ_CHANGED } else { 0u32 }) | (next_timer(r.surface.window.next_deadline_ns(), ev.t_ns) << 8u32)
+        std.hot.box_put<Running<A, Msg>>(handle, move r)
+        for request in requests { Requests.start(handle, request) }
+        return bits
+    }
+    if r.unseen {
+        r.unseen = false
+        r.surface.window.invalidate() // What it was drawn with out of sight isn't how the phone's text looks.
+    }
     if ev.kind == EV_REPLY && ev.mods == REPLY_MORE_FOLLOW {
         let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
         std.hot.box_put<Running<A, Msg>>(handle, move r)
@@ -165,6 +196,24 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     bits
 }
 
+/// Draws the app into nothing, with made-up sizes for its text, to find out what it asks for in `draw`.
+priv fn look_unseen<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut r: Running<A, Msg>) {
+    r.unseen = true
+    for _again in 0u64..5u64 {
+        let _ = r.surface.window.step(r.root, mut r.surface.shell, ui.OutlineText {})
+        let found: Vec<Msg> = MobileApp.drawn(mut r.root.app, mut r.surface.window)
+        if found.is_empty() { return }
+        for msg in found { ui.dispatch(mut r.surface.window, mut r.root, msg) }
+    }
+}
+
+/// Milliseconds until `due_ns`, rounded up so that it isn't too early, or 0 without a timer. Fits in 24 bits.
+priv fn next_timer(due_ns: Option<u64>, now_ns: u64) -> u32 {
+    let .Some(due) = due_ns else { return 0u32 }
+    if due <= now_ns { return 1u32 }
+    std.num.min<u64>((due - now_ns - 1u64) / 1_000_000u64 + 1u64, 0xFF_FFFFu64).to_u32()
+}
+
 priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
     mut r: Running<A, Msg>, ev: ui.engine.HostEvent, text: [u8],
 ) {
@@ -186,6 +235,13 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         }
         EV_ASSIST => {
             if do_assist(mut r.surface.window, mut r.root, mut r.touch, ev.mods, ui.engine.a11y_event_id(ev)) is .Some(msg) { ui.dispatch(mut r.surface.window, mut r.root, msg) }
+            return
+        }
+        EV_NEW_WINDOW => {
+            r.touch = Touch.new()
+            r.root.typing = Typing {}
+            r.placed = []
+            r.surface.window.invalidate()
             return
         }
         EV_BACK => .Back

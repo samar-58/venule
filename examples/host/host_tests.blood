@@ -455,3 +455,96 @@ test "after going back, the next screen follows the finger as well" {
         pull(mut phone, .None, 20u64)
     }
 }
+/// Reminds itself five seconds after each reply, and says what it has heard.
+struct Quiet { phone: venule.Phone = venule.Phone.new(), heard: str = "" }
+
+@derive(Copy)
+enum QuietMsg { Got, Later, Left, Came }
+
+impl ui.App<QuietMsg> for Quiet {
+    fn draw(s: Quiet, mut v: ui.View<QuietMsg>) { v.label("heard ${s.heard}") }
+    fn on(mut s: Quiet, msg: QuietMsg, mut cmds: ui.Cmds<QuietMsg>) {
+        match msg {
+            .Got => {
+                s.heard.push("r")
+                let _ = s.phone.send("again", [], [])
+                cmds.after(std.time.seconds(5), .Later)
+            }
+            .Later => { s.heard.push("t") }
+            .Left => { s.heard.push("-") }
+            .Came => { s.heard.push("+") }
+        }
+    }
+}
+
+impl venule.MobileApp<QuietMsg> for Quiet {
+    fn save(s: Quiet) -> Vec<u8> { std.bytes.of_str(s.heard) }
+    fn requests(mut s: Quiet) -> Vec<venule.Request> { s.phone.take() }
+    fn receive(_s: Quiet, event: venule.PhoneEvent) -> Option<QuietMsg> {
+        match event {
+            .Reply { .. } => .Some(.Got)
+            .Background => .Some(.Left)
+            .Foreground => .Some(.Came)
+            _ => .None
+        }
+    }
+}
+
+fn quiet_step(handle: u64, kind: u32, mods: u32, ms: u64) -> u32 needs { ui.WindowHost, venule.Requests } {
+    let empty: Vec<u8> = []
+    venule.step_app<Quiet, QuietMsg>(handle, ui.engine.HostEvent { kind, mods, a: 1, b: 2, t_ns: ms * 1_000_000u64 }, true, empty.view_of())
+}
+
+fn quiet_state(handle: u64) -> str {
+    let room: Vec<u8> = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let size = venule.save_app<Quiet, QuietMsg>(handle, mut room.slice_mut(0u64, 8u64))
+    std.text.from_utf8_lossy(room.view_of()[0u64..size])
+}
+
+test "an app that never had a window hears replies, asks for more and is told when to wake for its timers" {
+    provide { ui.WindowHost, Again } {
+        let handle = venule.open_app<Quiet, QuietMsg>(Quiet {})
+        let hidden = venule.STEP_HIDDEN
+        assert quiet_step(handle, ui.engine.EV_TICK, hidden, 60_000u64) == 0u32
+        // The five seconds count from the reply, not from when the app last did something.
+        assert quiet_step(handle, venule.EV_REPLY, hidden, 3_600_000u64) == venule.REQ_CHANGED | (5_000u32 << 8u32)
+        assert quiet_state(handle) == "r"
+        assert quiet_step(handle, ui.engine.EV_TICK, hidden, 3_602_000u64) == 3_000u32 << 8u32 // Saved, and not changed since.
+        assert quiet_step(handle, ui.engine.EV_TICK, hidden, 3_605_000u64) == venule.REQ_CHANGED
+        assert quiet_state(handle) == "rt"
+
+        // Then a window comes, and the first thing drawn is all of it.
+        let _ = quiet_step(handle, venule.EV_FOREGROUND, hidden, 3_700_000u64)
+        let empty: Vec<u8> = []
+        let resize = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 390 * 16, b: 844 * 16, t_ns: 3_700_001_000_000u64 }
+        let bits = venule.step_app<Quiet, QuietMsg>(handle, resize, true, empty.view_of())
+        assert (bits & venule.REQ_CHANGED) != 0u32
+        assert (bits & venule.REQ_WANTS_FRAME) == 0u32 // One frame was enough.
+        assert quiet_state(handle) == "rt+"
+        assert venule.close_app<Quiet, QuietMsg>(handle)
+    }
+}
+
+test "a hidden test phone passes on replies and timers without drawing, and draws once when it is shown" {
+    let phone = venule.TestPhone.start<Quiet, QuietMsg>(Quiet {}, 390.0, 844.0)
+    phone.hide()
+    let frames = phone.scene.frames
+    assert phone.reply(1u32, true, [], [])
+    assert phone.reply(1u32, true, [], [])
+    assert phone.requests.len() == 2u64
+    phone.wait(5_000u64)
+    assert phone.app.heard == "-rrtt"
+    assert phone.scene.frames == frames
+    assert !phone.tap("heard -")
+    phone.show()
+    assert phone.shows("heard -rrtt+")
+    assert phone.scene.frames == frames + 1u64
+}
+
+test "an app the phone opens without a screen is only drawn when it is shown" {
+    let phone = venule.TestPhone.start_hidden<Quiet, QuietMsg>(Quiet {}, 390.0, 844.0)
+    assert phone.reply(1u32, true, [], [])
+    assert phone.scene.frames == 0u64
+    phone.show()
+    assert phone.shows("heard r+")
+}

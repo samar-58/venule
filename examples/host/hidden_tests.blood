@@ -1,0 +1,118 @@
+namespace venule_hidden_tests
+
+/// Follows a run in the way simple.blood is meant for: what it needs, it says in `draw`.
+@derive(std.Json)
+pub struct Run { going: bool = false, fixes: u64 = 0, sent: u64 = 0, minutes: u64 = 0 }
+
+pub enum Msg {
+    Start
+    Stop
+    Fixed(bool)
+    Sent
+    Minute
+}
+
+impl venule.App<Msg> for Run {
+    fn on(mut s: Run, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Start => s.going = true
+            .Stop => s.going = false
+            .Fixed(ok) => {
+                if !ok { return }
+                s.fixes += 1
+                if s.fixes % 2 == 0 { phone.http(venule.HttpRequest { url: "https://example.com/run" }, .Sent) }
+            }
+            .Sent => s.sent += 1
+            .Minute => s.minutes += 1
+        }
+    }
+
+    fn draw(s: Run, mut v: venule.View<Msg>) {
+        if s.going {
+            v.ask("run", { mut phone => phone.watch_location_in_background(venule.BackgroundLocation {}) }) { r =>
+                .Fixed(venule.location_reply(r) is .Ok(_))
+            }
+            v.every("minute", 60_000, .Minute)
+        }
+        v.title("${s.fixes} fixes, ${s.sent} sent")
+        v.button(if s.going { "Stop" } else { "Start" }, if s.going { .Stop } else { .Start })
+    }
+}
+
+fn fix(mut phone: venule.TestPhone<venule.Simple<Run, Msg>, Msg>) -> bool {
+    let .Some(watching) = phone.last_request("location.watch_background") else { return false }
+    phone.event(.Reply { reply: venule.Reply { id: watching.id, ok: true, values: ["28.5", "77.2", "5", "1000"], body: [], more: true } })
+}
+
+fn asked(phone: venule.TestPhone<venule.Simple<Run, Msg>, Msg>, service: str) -> u64 {
+    let count = 0u64
+    for request in phone.requests { if request.service == service { count += 1 } }
+    count
+}
+
+test "a run goes on out of sight: fixes, timers and what it sends" {
+    let phone = venule.try_app<Run, Msg>(Run {})
+    assert phone.tap("Start")
+    phone.hide()
+    assert fix(mut phone) && fix(mut phone) && fix(mut phone)
+    assert phone.app.state.fixes == 3
+    let .Some(request) = phone.last_request("http.fetch") else { assert false; return }
+    assert phone.reply(request.id, true, ["200"], [])
+    phone.wait(60_000)
+    phone.wait(60_000)
+    assert phone.app.state.sent == 1 && phone.app.state.minutes == 2
+    assert asked(phone, "location.watch_background") == 1
+    assert asked(phone, "cancel") == 0
+    phone.show()
+    assert phone.shows("3 fixes, 1 sent")
+}
+
+test "a run goes on when the phone opens the app without a screen, from what it had saved" {
+    let phone = venule.try_app<Run, Msg>(Run {})
+    assert phone.tap("Start")
+    phone.hide()
+    assert fix(mut phone)
+    let saved: Vec<u8> = venule.MobileApp.save(phone.app)
+
+    let again = venule.TestPhone.start_hidden<venule.Simple<Run, Msg>, Msg>(venule.Simple.open<Run, Msg>(saved.view_of(), Run {}), 390.0, 844.0)
+    assert asked(again, "location.watch_background") == 1 // It asked by itself, though nobody has seen it drawn.
+    assert fix(mut again)
+    assert again.app.state.fixes == 2
+    again.show()
+    assert again.shows("2 fixes, 0 sent")
+    assert asked(again, "location.watch_background") == 1
+}
+
+test "an app whose run has ended asks for nothing when it is opened without a screen" {
+    let phone = venule.TestPhone.start_hidden<venule.Simple<Run, Msg>, Msg>(venule.Simple.open<Run, Msg>("", Run { fixes: 4 }), 390.0, 844.0)
+    assert phone.requests.is_empty()
+}
+
+layer Quiet: venule.Requests {
+    fn start(_handle: u64, request: venule.Request) { assert request.service == "location.watch_background" || request.service == "http.fetch" }
+}
+
+fn step(handle: u64, kind: u32, mods: u32, ms: u64) -> u32 needs { ui.WindowHost, venule.Requests } {
+    let wire = std.bytes.Bytes.new()
+    let values: Vec<str> = ["28.5", "77.2", "5", "1000"]
+    venule.pack_strings(values.view_of(), mut wire)
+    let ev = ui.engine.HostEvent { kind, mods, a: 1, b: 2, t_ns: ms * 1_000_000u64 }
+    venule.step_app<venule.Simple<Run, Msg>, Msg>(handle, ev, true, wire.view_of())
+}
+
+test "the hosts can run such an app without a window, and are told of its timers" {
+    provide { ui.WindowHost, Quiet } {
+        let handle = venule.open_app<venule.Simple<Run, Msg>, Msg>(venule.Simple.open<Run, Msg>("", Run { going: true }))
+        let first = step(handle, ui.engine.EV_TICK, venule.STEP_HIDDEN, 1_000u64)
+        assert first == 60_000u32 << 8u32
+        assert (step(handle, venule.EV_REPLY, venule.STEP_HIDDEN, 2_000u64) & venule.REQ_CHANGED) != 0u32
+        let bits = step(handle, ui.engine.EV_TICK, venule.STEP_HIDDEN, 61_000u64)
+        assert bits >> 8u32 == 60_000u32 // The next minute.
+        let room: Vec<u8> = []
+        for _i in 0u64..200u64 { room.push(0u8) }
+        let size = venule.save_app<venule.Simple<Run, Msg>, Msg>(handle, mut room.slice_mut(0u64, 200u64))
+        let saved = venule.restored<Run>(room.view_of()[0u64..size], Run {})
+        assert saved.fixes == 1 && saved.minutes == 1
+        assert venule.close_app<venule.Simple<Run, Msg>, Msg>(handle)
+    }
+}

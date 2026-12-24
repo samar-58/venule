@@ -1,17 +1,30 @@
 /// Periodic background refresh using BGAppRefreshTask (iOS) and JobScheduler (Android).
 /// Implemented in ios/PhoneBackground.m and hosts/android/java/dev/venule/services/Background.java.
 ///
-/// What is possible today without a screen:
-/// Venule cannot run Blood app code without a screen yet. Every Blood step calls `step_app`, which
-/// unconditionally lays out and submits a GPU frame (Metal on iOS, Vulkan on Android). iOS terminates
-/// apps that submit Metal work in the background, and Android only loads the app's native `.so` when
-/// `NativeActivity` opens a window. Running Blood code during background refresh would need a
-/// headless Blood entrypoint (no `ui.WindowHost`), a headless host pump on both platforms, and
-/// Application-context service dispatch on Android.
+/// How an app runs without a screen:
+/// An app that was left goes on hearing replies, and what it asks for is done, for as long as the phone lets it
+/// run. Nothing is drawn until it is back. It runs as long as there is a reason to:
+/// - following the phone with `watch_location_in_background`, or playing with `play_background`;
+/// - a moment for what it had asked for when it was left, and for each thing that wakes it: storage, databases,
+///   HTTP and transfers get up to 25 seconds to answer. iOS allows about 30 in all;
+/// - a refresh from this module, or a transfer from transfers.blood, that has finished.
+/// Without one, iOS stops the app within seconds and Android soon after: sockets close, HTTP requests may fail,
+/// and `cmds.after` waits. On Android `cmds.after` waits as soon as there is no reason left, although the app may
+/// still be in memory. A timer that came due meanwhile fires when the app next runs.
 ///
-/// Instead, this module runs periodic native HTTP fetches in the background and saves the latest
-/// response (status, timestamp, body or error, with ETag/If-None-Match support) on disk for the app
-/// to read on its next start.
+/// The phone may have ended the app to have its memory. A refresh, a finished transfer or, on Android, a run still
+/// being followed then starts it again without a screen: it is opened from what it saved, as always, and may ask
+/// for things at once. So ask in `open` for what must go on, such as `watch_refreshes`, `watch_background_transfers`
+/// or, during a run, `watch_location_in_background`. When all is done it is saved. If it isn't on the screen by
+/// then, Android closes it. There is only ever one copy of an app: opening it shows the one that is running.
+/// On Android 9 to 11, and in apps run with `venule dev`, the phone can't open the app this way. Results and fixes
+/// wait on the phone then, and are told when the app is next opened.
+///
+/// Whoever swipes the app away has ended it: sound and location stop. iOS then also stops refreshes and transfers
+/// until the app is opened again. Android stops those only for "Force stop" in its settings.
+///
+/// This module fetches by itself and keeps the latest response (status, timestamp, body or error, with
+/// ETag/If-None-Match support) for the app, whether or not the app can run then.
 ///
 /// Official platform limits:
 /// - iOS (`BGAppRefreshTask`): `earliestBeginDate` is only a minimum delay; iOS decides when or
@@ -41,6 +54,8 @@
 ///   -> ok ["none"]
 ///   -> ok ["ok", status, fetched_at_ms, "true"|"false"], body = response bytes
 ///   -> ok ["error", reason, fetched_at_ms]
+/// - `background.watch_refreshes`: args = [] -> partial (`more = true`), for every refresh that has run and that no
+///   watcher was told of yet, oldest first, and then for each as it runs: [id, ...the values of `refresh_result`]
 /// - `background.clear_refresh_result`: args = [id] ("" clears all) -> ok []
 namespace venule
 
@@ -86,6 +101,13 @@ pub struct ScheduledRefresh {
     pub id: str
     pub url: str
     pub interval_minutes: u32
+}
+
+/// A refresh that has run, from `watch_refreshes`.
+@derive(Eq, Show)
+pub struct Refreshed {
+    pub id: str
+    pub outcome: RefreshOutcome
 }
 
 /// The most recent outcome stored by a periodic background refresh.
@@ -150,6 +172,12 @@ pub fn Phone.list_refreshes(mut p: Phone) -> u32 {
 /// Reads the latest stored outcome for refresh `id`, or `.Ok(.None)` if it has not run yet.
 pub fn Phone.refresh_result(mut p: Phone, id: str) -> u32 {
     p.send("background.refresh_result", [id.clone()], [])
+}
+
+/// Hears of every refresh as it runs, and first of those that ran while the app was closed. Ask in `open`: this is
+/// what a refresh starts the app for. Replies decode with `watch_refreshes_reply`. Stop with `cancel`.
+pub fn Phone.watch_refreshes(mut p: Phone) -> u32 {
+    p.send("background.watch_refreshes", [], [])
 }
 
 /// Removes the stored outcome for refresh `id` (or all outcomes when `id` is empty).
@@ -231,6 +259,18 @@ pub fn refresh_result_reply(reply: Reply) -> Result<Option<RefreshOutcome>, str>
             .Ok(.Some(.Failed { reason: reply.values[1u64].clone(), fetched_at_ms }))
         }
         _ => .Err("malformed refresh result reply")
+    }
+}
+
+/// Decodes a reply from `watch_refreshes`.
+pub fn watch_refreshes_reply(reply: Reply) -> Result<Refreshed, str> {
+    if !reply.ok { return .Err(bg_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err("malformed refresh result reply") }
+    let result = Reply { id: reply.id, ok: true, values: reply.values.slice(1u64, reply.values.len()), body: reply.body.clone() }
+    match move refresh_result_reply(result) {
+        .Ok(.Some(outcome)) => .Ok(Refreshed { id: reply.values[0u64].clone(), outcome: outcome.clone() })
+        .Ok(.None) => .Err("malformed refresh result reply")
+        .Err(reason) => .Err(reason.clone())
     }
 }
 

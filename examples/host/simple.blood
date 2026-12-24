@@ -622,6 +622,8 @@ impl<S: App<Msg> + std.Json + std.Clone + std.Storable, Msg: std.Clone + std.Sto
 
     fn receive(s: Simple<S, Msg>, event: PhoneEvent) -> Option<Msg> { App.event(s.state, event) }
 
+    fn asks_in_draw(_s: Simple<S, Msg>) -> bool { true }
+
     fn goes_back(s: Simple<S, Msg>) -> bool { s.back is .Some(_) || App.event(s.state, .Back) is .Some(_) }
 
     fn notice(mut s: Simple<S, Msg>, event: PhoneEvent) -> Noticed<Msg> {

@@ -161,6 +161,9 @@ pub trait MobileApp<Msg> {
     fn notice(mut _s: Self, _event: PhoneEvent) -> Noticed<Msg> { Noticed<Msg> {} }
     /// For the same layers, after each frame. It can read what was drawn, and returns messages to handle at once.
     fn drawn(mut _s: Self, mut _w: ui.Scene<Msg>) -> Vec<Msg> { [] }
+    /// For the same layers: whether requests or timers start by being drawn. While such an app isn't on the screen,
+    /// the host then looks through a frame that nobody sees after each event, and calls `drawn`.
+    fn asks_in_draw(_s: Self) -> bool { false }
 }
 
 pub struct Noticed<Msg> {
