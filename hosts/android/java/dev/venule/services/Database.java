@@ -2,6 +2,7 @@ package dev.venule.services;
 
 import android.content.Context;
 import android.database.Cursor;
+import android.database.CursorWindow;
 import android.database.sqlite.SQLiteCursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteProgram;
@@ -232,7 +233,10 @@ public final class Database {
                 // unlike rawQuery(sql, String[]) which coerces everything to TEXT.
                 try (Cursor cursor = db.rawQueryWithFactory((sqldb, master, editTable, query) -> {
                     bindAll(query, values);
-                    return new SQLiteCursor(master, editTable, query);
+                    SQLiteCursor rows = new SQLiteCursor(master, editTable, query);
+                    // Each row must fit in this, and usually gets 2 MB. A photo can be saved larger than that.
+                    rows.setWindow(new CursorWindow("venule", 32L * 1024 * 1024));
+                    return rows;
                 }, sql, null, null)) {
                     String[] cols = cursor.getColumnNames();
                     int colCount = cols.length;
