@@ -49,6 +49,7 @@
 enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE, EV_EDIT, EV_CLOCK, EV_ASSIST };
 #define ASK_ELEMENTS 0u // See examples/host/accessible.blood.
 enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL, TOUCH_SECOND = 512 };
+#define REPLY_MORE_FOLLOW 1u // In the mods of EV_REPLY.
 #define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
 #define REQ_CHANGED 4u // Something may have changed since the app was last saved.
 #define REQ_HANDLES_BACK 8u
@@ -564,6 +565,8 @@ static bool is_input(uint32_t kind) {
 }
 
 /// Sends the queued events. Returns the last request bits; stops at the first trap so the host sees it.
+/// Of replies in a row only the last is drawn. Hours of them can wait for an app that followed a run or played
+/// music in the background, and each drawing waits for the screen.
 static uint32_t send_events(uint64_t handle, uint64_t now_ns, bool reduce_motion) {
     AppEvent *events = g_events;
     size_t count = g_events_len;
@@ -576,7 +579,8 @@ static uint32_t send_events(uint64_t handle, uint64_t now_ns, bool reduce_motion
         if (!trapped) {
             if (is_input(e->kind)) venule_bench_android_record_input(&g_trace);
             if (g_trace.enabled) g_frame_start_us = venule_bench_android_now_us();
-            requests = blood_android_event(handle, e->kind, e->mods, e->a, e->b,
+            bool more = e->kind == EV_REPLY && i + 1u < count && events[i + 1u].kind == EV_REPLY;
+            requests = blood_android_event(handle, e->kind, more ? REPLY_MORE_FOLLOW : e->mods, e->a, e->b,
                 e->t_ns != 0u ? e->t_ns : now_ns, reduce_motion, e->text, e->len);
             trapped = blood_last_trap_code() != 0;
         }

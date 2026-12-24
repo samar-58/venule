@@ -5,6 +5,8 @@ namespace venule
 /// Host events beyond the ones `ui` defines. ios/VenuleViewController.m and hosts/android/app_host.c
 /// send them with the same numbers.
 pub const EV_REPLY: u32 = 100u32 // a = request id, b = 0 failed, 1 done or 2 more to come, text = packed values then body
+/// In the mods of `EV_REPLY`: another reply follows at once, so nothing needs to be drawn yet.
+pub const REPLY_MORE_FOLLOW: u32 = 1u32
 pub const EV_BACK: u32 = 101u32
 pub const EV_FOREGROUND: u32 = 102u32
 pub const EV_BACKGROUND: u32 = 103u32
@@ -121,6 +123,11 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     r.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
     deliver(mut r, ev, text)
     let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
+    if ev.kind == EV_REPLY && ev.mods == REPLY_MORE_FOLLOW {
+        std.hot.box_put<Running<A, Msg>>(handle, move r)
+        for request in requests { Requests.start(handle, request) }
+        return 0u32
+    }
     follow_scrolling(mut r.surface.window, mut r.root.scrolled)
     let finger: Option<(f32, f32)> = if ev.kind == EV_TOUCH { .Some((ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)) } else { .None }
     r.root.typing.follow(mut r.surface.window, finger)

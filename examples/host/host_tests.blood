@@ -118,6 +118,48 @@ test "the C-facing host sends requests, takes replies, reports Back, saves and i
     }
 }
 
+/// Counts the replies it gets, and asks for something more on each.
+struct Tally { phone: venule.Phone = venule.Phone.new(), count: u32 = 0u32 }
+
+enum TallyMsg { Got }
+
+impl ui.App<TallyMsg> for Tally {
+    fn draw(s: Tally, mut v: ui.View<TallyMsg>) { v.label("${s.count}") }
+    fn on(mut s: Tally, _msg: TallyMsg, mut _cmds: ui.Cmds<TallyMsg>) {
+        s.count += 1u32
+        let _ = s.phone.send("again", [], [])
+    }
+}
+
+impl venule.MobileApp<TallyMsg> for Tally {
+    fn save(s: Tally) -> Vec<u8> { std.bytes.of_str("${s.count}") }
+    fn requests(mut s: Tally) -> Vec<venule.Request> { s.phone.take() }
+    fn receive(_s: Tally, event: venule.PhoneEvent) -> Option<TallyMsg> { if event is .Reply { .. } { .Some(.Got) } else { .None } }
+}
+
+layer Again: venule.Requests {
+    fn start(_handle: u64, request: venule.Request) { assert request.service == "again" }
+}
+
+test "replies that waited in the background all reach the app, and only the last is drawn" {
+    provide { ui.WindowHost, Again } {
+        let empty: Vec<u8> = []
+        let handle = venule.open_app<Tally, TallyMsg>(Tally {})
+        let resize = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 390 * 16, b: 844 * 16, t_ns: 1u64 }
+        let _ = venule.step_app<Tally, TallyMsg>(handle, resize, true, empty.view_of())
+        for i in 2u64..500u64 {
+            let waiting = ui.engine.HostEvent { kind: venule.EV_REPLY, mods: venule.REPLY_MORE_FOLLOW, a: 1, b: 2, t_ns: i }
+            assert venule.step_app<Tally, TallyMsg>(handle, waiting, true, empty.view_of()) == 0u32 // It wasn't drawn.
+        }
+        let last = ui.engine.HostEvent { kind: venule.EV_REPLY, mods: 0u32, a: 1, b: 2, t_ns: 500u64 }
+        assert (venule.step_app<Tally, TallyMsg>(handle, last, true, empty.view_of()) & 4u32) != 0u32 // Asks to save them all.
+        let room: Vec<u8> = [0u8, 0u8, 0u8]
+        assert venule.save_app<Tally, TallyMsg>(handle, mut room.slice_mut(0u64, 3u64)) == 3u64
+        assert std.text.from_utf8_lossy(room.view_of()) == "499"
+        assert venule.close_app<Tally, TallyMsg>(handle)
+    }
+}
+
 test "a request that watches something gets many replies and can be cancelled" {
     let phone = venule.Phone.new()
     let watching = phone.watch_location(50u32)
