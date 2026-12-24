@@ -24,10 +24,20 @@ impl venule.MobileApp<Msg> for Counter {
 
 impl ui.App<Msg> for Counter {
     fn draw(s: Counter, mut v: ui.View<Msg>) {
-        v.col("root", ui.Box {}, |mut v| {
-            v.text("title", "Venule", ui.StyleId.none())
-            v.text("count", "Count ${s.count}", ui.StyleId.none())
-            v.button("increment", "Increment", Msg.Increment)
+        let title = v.style(ui.Style { font: ui.Font.sized(17.0, 1u8), opacity: 0.6 })
+        let count = v.style(ui.Style { font: ui.Font.sized(48.0, 2u8) })
+        let button = v.style(ui.Style {
+            font: ui.Font.sized(17.0, 1u8), text_align: .Some(.Center), pad: ui.Insets.xy(20.0, 16.0), radius: 14.0
+            bg: .Some(ui.Color.srgb(220u8, 31u8, 58u8, 1.0)), pressed_bg: .Some(ui.Color.srgb(176u8, 21u8, 43u8, 1.0))
+            color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
+        })
+
+        v.col("root", ui.Box { h: .Fill, gap: 6.0, align: .Center, pad: ui.Insets.all(20.0) }, |mut v| {
+            v.space()
+            v.text("title", "Venule", title)
+            v.text("count", "Count ${s.count}", count)
+            v.space()
+            v.button_box("increment", "Increment", .Fill, .Hug, button, .Increment)
         })
     }
 
