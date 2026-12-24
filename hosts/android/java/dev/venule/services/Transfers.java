@@ -60,6 +60,7 @@ public final class Transfers {
     private static final long DEFAULT_MAX_BODY = 16_777_216L;
     private static final int MAX_PERSISTED_UPLOAD_RESPONSE = 65_536;
     private static final int JOB_ID_BASE = 10_000;
+    private static final int MAX_TRIES = 5;
     private static final String EXTRA_TRANSFER_ID = "transfer_id";
     private static final String TRANSFER_CHANNEL = "venule_transfers";
     private static final int TRANSFER_NOTIF_BASE = 4200;
@@ -1117,6 +1118,7 @@ public final class Transfers {
         } catch (Exception e) {
             if (job.cancelled.get()) return !job.userCancelled.get();
             String err = mapError(e);
+            if (("unreachable".equals(err) || "timeout".equals(err)) && triesAgain(app, tid)) return true;
             updateBgRecord(app, tid, r -> {
                 r.put("state", "failed");
                 r.put("error", err);
@@ -1126,6 +1128,22 @@ public final class Transfers {
             job.conn.set(null);
             if (conn != null) conn.disconnect();
         }
+    }
+
+    /** Leaving Wi-Fi breaks a download off. Its job goes on once there is a network, but not forever without getting further. */
+    private static boolean triesAgain(Context app, String tid) {
+        boolean[] again = { false };
+        updateBgRecord(app, tid, r -> {
+            String name = r.optString("name");
+            long had = new File(Files.filesDir(app), name + ".part").length();
+            int tries = had > r.optLong("triedAt", 0L) ? 0 : r.optInt("tries", 0);
+            again[0] = tries < MAX_TRIES;
+            if (!again[0]) return;
+            r.put("tries", tries + 1);
+            r.put("triedAt", had);
+            r.put("state", "queued");
+        }, true);
+        return again[0];
     }
 
     private static boolean executeBgUpload(Context app, String tid, JSONObject cfg, ActiveJob job) {
