@@ -378,7 +378,7 @@ function colorSetJson(hex: string): string {
 /**
  * Generates staged iOS build inputs (`Info.plist`, `Assets.xcassets`, and `PrivacyInfo.xcprivacy`)
  * inside `<outDir>/ios-stage` for `ios/build.sh` to compile with `xcrun actool` and embed into `Venule.app`.
- * `without` there lists the code to leave out. `everything` is for `venule dev`, as on Android.
+ * `without` there lists the code to leave out, and `entitlements` what to sign for, one `name<tab>JSON` a line. `everything` is for `venule dev`, as on Android.
  */
 export async function prepareIosBranding(
   root: string,
@@ -450,7 +450,7 @@ export async function prepareIosBranding(
   }
 
   // App Review turns down background modes an app doesn't use, so they are only in apps that do.
-  const { backgroundModes, refresh, without } = declareIos(await declarations(root, manifest), everything);
+  const { backgroundModes, entitlements, refresh, without } = declareIos(await declarations(root, manifest), everything);
   if (backgroundModes.length > 0) {
     plist = upsertPlistKey(plist, "UIBackgroundModes", plistArray([...new Set([...plistStrings(plist, "UIBackgroundModes"), ...backgroundModes])]));
   }
@@ -531,6 +531,7 @@ export async function prepareIosBranding(
   await writeText(infoPlistPath, plist);
 
   await writeText(join(stageDir, "without"), `${without.join("\n")}\n`);
+  await writeText(join(stageDir, "entitlements"), Object.entries(entitlements).map(([name, value]) => `${name}\t${JSON.stringify(value)}\n`).join(""));
 
   const privacyManifestPath = join(stageDir, "PrivacyInfo.xcprivacy");
   await writeText(privacyManifestPath, renderPrivacyManifest(manifest));

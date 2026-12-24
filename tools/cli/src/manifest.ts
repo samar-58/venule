@@ -19,6 +19,14 @@ export interface SplashManifest {
 export const BACKGROUND_WORK = ["sound", "location", "refresh", "transfers"] as const;
 export type BackgroundWork = (typeof BACKGROUND_WORK)[number];
 
+/** What signing in needs from the systems. See examples/host/signin.blood. */
+export interface SignInManifest {
+  /** The addresses providers send people back to. Android has to be told of them, and iPhones don't. */
+  readonly redirects: readonly string[];
+  /** Sign in with Apple, which only iPhones have. */
+  readonly apple: boolean;
+}
+
 export interface MobileManifest {
   readonly app: {
     readonly name: string;
@@ -32,6 +40,7 @@ export interface MobileManifest {
     readonly splash?: SplashManifest;
     /** The build finds this in the app's code. It only has to be here when a package does the work. */
     readonly background?: readonly BackgroundWork[];
+    readonly signIn?: SignInManifest;
   };
   readonly toolchain: {
     readonly compiler: string;
@@ -313,6 +322,21 @@ function optionalBackground(section: Record<string, TomlScalar> | undefined): re
   return value as readonly BackgroundWork[] | undefined;
 }
 
+function parseSignIn(section: Record<string, TomlScalar> | undefined, schemes: readonly string[]): SignInManifest | undefined {
+  if (section === undefined) return undefined;
+  const redirects = optionalStringArray(section, "redirects", "app.sign_in") ?? [];
+  for (const redirect of redirects) {
+    // As examples/host/signin.blood wants them: a short scheme is anyone's, and Android compares capitals as written.
+    if (!/^(?:https:\/\/[a-z0-9.-]+\/[^\s?#]*|(?!https?:)[a-z][a-z0-9+-]*(?:\.[a-z0-9+-]+)+:\/[^\s?#]*)$/.test(redirect)) {
+      throw new Error(`Invalid app.sign_in.redirects ${JSON.stringify(redirect)} (use a domain of yours reversed, such as "com.example.app.signin:/google", or an https address)`);
+    }
+    if (schemes.includes(redirect.slice(0, redirect.indexOf(":")))) {
+      throw new Error(`app.schemes has the scheme of ${redirect} too, and Android would ask people which one to open. Use another for signing in`);
+    }
+  }
+  return { redirects, apple: optionalBoolean(section, "apple", "app.sign_in") ?? false };
+}
+
 function parseIosPermissions(section: Record<string, TomlScalar> | undefined): Readonly<Record<string, string>> | undefined {
   if (section === undefined) return undefined;
   const resolved: Record<string, string> = {};
@@ -347,6 +371,7 @@ export function parseMobileManifest(text: string): MobileManifest {
   }
 
   const background = optionalBackground(appSection);
+  const signIn = parseSignIn(data["app.sign_in"], schemes ?? []);
   const splashBackground = optionalHexColor(splashSection, "background", "app.splash");
   const splashImage = optionalString(splashSection, "image", "app.splash");
   const splash: SplashManifest | undefined =
@@ -404,6 +429,7 @@ export function parseMobileManifest(text: string): MobileManifest {
       ...(schemes === undefined ? {} : { schemes }),
       ...(splash === undefined ? {} : { splash }),
       ...(background === undefined ? {} : { background }),
+      ...(signIn === undefined ? {} : { signIn }),
     },
     toolchain: {
       compiler: requireString(data["toolchain"], "compiler", "toolchain"),

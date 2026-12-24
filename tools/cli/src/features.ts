@@ -42,6 +42,7 @@ export interface Feature {
     /** Hardware a permission would otherwise make Google Play insist on. */
     readonly hardware?: readonly string[];
     readonly component?: string;
+    readonly setting?: Setting;
   };
   readonly ios?: {
     /** The Info.plist key for the reason people read, and its name in venule.toml. */
@@ -50,8 +51,18 @@ export interface Feature {
     readonly backgroundMode?: string;
     /** `VENULE_WITHOUT_<this>` keeps the code out of the app. See ios/PhoneServices.h. */
     readonly code?: string;
+    readonly setting?: Setting;
   };
 }
+
+/** Something else venule.toml has to say, and how to say it. */
+export interface Setting {
+  readonly name: "redirects" | "apple";
+  readonly write: string;
+}
+
+/** `s.sign_in.start(mut s.phone, provider)`: it is SignIn that asks the phone, not the app. */
+const SIGN_IN = /\.start\s*\(\s*mut\s+[\w.]*phone\s*,/;
 
 const asked = (name: string) => new RegExp(String.raw`permissions?[._](?:status|request)\W[^)]*(?:\.${name}\b|"${name.toLowerCase()}")`);
 
@@ -96,11 +107,20 @@ export const FEATURES = {
   motion: { name: "motion", services: /^motion\./, ios: { code: "MOTION" } },
   internet: {
     name: "the internet",
-    services: /^(http|socket|transfers)\.|^background\.schedule_refresh$|^embeds\.(web|video)$/,
+    services: /^(http|socket|transfers)\.|^background\.schedule_refresh$|^embeds\.(web|video)$/, calls: SIGN_IN,
     android: { permissions: ["INTERNET"] },
   },
   network: { name: "the network's state", services: /^system_state\.watch_network$/, android: { permissions: ["ACCESS_NETWORK_STATE"] } },
   haptics: { name: "haptics", services: /^device\.haptic$/, android: { permissions: ["VIBRATE"] } },
+
+  sign_in: {
+    name: "sign-in", services: /^sign_in\.web$/, calls: SIGN_IN,
+    android: { setting: { name: "redirects", write: 'redirects = ["com.yourname.app.signin:/provider"] under [app.sign_in], with the address the provider sends people back to' } },
+  },
+  apple_sign_in: {
+    name: "Sign in with Apple", services: /^sign_in\.apple(_state)?$/, calls: /\.start_apple\s*\(/,
+    ios: { setting: { name: "apple", write: "apple = true under [app.sign_in]" } },
+  },
 
   // Background work. Both stores ask why an app has it, so it is only there in apps that use it.
   background_sound: {
@@ -204,18 +224,21 @@ export async function usedFeatures(root: string, manifest: MobileManifest): Prom
   const own = new Set(sources.flatMap(({ source }) => [...source.matchAll(/\bfn (?!Phone\.)\w+\.(\w+)/g)].map((match) => match[1]!)));
 
   const uses = new Map<FeatureName, string>();
-  const add = (name: FeatureName, path: string, source: string, index: number) => {
-    if (!uses.has(name)) uses.set(name, `${path}:${source.slice(0, index).split("\n").length}`);
-  };
   for (const { path, source } of sources) {
+    const found = new Map<FeatureName, number>();
+    const add = (name: FeatureName, index: number) => found.set(name, Math.min(index, found.get(name) ?? index));
     for (const match of withoutStrings(source).matchAll(/\.(\w+)\s*\(/g)) {
       if (own.has(match[1]!)) continue;
-      for (const name of methods.get(match[1]!) ?? []) add(name, path, source, match.index);
+      for (const name of methods.get(match[1]!) ?? []) add(name, match.index);
     }
     for (const name of featuresOf(source)) {
       const { services, calls } = feature(name);
-      const sent = [...source.matchAll(/\bsend\s*\(\s*"([a-z_]+\.[a-z_]+)"/g)].find((match) => services.test(match[1]!));
-      add(name, path, source, sent?.index ?? calls?.exec(source)?.index ?? 0);
+      for (const match of source.matchAll(/\bsend\s*\(\s*"([a-z_]+\.[a-z_]+)"/g)) if (services.test(match[1]!)) add(name, match.index);
+      const call = calls?.exec(source);
+      if (call) add(name, call.index);
+    }
+    for (const [name, index] of found) {
+      if (!uses.has(name)) uses.set(name, `${path}:${source.slice(0, index).split("\n").length}`);
     }
   }
   return [...uses].map(([name, at]) => ({ feature: name, at }));
@@ -226,6 +249,7 @@ export interface Declared {
   readonly android: ReadonlySet<string>;
   /** Every reason in the app's Info.plist. */
   readonly ios: ReadonlySet<string>;
+  readonly settings: ReadonlySet<Setting["name"]>;
 }
 
 /** What the app uses without declaring, and what to write where. */
@@ -240,6 +264,9 @@ export function undeclared(uses: readonly FeatureUse[], declared: Declared, plat
     if (platform !== "android" && ios?.reason && !declared.ios.has(ios.reason) && !reasons.has(ios.reason)) {
       reasons.add(ios.reason);
       errors.push(`${at} uses ${name}. Say why in venule.toml, for people to read when they are asked: ${ios.key} = "..." under [targets.ios.permissions].`);
+    }
+    for (const setting of [platform === "ios" ? undefined : android?.setting, platform === "android" ? undefined : ios?.setting]) {
+      if (setting && !declared.settings.has(setting.name)) errors.push(`${at} uses ${name}. Declare it in venule.toml: ${setting.write}.`);
     }
   }
   return errors;

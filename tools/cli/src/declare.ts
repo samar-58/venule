@@ -4,7 +4,7 @@
  */
 import { join } from "node:path";
 import { androidPermission, type Declared, feature, FEATURE_NAMES, type FeatureName, type FeatureUse, NOTIFICATION_RECEIVER, undeclared, usedFeatures } from "./features.ts";
-import { ANDROID_PERMISSION_ALIASES, IOS_PERMISSION_ALIASES, type MobileManifest } from "./manifest.ts";
+import { ANDROID_PERMISSION_ALIASES, IOS_PERMISSION_ALIASES, type MobileManifest, type SignInManifest } from "./manifest.ts";
 import { readText } from "./sys.ts";
 
 /** Text of an XML file without its comments, which may hold things that look declared. */
@@ -12,6 +12,28 @@ export const withoutXmlComments = (xml: string): string => xml.replace(/<!--[\s\
 
 const namesIn = (xml: string, tag: string): string[] =>
   [...xml.matchAll(new RegExp(`<${tag}\\b[^>]*?android:name="([^"]+)"`, "g"))].map((match) => match[1]!);
+
+const SIGN_IN_ACTIVITY = "dev.venule.services.SignInActivity";
+
+/** Takes people back from the browser. A page that isn't ours can't be sure of a scheme, so https is verified. */
+function signInActivity(redirects: readonly string[]): string {
+  const data = new Set(redirects.map((redirect) => {
+    const { protocol, host, pathname } = new URL(redirect);
+    return protocol === "https:"
+      ? `<data android:scheme="https" android:host="${host}" android:path="${pathname}" />`
+      : `<data android:scheme="${protocol.slice(0, -1)}" />`; // Android ignores a path without a host.
+  }));
+  const filters = [...data].map((line) => `            <intent-filter${line.includes("android:host") ? ' android:autoVerify="true"' : ""}>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                ${line}
+            </intent-filter>`);
+  return `        <activity android:name="${SIGN_IN_ACTIVITY}" android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay">
+${filters.join("\n")}
+        </activity>`;
+}
 
 /** The usage descriptions in an Info.plist, by key. */
 export const reasonsIn = (plist: string): string[] =>
@@ -40,6 +62,7 @@ export interface Declarations {
   readonly declared: Declared;
   /** Used, or named under `background`. */
   readonly active: ReadonlySet<FeatureName>;
+  readonly signIn: SignInManifest;
 }
 
 export async function declarations(root: string, manifest: MobileManifest): Promise<Declarations> {
@@ -48,9 +71,16 @@ export async function declarations(root: string, manifest: MobileManifest): Prom
     readText(join(root, "hosts/android/AndroidManifest.xml")).catch(() => ""),
     readText(join(root, "ios/Info.plist")).catch(() => ""),
   ]);
+  const signIn = manifest.app.signIn ?? { redirects: [], apple: false };
+  const redirected = signIn.redirects.length > 0 || withoutXmlComments(xml).includes(`"${SIGN_IN_ACTIVITY}"`);
   return {
     uses,
-    declared: { android: declaredAndroid(manifest, xml), ios: declaredIos(manifest, plist) },
+    signIn,
+    declared: {
+      android: declaredAndroid(manifest, xml),
+      ios: declaredIos(manifest, plist),
+      settings: new Set([...(redirected ? ["redirects" as const] : []), ...(signIn.apple ? ["apple" as const] : [])]),
+    },
     active: new Set([
       ...uses.map((use) => use.feature),
       ...(manifest.app.background ?? []).map((name) => `background_${name}` as const),
@@ -70,7 +100,7 @@ const escapeName = (name: string) => name.replace(/[.$]/g, "\\$&");
  * The features' share of an AndroidManifest.xml. `everything` also declares all that is given without asking, for
  * `venule dev`: the app installed first has to run code that is written later.
  */
-export function declareAndroid(xml: string, { active, declared }: Declarations, everything = false): string {
+export function declareAndroid(xml: string, { active, declared, signIn }: Declarations, everything = false): string {
   const wanted = FEATURE_NAMES.filter((name) => {
     const asks = feature(name).android?.asks;
     if (asks) return asks.some((permission) => declared.android.has(androidPermission(permission)));
@@ -94,6 +124,7 @@ export function declareAndroid(xml: string, { active, declared }: Declarations, 
   out = out.replace(receiver, "");
   const components = new Set(wanted.flatMap((need) => (need.component === undefined ? [] : [need.component])));
   if (hadReceiver) components.add(NOTIFICATION_RECEIVER);
+  if (signIn.redirects.length > 0) components.add(signInActivity(signIn.redirects));
   const missing = [...components].filter((component) => {
     const name = /android:name="([^"]+)"/.exec(component)![1]!;
     return !new RegExp(`android:name="${escapeName(name)}"`).test(out);
@@ -106,9 +137,11 @@ export interface IosDeclarations {
   /** Code to leave out, as in `VENULE_WITHOUT_CAMERA`. */
   readonly without: readonly string[];
   readonly refresh: boolean;
+  /** What the app has to be signed for, as JSON values. The provisioning profile has to allow it. */
+  readonly entitlements: Readonly<Record<string, unknown>>;
 }
 
-export function declareIos({ active, declared }: Declarations, everything = false): IosDeclarations {
+export function declareIos({ active, declared, signIn }: Declarations, everything = false): IosDeclarations {
   const on = (name: FeatureName) => everything || active.has(name);
   return {
     backgroundModes: FEATURE_NAMES.flatMap((name) => (on(name) ? (feature(name).ios?.backgroundMode ?? []) : [])),
@@ -121,5 +154,6 @@ export function declareIos({ active, declared }: Declarations, everything = fals
       return kept ? [] : [ios.code];
     }),
     refresh: on("background_refresh"),
+    entitlements: signIn.apple ? { "com.apple.developer.applesignin": ["Default"] } : {},
   };
 }

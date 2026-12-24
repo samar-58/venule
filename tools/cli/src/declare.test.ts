@@ -272,3 +272,43 @@ test("names and reasons keep their quotes, dollars and ampersands", async () => 
   expect(strings).toContain(`<string name="app_name">Bob\\&apos;s $1 &amp; \\&quot;Co\\&quot;</string>`);
   expect(xml).toContain("@string/app_name");
 });
+
+describe("signing in", () => {
+  const SIGN_IN = '\n[app.sign_in]\nredirects = ["com.sample.shop.signin:/google", "com.sample.shop.signin:/okta", "https://sample.org/signin"]\napple = true';
+
+  test("is noticed by how an app starts it", async () => {
+    await code("fn a(mut s: App) {\n    let _ = s.sign_in.start(mut s.phone, provider())\n    let _ = s.sign_in.start_apple(mut s.phone, true)\n    s.phone.http_get(url)\n    s.game.start(mut s.board)\n}");
+    const settings = await manifest(NONE);
+    expect((await usedFeatures(app, settings)).map((use) => use.feature).sort()).toEqual(["apple_sign_in", "internet", "sign_in"]);
+    expect(await usedFeatures(app, settings)).toContainEqual({ feature: "internet", at: "examples/shop/main.blood:2" });
+    expect(await undeclaredFeatures(app, settings, "android")).toEqual([expect.stringContaining('main.blood:2 uses sign-in. Declare it in venule.toml: redirects = ["')]);
+    expect(await undeclaredFeatures(app, settings, "ios")).toEqual(["examples/shop/main.blood:3 uses Sign in with Apple. Declare it in venule.toml: apple = true under [app.sign_in]."]);
+    expect(await undeclaredFeatures(app, await manifest({ ...NONE, app: SIGN_IN }))).toEqual([]);
+  });
+
+  test("gives Android one activity for every address, and the iPhone its entitlement", async () => {
+    await code("fn a() {}");
+    const { xml } = await built({ ...NONE, app: SIGN_IN });
+    const activity = /<activity android:name="dev\.venule\.services\.SignInActivity" android:exported="true"[\s\S]*?<\/activity>/.exec(xml)![0];
+    expect(activity.match(/<data .*\/>/g)).toEqual([
+      '<data android:scheme="com.sample.shop.signin" />',
+      '<data android:scheme="https" android:host="sample.org" android:path="/signin" />',
+    ]);
+    expect(activity.match(/autoVerify/g)).toHaveLength(1);
+    expect(await Bun.file(join(app, "build/ios/ios-stage/entitlements")).text()).toBe('com.apple.developer.applesignin\t["Default"]\n');
+  });
+
+  test("is in no app that doesn't declare it", async () => {
+    await code("fn a() {}");
+    expect((await built(NONE, true)).xml).not.toContain("SignInActivity");
+    expect(await Bun.file(join(app, "build/ios/ios-stage/entitlements")).text()).toBe("");
+  });
+
+  test.each(["shop:/x", "com.Sample.shop:/x", "http://sample.org/x", "com.sample.shop", "https://sample.org"])("refuses the address %s", async (address) => {
+    expect(() => parseMobileManifest(venuleToml({ app: `[app.sign_in]\nredirects = ["${address}"]` }))).toThrow("app.sign_in.redirects");
+  });
+
+  test("refuses a scheme that also opens links", () => {
+    expect(() => parseMobileManifest(venuleToml({ app: 'schemes = ["com.sample.shop"]\n[app.sign_in]\nredirects = ["com.sample.shop:/x"]' }))).toThrow("Use another");
+  });
+});

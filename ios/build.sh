@@ -112,6 +112,21 @@ build_archive() {
         --emit-header "$out/VenuleApp.h" -o "$out/libvenule.a"
 }
 
+# Adds what the app declares to an entitlements file. With a profile, that has to allow it too.
+add_entitlements() {
+    file=$1
+    allowed=${2:-}
+    [ -n "$stage" ] && [ -f "$stage/entitlements" ] || return 0
+    while IFS=$(printf '\t') read -r name value; do
+        key=$(printf '%s' "$name" | sed 's/\./\\./g') # plutil takes a plain dot for the way into a dictionary.
+        if [ -n "$allowed" ] && ! plutil -extract "Entitlements.$key" xml1 -o /dev/null "$allowed" 2>/dev/null; then
+            echo "The provisioning profile doesn't allow $name. Turn it on for this app's identifier on developer.apple.com, and download the profile again." >&2
+            return 1
+        fi
+        plutil -replace "$key" -json "$value" "$file"
+    done < "$stage/entitlements"
+}
+
 # Sign a device build with a development identity and a provisioning profile that covers its
 # bundle ID. iOS refuses to install unsigned apps; the simulator needs none of this.
 sign_app() {
@@ -150,6 +165,11 @@ sign_app() {
     esac
     # A wildcard profile grants TEAM.*, but the signature must name the exact app.
     plutil -replace application-identifier -string "$expected_app_id" "$tmp/entitlements.plist"
+    # A profile allows whatever its identifier may do. The app only takes what it declares.
+    if [ -n "$stage" ]; then
+        plutil -remove 'com\.apple\.developer\.applesignin' "$tmp/entitlements.plist" >/dev/null 2>&1 || true
+    fi
+    add_entitlements "$tmp/entitlements.plist" "$tmp/profile.plist" || return 1
     if plutil -extract keychain-access-groups xml1 -o /dev/null "$tmp/entitlements.plist" 2>/dev/null; then
         plutil -replace keychain-access-groups -json "[\"$expected_app_id\"]" "$tmp/entitlements.plist"
     fi
@@ -296,6 +316,7 @@ EOF_STUB
             bundle_id=${VENULE_IOS_BUNDLE_ID:-$(plutil -extract CFBundleIdentifier raw -o - "$info_plist_src")}
             plutil -create xml1 "$tmp/simulator.plist"
             plutil -insert application-identifier -string "SIMULATOR.$bundle_id" "$tmp/simulator.plist"
+            add_entitlements "$tmp/simulator.plist"
             entitlements="-Wl,-sectcreate,__TEXT,__entitlements,$tmp/simulator.plist"
         fi
         # Frameworks nothing uses would still be listed in the app. Code loaded later by `dev` may want them.

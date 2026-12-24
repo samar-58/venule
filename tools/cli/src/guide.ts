@@ -188,6 +188,12 @@ Work in the background is declared the same way. Only when a package you added d
     [app]
     background = ["sound", "location", "refresh", "transfers"]
 
+Signing in needs the address the provider sends people back to, for Android, and a yes for Sign in with Apple:
+
+    [app.sign_in]
+    redirects = ["com.yourname.todo.signin:/google"]
+    apple = true
+
 An \`AndroidManifest.xml\` or \`Info.plist\` with permissions of its own keeps working. Once \`venule.toml\` lists
 some, that list counts for everything named above.
 
