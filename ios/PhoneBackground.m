@@ -161,6 +161,19 @@ static NSString *bgReasonForError(NSError *error) {
         }
         [s runAppRefresh:(BGAppRefreshTask *)task];
     }];
+    [self resumeSchedule];
+}
+
+/// Each request is good for one run, which asks for the next. Swiping the app away or moving to a new phone loses
+/// it, and nothing would run again although the tasks are still listed.
+- (void)resumeSchedule {
+    dispatch_async(_ioQueue, ^{
+        if ([self loadTasksLocked].count == 0) return;
+        [BGTaskScheduler.sharedScheduler getPendingTaskRequestsWithCompletionHandler:^(NSArray<BGTaskRequest *> *pending) {
+            for (BGTaskRequest *request in pending) if ([request.identifier isEqualToString:bgRefreshIdentifier()]) return;
+            dispatch_async(self->_ioQueue, ^{ (void)[self submitNextRequestForTasks:[self loadTasksLocked]]; });
+        }];
+    });
 }
 
 - (void)runAppRefresh:(BGAppRefreshTask *)bgTask {
