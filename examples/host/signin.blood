@@ -1,0 +1,967 @@
+/// Signing in with Apple, Google or any other OAuth 2 / OpenID Connect provider, in the phone's own browser.
+///
+/// An app keeps a `SignIn` beside its `Phone` and hands it every reply it owns:
+///
+///     pub fn App.open(saved: [u8]) -> App {
+///         let app = App {}
+///         let _ = app.sign_in.restore(mut app.phone) // Who was signed in, or a sign-in Android interrupted.
+///         app
+///     }
+///     // in receive:  .Reply { reply } => if s.sign_in.owns(reply) { .Some(.SignIn { reply: reply.clone() }) } else { ... }
+///     // in on:       .Tapped => { let _ = s.sign_in.start(mut s.phone, venule.google("iphone id", "android id")) }
+///     //              .SignIn { reply } => if s.sign_in.receive(mut s.phone, reply) is .Some(event) { match event { ... } }
+///
+/// How it is kept safe (RFC 8252, RFC 7636, RFC 9207):
+/// - The page opens in ASWebAuthenticationSession on iPhone and in a Custom Tab, or else the browser, on Android. The
+///   app never sees the password, and people see the real address.
+/// - Another app can claim the same redirect scheme on Android and be sent the answer. It is useless there: the code in
+///   it only works with a secret (the PKCE verifier) that never leaves this app until the exchange. An answer another
+///   app makes up is refused, because it can't know `state`.
+/// - Every address must be https. Plain http is only for a test server on the phone itself (localhost).
+/// - Never put a client secret in an app: anyone can read it out. Register the app as an iOS, Android or "public" client.
+///   A provider that insists on a secret needs a server of yours between it and the app.
+/// - Tokens and the secrets of a sign-in in progress are kept with `secret_set`: see storage.blood. They are never
+///   logged. Don't put them in what `save` returns, which is an ordinary file. iPhones keep secrets when the app is
+///   deleted, so an app that is installed again may find someone signed in.
+///
+/// The redirect address (`Provider.redirect`) is what the provider sends people back to, and must be registered there:
+/// - `com.example.app.signin:/google`, with a domain of yours reversed. It works everywhere and needs nothing on iPhone.
+///   Use the scheme for signing in only, and give each provider its own path.
+/// - `https://example.com/signin`, which no other app can claim. iPhone needs iOS 17.4 and the associated domain
+///   `webcredentials:example.com`; Android a verified App Link.
+/// Android needs the scheme in AndroidManifest.xml, on an activity of its own, so that `watch_links` never sees the
+/// answer and still gets every other link. Android ignores a path here unless there is a host too:
+///
+///     <activity android:name="dev.venule.services.SignInActivity" android:exported="true"
+///         android:theme="@android:style/Theme.NoDisplay">
+///         <intent-filter>
+///             <action android:name="android.intent.action.VIEW" />
+///             <category android:name="android.intent.category.DEFAULT" />
+///             <category android:name="android.intent.category.BROWSABLE" />
+///             <data android:scheme="com.example.app.signin" />
+///         </intent-filter>
+///     </activity>
+///
+/// Sign in with Apple is `start_apple`, on iPhone only. App Store guideline 4.8: an app whose main account can be made
+/// with a third-party login such as Google must also offer one that asks only for name and email, lets people hide their
+/// email address, and doesn't track them for advertising without consent. Sign in with Apple is one. It isn't needed when
+/// the app only uses its own accounts, for business and school accounts, for government IDs, or when the app is a client
+/// for that very service. https://developer.apple.com/app-store/review/guidelines/#login-services
+///
+/// On Android there is no Apple sheet, and Apple's web page can't answer an app: it sends the name and email as a POST
+/// to an https address, and its codes need a client secret. So your server has to be the provider the app talks to:
+/// 1. `GET /apple/authorize` gets client_id, redirect_uri, state, nonce, scope and code_challenge from the app. Check that
+///    redirect_uri is your app's, remember the rest, and redirect to https://appleid.apple.com/auth/authorize with your
+///    Services ID, response_type=code, response_mode=form_post, scope "name email", the same nonce, a state of your own and a
+///    redirect_uri on your server.
+/// 2. Apple posts there. Check your state, exchange the code at https://appleid.apple.com/auth/token with the client secret
+///    made from your key, and check the ID token with its signature. The name comes this once only: keep it.
+/// 3. Redirect to the app's redirect_uri with a one-time code of your own and the app's state.
+/// 4. `POST /apple/token` gets that code and code_verifier. Compare BASE64URL(SHA256(code_verifier)) with code_challenge
+///    and answer with JSON: access_token (your own), token_type "Bearer", id_token (Apple's), and what else you use.
+/// The app then starts an ordinary sign-in with
+///
+///     venule.Provider {
+///         issuer: "https://appleid.apple.com", client_id: "your Services ID", redirect: "com.example.app.signin:/apple"
+///         authorize_url: "https://example.com/apple/authorize", token_url: "https://example.com/apple/token"
+///     }
+///
+/// Implemented in ios/PhoneSignIn.m and services/SignIn.java. Wire format:
+/// - `sign_in.prepare`: args = [] -> ok ["ios" | "android", verifier, state, nonce, now_ms]
+///   The three are 32 random bytes each, as 43 characters of base64url.
+/// - `sign_in.web`: args = [url, redirect] -> ok [the address the page redirected to, now_ms]
+///   Failure reasons: "cancelled" when it is closed, "already open", "unavailable" without a browser, or what isn't set up.
+/// - `sign_in.resume`: args = [] -> as `sign_in.web`, for an answer that came while the app wasn't running. Otherwise "cancelled".
+/// - `sign_in.apple`: args = ["name email" | "", nonce, state]
+///   -> ok [user, email, given name, family name, identity token, authorization code, state, bundle id, now_ms]
+///   Failure reasons: "cancelled", "already open", "unavailable" on Android, or what went wrong.
+/// - `sign_in.apple_state`: args = [user] -> ok ["authorized" | "revoked" | "not-found" | "transferred"]
+namespace venule
+
+/// Who to sign in with. Give either `issuer`, whose discovery page then names the addresses, or `authorize_url` and
+/// `token_url`. The scope "openid" gets an ID token, and needs `issuer` to check it against.
+@derive(Eq, Show)
+pub struct Provider {
+    pub issuer: str = ""
+    pub authorize_url: str = ""
+    pub token_url: str = ""
+    /// Where `sign_out` ends the sign-in at the provider. Optional.
+    pub revoke_url: str = ""
+    pub client_id: str
+    pub redirect: str
+    /// For providers such as Google that give Android a client id of its own. Empty means the same.
+    pub android_client_id: str = ""
+    pub android_redirect: str = ""
+    pub scopes: Vec<str> = ["openid", "email", "profile"]
+    /// More for the page's address, such as "prompt" = "select_account".
+    pub options: Vec<SignInOption> = []
+}
+
+@derive(Eq, Show)
+pub struct SignInOption {
+    pub name: str
+    pub value: str
+}
+
+/// Google, from the client ids of an "iOS" and an "Android" client in the Google Cloud console.
+///
+/// - iPhone: works. The redirect is the client id reversed, which Google calls the iOS URL scheme.
+/// - Android: Google turns this kind of redirect off for new Android clients, because another app can claim the scheme.
+///   It works after "Custom URI scheme" is enabled in the client's Advanced Settings, and shows "Error 400:
+///   invalid_request" before. Google's guide already calls it no longer supported and it may stop working. What
+///   Google recommends is its own SDK, which needs Play services and isn't part of Venule. Redirects to the phone
+///   itself (127.0.0.1) are blocked for both, and an https redirect needs a "Web" client, whose secret belongs on a server.
+/// https://developers.google.com/identity/protocols/oauth2/native-app
+/// https://developers.googleblog.com/en/improving-user-safety-in-oauth-flows-through-new-oauth-custom-uri-scheme-restrictions/
+///
+/// The manifest's scheme for Android is that client id reversed: `com.googleusercontent.apps.123-abc`.
+/// With an empty id, sign-in fails on that phone and says so.
+pub fn google(iphone_client_id: str, android_client_id: str) -> Provider {
+    Provider {
+        issuer: "https://accounts.google.com"
+        client_id: iphone_client_id.clone(), redirect: google_redirect(iphone_client_id)
+        android_client_id: android_client_id.clone(), android_redirect: google_redirect(android_client_id)
+    }
+}
+
+priv fn google_redirect(client_id: str) -> str {
+    let end = ".apps.googleusercontent.com"
+    if !client_id.ends_with(end) { return "no Google client id for this phone" }
+    let name = client_id[0u64..client_id.len() - end.len()]
+    "com.googleusercontent.apps.${name}:/oauth2redirect"
+}
+
+/// What a provider gave out. It has no `Show`, so it can't end up in a message or a log by accident.
+@derive(Eq, std.Json)
+pub struct Tokens {
+    pub access: str
+    /// Empty if the provider gave none; then people sign in again when `access` runs out.
+    pub refresh: str = ""
+    pub id_token: str = ""
+    /// What was really granted, if the provider says so. It can be less than was asked for.
+    pub scope: str = ""
+    /// UTC, in Unix epoch milliseconds. 0 if the provider doesn't say.
+    pub expires_at_ms: i64 = 0i64
+}
+
+/// Whether `access` has run out, or does within a minute.
+pub fn Tokens.expired(t: Tokens, now_ms: i64) -> bool { t.expires_at_ms != 0i64 && now_ms > t.expires_at_ms - 60_000i64 }
+
+/// Who signed in, from the ID token. `.None` without one.
+pub fn Tokens.person(t: Tokens) -> Option<Person> {
+    match read_id_token(t.id_token) {
+        .Ok(claims) => .Some(Person { subject: claims.subject.clone(), email: claims.email.clone(), name: claims.name.clone() })
+        .Err(_) => .None
+    }
+}
+
+@derive(Eq, Show)
+pub struct Person {
+    /// The provider's own id for them. Know people by this one: an email address can change hands.
+    pub subject: str
+    /// Empty if not given, like the name.
+    pub email: str
+    pub name: str
+}
+
+/// What Apple's sheet gave. Send the token, code and nonce to your server, which must check the token's signature with
+/// Apple's keys before it believes any of it.
+@derive(Eq)
+pub struct AppleAccount {
+    /// Apple's id for this person in your apps. Keep it, for `apple_sign_in_state`.
+    pub user: str
+    /// Apple gives the email and names only the first time someone signs in to the app. Keep them right away.
+    pub email: str
+    pub given_name: str
+    pub family_name: str
+    pub identity_token: str
+    /// For your server, to get a refresh token from Apple and, as Apple requires when people delete their account, to
+    /// revoke it. It works once, for five minutes.
+    pub authorization_code: str
+    /// The token holds the SHA-256 of this in hexadecimal, as Firebase, Supabase and others expect.
+    pub nonce: str
+}
+
+@derive(Eq, Show)
+pub enum SignInError {
+    /// The person closed the page or sheet.
+    Cancelled
+    /// No connection, or the provider didn't answer.
+    Unreachable
+    /// The provider said no. "access_denied" means the person did, and "invalid_grant" after `refresh` that they
+    /// have to sign in again.
+    Refused { error: str, description: str }
+    /// The answer failed a check and may be someone else's doing. Nothing of it was used.
+    Untrusted { reason: str }
+    /// Something isn't set up right, or the phone can't do it. For the developer.
+    Failed { reason: str }
+}
+
+pub enum SignInEvent {
+    /// From `start`, `refresh` or `restore`. `kept` is false if the phone couldn't store the tokens, so that the next
+    /// launch won't have them.
+    SignedIn { tokens: Tokens, kept: bool }
+    /// From `start_apple`.
+    Apple { account: AppleAccount }
+    /// From `restore`: nobody is signed in.
+    NotSignedIn
+    /// From `sign_out`. The phone has forgotten the tokens. `revoked` is false if the provider wasn't told, because it
+    /// has no address for that or can't be reached. The provider's own page may still know the person.
+    SignedOut { revoked: bool }
+    Failed { error: SignInError }
+}
+
+@derive(Copy, Eq)
+priv enum Step {
+    Idle
+    ReadingAttempt
+    Resuming
+    ReadingSession
+    Preparing
+    PreparingApple
+    PreparingRefresh
+    Discovering
+    KeepingAttempt
+    AtPage
+    AtApple
+    Exchanging
+    Refreshing
+    KeepingSession
+    Forgetting
+    Revoking
+}
+
+/// One sign-in in progress. Kept as a secret while the page is open, because Android may end the app meanwhile.
+@derive(std.Json)
+priv struct Attempt {
+    issuer: str = ""
+    token_url: str = ""
+    revoke_url: str = ""
+    client_id: str = ""
+    redirect: str = ""
+    verifier: str = ""
+    state: str = ""
+    nonce: str = ""
+    /// "openid" was asked for, so there must be an ID token.
+    wants_id: bool = false
+    /// The provider promises to put its name in the answer.
+    names_itself: bool = false
+}
+
+/// What is kept of someone who is signed in.
+@derive(std.Json)
+priv struct Session {
+    tokens: Tokens
+    issuer: str
+    token_url: str
+    revoke_url: str
+    client_id: str
+}
+
+const ATTEMPT_KEY: str = "venule-sign-in-attempt"
+const SESSION_KEY: str = "venule-sign-in"
+const APPLE_ISSUER: str = "https://appleid.apple.com"
+
+/// Signs one person in and keeps their tokens. It does one thing at a time.
+pub struct SignIn {
+    priv step: Step = .Idle
+    priv waiting: u32 = 0u32
+    priv now_ms: i64 = 0i64
+    priv provider: Option<Provider> = .None
+    priv attempt: Attempt = Attempt {}
+    priv session: Option<Session> = .None
+    priv wants_name: bool = false
+}
+
+pub fn SignIn.new() -> SignIn { SignIn {} }
+
+/// Whether it is in the middle of something. `start` and the others then do nothing and return false.
+pub fn SignIn.busy(s: SignIn) -> bool { s.step != .Idle }
+
+/// The tokens of whoever is signed in.
+pub fn SignIn.tokens(s: SignIn) -> Option<Tokens> {
+    if s.session is .Some(session) { .Some(session.tokens.clone()) } else { .None }
+}
+
+/// Finds out who is signed in, and finishes a sign-in that Android interrupted by ending the app behind the browser.
+/// Call it when the app opens. It ends in `.SignedIn`, `.NotSignedIn` or `.Failed`.
+pub fn SignIn.restore(mut s: SignIn, mut p: Phone) -> bool {
+    if s.busy() { return false }
+    s.wait(.ReadingAttempt, p.secret_get(ATTEMPT_KEY))
+    true
+}
+
+/// Opens the provider's page. It ends in `.SignedIn` or `.Failed`. A second tap while it is open does nothing.
+pub fn SignIn.start(mut s: SignIn, mut p: Phone, provider: Provider) -> bool {
+    if s.busy() { return false }
+    s.provider = .Some(provider.clone())
+    s.wait(.Preparing, p.send("sign_in.prepare", [], []))
+    true
+}
+
+/// Opens Apple's sheet, asking for the person's name and email if `name_and_email`. It ends in `.Apple` or `.Failed`.
+/// The app needs the entitlement `com.apple.developer.applesignin`. The tokens are for your server and aren't kept
+/// here: keep `account.user`, and whatever your server gives the app, with `secret_set`.
+pub fn SignIn.start_apple(mut s: SignIn, mut p: Phone, name_and_email: bool) -> bool {
+    if s.busy() { return false }
+    s.wants_name = name_and_email
+    s.wait(.PreparingApple, p.send("sign_in.prepare", [], []))
+    true
+}
+
+/// Gets a new access token without asking anyone. It ends in `.SignedIn` or `.Failed`; after "invalid_grant" nobody is
+/// signed in any more. False if there is no refresh token.
+pub fn SignIn.refresh(mut s: SignIn, mut p: Phone) -> bool {
+    if s.busy() { return false }
+    let .Some(session) = s.session else { return false }
+    if session.tokens.refresh.is_empty() { return false }
+    s.wait(.PreparingRefresh, p.send("sign_in.prepare", [], []))
+    true
+}
+
+/// Closes the page or sheet, which ends in `.Failed` with `.Cancelled`. Android can't close another app's page; it
+/// stays, and its answer is ignored. Once the answer is here it is too late to cancel.
+pub fn SignIn.cancel(mut s: SignIn, mut p: Phone) {
+    if s.step is .AtPage | .AtApple | .Discovering { p.cancel(s.waiting) }
+}
+
+/// Forgets the tokens and tells the provider, dropping anything in progress. It ends in `.SignedOut`, or in `.Failed`
+/// if the phone couldn't delete them.
+pub fn SignIn.sign_out(mut s: SignIn, mut p: Phone) {
+    s.cancel(mut p)
+    let _ = p.secret_delete(ATTEMPT_KEY)
+    s.wait(.Forgetting, p.secret_delete(SESSION_KEY))
+}
+
+/// Whether `reply` is for `receive`.
+pub fn SignIn.owns(s: SignIn, reply: Reply) -> bool { s.step != .Idle && reply.id == s.waiting }
+
+/// Takes the next step. `.None` while there is more to do.
+pub fn SignIn.receive(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
+    if !s.owns(reply) { return .None }
+    let step = s.step
+    s.step = .Idle
+    match step {
+        .Idle => .None
+        .ReadingAttempt => found_attempt(mut s, mut p, reply)
+        .Resuming => {
+            if reply.ok { return answered(mut s, mut p, reply) }
+            let _ = p.secret_delete(ATTEMPT_KEY)
+            s.wait(.ReadingSession, p.secret_get(SESSION_KEY))
+            .None
+        }
+        .ReadingSession => found_session(mut s, reply)
+        .Preparing => prepared(mut s, mut p, reply)
+        .PreparingApple => prepared_apple(mut s, mut p, reply)
+        .PreparingRefresh => prepared_refresh(mut s, mut p, reply)
+        .Discovering => discovered(mut s, mut p, reply)
+        .KeepingAttempt => {
+            // Without it, a sign-in still works as long as Android doesn't end the app. Better to say what is wrong.
+            if !reply.ok { return failed("could not keep the sign-in: ${reply.error()}") }
+            s.wait(.AtPage, p.open_sign_in_page(page_address(s), s.attempt.redirect))
+            .None
+        }
+        .AtPage => answered(mut s, mut p, reply)
+        .AtApple => answered_apple(s, reply)
+        .Exchanging => exchanged(mut s, mut p, reply)
+        .Refreshing => refreshed(mut s, mut p, reply)
+        .KeepingSession => {
+            let .Some(tokens) = s.tokens() else { return .None }
+            .Some(.SignedIn { tokens: move tokens, kept: reply.ok })
+        }
+        .Forgetting => forgotten(mut s, mut p, reply)
+        .Revoking => .Some(.SignedOut { revoked: http_reply(reply) is .Ok(answer) && answer.succeeded() })
+    }
+}
+
+priv fn SignIn.wait(mut s: SignIn, step: Step, id: u32) {
+    s.step = step
+    s.waiting = id
+}
+
+priv fn failed(reason: str) -> Option<SignInEvent> { .Some(.Failed { error: .Failed { reason: reason.clone() } }) }
+
+priv fn untrusted(reason: str) -> Option<SignInEvent> { .Some(.Failed { error: .Untrusted { reason: reason.clone() } }) }
+
+priv fn from_phone(reply: Reply) -> Option<SignInEvent> {
+    let reason = reply.error()
+    if reason == "cancelled" { .Some(.Failed { error: .Cancelled }) } else { failed(reason) }
+}
+
+priv fn now_from(reply: Reply, at: u64) -> i64 {
+    if reply.values.len() <= at { return 0i64 }
+    std.num.parse_i64(reply.values[at]) catch { _ => 0i64 }
+}
+
+// ---- When the app opens ----
+
+priv fn found_attempt(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
+    if secret_reply(reply) is .Ok(.Some(text)) {
+        if (try std.json.decode<Attempt>(text)) is .Ok(attempt) {
+            s.attempt = attempt.clone()
+            s.wait(.Resuming, p.send("sign_in.resume", [], []))
+            return .None
+        }
+    }
+    s.wait(.ReadingSession, p.secret_get(SESSION_KEY))
+    .None
+}
+
+priv fn found_session(mut s: SignIn, reply: Reply) -> Option<SignInEvent> {
+    match secret_reply(reply) {
+        .Err(reason) => failed("could not read the tokens: $reason")
+        .Ok(.None) => .Some(.NotSignedIn)
+        .Ok(.Some(text)) => {
+            let session: Option<Session> = (try std.json.decode<Session>(text)).ok()
+            let .Some(session) = session else { return .Some(.NotSignedIn) }
+            let tokens = session.tokens.clone()
+            s.session = .Some(move session)
+            .Some(.SignedIn { tokens: move tokens, kept: true })
+        }
+    }
+}
+
+// ---- To the provider's page ----
+
+priv struct Prepared {
+    android: bool
+    verifier: str
+    state: str
+    nonce: str
+}
+
+priv fn read_prepared(reply: Reply) -> Option<Prepared> {
+    if !reply.ok || reply.values.len() < 5u64 { return .None }
+    for i in 1u64..4u64 { if reply.values[i].len() != 43u64 { return .None } }
+    .Some(Prepared {
+        android: reply.values[0u64] == "android", verifier: reply.values[1u64].clone()
+        state: reply.values[2u64].clone(), nonce: reply.values[3u64].clone()
+    })
+}
+
+priv fn prepared(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
+    let .Some(made) = read_prepared(reply) else { return failed("no random numbers: ${reply.error()}") }
+    let .Some(provider) = s.provider else { return .None }
+    s.now_ms = now_from(reply, 4u64)
+    let client_id = if made.android && !provider.android_client_id.is_empty() { provider.android_client_id.clone() } else { provider.client_id.clone() }
+    let redirect = if made.android && !provider.android_redirect.is_empty() { provider.android_redirect.clone() } else { provider.redirect.clone() }
+    s.attempt = Attempt {
+        issuer: provider.issuer.clone(), token_url: provider.token_url.clone(), revoke_url: provider.revoke_url.clone()
+        client_id: move client_id, redirect: move redirect
+        verifier: made.verifier.clone(), state: made.state.clone(), nonce: made.nonce.clone()
+        wants_id: provider.scopes.contains("openid")
+    }
+    if sign_in_setup_problem(s.attempt.client_id, s.attempt.redirect) is .Some(problem) { return failed(problem) }
+    if s.attempt.wants_id && s.attempt.issuer.is_empty() { return failed("the scope openid needs the provider's issuer") }
+    if !provider.authorize_url.is_empty() && !provider.token_url.is_empty() {
+        if !is_safe_url(provider.authorize_url) || !is_safe_url(provider.token_url)
+            || !provider.revoke_url.is_empty() && !is_safe_url(provider.revoke_url) {
+            return failed("the provider's addresses must be https")
+        }
+        return keep_attempt(mut s, mut p)
+    }
+    if !is_safe_url(provider.issuer) { return failed("the provider needs an https issuer, or both authorize_url and token_url") }
+    s.wait(.Discovering, p.http_get(discovery_address(provider.issuer)))
+    .None
+}
+
+/// What is wrong with a client id and redirect address, if anything.
+pub fn sign_in_setup_problem(client_id: str, redirect: str) -> Option<str> {
+    if client_id.is_empty() { return .Some("no client id for this phone") }
+    let colon = redirect.find(":") catch { _ => 0u64 }
+    if colon == 0u64 || redirect.contains("?") || redirect.contains("#") { return .Some("not a redirect address: $redirect") }
+    let scheme: view str = redirect[0u64..colon]
+    if scheme == "https" { return .None }
+    // RFC 8252, 7.1: "myapp" is anyone's, so Google and others refuse it as well. Android compares capitals as written.
+    let capitals = false
+    for i in 0u64..scheme.len() { if std.text.is_ascii_upper(scheme.byte(i)) { capitals = true } }
+    if scheme == "http" || !scheme.contains(".") || capitals {
+        return .Some("the redirect must start with a domain of yours reversed in small letters, such as com.example.app:, or with https:")
+    }
+    .None
+}
+
+/// https, or a test server on this very phone, whose traffic nobody else sees.
+priv fn is_safe_url(url: str) -> bool {
+    let parsed = (try std.url.parse(url)).ok()
+    let .Some(parsed) = parsed else { return false }
+    if parsed.host.is_empty() || !parsed.userinfo.is_empty() || parsed.fragment.is_some() { return false }
+    parsed.scheme == "https"
+        || (parsed.scheme == "http" && (parsed.host == "localhost" || parsed.host == "127.0.0.1" || parsed.host == "[::1]"))
+}
+
+priv fn discovery_address(issuer: str) -> str {
+    let end = if issuer.ends_with("/") { issuer.len() - 1u64 } else { issuer.len() }
+    let base: view str = issuer[0u64..end]
+    "$base/.well-known/openid-configuration"
+}
+
+priv fn keep_attempt(mut s: SignIn, mut p: Phone) -> Option<SignInEvent> {
+    s.wait(.KeepingAttempt, p.secret_set(ATTEMPT_KEY, std.json.encode(s.attempt)))
+    .None
+}
+
+priv struct Addresses {
+    authorize_url: str
+    token_url: str
+    revoke_url: str
+    names_itself: bool
+}
+
+/// OpenID Connect Discovery 1.0, 4.3: the page must name the very issuer it was asked for.
+priv fn read_discovery(page: [u8], issuer: str) -> Result<Addresses, str> {
+    let read: Result<Addresses, std.json.Bad> = try {
+        let doc = std.json.Cursor.new(page)
+        if doc.str_or("issuer", "")? != issuer { return .Err("the provider's page is for another issuer") }
+        if doc.opt_field("code_challenge_methods_supported")? is .Some(methods) {
+            let safe = false
+            while methods.next_elem()? is .Some(method) { if method.as_str()? == "S256" { safe = true } }
+            if !safe { return .Err("the provider doesn't support PKCE with S256") }
+        }
+        Addresses {
+            authorize_url: doc.str_or("authorization_endpoint", "")?, token_url: doc.str_or("token_endpoint", "")?
+            revoke_url: doc.str_or("revocation_endpoint", "")?
+            names_itself: doc.bool_or("authorization_response_iss_parameter_supported", false)?
+        }
+    }
+    let .Ok(found) = read else { return .Err("the provider's page can't be read") }
+    if !is_safe_url(found.authorize_url) || !is_safe_url(found.token_url) { return .Err("the provider's page has no https addresses") }
+    if !found.revoke_url.is_empty() && !is_safe_url(found.revoke_url) { return .Err("the provider's page has no https addresses") }
+    .Ok(found.clone())
+}
+
+priv fn discovered(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
+    let page = match fetched(reply) {
+        .Ok(page) => page.clone()
+        .Err(error) => { return .Some(.Failed { error: error.clone() }) }
+    }
+    if !page.succeeded() { return failed("the provider's page answered ${page.status}") }
+    match read_discovery(page.body.view_of(), s.attempt.issuer) {
+        .Err(reason) => untrusted(reason)
+        .Ok(found) => {
+            if s.provider is .Some(provider) {
+                s.provider = .Some(Provider { authorize_url: found.authorize_url.clone(), ..provider.clone() })
+            }
+            s.attempt.token_url = found.token_url.clone()
+            s.attempt.revoke_url = found.revoke_url.clone()
+            s.attempt.names_itself = found.names_itself
+            keep_attempt(mut s, mut p)
+        }
+    }
+}
+
+priv fn fetched(reply: Reply) -> Result<HttpResponse, SignInError> {
+    if reply.error() == "cancelled" && !reply.ok { return .Err(.Cancelled) }
+    match http_reply(reply) {
+        .Ok(response) => .Ok(response.clone())
+        .Err(.Unreachable | .Timeout) => .Err(.Unreachable)
+        .Err(.Insecure) => .Err(.Untrusted { reason: "the provider's certificate can't be trusted" })
+        .Err(_) => .Err(.Failed { reason: "the provider can't be asked: ${reply.error()}" })
+    }
+}
+
+/// The PKCE challenge for a verifier: RFC 7636, 4.2, with S256.
+pub fn pkce_challenge(verifier: str) -> str { std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad) }
+
+priv fn page_address(s: SignIn) -> str {
+    let .Some(provider) = s.provider else { return "" }
+    let url = provider.authorize_url.clone()
+    let add: Vec<SignInOption> = [
+        SignInOption { name: "response_type", value: "code" }
+        SignInOption { name: "client_id", value: s.attempt.client_id.clone() }
+        SignInOption { name: "redirect_uri", value: s.attempt.redirect.clone() }
+        SignInOption { name: "scope", value: std.text.join(provider.scopes, " ") }
+        SignInOption { name: "state", value: s.attempt.state.clone() }
+        SignInOption { name: "code_challenge", value: pkce_challenge(s.attempt.verifier) }
+        SignInOption { name: "code_challenge_method", value: "S256" }
+    ]
+    if s.attempt.wants_id { add.push(SignInOption { name: "nonce", value: s.attempt.nonce.clone() }) }
+    for option in provider.options { add.push(option.clone()) }
+    let first = !url.contains("?")
+    for option in add {
+        url.push(if first { "?" } else { "&" })
+        first = false
+        push_field(mut url, option.name, option.value)
+    }
+    url
+}
+
+priv fn push_field(mut out: str, name: str, value: str) {
+    std.enc.push_percent(mut out, name, .Component)
+    out.push("=")
+    std.enc.push_percent(mut out, value, .Component)
+}
+
+/// Opens `url` in the phone's browser sheet until the page redirects to `redirect`, which must be set up as described at
+/// the top of this file. This is only the page: `SignIn` also makes sure the answer is meant for this app. Use it alone only
+/// for a provider that isn't OAuth, and then put a random value of your own in `url` and check that it comes back.
+pub fn Phone.open_sign_in_page(mut p: Phone, url: str, redirect: str) -> u32 {
+    p.send("sign_in.web", [url.clone(), redirect.clone()], [])
+}
+
+/// Decodes a reply from `open_sign_in_page`: the whole address the page redirected to.
+pub fn sign_in_page_reply(reply: Reply) -> Result<str, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() < 1u64 { return .Err("malformed sign-in reply") }
+    .Ok(reply.values[0u64].clone())
+}
+
+// ---- Back from the page ----
+
+priv fn answered(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
+    let _ = p.secret_delete(ATTEMPT_KEY) // Whatever it says, it was for this attempt, which can be used only once.
+    let address = match sign_in_page_reply(reply) {
+        .Ok(address) => address.clone()
+        .Err(_) => { return from_phone(reply) }
+    }
+    s.now_ms = now_from(reply, 1u64)
+    match read_answer(address, s.attempt) {
+        .Err(error) => .Some(.Failed { error: error.clone() })
+        .Ok(code) => {
+            s.wait(.Exchanging, post_form(mut p, s.attempt.token_url, [
+                SignInOption { name: "grant_type", value: "authorization_code" }
+                SignInOption { name: "code", value: code.clone() }
+                SignInOption { name: "redirect_uri", value: s.attempt.redirect.clone() }
+                SignInOption { name: "client_id", value: s.attempt.client_id.clone() }
+                SignInOption { name: "code_verifier", value: s.attempt.verifier.clone() }
+            ]))
+            .None
+        }
+    }
+}
+
+priv struct Answer {
+    state: str
+    issuer: str
+    code: str
+    error: str
+    description: str
+}
+
+/// The value of `name` in an address, or "" without it. RFC 6749, 3.1: nothing may come twice.
+priv fn single(query: str, name: str) -> str fails { std.Malformed } {
+    let found = ""
+    let times = 0u32
+    let at = 0u64
+    loop {
+        let field = std.url.next_param(query, mut at) catch { std.NotFound { .. } => { break }, _ => ? }
+        if field.key == name {
+            found = field.value.clone()
+            times += 1u32
+        }
+    }
+    if times > 1u32 { fail std.Malformed { at: query.len() } }
+    found
+}
+
+/// The code in the address the page redirected to, once it is sure that the answer is for this attempt.
+priv fn read_answer(address: str, attempt: Attempt) -> Result<str, SignInError> {
+    let wrong: str = "the answer came to another address"
+    if !address.starts_with(attempt.redirect) { return .Err(.Untrusted { reason: move wrong }) }
+    let rest = address[attempt.redirect.len()..]
+    if !rest.starts_with("?") { return .Err(.Untrusted { reason: if rest.is_empty() || rest.starts_with("#") { "the answer is empty" } else { move wrong } }) }
+    let end = rest.find("#") catch { _ => rest.len() } // Some providers add one.
+    let query = rest[1u64..end]
+    let read: Result<Answer, std.Malformed> = try {
+        Answer {
+            state: single(query, "state")?, issuer: single(query, "iss")?, code: single(query, "code")?
+            error: single(query, "error")?, description: single(query, "error_description")?
+        }
+    }
+    let .Ok(got) = read else { return .Err(.Untrusted { reason: "the answer can't be read" }) }
+    // Before anything else, errors included: whoever doesn't know the state may be any other app or page.
+    if attempt.state.is_empty() || !std.crypto.ct_eq(got.state, attempt.state) {
+        return .Err(.Untrusted { reason: "the answer isn't for this sign-in" })
+    }
+    // RFC 9207: with several providers, one of them can't pass off its answer as another's.
+    let same_issuer = if got.issuer.is_empty() { !attempt.names_itself } else { attempt.issuer.is_empty() || got.issuer == attempt.issuer }
+    if !same_issuer { return .Err(.Untrusted { reason: "the answer is from another provider" }) }
+    if !got.error.is_empty() { return .Err(.Refused { error: got.error.clone(), description: got.description.clone() }) }
+    if !got.code.is_empty() { return .Ok(got.code.clone()) }
+    .Err(.Untrusted { reason: "the answer has no code" })
+}
+
+priv fn post_form(mut p: Phone, url: str, fields: Vec<SignInOption>) -> u32 {
+    let body = ""
+    for field in fields {
+        if !body.is_empty() { body.push("&") }
+        push_field(mut body, field.name, field.value)
+    }
+    p.http(HttpRequest {
+        method: "POST", url: url.clone(), body: std.bytes.of_str(body), max_body: 1_048_576u32
+        headers: [
+            Header { name: "Content-Type", value: "application/x-www-form-urlencoded" }
+            Header { name: "Accept", value: "application/json" }
+        ]
+    })
+}
+
+/// Reads the provider's answer to a code or refresh token: RFC 6749, 5.1 and 5.2.
+priv fn read_tokens(answer: HttpResponse, now_ms: i64) -> Result<Tokens, SignInError> {
+    let unreadable: str = "the provider's answer can't be read (status ${answer.status})"
+    let read: Result<Tokens, std.json.Bad> = try {
+        let doc = std.json.Cursor.new(answer.body.view_of())
+        let error = doc.str_or("error", "")?
+        // Some send this with status 200.
+        if !error.is_empty() { return .Err(.Refused { error: move error, description: doc.str_or("error_description", "")? }) }
+        if !answer.succeeded() { return .Err(.Failed { reason: move unreadable }) }
+        if !std.text.eq_ignore_ascii_case(doc.str_or("token_type", "")?, "bearer") {
+            return .Err(.Failed { reason: "the provider gave a kind of token that isn't supported" })
+        }
+        let expires_at_ms = 0i64
+        if doc.opt_field("expires_in")? is .Some(field) {
+            // A number, though some send it as text. More than ten years is as good as never.
+            let seconds = match field.kind()? {
+                .Str => std.num.parse_f64(field.as_str()?) catch { _ => 0.0 }
+                _ => field.as_f64()?
+            }
+            if seconds > 0.0 && seconds < 315_360_000.0 { expires_at_ms = now_ms + seconds.to_i64() * 1000i64 }
+        }
+        Tokens {
+            access: doc.str_or("access_token", "")?, refresh: doc.str_or("refresh_token", "")?
+            id_token: doc.str_or("id_token", "")?, scope: doc.str_or("scope", "")?, expires_at_ms
+        }
+    }
+    let .Ok(tokens) = read else { return .Err(.Failed { reason: move unreadable }) }
+    if tokens.access.is_empty() { return .Err(.Failed { reason: move unreadable }) }
+    .Ok(tokens.clone())
+}
+
+priv fn exchanged(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
+    let tokens = match tokens_from(reply, s.now_ms) {
+        .Ok(tokens) => tokens.clone()
+        .Err(error) => { return .Some(.Failed { error: error.clone() }) }
+    }
+    if s.attempt.wants_id || !tokens.id_token.is_empty() && !s.attempt.issuer.is_empty() {
+        let expected = IdTokenRules { issuer: s.attempt.issuer.clone(), client_id: s.attempt.client_id.clone(), nonce: s.attempt.nonce.clone(), now_ms: s.now_ms }
+        if check_id_token(tokens.id_token, expected) is .Err(reason) { return untrusted(reason) }
+    }
+    s.session = .Some(Session {
+        tokens: move tokens, issuer: s.attempt.issuer.clone(), token_url: s.attempt.token_url.clone()
+        revoke_url: s.attempt.revoke_url.clone(), client_id: s.attempt.client_id.clone()
+    })
+    s.attempt = Attempt {}
+    keep_session(mut s, mut p)
+}
+
+priv fn tokens_from(reply: Reply, now_ms: i64) -> Result<Tokens, SignInError> {
+    match fetched(reply) {
+        .Ok(answer) => read_tokens(answer, now_ms)
+        .Err(error) => .Err(error.clone())
+    }
+}
+
+priv fn keep_session(mut s: SignIn, mut p: Phone) -> Option<SignInEvent> {
+    let .Some(session) = s.session else { return .None }
+    let text = std.json.encode(session)
+    s.wait(.KeepingSession, p.secret_set(SESSION_KEY, text))
+    .None
+}
+
+// ---- The ID token ----
+
+/// What an ID token must say to be believed. An empty `nonce` isn't compared.
+pub struct IdTokenRules {
+    pub issuer: str
+    pub client_id: str
+    pub nonce: str
+    pub now_ms: i64
+}
+
+priv struct Claims {
+    issuer: str
+    subject: str
+    audiences: Vec<str>
+    party: str
+    nonce: str
+    expires_s: f64
+    email: str
+    name: str
+}
+
+/// The clocks of the phone and the provider may differ this much.
+const CLOCK_SLACK_S: f64 = 300.0
+
+/// Checks an ID token as OpenID Connect Core 3.1.3.7 asks, by its numbers:
+/// - 2, 3, 5, 9 and 11: the issuer, that it is for this app and for nobody else, that it hasn't expired, and the nonce.
+/// - 6, 7 and 8, the signature, are NOT checked. The standard allows that in this flow only, because the token comes
+///   straight from the provider's own token address over https, whose certificate the phone checks. It also means an
+///   ID token from anywhere else, such as a link or another app, must never be passed to this function. Apple's sheet is
+///   the one exception: iOS itself hands its token to the app. A server that gets a token from the app can't
+///   know where it came from, so it MUST check the signature with the provider's published keys.
+/// - 1, encryption, isn't supported: such a token is refused as unreadable.
+/// - 10, the time it was made, isn't checked: the nonce already proves that it was made for this attempt.
+/// - 4, 12 and 13 are for extensions, `acr` and `auth_time`. If you ask for those, check them on your server.
+pub fn check_id_token(token: str, rules: IdTokenRules) -> Result<(), str> {
+    if token.is_empty() { return .Err("the provider sent no ID token") }
+    let claims = match read_id_token(token) {
+        .Ok(claims) => claims.clone()
+        .Err(reason) => { return .Err(reason.clone()) }
+    }
+    // Google's documentation says its tokens may leave out the https://.
+    let same = claims.issuer == rules.issuer || (rules.issuer == "https://accounts.google.com" && claims.issuer == "accounts.google.com")
+    if rules.issuer.is_empty() || !same { return .Err("the ID token is from another provider") }
+    if claims.audiences.is_empty() { return .Err("the ID token is for another app") }
+    for audience in claims.audiences { if audience != rules.client_id { return .Err("the ID token is for another app") } }
+    if !claims.party.is_empty() && claims.party != rules.client_id { return .Err("the ID token is for another app") }
+    if !(rules.now_ms.to_f64() / 1000.0 < claims.expires_s + CLOCK_SLACK_S) { return .Err("the ID token has expired, or the phone's clock is wrong") }
+    if !rules.nonce.is_empty() && !std.crypto.ct_eq(claims.nonce, rules.nonce) { return .Err("the ID token isn't for this sign-in") }
+    if claims.subject.is_empty() { return .Err("the ID token names nobody") }
+    .Ok(())
+}
+
+priv fn read_id_token(token: str) -> Result<Claims, str> {
+    let parts = token.split(".")
+    if parts.len() != 3u64 { return .Err("the ID token can't be read") }
+    try {
+        let json = std.enc.base64_decode_vec(parts[1u64], .UrlNoPad)?
+        let doc = std.json.Cursor.new(json.view_of())
+        let audiences: Vec<str> = []
+        if doc.opt_field("aud")? is .Some(field) {
+            if field.kind()? is .Str { audiences.push(field.as_str()?) }
+            else { while field.next_elem()? is .Some(one) { audiences.push(one.as_str()?) } }
+        }
+        let claims = Claims {
+            issuer: doc.str_or("iss", "")?, subject: doc.str_or("sub", "")?, audiences: move audiences
+            party: doc.str_or("azp", "")?, nonce: doc.str_or("nonce", "")?, expires_s: doc.f64_or("exp", 0.0)?
+            email: doc.str_or("email", "")?, name: doc.str_or("name", "")?
+        }
+        .Ok(claims)
+    } catch { _ => .Err("the ID token can't be read") }
+}
+
+// ---- Refreshing and signing out ----
+
+priv fn prepared_refresh(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
+    if read_prepared(reply) is .None { return from_phone(reply) }
+    let .Some(session) = s.session else { return .None }
+    s.now_ms = now_from(reply, 4u64)
+    let id = post_form(mut p, session.token_url, [
+        SignInOption { name: "grant_type", value: "refresh_token" }
+        SignInOption { name: "refresh_token", value: session.tokens.refresh.clone() }
+        SignInOption { name: "client_id", value: session.client_id.clone() }
+    ])
+    s.wait(.Refreshing, id)
+    .None
+}
+
+priv fn refreshed(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
+    let .Some(session) = s.session else { return .None }
+    let session = session.clone()
+    let tokens = match tokens_from(reply, s.now_ms) {
+        .Ok(tokens) => tokens.clone()
+        .Err(error) => {
+            if error is .Refused { error: why, .. } {
+                if why == "invalid_grant" {
+                    s.session = .None
+                    let _ = p.secret_delete(SESSION_KEY)
+                }
+            }
+            return .Some(.Failed { error: error.clone() })
+        }
+    }
+    if tokens.id_token.is_empty() || session.issuer.is_empty() {
+        tokens.id_token = session.tokens.id_token.clone()
+    } else if refreshed_id_problem(tokens.id_token, session, s.now_ms) is .Some(problem) {
+        return untrusted(problem)
+    }
+    // The provider may leave out what hasn't changed.
+    if tokens.refresh.is_empty() { tokens.refresh = session.tokens.refresh.clone() }
+    if tokens.scope.is_empty() { tokens.scope = session.tokens.scope.clone() }
+    session.tokens = move tokens
+    s.session = .Some(move session)
+    keep_session(mut s, mut p)
+}
+
+/// OpenID Connect Core 12.2: the same person, provider and app, and the first nonce if it has any.
+priv fn refreshed_id_problem(token: str, session: Session, now_ms: i64) -> Option<str> {
+    let nonce = ""
+    if read_id_token(session.tokens.id_token) is .Ok(before) {
+        if read_id_token(token) is .Ok(after) {
+            if after.subject != before.subject { return .Some("the new ID token is for someone else") }
+            if !after.nonce.is_empty() { nonce = before.nonce.clone() }
+        }
+    }
+    check_id_token(token, IdTokenRules { issuer: session.issuer.clone(), client_id: session.client_id.clone(), nonce: move nonce, now_ms }).err()
+}
+
+/// Asks the provider to forget the tokens: RFC 7009. The refresh token ends its access tokens with it.
+priv fn forgotten(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
+    if !reply.ok { return failed("could not delete the tokens: ${reply.error()}") }
+    let had = std.mem.replace(mut s.session, .None)
+    s.attempt = Attempt {}
+    let .Some(session) = had else { return .Some(.SignedOut { revoked: false }) }
+    if session.revoke_url.is_empty() { return .Some(.SignedOut { revoked: false }) }
+    let refresh = !session.tokens.refresh.is_empty()
+    s.wait(.Revoking, post_form(mut p, session.revoke_url, [
+        SignInOption { name: "token", value: if refresh { session.tokens.refresh.clone() } else { session.tokens.access.clone() } }
+        SignInOption { name: "token_type_hint", value: if refresh { "refresh_token" } else { "access_token" } }
+        SignInOption { name: "client_id", value: session.client_id.clone() }
+    ]))
+    .None
+}
+
+// ---- Apple's sheet ----
+
+priv fn hex(bytes: [u8]) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for b in bytes {
+        out.push_byte(digits.byte((b >> 4u8).to_u64()))
+        out.push_byte(digits.byte((b & 15u8).to_u64()))
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn prepared_apple(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
+    let .Some(made) = read_prepared(reply) else { return failed("no random numbers: ${reply.error()}") }
+    s.attempt = Attempt { state: made.state.clone(), nonce: made.nonce.clone() }
+    let scopes: str = if s.wants_name { "name email" } else { "" }
+    s.wait(.AtApple, p.send("sign_in.apple", [move scopes, hex(std.crypto.sha256(made.nonce)), made.state.clone()], []))
+    .None
+}
+
+priv fn answered_apple(s: SignIn, reply: Reply) -> Option<SignInEvent> {
+    if !reply.ok { return from_phone(reply) }
+    if reply.values.len() < 9u64 { return failed("malformed sign-in reply") }
+    let v: view Vec<str> = reply.values
+    if !std.crypto.ct_eq(v[6u64], s.attempt.state) { return untrusted("the answer isn't for this sign-in") }
+    let rules = IdTokenRules {
+        issuer: APPLE_ISSUER, client_id: v[7u64].clone(), nonce: hex(std.crypto.sha256(s.attempt.nonce)), now_ms: now_from(reply, 8u64)
+    }
+    if check_id_token(v[4u64], rules) is .Err(reason) { return untrusted(reason) }
+    let same_person = if read_id_token(v[4u64]) is .Ok(claims) { claims.subject == v[0u64] } else { false }
+    if !same_person { return untrusted("the ID token is for someone else") }
+    .Some(.Apple { account: AppleAccount {
+        user: v[0u64].clone(), email: v[1u64].clone(), given_name: v[2u64].clone(), family_name: v[3u64].clone()
+        identity_token: v[4u64].clone(), authorization_code: v[5u64].clone(), nonce: s.attempt.nonce.clone()
+    } })
+}
+
+@derive(Copy, Eq, Show)
+pub enum AppleSignInState {
+    Authorized
+    /// The person stopped using their Apple Account with the app: sign them out.
+    Revoked
+    /// Another person's Apple Account is on the phone now, or none: sign them out.
+    NotFound
+    /// The app moved to another developer team, and the id has to be migrated.
+    Transferred
+}
+
+/// Asks the iPhone, without the network, whether the sign-in of `AppleAccount.user` still holds. Do it each time the app
+/// opens. Fails with "unavailable" on Android, where only your server can ask Apple.
+pub fn Phone.apple_sign_in_state(mut p: Phone, user: str) -> u32 { p.send("sign_in.apple_state", [user.clone()], []) }
+
+/// Decodes a reply from `apple_sign_in_state`.
+pub fn apple_sign_in_state_reply(reply: Reply) -> Result<AppleSignInState, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    let state: str = if reply.values.len() > 0u64 { reply.values[0u64].clone() } else { "" }
+    match state {
+        "authorized" => .Ok(.Authorized)
+        "revoked" => .Ok(.Revoked)
+        "not-found" => .Ok(.NotFound)
+        "transferred" => .Ok(.Transferred)
+        _ => .Err("malformed sign-in state")
+    }
+}

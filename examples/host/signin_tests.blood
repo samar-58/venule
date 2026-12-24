@@ -1,0 +1,486 @@
+namespace venule_tests
+
+// Made up: nobody has these client ids, and example.com is reserved for examples.
+const VERIFIER: str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+const STATE: str = "state-state-state-state-state-state-state-s"
+const NONCE: str = "nonce-nonce-nonce-nonce-nonce-nonce-nonce-n"
+const NOW: i64 = 1_750_000_000_000i64
+const BACK: str = "com.example.app:/signin"
+const PAGE: str = "{\"issuer\":\"https://id.example.com\",\"authorization_endpoint\":\"https://id.example.com/authorize\",\"token_endpoint\":\"https://id.example.com/token\",\"revocation_endpoint\":\"https://id.example.com/revoke\",\"code_challenge_methods_supported\":[\"plain\",\"S256\"]}"
+
+/// A sign-in and the phone it talks to.
+priv struct Desk {
+    flow: venule.SignIn = venule.SignIn.new()
+    phone: venule.Phone = venule.Phone.new()
+    /// Every request so far.
+    sent: Vec<venule.Request> = []
+}
+
+priv fn collect(mut d: Desk) { d.sent.append_move(d.phone.take()) }
+
+priv fn last(d: Desk) -> venule.Request { d.sent[d.sent.len() - 1u64].clone() }
+
+/// Answers the newest request.
+priv fn answer(mut d: Desk, ok: bool, move values: Vec<str>, body: str) -> Option<venule.SignInEvent> {
+    collect(mut d)
+    let reply = venule.Reply { id: last(d).id, ok, values: move values, body: std.bytes.of_str(body) }
+    let event = d.flow.receive(mut d.phone, reply)
+    collect(mut d)
+    event
+}
+
+/// "signed in", "signed out" and so on, or what failed.
+priv fn said(event: Option<venule.SignInEvent>) -> str {
+    let .Some(event) = event else { return "more to do" }
+    match event {
+        .SignedIn { tokens, kept } => "signed in ${tokens.access} $kept"
+        .Apple { account } => "apple ${account.user}"
+        .NotSignedIn => "nobody"
+        .SignedOut { revoked } => "signed out $revoked"
+        .Failed { error } => match error {
+            .Cancelled => "cancelled"
+            .Unreachable => "unreachable"
+            .Refused { error: code, description } => "refused $code: $description"
+            .Untrusted { reason } => "untrusted: $reason"
+            .Failed { reason } => "failed: $reason"
+        }
+    }
+}
+
+priv fn provider() -> venule.Provider {
+    venule.Provider { issuer: "https://id.example.com", client_id: "made-up", redirect: BACK.clone() }
+}
+
+priv fn random_values(platform: str) -> Vec<str> { [platform.clone(), VERIFIER.clone(), STATE.clone(), NONCE.clone(), "$NOW"] }
+
+/// Up to the provider's page being open.
+priv fn at_page() -> Desk {
+    let d = Desk {}
+    let _ = d.flow.start(mut d.phone, provider())
+    let _ = answer(mut d, true, random_values("ios"), "")
+    let _ = answer(mut d, true, ["200"], PAGE)
+    let _ = answer(mut d, true, [], "")
+    d
+}
+
+/// Up to the code being exchanged.
+priv fn at_exchange() -> Desk {
+    let d = at_page()
+    let _ = answer(mut d, true, ["$BACK?state=$STATE&code=the-code", "$NOW"], "")
+    d
+}
+
+priv fn id_token(claims: str) -> str {
+    let head = std.enc.base64_str("{\"alg\":\"RS256\"}", .UrlNoPad)
+    let body = std.enc.base64_str(claims, .UrlNoPad)
+    "$head.$body.c2lnbmF0dXJl"
+}
+
+priv fn claims(issuer: str, audience: str, nonce: str, expires: i64) -> str {
+    "{\"iss\":\"$issuer\",\"aud\":$audience,\"sub\":\"person-1\",\"nonce\":\"$nonce\",\"exp\":$expires,\"email\":\"a@example.com\"}"
+}
+
+priv fn good_claims() -> str { claims("https://id.example.com", "\"made-up\"", NONCE, NOW / 1000i64 + 3600i64) }
+
+priv fn token_page(access: str, id: str) -> str {
+    "{\"access_token\":\"$access\",\"token_type\":\"Bearer\",\"expires_in\":3600,\"refresh_token\":\"refresh-1\",\"id_token\":\"$id\"}"
+}
+
+/// The value of a field in the body of the newest request.
+priv fn field(d: Desk, name: str) -> str {
+    let body = std.text.from_utf8_lossy(last(d).body.view_of())
+    std.url.query_param(body, name) catch { _ => "missing" }
+}
+
+test "the PKCE challenge is the one in RFC 7636, appendix B" {
+    assert venule.pkce_challenge(VERIFIER) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+}
+
+test "a whole sign-in: discovery, page, exchange, and the tokens kept as a secret" {
+    let d = Desk {}
+    assert d.flow.start(mut d.phone, provider())
+    assert !d.flow.start(mut d.phone, provider()) // A second tap.
+    collect(mut d)
+    assert d.sent.len() == 1u64
+    assert last(d).service == "sign_in.prepare"
+
+    assert said(answer(mut d, true, random_values("ios"), "")) == "more to do"
+    assert last(d).service == "http.fetch"
+    assert last(d).args[1u64] == "https://id.example.com/.well-known/openid-configuration"
+
+    assert said(answer(mut d, true, ["200"], PAGE)) == "more to do"
+    assert last(d).args == ["secret-set", "venule-sign-in-attempt"]
+
+    assert said(answer(mut d, true, [], "")) == "more to do"
+    assert last(d).service == "sign_in.web"
+    assert last(d).args[1u64] == BACK
+    let url = last(d).args[0u64].clone()
+    assert url.starts_with("https://id.example.com/authorize?response_type=code&client_id=made-up&redirect_uri=com.example.app%3A%2Fsignin&")
+    assert url.contains("&scope=openid%20email%20profile&")
+    assert url.contains("&state=$STATE&")
+    assert url.contains("&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&")
+    assert url.contains("&nonce=$NONCE")
+    assert !url.contains(VERIFIER)
+
+    assert said(answer(mut d, true, ["$BACK?state=$STATE&code=a%2Fb", "$NOW"], "")) == "more to do"
+    assert d.sent[d.sent.len() - 2u64].args == ["secret-delete", "venule-sign-in-attempt"]
+    assert last(d).args[0u64] == "POST"
+    assert last(d).args[1u64] == "https://id.example.com/token"
+    assert field(d, "grant_type") == "authorization_code"
+    assert field(d, "code") == "a/b"
+    assert field(d, "code_verifier") == VERIFIER
+    assert field(d, "redirect_uri") == BACK
+    assert field(d, "client_id") == "made-up"
+    assert field(d, "client_secret") == "missing"
+
+    assert said(answer(mut d, true, ["200"], token_page("access-1", id_token(good_claims())))) == "more to do"
+    assert last(d).args == ["secret-set", "venule-sign-in"]
+    assert said(answer(mut d, true, [], "")) == "signed in access-1 true"
+    let .Some(tokens) = d.flow.tokens() else { assert false; return }
+    assert tokens.expires_at_ms == NOW + 3_600_000i64
+    assert !tokens.expired(NOW)
+    assert tokens.expired(NOW + 3_599_000i64)
+    let .Some(person) = tokens.person() else { assert false; return }
+    assert person.subject == "person-1"
+    assert person.email == "a@example.com"
+    assert !d.flow.busy()
+}
+
+test "an answer that isn't for this sign-in is refused before its code is used" {
+    let cases: Vec<(str, str)> = [
+        ("$BACK?state=wrong&code=c", "untrusted: the answer isn't for this sign-in")
+        ("$BACK?code=c", "untrusted: the answer isn't for this sign-in")
+        ("$BACK?state=wrong&error=access_denied", "untrusted: the answer isn't for this sign-in")
+        ("$BACK?state=$STATE&state=$STATE&code=c", "untrusted: the answer can't be read")
+        ("$BACK?state=$STATE&code=a&code=b", "untrusted: the answer can't be read")
+        ("$BACK?state=$STATE&code=%zz", "untrusted: the answer can't be read")
+        ("$BACK?state=$STATE", "untrusted: the answer has no code")
+        ("$BACK?state=$STATE&code=", "untrusted: the answer has no code")
+        ("$BACK?state=$STATE&code=c&iss=https%3A%2F%2Fother.example.com", "untrusted: the answer is from another provider")
+        ("com.example.app:/signin-elsewhere?state=$STATE&code=c", "untrusted: the answer came to another address")
+        ("com.example.app:/other?state=$STATE&code=c", "untrusted: the answer came to another address")
+        (BACK.clone(), "untrusted: the answer is empty")
+        ("", "untrusted: the answer came to another address")
+    ]
+    for one in cases {
+        let d = at_page()
+        assert said(answer(mut d, true, [one.0.clone(), "$NOW"], "")) == one.1
+        assert last(d).args == ["secret-delete", "venule-sign-in-attempt"]
+        assert !d.flow.busy()
+    }
+}
+
+test "a provider that promises its name in the answer must give it" {
+    let named = PAGE.replace("\"issuer\"", "\"authorization_response_iss_parameter_supported\":true,\"issuer\"")
+    for iss in ["", "&iss=https%3A%2F%2Fid.example.com"] {
+        let d = Desk {}
+        let _ = d.flow.start(mut d.phone, provider())
+        let _ = answer(mut d, true, random_values("ios"), "")
+        let _ = answer(mut d, true, ["200"], named)
+        let _ = answer(mut d, true, [], "")
+        let result = said(answer(mut d, true, ["$BACK?state=$STATE&code=c$iss", "$NOW"], ""))
+        assert result == (if iss.is_empty() { "untrusted: the answer is from another provider" } else { "more to do" })
+    }
+}
+
+test "what the person, the provider and the network can answer" {
+    let d = at_page()
+    assert said(answer(mut d, true, ["$BACK?state=$STATE&error=access_denied&error_description=Not+today#_=_", "$NOW"], "")) == "refused access_denied: Not today"
+    d = at_page()
+    assert said(answer(mut d, false, ["cancelled"], "")) == "cancelled"
+    assert d.flow.start(mut d.phone, provider()) // And again.
+    d = at_page()
+    assert said(answer(mut d, false, ["already open"], "")) == "failed: already open"
+
+    d = at_exchange()
+    assert said(answer(mut d, false, ["unreachable"], "")) == "unreachable"
+    d = at_exchange()
+    assert said(answer(mut d, true, ["400"], "{\"error\":\"invalid_grant\",\"error_description\":\"Used before\"}")) == "refused invalid_grant: Used before"
+    d = at_exchange()
+    assert said(answer(mut d, true, ["200"], "{\"error\":\"bad_code\"}")) == "refused bad_code: "
+    for body in ["", "<html>", "{}", "[]", "{\"access_token\":7,\"token_type\":\"Bearer\"}", "{\"access_token\":\"\",\"token_type\":\"Bearer\"}", "{\"access_token\":\"a\""] {
+        d = at_exchange()
+        assert said(answer(mut d, true, ["200"], body)).starts_with("failed: the provider")
+        assert d.flow.tokens() is .None
+    }
+    d = at_exchange()
+    assert said(answer(mut d, true, ["500"], "Oops")) == "failed: the provider's answer can't be read (status 500)"
+    d = at_exchange()
+    assert said(answer(mut d, true, ["200"], "{\"access_token\":\"a\",\"token_type\":\"Bearer\"}")) == "untrusted: the provider sent no ID token"
+}
+
+/// Why an ID token is refused, or "".
+priv fn problem(token: str, rules: venule.IdTokenRules) -> str {
+    match venule.check_id_token(token, rules) { .Ok(_) => "", .Err(reason) => reason.clone() }
+}
+
+test "ID tokens are checked, except for the signature" {
+    let rules = venule.IdTokenRules { issuer: "https://id.example.com", client_id: "made-up", nonce: NONCE.clone(), now_ms: NOW }
+    let later = NOW / 1000i64 + 3600i64
+    let home = "https://id.example.com"
+    assert problem(id_token(good_claims()), rules) == ""
+    assert problem(id_token(claims(home, "[\"made-up\"]", NONCE, later)), rules) == ""
+    let other_app = "the ID token is for another app"
+    assert problem(id_token(claims("https://evil.example.com", "\"made-up\"", NONCE, later)), rules) == "the ID token is from another provider"
+    assert problem(id_token(claims(home, "\"other\"", NONCE, later)), rules) == other_app
+    assert problem(id_token(claims(home, "[\"made-up\",\"other\"]", NONCE, later)), rules) == other_app
+    assert problem(id_token(claims(home, "[]", NONCE, later)), rules) == other_app
+    assert problem(id_token(claims(home, "\"made-up\",\"azp\":\"other\"", NONCE, later)), rules) == other_app
+    let other_nonce = "the ID token isn't for this sign-in"
+    assert problem(id_token(claims(home, "\"made-up\"", "another", later)), rules) == other_nonce
+    assert problem(id_token(claims(home, "\"made-up\"", "", later)), rules) == other_nonce
+    let old = "the ID token has expired, or the phone's clock is wrong"
+    assert problem(id_token(claims(home, "\"made-up\"", NONCE, NOW / 1000i64 - 200i64)), rules) == "" // Clocks differ.
+    assert problem(id_token(claims(home, "\"made-up\"", NONCE, NOW / 1000i64 - 301i64)), rules) == old
+    assert problem(id_token("{\"iss\":\"$home\",\"aud\":\"made-up\",\"sub\":\"p\",\"nonce\":\"$NONCE\"}"), rules) == old
+    assert problem(id_token("{\"iss\":\"$home\",\"aud\":\"made-up\",\"exp\":$later,\"nonce\":\"$NONCE\"}"), rules) == "the ID token names nobody"
+    for bad in ["x", "a.b", "a.b.c.d", "a.!!.c", id_token("not json"), id_token("7"), id_token("{\"iss\":3}")] {
+        assert problem(bad, rules) == "the ID token can't be read"
+    }
+    assert problem("", rules) == "the provider sent no ID token"
+}
+
+test "a sign-in with the wrong nonce ends without tokens" {
+    let d = at_exchange()
+    let bad = id_token(claims("https://id.example.com", "\"made-up\"", "another", NOW / 1000i64 + 3600i64))
+    assert said(answer(mut d, true, ["200"], token_page("access-1", bad))) == "untrusted: the ID token isn't for this sign-in"
+    assert d.flow.tokens() is .None
+}
+
+test "the provider's page is not believed blindly" {
+    let cases: Vec<(str, str)> = [
+        (PAGE.replace("\"https://id.example.com\"", "\"https://id.example.com/other\""), "untrusted: the provider's page is for another issuer")
+        (PAGE.replace("https://id.example.com/token", "http://id.example.com/token"), "untrusted: the provider's page has no https addresses")
+        (PAGE.replace(",\"S256\"", ""), "untrusted: the provider doesn't support PKCE with S256")
+        ("<html>", "untrusted: the provider's page can't be read")
+    ]
+    for one in cases {
+        let d = Desk {}
+        let _ = d.flow.start(mut d.phone, provider())
+        let _ = answer(mut d, true, random_values("ios"), "")
+        assert said(answer(mut d, true, ["200"], one.0)) == one.1
+    }
+}
+
+test "a wrong setup is explained instead of opened" {
+    assert venule.sign_in_setup_problem("id", BACK) is .None
+    assert venule.sign_in_setup_problem("id", "https://example.com/signin") is .None
+    for bad in ["", "signin", "myapp:/signin", "http://localhost/signin", "Com.Example.App:/signin", "com.example.app:/a?b=c"] {
+        assert venule.sign_in_setup_problem("id", bad) is .Some(_)
+    }
+    assert venule.sign_in_setup_problem("", BACK) == .Some("no client id for this phone")
+
+    let wrong: Vec<venule.Provider> = [
+        venule.Provider { issuer: "http://id.example.com", ..provider() }
+        venule.Provider { issuer: "http://localhost.example.com", ..provider() }
+        venule.Provider { issuer: "", authorize_url: "https://a.example.com", token_url: "https://a.example.com", ..provider() }
+        venule.Provider { authorize_url: "https://a.example.com", token_url: "http://a.example.com", ..provider() }
+    ]
+    for one in wrong {
+        let d = Desk {}
+        let _ = d.flow.start(mut d.phone, one)
+        assert said(answer(mut d, true, random_values("ios"), "")).starts_with("failed: ")
+    }
+}
+
+test "Google has a client id for each phone" {
+    let google = venule.google("12-abc.apps.googleusercontent.com", "34-def.apps.googleusercontent.com")
+    let page = PAGE.replace("https://id.example.com", "https://accounts.google.com")
+    for phone in ["ios", "android"] {
+        let d = Desk {}
+        let _ = d.flow.start(mut d.phone, google)
+        let _ = answer(mut d, true, random_values(phone), "")
+        let _ = answer(mut d, true, ["200"], page)
+        let _ = answer(mut d, true, [], "")
+        assert last(d).args[1u64] == (if phone == "ios" { "com.googleusercontent.apps.12-abc:/oauth2redirect" } else { "com.googleusercontent.apps.34-def:/oauth2redirect" })
+        assert last(d).args[0u64].contains(if phone == "ios" { "client_id=12-abc." } else { "client_id=34-def." })
+    }
+    let d = Desk {}
+    let _ = d.flow.start(mut d.phone, venule.google("12-abc.apps.googleusercontent.com", ""))
+    assert said(answer(mut d, true, random_values("android"), "")) == "failed: not a redirect address: no Google client id for this phone"
+}
+
+test "a provider without OpenID needs no discovery and no ID token" {
+    let d = Desk {}
+    let _ = d.flow.start(mut d.phone, venule.Provider {
+        authorize_url: "https://example.com/login?tenant=1", token_url: "http://localhost:8799/token"
+        client_id: "made-up", redirect: BACK.clone(), scopes: ["read"], options: [venule.SignInOption { name: "prompt", value: "select account" }]
+    })
+    let _ = answer(mut d, true, random_values("ios"), "")
+    let _ = answer(mut d, true, [], "")
+    assert last(d).args[0u64].starts_with("https://example.com/login?tenant=1&response_type=code&")
+    assert last(d).args[0u64].ends_with("&prompt=select%20account")
+    assert !last(d).args[0u64].contains("nonce")
+    let _ = answer(mut d, true, ["$BACK?state=$STATE&code=c", "$NOW"], "")
+    let _ = answer(mut d, true, ["200"], "{\"access_token\":\"a\",\"token_type\":\"bearer\",\"expires_in\":\"60\"}")
+    assert said(answer(mut d, false, ["disk full"], "")) == "signed in a false"
+    let .Some(tokens) = d.flow.tokens() else { assert false; return }
+    assert tokens.expires_at_ms == NOW + 60_000i64
+    assert tokens.person() is .None
+    assert !d.flow.refresh(mut d.phone) // It gave no refresh token.
+}
+
+/// What was last written to the secret `key`.
+priv fn secret(d: Desk, key: str) -> str {
+    let found = ""
+    for one in d.sent { if one.args.len() == 2u64 && one.args[0u64] == "secret-set" && one.args[1u64] == key { found = std.text.from_utf8_lossy(one.body.view_of()) } }
+    found
+}
+
+test "a sign-in goes on after Android ended the app behind the browser" {
+    let kept = secret(at_page(), "venule-sign-in-attempt")
+    let d = Desk {}
+    assert d.flow.restore(mut d.phone)
+    assert said(answer(mut d, true, ["found"], kept)) == "more to do"
+    assert last(d).service == "sign_in.resume"
+    assert said(answer(mut d, true, ["$BACK?state=$STATE&code=the-code", "$NOW"], "")) == "more to do"
+    assert field(d, "code_verifier") == VERIFIER
+    let _ = answer(mut d, true, ["200"], token_page("access-1", id_token(good_claims())))
+    assert said(answer(mut d, true, [], "")) == "signed in access-1 true"
+
+    // The page was closed instead.
+    d = Desk {}
+    let _ = d.flow.restore(mut d.phone)
+    let _ = answer(mut d, true, ["found"], kept)
+    assert said(answer(mut d, false, ["cancelled"], "")) == "more to do"
+    assert d.sent[d.sent.len() - 2u64].args == ["secret-delete", "venule-sign-in-attempt"]
+    assert last(d).args == ["secret-get", "venule-sign-in"]
+    assert said(answer(mut d, true, ["missing"], "")) == "nobody"
+}
+
+/// Someone signed in, on a phone that was restarted since.
+priv fn signed_in() -> Desk {
+    let before = at_exchange()
+    let _ = answer(mut before, true, ["200"], token_page("access-1", id_token(good_claims())))
+    let kept = secret(before, "venule-sign-in")
+    let d = Desk {}
+    let _ = d.flow.restore(mut d.phone)
+    let _ = answer(mut d, true, ["missing"], "")
+    let _ = answer(mut d, true, ["found"], kept)
+    d
+}
+
+test "tokens are found again, refreshed, and replaced only by the same person's" {
+    let d = signed_in()
+    assert d.flow.tokens() is .Some(_)
+    assert d.flow.refresh(mut d.phone)
+    assert !d.flow.refresh(mut d.phone)
+    assert said(answer(mut d, true, random_values("ios"), "")) == "more to do"
+    assert last(d).args[1u64] == "https://id.example.com/token"
+    assert field(d, "grant_type") == "refresh_token"
+    assert field(d, "refresh_token") == "refresh-1"
+    let _ = answer(mut d, true, ["200"], "{\"access_token\":\"access-2\",\"token_type\":\"Bearer\",\"expires_in\":60}")
+    assert said(answer(mut d, true, [], "")) == "signed in access-2 true"
+    let .Some(tokens) = d.flow.tokens() else { assert false; return }
+    assert tokens.refresh == "refresh-1" // Not sent again, so still good.
+    assert tokens.person() is .Some(_)
+
+    let _ = d.flow.refresh(mut d.phone)
+    let _ = answer(mut d, true, random_values("ios"), "")
+    let other = good_claims().replace("person-1", "person-2")
+    assert said(answer(mut d, true, ["200"], token_page("access-3", id_token(other)))) == "untrusted: the new ID token is for someone else"
+
+    let _ = d.flow.refresh(mut d.phone)
+    let _ = answer(mut d, true, random_values("ios"), "")
+    assert said(answer(mut d, false, ["unreachable"], "")) == "unreachable"
+    assert d.flow.tokens() is .Some(_) // Try again later.
+
+    let _ = d.flow.refresh(mut d.phone)
+    let _ = answer(mut d, true, random_values("ios"), "")
+    assert said(answer(mut d, true, ["400"], "{\"error\":\"invalid_grant\"}")) == "refused invalid_grant: "
+    assert d.flow.tokens() is .None
+    assert last(d).args == ["secret-delete", "venule-sign-in"]
+}
+
+test "signing out deletes first and then tells the provider" {
+    let d = signed_in()
+    d.flow.sign_out(mut d.phone)
+    collect(mut d)
+    assert last(d).args == ["secret-delete", "venule-sign-in"]
+    assert said(answer(mut d, true, [], "")) == "more to do"
+    assert d.flow.tokens() is .None
+    assert last(d).args[1u64] == "https://id.example.com/revoke"
+    assert field(d, "token") == "refresh-1"
+    assert field(d, "token_type_hint") == "refresh_token"
+    assert said(answer(mut d, false, ["unreachable"], "")) == "signed out false"
+
+    d = signed_in()
+    d.flow.sign_out(mut d.phone)
+    let _ = answer(mut d, true, [], "")
+    assert said(answer(mut d, true, ["200"], "")) == "signed out true"
+
+    // While the page is open: its answer no longer counts.
+    d = at_page()
+    let page = last(d).id
+    d.flow.sign_out(mut d.phone)
+    assert !d.flow.owns(venule.Reply { id: page, ok: true, values: [], body: [] })
+    assert said(answer(mut d, true, [], "")) == "signed out false"
+}
+
+priv fn at_apple() -> Desk {
+    let d = Desk {}
+    let _ = d.flow.start_apple(mut d.phone, true)
+    let _ = answer(mut d, true, random_values("ios"), "")
+    d
+}
+
+priv fn apple_values(user: str, state: str, nonce: str) -> Vec<str> {
+    let token = id_token(claims("https://appleid.apple.com", "\"com.example.app\"", nonce, NOW / 1000i64 + 600i64))
+    [user.clone(), "a@example.com", "Ada", "L", token, "apple-code", state.clone(), "com.example.app", "$NOW"]
+}
+
+test "Apple's sheet gets a hashed nonce, and its token is checked against it" {
+    let d = at_apple()
+    assert last(d).service == "sign_in.apple"
+    assert last(d).args[0u64] == "name email"
+    assert last(d).args[1u64].len() == 64u64
+    assert last(d).args[2u64] == STATE
+    let hashed = last(d).args[1u64].clone()
+    let event = answer(mut d, true, apple_values("person-1", STATE, hashed), "")
+    assert said(event) == "apple person-1"
+    if event is .Some(.Apple { account }) {
+        assert account.given_name == "Ada"
+        assert account.nonce == NONCE
+        assert account.authorization_code == "apple-code"
+    }
+
+    d = at_apple()
+    assert said(answer(mut d, true, apple_values("person-1", "other", hashed), "")) == "untrusted: the answer isn't for this sign-in"
+    d = at_apple()
+    assert said(answer(mut d, true, apple_values("person-1", STATE, NONCE), "")) == "untrusted: the ID token isn't for this sign-in"
+    d = at_apple()
+    assert said(answer(mut d, true, apple_values("person-2", STATE, hashed), "")) == "untrusted: the ID token is for someone else"
+    d = at_apple()
+    assert said(answer(mut d, true, ["person-1"], "")) == "failed: malformed sign-in reply"
+    d = at_apple()
+    assert said(answer(mut d, false, ["unavailable"], "")) == "failed: unavailable"
+    d = at_apple()
+    d.flow.cancel(mut d.phone)
+    collect(mut d)
+    assert last(d).service == "cancel"
+}
+
+test "whether an Apple sign-in still holds" {
+    let phone = venule.Phone.new()
+    let id = phone.apple_sign_in_state("person-1")
+    assert phone.take()[0u64].args == ["person-1"]
+    let state = venule.Reply { id, ok: true, values: ["revoked"], body: [] }
+    assert venule.apple_sign_in_state_reply(state) == .Ok(.Revoked)
+    assert venule.apple_sign_in_state_reply(venule.Reply { ok: true, values: ["?"], ..state.clone() }) is .Err(_)
+    assert venule.apple_sign_in_state_reply(venule.Reply { ok: false, values: ["unavailable"], ..state.clone() }) == .Err("unavailable")
+}
+
+test "malformed replies from the phone end the sign-in" {
+    let d = Desk {}
+    let _ = d.flow.start(mut d.phone, provider())
+    assert said(answer(mut d, true, ["ios", "short", STATE.clone(), NONCE.clone(), "1"], "")).starts_with("failed: ")
+    d = Desk {}
+    let _ = d.flow.start(mut d.phone, provider())
+    assert said(answer(mut d, false, ["unknown service: sign_in.prepare"], "")) == "failed: no random numbers: unknown service: sign_in.prepare"
+    d = Desk {}
+    let _ = d.flow.restore(mut d.phone)
+    let _ = answer(mut d, true, ["found"], "{broken")
+    assert said(answer(mut d, true, ["found"], "{broken")) == "nobody"
+    d = at_page()
+    assert said(answer(mut d, true, [], "")).starts_with("failed: ")
+}
