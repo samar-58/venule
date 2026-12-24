@@ -1,4 +1,4 @@
-// Blood Mobile's layer over the pinned `ui.android` NativeActivity host. The host sources stay
+// Venule's layer over the pinned `ui.android` NativeActivity host. The host sources stay
 // byte-identical to the locked package; this file wraps them at their C seams to add:
 //   - system bar and display cutout insets, delivered to Blood before each layout,
 //   - text input: a hidden system EditText holds the keyboard session, and its edits are forwarded
@@ -9,11 +9,11 @@
 //   - opt-in protocol-1 benchmark events.
 //
 // The staged build renames six symbols for every C source (see `stageAndroidCdylibPackage`):
-//   ANativeActivity_onCreate -> blood_mobile_ui_android_on_create  (the pinned host's entrypoint)
-//   blood_android_event      -> blood_mobile_android_event         (the pinned host's calls to Blood)
-//   AKeyEvent_getKeyCode     -> blood_mobile_key_code              (the pinned host's key lookups)
-//   AInputQueue_preDispatchEvent -> blood_mobile_pre_dispatch      (tells when a key reaches the app)
-//   ANativeActivity_showSoftInput, ANativeActivity_hideSoftInput -> blood_mobile_show_keyboard, _hide_keyboard
+//   ANativeActivity_onCreate -> venule_ui_android_on_create  (the pinned host's entrypoint)
+//   blood_android_event      -> venule_android_event         (the pinned host's calls to Blood)
+//   AKeyEvent_getKeyCode     -> venule_key_code              (the pinned host's key lookups)
+//   AInputQueue_preDispatchEvent -> venule_pre_dispatch      (tells when a key reaches the app)
+//   ANativeActivity_showSoftInput, ANativeActivity_hideSoftInput -> venule_show_keyboard, _hide_keyboard
 // All state below belongs to the UI thread, like the host it wraps.
 #undef ANativeActivity_onCreate
 #undef blood_android_event
@@ -44,9 +44,9 @@
 #include "phone_jni.h"
 #include "vulkan_android.h"
 
-#define BLOOD_MOBILE_BENCH_PROPERTY "debug.blood_mobile.bench"
+#define VENULE_BENCH_PROPERTY "debug.venule.bench"
 
-// Blood Mobile's own events and request bit, numbered as in examples/host/app.blood.
+// Venule's own events and request bit, numbered as in examples/host/app.blood.
 enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE };
 enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL };
 #define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
@@ -58,11 +58,11 @@ typedef struct Edges { int32_t left, top, right, bottom; } Edges;
 // Exported by examples/*/android.blood. Units are 1/16 dp, matching HostEvent coordinates.
 bool blood_android_set_insets(uint64_t handle, int32_t left, int32_t top, int32_t right, int32_t bottom);
 
-void blood_mobile_ui_android_on_create(ANativeActivity *activity, void *saved_state, size_t saved_state_size);
+void venule_ui_android_on_create(ANativeActivity *activity, void *saved_state, size_t saved_state_size);
 
 static ANativeActivityCallbacks g_host;
 static BloodAndroidRendererOps g_ops;
-static BloodBenchAndroidTrace g_trace;
+static VenuleBenchAndroidTrace g_trace;
 static ANativeActivity *g_activity;
 static ANativeWindow *g_window;
 static float g_scale = 1.0f;
@@ -206,7 +206,7 @@ static size_t encode_utf8(uint32_t c, uint8_t out[4]) {
     return 4u;
 }
 
-int32_t blood_mobile_pre_dispatch(AInputQueue *queue, AInputEvent *event) {
+int32_t venule_pre_dispatch(AInputQueue *queue, AInputEvent *event) {
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION && touch(event)) {
         AInputQueue_finishEvent(queue, event, 1);
         return 1; // The pinned host leaves the event alone.
@@ -218,8 +218,8 @@ int32_t blood_mobile_pre_dispatch(AInputQueue *queue, AInputEvent *event) {
 
 /// The pinned host only forwards the few keys it has codes for. A hardware key that types into the
 /// focused field, or a Back press the app wants, is reported as Tab so it is dispatched with the host's
-/// usual lifecycle checks; `blood_mobile_android_event` then swaps the Tab for what it stands for.
-int32_t blood_mobile_key_code(const AInputEvent *event) {
+/// usual lifecycle checks; `venule_android_event` then swaps the Tab for what it stands for.
+int32_t venule_key_code(const AInputEvent *event) {
     int32_t code = AKeyEvent_getKeyCode(event);
     g_typed_len = 0u;
     g_back_key = false;
@@ -269,7 +269,7 @@ static void clear_events(void) {
     g_events_len = 0u;
 }
 
-/// A redraw request makes the host dispatch a resize, which `blood_mobile_android_event` replaces with
+/// A redraw request makes the host dispatch a resize, which `venule_android_event` replaces with
 /// the queued events. While the app is paused nothing is dispatched and they stay queued.
 static void flush_events(void) {
     if (g_events_len == 0u || g_activity == NULL || g_window == NULL) return;
@@ -312,7 +312,7 @@ static void scroll_screen(float x, float y, float amount) {
     flush_events();
 }
 
-void blood_mobile_request(uint64_t handle, uint32_t request, const uint8_t *service, size_t service_length,
+void venule_request(uint64_t handle, uint32_t request, const uint8_t *service, size_t service_length,
     const uint8_t *args, size_t args_length, const uint8_t *body, size_t body_length) {
     phone_start(handle, request, service, service_length, args, args_length, body, body_length);
 }
@@ -553,7 +553,7 @@ static void step_hide(JNIEnv *env) {
     if (hide != NULL) (void)(*env)->CallBooleanMethod(env, manager, hide, token, 0);
 }
 
-void blood_mobile_show_keyboard(ANativeActivity *activity, uint32_t flags) {
+void venule_show_keyboard(ANativeActivity *activity, uint32_t flags) {
     (void)flags;
     if (activity != g_activity) return;
     g_hide_pending = false;
@@ -569,7 +569,7 @@ static void hide_if_released(void) {
     with_session(step_hide);
 }
 
-void blood_mobile_hide_keyboard(ANativeActivity *activity, uint32_t flags) {
+void venule_hide_keyboard(ANativeActivity *activity, uint32_t flags) {
     (void)flags;
     if (activity != g_activity) return;
     g_show_retries = 0;
@@ -688,7 +688,7 @@ static void set_light(bool light) {
 
 // ---- Blood events -------------------------------------------------------------------------------
 
-/// The same events the iOS host counts as input (see bloodBenchIsInputEvent).
+/// The same events the iOS host counts as input (see venuleBenchIsInputEvent).
 static bool is_input(uint32_t kind) {
     return kind == BLOOD_ANDROID_EV_DOWN || kind == BLOOD_ANDROID_EV_UP || kind == BLOOD_ANDROID_EV_SCROLL ||
            kind == BLOOD_ANDROID_EV_KEY || kind == BLOOD_ANDROID_EV_COMMIT || kind == BLOOD_ANDROID_EV_PREEDIT ||
@@ -706,8 +706,8 @@ static uint32_t send_events(uint64_t handle, uint64_t now_ns, bool reduce_motion
     for (size_t i = 0u; i < count; i += 1u) {
         AppEvent *e = &events[i];
         if (!trapped) {
-            if (is_input(e->kind)) blood_bench_android_record_input(&g_trace);
-            if (g_trace.enabled) g_frame_start_us = blood_bench_android_now_us();
+            if (is_input(e->kind)) venule_bench_android_record_input(&g_trace);
+            if (g_trace.enabled) g_frame_start_us = venule_bench_android_now_us();
             requests = blood_android_event(handle, e->kind, e->mods, e->a, e->b,
                 e->t_ns != 0u ? e->t_ns : now_ns, reduce_motion, e->text, e->len);
             trapped = blood_last_trap_code() != 0;
@@ -718,7 +718,7 @@ static uint32_t send_events(uint64_t handle, uint64_t now_ns, bool reduce_motion
     return requests;
 }
 
-uint32_t blood_mobile_android_event(
+uint32_t venule_android_event(
     uint64_t handle, uint32_t kind, uint32_t mods, int32_t a, int32_t b, uint64_t now_ns,
     bool reduce_motion, const uint8_t *text, size_t text_len) {
     g_handle = handle;
@@ -756,8 +756,8 @@ uint32_t blood_mobile_android_event(
             text_len = g_typed_len;
             g_typed_len = 0u;
         }
-        if (is_input(kind)) blood_bench_android_record_input(&g_trace);
-        if (g_trace.enabled) g_frame_start_us = blood_bench_android_now_us();
+        if (is_input(kind)) venule_bench_android_record_input(&g_trace);
+        if (g_trace.enabled) g_frame_start_us = venule_bench_android_now_us();
         requests = blood_android_event(handle, kind, mods, a, b, now_ns, reduce_motion, text, text_len);
     }
     g_editing = (requests & BLOOD_ANDROID_REQ_WANTS_KEYBOARD) != 0u;
@@ -809,7 +809,7 @@ static uint64_t renderer_present(
     uint64_t us = g_ops.present(
         r, q, nq, tri, nt, icons, ni, runs, nr, bytes, nb, lines, nl, images, nm, clips, nc, offscreen);
     // 0 means the frame was dropped or offscreen, so nothing reached the display.
-    if (us != 0u) blood_bench_android_record_frame(&g_trace, g_frame_start_us, blood_bench_android_now_us());
+    if (us != 0u) venule_bench_android_record_frame(&g_trace, g_frame_start_us, venule_bench_android_now_us());
     return us;
 }
 
@@ -862,14 +862,14 @@ static uint64_t frame_budget_us(ANativeActivity *activity) {
 }
 
 /// Android apps do not inherit a shell environment, so a debug property opts in instead:
-///   adb shell setprop debug.blood_mobile.bench 1
+///   adb shell setprop debug.venule.bench 1
 static void start_trace(ANativeActivity *activity) {
     if (g_trace.launched) return; // Activity recreation continues the process's one session.
     char value[PROP_VALUE_MAX] = "";
-    if (__system_property_get(BLOOD_MOBILE_BENCH_PROPERTY, value) > 0 && strcmp(value, "1") == 0) {
-        (void)setenv("BLOOD_BENCH_TRACE", "1", 0);
+    if (__system_property_get(VENULE_BENCH_PROPERTY, value) > 0 && strcmp(value, "1") == 0) {
+        (void)setenv("VENULE_BENCH_TRACE", "1", 0);
     }
-    blood_bench_android_init(&g_trace);
+    venule_bench_android_init(&g_trace);
     if (!g_trace.enabled) return;
     uint64_t started_us = process_start_us();
     if (started_us != 0u) g_trace.launch_at_us = started_us;
@@ -884,7 +884,7 @@ static void start_trace(ANativeActivity *activity) {
         (void)fread(app, 1u, sizeof(app) - 1u, cmdline);
         fclose(cmdline);
     }
-    blood_bench_android_emit_launch(&g_trace, is_emulator(), model, release, app, frame_budget_us(activity));
+    venule_bench_android_emit_launch(&g_trace, is_emulator(), model, release, app, frame_budget_us(activity));
 }
 
 // ---- Saved state --------------------------------------------------------------------------------
@@ -894,7 +894,7 @@ static void start_trace(ANativeActivity *activity) {
 
 static bool state_path(ANativeActivity *activity, const char *suffix, char *out, size_t size) {
     if (activity->internalDataPath == NULL) return false;
-    int length = snprintf(out, size, "%s/blood-state%s", activity->internalDataPath, suffix);
+    int length = snprintf(out, size, "%s/venule-state%s", activity->internalDataPath, suffix);
     return length > 0 && (size_t)length < size;
 }
 
@@ -934,7 +934,7 @@ static void *read_state(ANativeActivity *activity, size_t *size) {
 // ---- Activity callbacks -------------------------------------------------------------------------
 
 static void on_resume(ANativeActivity *activity) {
-    blood_bench_android_record_resume(&g_trace);
+    venule_bench_android_record_resume(&g_trace);
     g_host.onResume(activity);
     if (g_handle != 0u) queue_event((AppEvent){ .kind = EV_FOREGROUND });
     flush_events();
@@ -947,7 +947,7 @@ static void on_pause(ANativeActivity *activity) {
         write_state(activity);
     }
     g_host.onPause(activity);
-    blood_bench_android_record_suspend(&g_trace);
+    venule_bench_android_record_suspend(&g_trace);
 }
 
 static void on_window_created(ANativeActivity *activity, ANativeWindow *window) {
@@ -1009,7 +1009,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     blood_android_set_renderer_ops(&ops);
 
     void *stored = saved_state == NULL ? read_state(activity, &saved_state_size) : NULL;
-    blood_mobile_ui_android_on_create(activity, stored != NULL ? stored : saved_state, saved_state_size);
+    venule_ui_android_on_create(activity, stored != NULL ? stored : saved_state, saved_state_size);
     free(stored);
     if (activity->instance == NULL) return; // The host logged why it could not start.
 

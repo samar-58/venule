@@ -1,6 +1,6 @@
 /**
- * `bm dev`: builds the app's Blood code as a library, starts a shell app that loads it, and swaps in a
- * new library after every change. See ios/BloodDev.m and hosts/android/dev/loader.c for the shells.
+ * `venule dev`: builds the app's Blood code as a library, starts a shell app that loads it, and swaps in a
+ * new library after every change. See ios/VenuleDev.m and hosts/android/dev/loader.c for the shells.
  * A failed build leaves the running app alone.
  */
 import { existsSync, watch } from "node:fs";
@@ -92,14 +92,14 @@ async function iosSession(options: DevOptions): Promise<DevSession> {
     async start(library) {
       await use(library);
       await must([script, "dev", out], env);
-      const app = join(out, "BloodMobile.app");
+      const app = join(out, "Venule.app");
       const plist = await run(["plutil", "-extract", "CFBundleIdentifier", "raw", join(app, "Info.plist")]);
       if (plist.exitCode !== 0) throw new Error(plist.stderr.trim() || "The built app has no bundle ID");
       const bundle = plist.stdout.trim();
       await must(["xcrun", "simctl", "install", simulator.udid, app]);
       await must(["xcrun", "simctl", "launch", "--terminate-running-process", simulator.udid, bundle], {
         ...process.env,
-        SIMCTL_CHILD_BLOOD_DEV_DIR: live,
+        SIMCTL_CHILD_VENULE_DEV_DIR: live,
       });
     },
     swap: use,
@@ -111,7 +111,7 @@ async function androidSession(options: DevOptions): Promise<DevSession> {
   const config = await loadAndroidHostConfig(root);
   const { sdk, ndk } = await probeAndroidToolchain(config.minSdk);
   if (!sdk.available || !sdk.adb || !sdk.zipalign || !sdk.apksigner || !ndk.cc) {
-    throw new Error("bm dev needs the Android SDK, build-tools, platform-tools and NDK. Run bm doctor.");
+    throw new Error("venule dev needs the Android SDK, build-tools, platform-tools and NDK. Run venule doctor.");
   }
   const { adb, apksigner } = sdk;
   const cc = ndk.cc;

@@ -1,11 +1,11 @@
 import type { ModuleOperation, ModuleSchema } from "../../../runtime/bridge/src/index.ts";
 
 /**
- * Unified native module code generator targeting Blood Mobile's real RPC bus:
- * - Blood: `Phone.<op>` senders and `<op>_reply` decoders over `blood_mobile_request`
- * - Header: C23 wire-contract constants for `blood_mobile_request`
+ * Unified native module code generator targeting Venule's real RPC bus:
+ * - Blood: `Phone.<op>` senders and `<op>_reply` decoders over `venule_request`
+ * - Header: C23 wire-contract constants for `venule_request`
  * - Objective-C: `ios/Phone<Name>.m` handlers using `PhoneRegister` + `PhoneCall`
- * - Java: `dev.bloodmobile.services.<ServiceClass>` static methods using `Call`
+ * - Java: `dev.venule.services.<ServiceClass>` static methods using `Call`
  * - Fake: deterministic `TestPhone` mock responders for headless Blood tests
  */
 export interface GeneratedArtifacts {
@@ -54,7 +54,7 @@ export function objcFileName(schema: ModuleSchema): string {
 }
 
 function guardName(value: string): string {
-  return `BLOOD_MOBILE_${snakeCase(value).toUpperCase()}_H`;
+  return `VENULE_${snakeCase(value).toUpperCase()}_H`;
 }
 
 function operationArgs(operation: ModuleOperation): readonly string[] {
@@ -142,7 +142,7 @@ function generateBlood(schema: ModuleSchema): string {
     "///",
     "/// Wire formats:",
     ...wireLines,
-    "namespace blood_mobile_host",
+    "namespace venule",
     "",
     ...methods.flatMap((block) => [block, ""]),
   ].join("\n");
@@ -154,8 +154,8 @@ function generateHeader(schema: ModuleSchema): string {
     const upperOp = snakeCase(op.name).toUpperCase();
     const rpc = serviceRpcName(schema, op);
     return [
-      `#define BLOOD_MOBILE_${upperName}_${upperOp}_SERVICE "${rpc}"`,
-      `#define BLOOD_MOBILE_${upperName}_${upperOp}_ARGC ${operationArgs(op).length}u`,
+      `#define VENULE_${upperName}_${upperOp}_SERVICE "${rpc}"`,
+      `#define VENULE_${upperName}_${upperOp}_ARGC ${operationArgs(op).length}u`,
     ];
   });
 
@@ -166,10 +166,10 @@ function generateHeader(schema: ModuleSchema): string {
     "#include <stddef.h>",
     "#include <stdint.h>",
     "",
-    `/* Module ${schema.name} v${schema.version} — routed over blood_mobile_request (typed C ABI). */`,
+    `/* Module ${schema.name} v${schema.version} — routed over venule_request (typed C ABI). */`,
     ...defs,
     "",
-    "void blood_mobile_request(",
+    "void venule_request(",
     "    uint64_t handle,",
     "    uint32_t request,",
     "    const uint8_t *service,",
@@ -242,9 +242,9 @@ function generateJava(schema: ModuleSchema): string {
   return [
     `// Generated Android host skeleton for module ${schema.name} (v${schema.version}).`,
     `// Platform implementation target: ${schema.platforms.android}`,
-    `package dev.bloodmobile.services;`,
+    `package dev.venule.services;`,
     "",
-    `import dev.bloodmobile.Call;`,
+    `import dev.venule.Call;`,
     "",
     `public final class ${className} {`,
     `    private ${className}() {}`,
@@ -275,7 +275,7 @@ function generateFake(schema: ModuleSchema): string {
 
   return [
     `/// Generated headless TestPhone helpers for module ${schema.name} (v${schema.version}).`,
-    "namespace blood_mobile_host",
+    "namespace venule",
     "",
     ...helpers.flatMap((block) => [block, ""]),
   ].join("\n");

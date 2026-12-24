@@ -1,6 +1,6 @@
 /// Text input shared by the iOS and Android entrypoints. The native hosts own only the system
 /// keyboard: they send what was typed, and Blood owns the text, caret and selection.
-namespace blood_mobile_host
+namespace venule
 
 /// UTF-8 bytes one keyboard session may hold before the host starts refusing input.
 pub const EDITOR_BYTES: u32 = 4096u32

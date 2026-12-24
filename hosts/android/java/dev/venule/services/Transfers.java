@@ -1,9 +1,9 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.content.Context;
 import android.os.SystemClock;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -89,7 +89,7 @@ public final class Transfers {
         if (!Files.validName(name)) { call.fail("invalid file name"); return; }
         int timeoutMs = (int) (call.number(2) > 0 ? call.number(2) : 30_000L);
         long maxBytes = call.number(3) > 0 ? call.number(3) : DEFAULT_MAX_DOWNLOAD;
-        Context app = BloodActivity.current().getApplicationContext();
+        Context app = VenuleActivity.current().getApplicationContext();
 
         AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicReference<HttpURLConnection> active = new AtomicReference<>();
@@ -218,7 +218,7 @@ public final class Transfers {
         if (!Files.validName(name)) { call.fail("invalid file name"); return; }
         int timeoutMs = (int) (call.number(3) > 0 ? call.number(3) : 30_000L);
         long maxBody = call.number(4) > 0 ? call.number(4) : DEFAULT_MAX_BODY;
-        Context app = BloodActivity.current().getApplicationContext();
+        Context app = VenuleActivity.current().getApplicationContext();
 
         AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicReference<HttpURLConnection> active = new AtomicReference<>();

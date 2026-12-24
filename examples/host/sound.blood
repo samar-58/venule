@@ -19,7 +19,7 @@
 ///   -> partial (`more = true`):  ["level", linear_level_0_to_1, elapsed_ms]
 ///   -> final   (`more = false`): ["finished", duration_ms, "audio/mp4"], body = AAC m4a bytes
 /// - `sound.record_stop`: args = [record_id] -> ok [] (finishes the recording early)
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show, Copy)
 pub struct SoundId {

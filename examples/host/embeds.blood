@@ -11,21 +11,21 @@
 /// Wire formats:
 /// - `embeds.web`: args = [slot, url], body = HTML to show instead when `url` is empty
 ///   -> ["loading", url], ["loaded", url, title], ["failed", why] and ["message", text], until cancelled
-///   A page sends a message with `blood.postMessage("text")`.
+///   A page sends a message with `venule.postMessage("text")`.
 /// - `embeds.video`: args = [slot, url, "true" | "false" to repeat], body = []
 ///   -> ["ready", milliseconds], ["ended"] and ["failed", why], until cancelled
 ///   `url` is https, or "asset:" and the name of a file in assets/.
 /// - `embeds.run`: args = [slot, script] -> ok [the script's result as text]
 /// - `embeds.place`: sent by the host, not by apps. body = for each embed on screen: u32 slot, then f32 x, y, w, h
 ///   and the visible part's x, y, w, h, in points. An embed that isn't listed is hidden.
-namespace blood_mobile_host
+namespace venule
 
 /// What an open web page or video reports.
 @derive(Eq, Show)
 pub enum EmbedEvent {
     Loading { url: str }
     Loaded { url: str, title: str }
-    /// The page called `blood.postMessage`.
+    /// The page called `venule.postMessage`.
     Message { text: str }
     Ready { duration_ms: u64 }
     Ended

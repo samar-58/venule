@@ -1,12 +1,12 @@
 /// Drives an app without a phone. A test taps what it can see by its label, types, reads the
 /// requests the app made and makes up the replies.
 ///
-///     let phone = blood_mobile_host.TestPhone.start<MyApp, Msg>(MyApp {}, 390.0, 844.0)
+///     let phone = venule.TestPhone.start<MyApp, Msg>(MyApp {}, 390.0, 844.0)
 ///     assert phone.tap("Load")
 ///     let request = phone.requests[0u64]
 ///     phone.reply(request.id, true, ["200"], std.bytes.of_str("hello"))
 ///     assert phone.shows("hello")
-namespace blood_mobile_host
+namespace venule
 
 pub struct TestPhone<A, Msg> {
     pub app: A

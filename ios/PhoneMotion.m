@@ -36,25 +36,25 @@ static NSTimeInterval parseIntervalSec(PhoneCall *call) {
 
 // ---- Accelerometer & Gyroscope (shared CMMotionManager) -----------------------------------------
 
-@interface BloodMotionWatcher : NSObject
+@interface VenuleMotionWatcher : NSObject
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic) BOOL isGyro;
 @property(nonatomic) NSTimeInterval intervalSec;
 @property(nonatomic) CFTimeInterval lastSent;
 @end
 
-@implementation BloodMotionWatcher
+@implementation VenuleMotionWatcher
 @end
 
-static NSMutableArray<BloodMotionWatcher *> *accelWatchers(void) {
-    static NSMutableArray<BloodMotionWatcher *> *list;
+static NSMutableArray<VenuleMotionWatcher *> *accelWatchers(void) {
+    static NSMutableArray<VenuleMotionWatcher *> *list;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ list = [NSMutableArray array]; });
     return list;
 }
 
-static NSMutableArray<BloodMotionWatcher *> *gyroWatchers(void) {
-    static NSMutableArray<BloodMotionWatcher *> *list;
+static NSMutableArray<VenuleMotionWatcher *> *gyroWatchers(void) {
+    static NSMutableArray<VenuleMotionWatcher *> *list;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ list = [NSMutableArray array]; });
     return list;
@@ -65,12 +65,12 @@ static BOOL g_lifecycleInstalled = NO;
 
 static void syncMotionHardware(void) {
     CMMotionManager *mgr = sharedMotionManager();
-    NSArray<BloodMotionWatcher *> *acc = accelWatchers();
+    NSArray<VenuleMotionWatcher *> *acc = accelWatchers();
     if (g_motionBackgrounded || acc.count == 0) {
         if (mgr.accelerometerActive) [mgr stopAccelerometerUpdates];
     } else {
         NSTimeInterval fastest = acc.firstObject.intervalSec;
-        for (BloodMotionWatcher *w in acc) if (w.intervalSec < fastest) fastest = w.intervalSec;
+        for (VenuleMotionWatcher *w in acc) if (w.intervalSec < fastest) fastest = w.intervalSec;
         mgr.accelerometerUpdateInterval = fastest;
         if (!mgr.accelerometerActive) {
             [mgr startAccelerometerUpdatesToQueue:motionQueue() withHandler:^(CMAccelerometerData *data, NSError *error) {
@@ -79,7 +79,7 @@ static void syncMotionHardware(void) {
                 CFTimeInterval now = CACurrentMediaTime();
                 long long ts = nowEpochMs();
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    for (BloodMotionWatcher *w in [accelWatchers() copy]) {
+                    for (VenuleMotionWatcher *w in [accelWatchers() copy]) {
                         if (now - w.lastSent < w.intervalSec * 0.9) continue;
                         w.lastSent = now;
                         [w.call sendValues:@[
@@ -95,12 +95,12 @@ static void syncMotionHardware(void) {
         }
     }
 
-    NSArray<BloodMotionWatcher *> *gyro = gyroWatchers();
+    NSArray<VenuleMotionWatcher *> *gyro = gyroWatchers();
     if (g_motionBackgrounded || gyro.count == 0) {
         if (mgr.gyroActive) [mgr stopGyroUpdates];
     } else {
         NSTimeInterval fastest = gyro.firstObject.intervalSec;
-        for (BloodMotionWatcher *w in gyro) if (w.intervalSec < fastest) fastest = w.intervalSec;
+        for (VenuleMotionWatcher *w in gyro) if (w.intervalSec < fastest) fastest = w.intervalSec;
         mgr.gyroUpdateInterval = fastest;
         if (!mgr.gyroActive) {
             [mgr startGyroUpdatesToQueue:motionQueue() withHandler:^(CMGyroData *data, NSError *error) {
@@ -109,7 +109,7 @@ static void syncMotionHardware(void) {
                 CFTimeInterval now = CACurrentMediaTime();
                 long long ts = nowEpochMs();
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    for (BloodMotionWatcher *w in [gyroWatchers() copy]) {
+                    for (VenuleMotionWatcher *w in [gyroWatchers() copy]) {
                         if (now - w.lastSent < w.intervalSec * 0.9) continue;
                         w.lastSent = now;
                         [w.call sendValues:@[
@@ -138,7 +138,7 @@ static void ensureMotionLifecycle(void) {
 
 // ---- Heading (CLLocationManager) ----------------------------------------------------------------
 
-@interface BloodHeadingSession : NSObject <CLLocationManagerDelegate>
+@interface VenuleHeadingSession : NSObject <CLLocationManagerDelegate>
 @property(nonatomic, strong) CLLocationManager *manager;
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic) NSTimeInterval intervalSec;
@@ -146,10 +146,10 @@ static void ensureMotionLifecycle(void) {
 @property(nonatomic) BOOL stopped;
 @property(nonatomic, strong) id bgObs;
 @property(nonatomic, strong) id fgObs;
-@property(nonatomic, copy) void (^onStop)(BloodHeadingSession *session);
+@property(nonatomic, copy) void (^onStop)(VenuleHeadingSession *session);
 @end
 
-@implementation BloodHeadingSession
+@implementation VenuleHeadingSession
 - (void)stop {
     if (_stopped) return;
     _stopped = YES;
@@ -162,7 +162,7 @@ static void ensureMotionLifecycle(void) {
     _manager.delegate = nil;
     _manager = nil;
     _call = nil;
-    void (^done)(BloodHeadingSession *) = _onStop;
+    void (^done)(VenuleHeadingSession *) = _onStop;
     _onStop = nil;
     if (done) done(self);
 }
@@ -193,8 +193,8 @@ static void ensureMotionLifecycle(void) {
 }
 @end
 
-static NSMutableSet<BloodHeadingSession *> *activeHeadingSessions(void) {
-    static NSMutableSet<BloodHeadingSession *> *set;
+static NSMutableSet<VenuleHeadingSession *> *activeHeadingSessions(void) {
+    static NSMutableSet<VenuleHeadingSession *> *set;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ set = [NSMutableSet set]; });
     return set;
@@ -212,11 +212,11 @@ static void handleWatchMotion(PhoneCall *call) {
             return;
         }
         ensureMotionLifecycle();
-        BloodMotionWatcher *watcher = [[BloodMotionWatcher alloc] init];
+        VenuleMotionWatcher *watcher = [[VenuleMotionWatcher alloc] init];
         watcher.call = call;
         watcher.isGyro = isGyro;
         watcher.intervalSec = intervalSec;
-        NSMutableArray<BloodMotionWatcher *> *list = isGyro ? gyroWatchers() : accelWatchers();
+        NSMutableArray<VenuleMotionWatcher *> *list = isGyro ? gyroWatchers() : accelWatchers();
         [list addObject:watcher];
         call.onCancel = ^{
             [list removeObject:watcher];
@@ -232,21 +232,21 @@ static void handleWatchMotion(PhoneCall *call) {
             return;
         }
         CLLocationManager *manager = [[CLLocationManager alloc] init];
-        BloodHeadingSession *session = [[BloodHeadingSession alloc] init];
+        VenuleHeadingSession *session = [[VenuleHeadingSession alloc] init];
         session.manager = manager;
         session.call = call;
         session.intervalSec = intervalSec;
-        session.onStop = ^(BloodHeadingSession *done) { [activeHeadingSessions() removeObject:done]; };
+        session.onStop = ^(VenuleHeadingSession *done) { [activeHeadingSessions() removeObject:done]; };
         [activeHeadingSessions() addObject:session];
 
-        __weak BloodHeadingSession *weakSession = session;
+        __weak VenuleHeadingSession *weakSession = session;
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         session.bgObs = [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue
                                     usingBlock:^(NSNotification *n) { (void)n; [weakSession.manager stopUpdatingHeading]; }];
         session.fgObs = [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue
                                     usingBlock:^(NSNotification *n) {
                                         (void)n;
-                                        BloodHeadingSession *s = weakSession;
+                                        VenuleHeadingSession *s = weakSession;
                                         if (s && !s.stopped) [s.manager startUpdatingHeading];
                                     }];
         call.onCancel = ^{ [weakSession stop]; };

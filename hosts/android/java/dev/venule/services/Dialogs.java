@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
@@ -10,8 +10,8 @@ import android.text.Spanned;
 import android.text.format.DateFormat;
 import android.text.style.ForegroundColorSpan;
 import android.widget.Button;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
@@ -24,7 +24,7 @@ public final class Dialogs {
 
     public static void alert(Call call) {
         if (call.argCount() < 4) { call.fail("no buttons"); return; }
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         String title = call.arg(0), message = call.arg(1);
         List<String> styles = new ArrayList<>();
         List<String> labels = new ArrayList<>();
@@ -87,7 +87,7 @@ public final class Dialogs {
 
     public static void actionSheet(Call call) {
         if (call.argCount() < 3) { call.fail("no buttons"); return; }
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         String title = call.arg(0);
         List<String> itemStyles = new ArrayList<>();
         List<String> itemLabels = new ArrayList<>();
@@ -164,7 +164,7 @@ public final class Dialogs {
             }
         }
 
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         Dialog[] active = new Dialog[1];
         boolean[] finished = { false };
         call.onCancel(() -> activity.runOnUiThread(() -> {
@@ -199,7 +199,7 @@ public final class Dialogs {
     }
 
     private static void showTimePicker(
-        BloodActivity activity, Call call, int year, int month, int day, int hour, int minute,
+        VenuleActivity activity, Call call, int year, int month, int day, int hour, int minute,
         Dialog[] active, boolean[] finished
     ) {
         boolean[] timePicked = { false };

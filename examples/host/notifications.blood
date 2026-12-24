@@ -8,7 +8,7 @@
 ///   save battery. Both platforms keep it across a restart of the phone.
 /// - `notifications.cancel`: args = [id], body = [] -> ok []
 /// - `notifications.cancel_all`: args = [], body = [] -> ok []
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show)
 pub struct LocalNotification {

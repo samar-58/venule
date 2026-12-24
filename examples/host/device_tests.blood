@@ -1,14 +1,14 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 struct DeviceHarness {
-    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    phone: venule.Phone = venule.Phone.new()
     last_id: u32 = 0u32
     kind: u8 = 0u8 // 0 = ack, 1 = clipboard, 2 = info
     status: str = "idle"
 }
 
 enum DeviceMsg {
-    Haptic { kind: blood_mobile_host.Haptic }
+    Haptic { kind: venule.Haptic }
     ClipSet
     ClipGet
     OpenUrl
@@ -16,7 +16,7 @@ enum DeviceMsg {
     Info
     AwakeOn
     AwakeOff
-    Replied { reply: blood_mobile_host.Reply }
+    Replied { reply: venule.Reply }
 }
 
 impl ui.App<DeviceMsg> for DeviceHarness {
@@ -47,17 +47,17 @@ impl ui.App<DeviceMsg> for DeviceHarness {
             .AwakeOff => { s.kind = 0u8; s.last_id = s.phone.keep_screen_awake(false) }
             .Replied { reply } => {
                 if s.kind == 0u8 {
-                    s.status = match blood_mobile_host.device_ack_reply(reply) {
+                    s.status = match venule.device_ack_reply(reply) {
                         .Ok(()) => "ack:ok"
                         .Err(e) => "ack:err:${e}"
                     }
                 } else if s.kind == 1u8 {
-                    s.status = match blood_mobile_host.clipboard_reply(reply) {
+                    s.status = match venule.clipboard_reply(reply) {
                         .Ok(text) => "clip:${text}"
                         .Err(e) => "clip:err:${e}"
                     }
                 } else {
-                    s.status = match blood_mobile_host.device_info_reply(reply) {
+                    s.status = match venule.device_info_reply(reply) {
                         .Ok(info) => "info:${info.platform}/${info.os_version}/${info.model}/${info.dark_mode}"
                         .Err(e) => "info:err:${e}"
                     }
@@ -67,10 +67,10 @@ impl ui.App<DeviceMsg> for DeviceHarness {
     }
 }
 
-impl blood_mobile_host.MobileApp<DeviceMsg> for DeviceHarness {
+impl venule.MobileApp<DeviceMsg> for DeviceHarness {
     fn save(_s: DeviceHarness) -> Vec<u8> { [] }
-    fn requests(mut s: DeviceHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
-    fn receive(s: DeviceHarness, event: blood_mobile_host.PhoneEvent) -> Option<DeviceMsg> {
+    fn requests(mut s: DeviceHarness) -> Vec<venule.Request> { s.phone.take() }
+    fn receive(s: DeviceHarness, event: venule.PhoneEvent) -> Option<DeviceMsg> {
         match event {
             .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
             _ => .None
@@ -79,7 +79,7 @@ impl blood_mobile_host.MobileApp<DeviceMsg> for DeviceHarness {
 }
 
 test "device wrappers send expected wire args and decode replies through TestPhone" {
-    let phone = blood_mobile_host.TestPhone.start<DeviceHarness, DeviceMsg>(DeviceHarness {}, 390.0, 900.0)
+    let phone = venule.TestPhone.start<DeviceHarness, DeviceMsg>(DeviceHarness {}, 390.0, 900.0)
     assert phone.tap("Haptic Light")
     assert phone.requests[0u64].service == "device.haptic"
     assert phone.requests[0u64].args == ["impact_light"]
@@ -131,7 +131,7 @@ test "device wrappers send expected wire args and decode replies through TestPho
 }
 
 test "all haptic variants encode cleanly" {
-    let p = blood_mobile_host.Phone.new()
+    let p = venule.Phone.new()
     let _ = p.haptic(.ImpactLight)
     let _ = p.haptic(.ImpactMedium)
     let _ = p.haptic(.ImpactHeavy)
@@ -151,27 +151,27 @@ test "all haptic variants encode cleanly" {
 }
 
 test "device reply decoders reject failures and malformed payloads" {
-    let fail_empty = blood_mobile_host.Reply { id: 1u32, ok: false, values: [], body: [] }
-    assert match blood_mobile_host.device_ack_reply(fail_empty) {
+    let fail_empty = venule.Reply { id: 1u32, ok: false, values: [], body: [] }
+    assert match venule.device_ack_reply(fail_empty) {
         .Err(e) => e == "failed"
         .Ok(()) => false
     }
-    assert blood_mobile_host.clipboard_reply(fail_empty) == .Err("failed")
-    assert blood_mobile_host.device_info_reply(fail_empty) == .Err("failed")
+    assert venule.clipboard_reply(fail_empty) == .Err("failed")
+    assert venule.device_info_reply(fail_empty) == .Err("failed")
 
-    let empty_clip = blood_mobile_host.Reply { id: 2u32, ok: true, values: [], body: [] }
-    assert blood_mobile_host.clipboard_reply(empty_clip) is .Err(_)
+    let empty_clip = venule.Reply { id: 2u32, ok: true, values: [], body: [] }
+    assert venule.clipboard_reply(empty_clip) is .Err(_)
 
-    let short_info = blood_mobile_host.Reply { id: 3u32, ok: true, values: ["ios", "18.0"], body: [] }
-    assert blood_mobile_host.device_info_reply(short_info) is .Err(_)
+    let short_info = venule.Reply { id: 3u32, ok: true, values: ["ios", "18.0"], body: [] }
+    assert venule.device_info_reply(short_info) is .Err(_)
 
-    let bad_dark = blood_mobile_host.Reply {
+    let bad_dark = venule.Reply {
         id: 4u32, ok: true, values: ["android", "15", "Pixel", "en-US", "UTC", "maybe"], body: [],
     }
-    assert blood_mobile_host.device_info_reply(bad_dark) is .Err(_)
+    assert venule.device_info_reply(bad_dark) is .Err(_)
 
-    let empty_platform = blood_mobile_host.Reply {
+    let empty_platform = venule.Reply {
         id: 5u32, ok: true, values: ["", "15", "Pixel", "en-US", "UTC", "false"], body: [],
     }
-    assert blood_mobile_host.device_info_reply(empty_platform) is .Err(_)
+    assert venule.device_info_reply(empty_platform) is .Err(_)
 }

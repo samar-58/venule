@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.app.KeyguardManager;
 import android.content.Intent;
@@ -6,15 +6,15 @@ import android.hardware.biometrics.BiometricManager;
 import android.hardware.biometrics.BiometricPrompt;
 import android.os.Build;
 import android.os.CancellationSignal;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 
 /** Biometric and device credential authentication. Wire format: examples/host/biometrics.blood. */
 public final class Biometrics {
     private Biometrics() {}
 
     public static void authenticate(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         String reason = call.arg(0).isEmpty() ? "Confirm your identity" : call.arg(0);
         KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
 
@@ -69,13 +69,13 @@ public final class Biometrics {
         });
     }
 
-    private static void authenticateKeyguard(BloodActivity activity, KeyguardManager keyguard, String reason, Call call) {
+    private static void authenticateKeyguard(VenuleActivity activity, KeyguardManager keyguard, String reason, Call call) {
         if (keyguard == null) { call.fail("unavailable"); return; }
         if (!keyguard.isDeviceSecure()) { call.fail("not set up"); return; }
         Intent intent = keyguard.createConfirmDeviceCredentialIntent(reason, null);
         if (intent == null) { call.fail("not set up"); return; }
         activity.startForResult(intent, (code, data) -> {
-            if (code == BloodActivity.RESULT_OK) call.reply();
+            if (code == VenuleActivity.RESULT_OK) call.reply();
             else call.fail("cancelled");
         });
     }

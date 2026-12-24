@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Blood Mobile public documentation">
-  <title>Contributing and release · Blood Mobile</title>
+  <meta name="description" content="Venule public documentation">
+  <title>Contributing and release · Venule</title>
   <style>
 :root { color-scheme: dark; --bg: #0b1020; --panel: #121a2f; --panel-2: #17223b; --text: #e8edf7; --muted: #aab6cc; --line: #293754; --accent: #86efac; --accent-2: #67e8f9; --warn: #fbbf24; --danger: #fda4af; }
 * { box-sizing: border-box; }
@@ -50,7 +50,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Venule</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">Maintainer checklist</div>
 
@@ -74,13 +74,13 @@ feat fix perf refactor test build ci chore revert</code></pre>
 <h2>Release checks</h2>
 <pre><code>bun run release:check
 bun run release:dry-run
-bun run bm release --out build/release-manifest.json --json</code></pre>
+bun run venule release --out build/release-manifest.json --json</code></pre>
 <p>The release command checks semantic version consistency across workspace packages, Apache-2.0 licensing, mobile and Blood manifests, the toolchain pin, deterministic module codegen, iOS and Android host contracts, SHA-256 file manifests, and reproducibility of repeated input scans. The manifest describes source, iOS-host, and Android-host file sets.</p>
 <div class="callout warn"><strong>Publishing is outside the implementation.</strong> There is no command here for signing, notarization, App Store submission, Play Console upload, changelog publication, or release hosting. A passing release check means the source package is internally consistent.</div>
 <h2>Repository hygiene</h2>
 <p>The doctor rejects tracked Markdown and paths named <code>docs</code>, <code>reference</code>, or <code>notes</code>. Public documentation in this package uses HTML under <code>website-docs/</code> so it remains compatible with that policy.</p>
 
 </main>
-<footer><div class="shell">Blood Mobile 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
+<footer><div class="shell">Venule 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
 </body>
 </html>

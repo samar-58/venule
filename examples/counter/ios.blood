@@ -1,23 +1,23 @@
-/// iOS entrypoints: the C functions ios/BloodViewController.m expects, forwarding to the shared host.
-namespace blood_mobile.counter
+/// iOS entrypoints: the C functions ios/VenuleViewController.m expects, forwarding to the shared host.
+namespace apps.counter
 
 @export("blood_ios_open")
-pub fn ios_open(saved: [u8]) -> u64 { blood_mobile_host.open_app<Counter, Msg>(Counter.open(saved)) }
+pub fn ios_open(saved: [u8]) -> u64 { venule.open_app<Counter, Msg>(Counter.open(saved)) }
 
 @export("blood_ios_close")
-pub fn ios_close(handle: u64) -> bool { blood_mobile_host.close_app<Counter, Msg>(handle) }
+pub fn ios_close(handle: u64) -> bool { venule.close_app<Counter, Msg>(handle) }
 
 @export("blood_ios_event")
 pub fn ios_event(
     handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8],
 ) -> u32 {
-    provide { ui.WindowHost, blood_mobile_host.PhoneHost, blood_mobile_host.NativeRequests } {
+    provide { ui.WindowHost, venule.PhoneHost, venule.NativeRequests } {
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
-        blood_mobile_host.step_app<Counter, Msg>(handle, ev, reduce_motion, text)
+        venule.step_app<Counter, Msg>(handle, ev, reduce_motion, text)
     }
 }
 
 @export("blood_ios_snapshot")
 pub fn ios_snapshot(handle: u64, mut out: [u8]) -> u64 {
-    blood_mobile_host.save_app<Counter, Msg>(handle, mut out)
+    venule.save_app<Counter, Msg>(handle, mut out)
 }

@@ -1,8 +1,8 @@
 #import <UIKit/UIKit.h>
 
-/// One Blood window per controller. Link the app's generated BloodApp.h and
+/// One Blood window per controller. Link the app's generated VenuleApp.h and
 /// archive, this adapter, and mac/metal_mac.m. Main thread only.
-@interface BloodViewController : UIViewController
+@interface VenuleViewController : UIViewController
 - (instancetype)initWithSnapshotURL:(NSURL *)url;
 /// Closes the app, runs `swap`, then opens it again from the state it saved. For hot reload.
 - (void)reopenAppAfter:(void (^)(void))swap;

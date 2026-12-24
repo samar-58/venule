@@ -36,15 +36,15 @@ function patchTarget(patch: string): string {
 }
 
 describe("Android host integration", () => {
-  test("validates Android host manifest against blood.mobile.toml, package.blood, and package.lock", async () => {
+  test("validates Android host manifest against venule.toml, package.blood, and package.lock", async () => {
     const validation = await validateAndroidHost(root);
     expect(validation.errors).toEqual([]);
     expect(validation.ok).toBe(true);
-    expect(validation.config.applicationId).toBe("dev.bloodmobile.counter");
-    expect(validation.config.libName).toBe("blood_counter");
+    expect(validation.config.applicationId).toBe("dev.venule.counter");
+    expect(validation.config.libName).toBe("venule_counter");
     expect(validation.config.minSdk).toBe(28);
     expect(validation.config.hasCode).toBe(true);
-    expect(validation.config.activityClass).toBe("dev.bloodmobile.BloodActivity");
+    expect(validation.config.activityClass).toBe("dev.venule.VenuleActivity");
     expect(validation.config.renderer).toBe("blood.pkg.ui.android.vulkan");
     expect(validation.config.exports).toEqual([
       "blood_android_open",
@@ -54,7 +54,7 @@ describe("Android host integration", () => {
       "blood_android_set_insets",
       "ANativeActivity_onCreate",
       "blood_android_native_activity_on_create",
-      "blood_mobile_request",
+      "venule_request",
     ]);
     expect(validation.config.nativeHostSources).toEqual([
       "android/host/native_activity.c",
@@ -79,7 +79,7 @@ describe("Android host integration", () => {
   });
 
   test("detects Android SDK and distinguishes missing vs complete Android NDK", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood-android-probe-"));
+    const temp = await mkdtemp(join(tmpdir(), "venule-android-probe-"));
     try {
       const missingProbe = await probeAndroidToolchain(28, {
         HOME: temp,
@@ -129,7 +129,7 @@ describe("Android host integration", () => {
   });
 
   test("stages a self-contained Blood Android cdylib package from locked pkg/ui", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood-android-stage-"));
+    const temp = await mkdtemp(join(tmpdir(), "venule-android-stage-"));
     try {
       const config = await loadAndroidHostConfig(root);
       const lockText = await Bun.file(join(root, "package.lock")).text();
@@ -175,13 +175,13 @@ describe("Android host integration", () => {
       expect(staged.stagedSources).not.toContain("android/host/abi_check.c");
 
       const stagedManifest = await Bun.file(staged.manifestPath).text();
-      expect(stagedManifest).toContain('name: "blood-mobile-android"');
+      expect(stagedManifest).toContain('name: "venule-android"');
       expect(stagedManifest).toContain('"blood_android_open"');
       expect(stagedManifest).toContain('"android/host/native_activity.c"');
       expect(stagedManifest).toContain('"android/host/vulkan_android.c"');
       expect(stagedManifest).toContain('"android/host/bootstrap_android.c"');
       expect(stagedManifest).toContain(
-        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DAInputQueue_preDispatchEvent=blood_mobile_pre_dispatch", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard", "-Dblood_ui_a11y_update=blood_mobile_ui_a11y_update", "-Dblood_ui_a11y_announce=blood_mobile_ui_a11y_announce"]',
+        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=venule_ui_android_on_create", "-Dblood_android_event=venule_android_event", "-DAKeyEvent_getKeyCode=venule_key_code", "-DAInputQueue_preDispatchEvent=venule_pre_dispatch", "-DANativeActivity_showSoftInput=venule_show_keyboard", "-DANativeActivity_hideSoftInput=venule_hide_keyboard", "-Dblood_ui_a11y_update=venule_ui_a11y_update", "-Dblood_ui_a11y_announce=venule_ui_a11y_announce"]',
       );
       expect(stagedManifest).toContain('libs: ["android", "log", "m", "dl"]');
       expect(await Bun.file(join(stageDir, "src/counter/android.blood")).exists()).toBe(true);
@@ -200,10 +200,10 @@ describe("Android host integration", () => {
   });
 
   test("staging takes every app source, but no tests or iOS entrypoints", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood-sources-"));
+    const temp = await mkdtemp(join(tmpdir(), "venule-sources-"));
     try {
       const app = join(temp, "examples/shop");
-      await Bun.write(join(temp, "package.blood"), 'Package {\n    toolchain: "0.0.20"\n    src: "examples"\n    entry: "blood_mobile.shop.main"\n}\n');
+      await Bun.write(join(temp, "package.blood"), 'Package {\n    toolchain: "0.0.20"\n    src: "examples"\n    entry: "apps.shop.main"\n}\n');
       for (const name of ["main.blood", "android.blood", "ios.blood", "cart.blood", "cart_tests.blood", "views/list.blood"]) {
         await Bun.write(join(app, name), name);
       }
@@ -211,7 +211,7 @@ describe("Android host integration", () => {
       const stage = join(temp, "stage");
       await Bun.write(join(stage, "src/shop/removed.blood"), "left over from an earlier build");
 
-      expect(await copyAndroidAppSources(temp, stage)).toEqual({ entry: "blood_mobile.shop.main", toolchain: "0.0.20" });
+      expect(await copyAndroidAppSources(temp, stage)).toEqual({ entry: "apps.shop.main", toolchain: "0.0.20" });
       const staged = (await readdir(join(stage, "src"), { recursive: true })).filter((name) => name.endsWith(".blood"));
       expect(staged.sort()).toEqual(["host/app.blood", "shop/android.blood", "shop/cart.blood", "shop/main.blood", "shop/views/list.blood"]);
     } finally {
@@ -224,10 +224,10 @@ describe("Android host integration", () => {
     const payload = JSON.parse(result) as {
       hosts: { android: { applicationId: string; libName: string; renderer: string; activityClass: string } };
     };
-    expect(payload.hosts.android.applicationId).toBe("dev.bloodmobile.counter");
-    expect(payload.hosts.android.libName).toBe("blood_counter");
+    expect(payload.hosts.android.applicationId).toBe("dev.venule.counter");
+    expect(payload.hosts.android.libName).toBe("venule_counter");
     expect(payload.hosts.android.renderer).toBe("blood.pkg.ui.android.vulkan");
-    expect(payload.hosts.android.activityClass).toBe("dev.bloodmobile.BloodActivity");
+    expect(payload.hosts.android.activityClass).toBe("dev.venule.VenuleActivity");
   });
 
   test("hardens the Android native/JNI boundary with opaque call handles and a bounded worker pool", async () => {

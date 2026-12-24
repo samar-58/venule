@@ -24,18 +24,18 @@ describe("module codegen", () => {
     expect(javaClassName(schema)).toBe("Device");
     expect(objcFileName(schema)).toBe("PhoneHaptics.m");
 
-    expect(first.blood).toContain("namespace blood_mobile_host");
+    expect(first.blood).toContain("namespace venule");
     expect(first.blood).toContain('p.send("device.haptic", [kind.clone()], [])');
     expect(first.blood).toContain("pub fn haptic_reply(reply: Reply) -> Result<(), str>");
 
-    expect(first.header).toContain("BLOOD_MOBILE_HAPTICS_H");
-    expect(first.header).toContain('BLOOD_MOBILE_HAPTICS_HAPTIC_SERVICE "device.haptic"');
-    expect(first.header).toContain("void blood_mobile_request(");
+    expect(first.header).toContain("VENULE_HAPTICS_H");
+    expect(first.header).toContain('VENULE_HAPTICS_HAPTIC_SERVICE "device.haptic"');
+    expect(first.header).toContain("void venule_request(");
 
     expect(first.objc).toContain('#import "PhoneServices.h"');
     expect(first.objc).toContain('PhoneRegister(@"device.haptic"');
 
-    expect(first.java).toContain("package dev.bloodmobile.services;");
+    expect(first.java).toContain("package dev.venule.services;");
     expect(first.java).toContain("public final class Device");
     expect(first.java).toContain("public static void haptic(Call call)");
 
@@ -88,7 +88,7 @@ describe("module codegen", () => {
       platforms: { ios: "UIImpactFeedbackGenerator", android: "VibrationEffect" },
     } as const;
     const out = generateArtifacts(schema);
-    const temp = await mkdtemp(join(tmpdir(), "blood-codegen-objc-"));
+    const temp = await mkdtemp(join(tmpdir(), "venule-codegen-objc-"));
     try {
       const file = join(temp, objcFileName(schema));
       await Bun.write(file, out.objc);

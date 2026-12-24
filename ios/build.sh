@@ -9,8 +9,8 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mode=${1:-check}
 
 find_ui_package() {
-    if [ -n "${BLOOD_UI_PACKAGE:-}" ]; then
-        printf '%s\n' "$BLOOD_UI_PACKAGE"
+    if [ -n "${VENULE_UI_PACKAGE:-}" ]; then
+        printf '%s\n' "$VENULE_UI_PACKAGE"
         return 0
     fi
 
@@ -39,7 +39,7 @@ find_ui_package() {
 
 ui_package=$(find_ui_package || true)
 if [ -z "$ui_package" ]; then
-    echo "Blood ui package not found. Run a pinned Blood build first or set BLOOD_UI_PACKAGE." >&2
+    echo "Blood ui package not found. Run a pinned Blood build first or set VENULE_UI_PACKAGE." >&2
     exit 2
 fi
 
@@ -47,7 +47,7 @@ for required in \
     "$ui_package/ios/surface.blood" \
     "$ui_package/mac/ui_abi.h" \
     "$ui_package/mac/metal_mac.m" \
-    "$root/ios/BloodViewController.m"; do
+    "$root/ios/VenuleViewController.m"; do
     [ -f "$required" ] || {
         echo "Missing pinned Blood host input: $required" >&2
         exit 2
@@ -56,12 +56,12 @@ done
 
 if [ "$mode" = device ]; then
     sdk=iphoneos
-    target=${BLOOD_IOS_TARGET:-arm64-apple-ios17.0}
+    target=${VENULE_IOS_TARGET:-arm64-apple-ios17.0}
 else
     sdk=iphonesimulator
-    target=${BLOOD_IOS_TARGET:-arm64-apple-ios17.0-simulator}
+    target=${VENULE_IOS_TARGET:-arm64-apple-ios17.0-simulator}
 fi
-if [ -n "${BLOOD_IOS_RELEASE:-}" ]; then
+if [ -n "${VENULE_IOS_RELEASE:-}" ]; then
     blood_mode=--release
     clang_mode="-O2 -DNDEBUG"
 else
@@ -100,7 +100,7 @@ build_archive() {
     fi
     # shellcheck disable=SC2086
     quietly "$compiler" build $frozen $blood_mode --emit staticlib --target "$target" \
-        --emit-header "$out/BloodApp.h" -o "$out/libblood_mobile.a"
+        --emit-header "$out/VenuleApp.h" -o "$out/libvenule.a"
 }
 
 # Sign a device build with a development identity and a provisioning profile that covers its
@@ -108,27 +108,27 @@ build_archive() {
 sign_app() {
     app=$1
     tmp=$2
-    if [ -z "${BLOOD_IOS_SIGN_IDENTITY:-}" ] || [ -z "${BLOOD_IOS_PROFILE:-}" ]; then
-        echo "signed: no (set BLOOD_IOS_SIGN_IDENTITY and BLOOD_IOS_PROFILE to install on an iPhone)"
+    if [ -z "${VENULE_IOS_SIGN_IDENTITY:-}" ] || [ -z "${VENULE_IOS_PROFILE:-}" ]; then
+        echo "signed: no (set VENULE_IOS_SIGN_IDENTITY and VENULE_IOS_PROFILE to install on an iPhone)"
         return 0
     fi
-    security cms -D -i "$BLOOD_IOS_PROFILE" -o "$tmp/profile.plist"
+    security cms -D -i "$VENULE_IOS_PROFILE" -o "$tmp/profile.plist"
     plutil -extract Entitlements xml1 -o "$tmp/entitlements.plist" "$tmp/profile.plist"
     team=$(plutil -extract TeamIdentifier.0 raw -o - "$tmp/profile.plist")
     bundle_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")
     # A wildcard profile grants TEAM.*, but the signature must name the exact app.
     plutil -replace application-identifier -string "$team.$bundle_id" "$tmp/entitlements.plist"
-    cp "$BLOOD_IOS_PROFILE" "$app/embedded.mobileprovision"
-    codesign --force --sign "$BLOOD_IOS_SIGN_IDENTITY" --entitlements "$tmp/entitlements.plist" "$app"
+    cp "$VENULE_IOS_PROFILE" "$app/embedded.mobileprovision"
+    codesign --force --sign "$VENULE_IOS_SIGN_IDENTITY" --entitlements "$tmp/entitlements.plist" "$app"
     codesign --verify --strict "$app"
     echo "signed: yes"
 }
 
 case "$mode" in
     check)
-        tmp=$(mktemp -d "${TMPDIR:-/tmp}/blood-mobile-ios.XXXXXX")
+        tmp=$(mktemp -d "${TMPDIR:-/tmp}/venule-ios.XXXXXX")
         trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-        cat > "$tmp/BloodApp.h" <<'EOF_HEADER'
+        cat > "$tmp/VenuleApp.h" <<'EOF_HEADER'
 #include <stdbool.h>
 #include <stdint.h>
 uint64_t blood_ios_open(const void *snapshot, uint64_t snapshot_len);
@@ -157,28 +157,28 @@ EOF_CHECK
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang $clang_args \
             -I "$tmp" -I "$ui_package" -I "$ui_package/mac" \
-            "$tmp/ios_host_check.m" "$root/ios/BloodViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m" \
-            $frameworks -o "$tmp/blood-mobile-ios-host-check"
-        file "$tmp/blood-mobile-ios-host-check"
+            "$tmp/ios_host_check.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m" \
+            $frameworks -o "$tmp/venule-ios-host-check"
+        file "$tmp/venule-ios-host-check"
         ;;
     archive)
         out=${2:-"$root/build/ios"}
         build_archive "$out"
-        file "$out/libblood_mobile.a"
-        printf '%s\n' "$out/libblood_mobile.a"
+        file "$out/libvenule.a"
+        printf '%s\n' "$out/libvenule.a"
         ;;
     dev-code)
         # Only the Blood code, as a library a running `dev` app can switch to.
         out=${2:?usage: build.sh dev-code <output-directory> <library>}
         build_archive "$out"
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$(xcrun --sdk "$sdk" --show-sdk-path)" -w \
-            -dynamiclib -undefined dynamic_lookup -Wl,-w,-force_load,"$out/libblood_mobile.a" -o "$3"
+            -dynamiclib -undefined dynamic_lookup -Wl,-w,-force_load,"$out/libvenule.a" -o "$3"
         ;;
     app|device|dev)
         if [ "$mode" = device ]; then out=${2:-"$root/build/ios-device"}; else out=${2:-"$root/build/ios"}; fi
-        blood="$out/libblood_mobile.a"
+        blood="$out/libvenule.a"
         if [ "$mode" = dev ]; then blood=; else build_archive "$out"; fi
-        tmp=$(mktemp -d "${TMPDIR:-/tmp}/blood-mobile-ios-app.XXXXXX")
+        tmp=$(mktemp -d "${TMPDIR:-/tmp}/venule-ios-app.XXXXXX")
         trap 'rm -rf "$tmp"' EXIT HUP INT TERM
         cat > "$tmp/android_stub.c" <<'EOF_STUB'
 #include <stdint.h>
@@ -190,8 +190,8 @@ EOF_STUB
         SDK=$(xcrun --sdk "$sdk" --show-sdk-path)
         # Every ios/Phone*.m registers its own services, so adding a file is enough to ship one.
         objects=
-        set -- "$root/ios/main.m" "$root/ios/BloodViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m"
-        if [ "$mode" = dev ]; then set -- "$@" "$root/ios/BloodDev.m"; fi
+        set -- "$root/ios/main.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m"
+        if [ "$mode" = dev ]; then set -- "$@" "$root/ios/VenuleDev.m"; fi
         for source in "$@"; do
             object="$tmp/$(basename "$source" .m).o"
             # shellcheck disable=SC2086
@@ -204,39 +204,39 @@ EOF_STUB
         # simulator reads it from the binary.
         entitlements=
         if [ "$mode" != device ]; then
-            bundle_id=${BLOOD_IOS_BUNDLE_ID:-$(plutil -extract CFBundleIdentifier raw -o - "$root/ios/Info.plist")}
+            bundle_id=${VENULE_IOS_BUNDLE_ID:-$(plutil -extract CFBundleIdentifier raw -o - "$root/ios/Info.plist")}
             plutil -create xml1 "$tmp/simulator.plist"
             plutil -insert application-identifier -string "SIMULATOR.$bundle_id" "$tmp/simulator.plist"
             entitlements="-Wl,-sectcreate,__TEXT,__entitlements,$tmp/simulator.plist"
         fi
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" $entitlements \
-            $objects "$tmp/android_stub.o" $blood -Wl,-export_dynamic $frameworks -o "$tmp/BloodMobile"
-        app="$out/BloodMobile.app"
+            $objects "$tmp/android_stub.o" $blood -Wl,-export_dynamic $frameworks -o "$tmp/Venule"
+        app="$out/Venule.app"
         rm -rf "$app"
         mkdir -p "$app"
-        cp "$tmp/BloodMobile" "$app/BloodMobile"
+        cp "$tmp/Venule" "$app/Venule"
         cp "$root/ios/Info.plist" "$app/Info.plist"
         if [ -d "$root/assets" ]; then cp -R "$root/assets" "$app/assets"; fi
-        if [ -n "${BLOOD_IOS_BUNDLE_ID:-}" ]; then
-            plutil -replace CFBundleIdentifier -string "$BLOOD_IOS_BUNDLE_ID" "$app/Info.plist"
+        if [ -n "${VENULE_IOS_BUNDLE_ID:-}" ]; then
+            plutil -replace CFBundleIdentifier -string "$VENULE_IOS_BUNDLE_ID" "$app/Info.plist"
         fi
         if [ "$mode" = device ]; then
             plutil -insert CFBundleSupportedPlatforms -json '["iPhoneOS"]' "$app/Info.plist"
             sign_app "$app" "$tmp"
         fi
-        file "$app/BloodMobile"
+        file "$app/Venule"
         printf '%s\n' "$app"
         ;;
     objects)
         out=${2:-"$root/build/ios"}
         mkdir -p "$out"
-        : "${BLOOD_APP_HEADER:?set BLOOD_APP_HEADER to the pinned Blood-generated header}"
+        : "${VENULE_APP_HEADER:?set VENULE_APP_HEADER to the pinned Blood-generated header}"
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang $clang_args \
-            -I "$(dirname "$BLOOD_APP_HEADER")" -I "$ui_package" -I "$ui_package/mac" \
-            -c "$root/ios/BloodViewController.m" -o "$out/BloodViewController.o"
-        echo "$out/BloodViewController.o"
+            -I "$(dirname "$VENULE_APP_HEADER")" -I "$ui_package" -I "$ui_package/mac" \
+            -c "$root/ios/VenuleViewController.m" -o "$out/VenuleViewController.o"
+        echo "$out/VenuleViewController.o"
         ;;
     *)
         echo "usage: $0 [check|archive [output-directory]|app [output-directory]|device [output-directory]|dev [output-directory]|dev-code <output-directory> <library>|objects [output-directory]]" >&2

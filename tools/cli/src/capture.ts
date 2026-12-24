@@ -223,7 +223,7 @@ export async function captureIosSimulatorTrace(options: CaptureTraceOptions): Pr
       "--style",
       "compact",
       "--predicate",
-      'composedMessage CONTAINS "BLOOD_BENCH_"',
+      'composedMessage CONTAINS "VENULE_BENCH_"',
     ]);
     if (logRes.exitCode !== 0) {
       return captureError(
@@ -253,8 +253,8 @@ export async function captureIosSimulatorTrace(options: CaptureTraceOptions): Pr
   } catch (error) {
     if (error instanceof BenchError && error.code === "E_BENCH_INGEST" && error.message.includes("No host trace events")) {
       return captureError(
-        `No BLOOD_BENCH_EVENT records found on iOS simulator ${sim.name} (${sim.udid}, iOS ${sim.osVersion}) via ${channel}. ` +
-          "Run the Blood iOS host with BLOOD_BENCH_TRACE=1 or BLOOD_BENCH_TRACE_PATH set.",
+        `No VENULE_BENCH_EVENT records found on iOS simulator ${sim.name} (${sim.udid}, iOS ${sim.osVersion}) via ${channel}. ` +
+          "Run the Venule iOS host with VENULE_BENCH_TRACE=1 or VENULE_BENCH_TRACE_PATH set.",
       );
     }
     throw error;
@@ -419,7 +419,7 @@ export async function captureAndroidTrace(options: CaptureTraceOptions): Promise
   } else {
     channel = "adb-logcat";
     format = "host-jsonl";
-    const logRes = await runner([adb, "-s", serial, "logcat", "-d", "-v", "raw", "-s", "BloodBench:I", "BloodAndroid:I"]);
+    const logRes = await runner([adb, "-s", serial, "logcat", "-d", "-v", "raw", "-s", "VenuleBench:I", "BloodAndroid:I"]);
     if (logRes.exitCode !== 0) {
       return captureError(
         `Failed to read Android logcat from ${serial}: ${logRes.stderr.trim() || `exit ${logRes.exitCode}`}`,
@@ -441,8 +441,8 @@ export async function captureAndroidTrace(options: CaptureTraceOptions): Promise
   } catch (error) {
     if (error instanceof BenchError && error.code === "E_BENCH_INGEST" && error.message.includes("No host trace events")) {
       return captureError(
-        `No BLOOD_BENCH_EVENT records found on Android ${detectedSource} ${serial} (${model}, Android ${osVersion}) via ${channel} for ${appId}. ` +
-          "Emit host trace lines via BloodBench logcat/BLOOD_BENCH_TRACE_PATH or pass --format android-framestats with --launch-at-ns.",
+        `No VENULE_BENCH_EVENT records found on Android ${detectedSource} ${serial} (${model}, Android ${osVersion}) via ${channel} for ${appId}. ` +
+          "Emit host trace lines via VenuleBench logcat/VENULE_BENCH_TRACE_PATH or pass --format android-framestats with --launch-at-ns.",
       );
     }
     throw error;

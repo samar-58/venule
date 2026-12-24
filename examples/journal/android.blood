@@ -1,5 +1,5 @@
 /// Android entrypoints: the C functions hosts/android expects, forwarding to the shared host.
-namespace blood_mobile.journal
+namespace apps.journal
 
 /// NativeActivity's loader entrypoint is exported by Blood so the compiler keeps
 /// the C host object symbol in the final cdylib's dynamic symbol table.
@@ -22,27 +22,27 @@ pub fn android_native_activity_on_create(
 }
 
 @export("blood_android_open")
-pub fn android_open(saved: [u8]) -> u64 { blood_mobile_host.open_app<App, Msg>(App.open(saved)) }
+pub fn android_open(saved: [u8]) -> u64 { venule.open_app<App, Msg>(App.open(saved)) }
 
 @export("blood_android_close")
-pub fn android_close(handle: u64) -> bool { blood_mobile_host.close_app<App, Msg>(handle) }
+pub fn android_close(handle: u64) -> bool { venule.close_app<App, Msg>(handle) }
 
 @export("blood_android_event")
 pub fn android_event(
     handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8],
 ) -> u32 {
-    provide { ui.WindowHost, blood_mobile_host.PhoneHost, blood_mobile_host.NativeRequests } {
+    provide { ui.WindowHost, venule.PhoneHost, venule.NativeRequests } {
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
-        blood_mobile_host.step_app<App, Msg>(handle, ev, reduce_motion, text)
+        venule.step_app<App, Msg>(handle, ev, reduce_motion, text)
     }
 }
 
 @export("blood_android_snapshot")
 pub fn android_snapshot(handle: u64, mut out: [u8]) -> u64 {
-    blood_mobile_host.save_app<App, Msg>(handle, mut out)
+    venule.save_app<App, Msg>(handle, mut out)
 }
 
 @export("blood_android_set_insets")
 pub fn android_set_insets(handle: u64, left: i32, top: i32, right: i32, bottom: i32) -> bool {
-    blood_mobile_host.inset_app<App, Msg>(handle, left, top, right, bottom)
+    venule.inset_app<App, Msg>(handle, left, top, right, bottom)
 }

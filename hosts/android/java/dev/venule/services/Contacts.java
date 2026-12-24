@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
@@ -9,8 +9,8 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.ContactsContract.CommonDataKinds.Email;
 import android.provider.ContactsContract.CommonDataKinds.Phone;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -20,12 +20,12 @@ public final class Contacts {
     private Contacts() {}
 
     public static void pick(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         try {
             // Choosing one of a contact's numbers lets the app read it without any permission. Choosing
             // the contact itself would only reveal the name.
             activity.startForResult(new Intent(Intent.ACTION_PICK, Phone.CONTENT_URI), (code, data) -> {
-                if (code != BloodActivity.RESULT_OK || data == null || data.getData() == null) {
+                if (code != VenuleActivity.RESULT_OK || data == null || data.getData() == null) {
                     call.fail("cancelled");
                     return;
                 }

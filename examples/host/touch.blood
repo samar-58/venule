@@ -1,6 +1,6 @@
 /// Turns fingers into taps, drags and scrolling, the same on both platforms. The hosts only report
 /// where fingers are; everything that makes scrolling feel right is here.
-namespace blood_mobile_host
+namespace venule
 
 /// A finger. a, b = position in 1/16 pt, mods = one of `TOUCH_`, plus `TOUCH_EDGE` when it went down.
 pub const EV_TOUCH: u32 = 104u32

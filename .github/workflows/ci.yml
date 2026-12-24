@@ -73,7 +73,7 @@ jobs:
             | shasum -a 256 --check
           mkdir -p .blood-toolchain
           tar -xzf "$archive" -C .blood-toolchain
-      - run: bun run build -- --json --out "$RUNNER_TEMP/blood-mobile-counter"
+      - run: bun run build -- --json --out "$RUNNER_TEMP/venule-counter"
         env:
           BLOOD_BIN: ${{ github.workspace }}/.blood-toolchain/blood
       - run: bun run ios:check

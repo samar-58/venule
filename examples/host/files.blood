@@ -9,7 +9,7 @@
 ///   Failure reasons: "invalid file name", "unavailable"
 /// - `files.save_photo`: args = [], body = JPEG bytes -> ok []
 ///   Failure reasons: "not an image", "permission denied", "permission restricted"
-namespace blood_mobile_host
+namespace venule
 
 pub const DEFAULT_PICK_LIMIT: u64 = 16_777_216u64
 

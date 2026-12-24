@@ -2,46 +2,46 @@
   "lockfileVersion": 1,
   "workspaces": {
     "": {
-      "name": "blood-mobile",
+      "name": "venule",
       "devDependencies": {
         "@types/bun": "latest",
         "typescript": "latest",
       },
     },
     "modules/haptics": {
-      "name": "@blood-mobile/haptics",
+      "name": "@venule/haptics",
       "version": "0.0.1",
     },
     "runtime/bridge": {
-      "name": "@blood-mobile/bridge",
+      "name": "@venule/bridge",
       "version": "0.0.1",
     },
     "tools/bench": {
-      "name": "@blood-mobile/bench",
+      "name": "@venule/bench",
       "version": "0.0.1",
     },
     "tools/cli": {
-      "name": "@blood-mobile/cli",
+      "name": "@venule/cli",
       "version": "0.0.1",
       "bin": {
-        "bm": "src/index.ts",
+        "venule": "src/index.ts",
       },
     },
     "tools/codegen": {
-      "name": "@blood-mobile/codegen",
+      "name": "@venule/codegen",
       "version": "0.0.1",
     },
   },
   "packages": {
-    "@blood-mobile/bench": ["@blood-mobile/bench@workspace:tools/bench"],
+    "@venule/bench": ["@venule/bench@workspace:tools/bench"],
 
-    "@blood-mobile/bridge": ["@blood-mobile/bridge@workspace:runtime/bridge"],
+    "@venule/bridge": ["@venule/bridge@workspace:runtime/bridge"],
 
-    "@blood-mobile/cli": ["@blood-mobile/cli@workspace:tools/cli"],
+    "@venule/cli": ["@venule/cli@workspace:tools/cli"],
 
-    "@blood-mobile/codegen": ["@blood-mobile/codegen@workspace:tools/codegen"],
+    "@venule/codegen": ["@venule/codegen@workspace:tools/codegen"],
 
-    "@blood-mobile/haptics": ["@blood-mobile/haptics@workspace:modules/haptics"],
+    "@venule/haptics": ["@venule/haptics@workspace:modules/haptics"],
 
     "@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 

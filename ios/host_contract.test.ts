@@ -8,7 +8,7 @@ async function read(path: string): Promise<string> {
 
 describe("iOS host integration", () => {
   test("keeps the UIKit adapter on the pinned ui.ios and Metal ABI", async () => {
-    const source = await read("BloodViewController.m");
+    const source = await read("VenuleViewController.m");
     const build = await read("build.sh");
     const config = await read("host.xcconfig");
 
@@ -20,13 +20,13 @@ describe("iOS host integration", () => {
     expect(build).toContain("mac/metal_mac.m");
     expect(build).toContain("archive");
     expect(build).toContain("app");
-    expect(config).toContain("$(BLOOD_UI_PACKAGE)/mac");
+    expect(config).toContain("$(VENULE_UI_PACKAGE)/mac");
   });
 
   test("keeps the Blood iOS entrypoints retained and free of same-symbol FFI recursion", async () => {
     const app = await Bun.file(`${root}/../examples/counter/ios.blood`).text();
     expect(app).toContain('@export("blood_ios_open")');
-    expect(app).toContain("blood_mobile_host.step_app<Counter, Msg>");
+    expect(app).toContain("venule.step_app<Counter, Msg>");
     const shared = await Bun.file(`${root}/../examples/host/text_input.blood`).text();
     expect(shared).toContain("ui.ios.route(mut w, mut app, ev)");
     expect(app).not.toContain("extern service IosNativeHost");
@@ -34,17 +34,17 @@ describe("iOS host integration", () => {
   });
 
   test("uses the iOS deployment floor declared by the mobile manifest", async () => {
-    const manifest = await Bun.file(`${root}/../blood.mobile.toml`).text();
+    const manifest = await Bun.file(`${root}/../venule.toml`).text();
     const config = await read("host.xcconfig");
     expect(manifest).toContain('minimum_os = "17.0"');
     expect(config).toContain("IPHONEOS_DEPLOYMENT_TARGET = 17.0");
   });
 
   test("instruments the single UIKit/Metal host with explicit simulator/device trace provenance", async () => {
-    const source = await read("BloodViewController.m");
-    expect(source).toContain("BLOOD_BENCH_TRACE_PATH");
-    expect(source).toContain("BLOOD_BENCH_META");
-    expect(source).toContain("BLOOD_BENCH_EVENT");
+    const source = await read("VenuleViewController.m");
+    expect(source).toContain("VENULE_BENCH_TRACE_PATH");
+    expect(source).toContain("VENULE_BENCH_META");
+    expect(source).toContain("VENULE_BENCH_EVENT");
     expect(source).toContain("CLOCK_UPTIME_RAW");
     expect(source).toContain("TARGET_OS_SIMULATOR");
     expect(source).toContain("TASK_VM_INFO");

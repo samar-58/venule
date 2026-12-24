@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -6,8 +6,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.util.List;
 import java.util.Locale;
 
@@ -68,7 +68,7 @@ public final class Location {
 
     /** Fails the call and returns null when location can't be used. */
     private static LocationManager manager(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         if (!Permissions.granted(activity, "location")) { call.fail("permission denied"); return null; }
         LocationManager manager = activity.getSystemService(LocationManager.class);
         if (manager == null || !manager.isLocationEnabled()) { call.fail("location disabled"); return null; }

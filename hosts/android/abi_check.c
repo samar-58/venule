@@ -21,7 +21,7 @@ static const blood_android_snapshot_fn g_check_snapshot = blood_android_snapshot
 static const blood_last_trap_code_fn g_check_trap_code = blood_last_trap_code;
 static const blood_last_trap_msg_fn g_check_trap_msg = blood_last_trap_msg;
 
-bool blood_mobile_android_abi_ptrs_nonnull(void) {
+bool venule_android_abi_ptrs_nonnull(void) {
     return g_check_open != NULL &&
            g_check_close != NULL &&
            g_check_event != NULL &&

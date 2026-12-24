@@ -1,17 +1,17 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 struct PermHarness {
-    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    phone: venule.Phone = venule.Phone.new()
     last_id: u32 = 0u32
     settings_req: bool = false
     status: str = "idle"
 }
 
 enum PermMsg {
-    Status { perm: blood_mobile_host.Permission }
-    Request { perm: blood_mobile_host.Permission }
+    Status { perm: venule.Permission }
+    Request { perm: venule.Permission }
     OpenSettings
-    Replied { reply: blood_mobile_host.Reply }
+    Replied { reply: venule.Reply }
 }
 
 impl ui.App<PermMsg> for PermHarness {
@@ -33,12 +33,12 @@ impl ui.App<PermMsg> for PermHarness {
             .OpenSettings => { s.settings_req = true; s.last_id = s.phone.open_app_settings() }
             .Replied { reply } => {
                 if s.settings_req {
-                    s.status = match blood_mobile_host.open_settings_reply(reply) {
+                    s.status = match venule.open_settings_reply(reply) {
                         .Ok(()) => "settings:ok"
                         .Err(e) => "settings:err:${e}"
                     }
                 } else {
-                    s.status = match blood_mobile_host.permission_reply(reply) {
+                    s.status = match venule.permission_reply(reply) {
                         .Ok(.NotAsked) => "perm:not-asked"
                         .Ok(.Granted) => "perm:granted"
                         .Ok(.Denied) => "perm:denied"
@@ -51,10 +51,10 @@ impl ui.App<PermMsg> for PermHarness {
     }
 }
 
-impl blood_mobile_host.MobileApp<PermMsg> for PermHarness {
+impl venule.MobileApp<PermMsg> for PermHarness {
     fn save(_s: PermHarness) -> Vec<u8> { [] }
-    fn requests(mut s: PermHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
-    fn receive(s: PermHarness, event: blood_mobile_host.PhoneEvent) -> Option<PermMsg> {
+    fn requests(mut s: PermHarness) -> Vec<venule.Request> { s.phone.take() }
+    fn receive(s: PermHarness, event: venule.PhoneEvent) -> Option<PermMsg> {
         match event {
             .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
             _ => .None
@@ -63,7 +63,7 @@ impl blood_mobile_host.MobileApp<PermMsg> for PermHarness {
 }
 
 test "permission wrappers round-trip through TestPhone" {
-    let phone = blood_mobile_host.TestPhone.start<PermHarness, PermMsg>(PermHarness {}, 390.0, 844.0)
+    let phone = venule.TestPhone.start<PermHarness, PermMsg>(PermHarness {}, 390.0, 844.0)
 
     assert phone.tap("Camera Status")
     assert phone.requests[0u64].service == "permissions.status"
@@ -96,18 +96,18 @@ test "permission wrappers round-trip through TestPhone" {
 }
 
 test "permission_reply decodes restricted and rejects failure or malformed values" {
-    let restricted = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["restricted"], body: [] }
-    assert blood_mobile_host.permission_reply(restricted) == .Ok(.Restricted)
+    let restricted = venule.Reply { id: 1u32, ok: true, values: ["restricted"], body: [] }
+    assert venule.permission_reply(restricted) == .Ok(.Restricted)
 
-    let missing = blood_mobile_host.Reply { id: 2u32, ok: true, values: [], body: [] }
-    assert blood_mobile_host.permission_reply(missing) is .Err(_)
+    let missing = venule.Reply { id: 2u32, ok: true, values: [], body: [] }
+    assert venule.permission_reply(missing) is .Err(_)
 
-    let unknown = blood_mobile_host.Reply { id: 3u32, ok: true, values: ["maybe"], body: [] }
-    assert blood_mobile_host.permission_reply(unknown) is .Err(_)
+    let unknown = venule.Reply { id: 3u32, ok: true, values: ["maybe"], body: [] }
+    assert venule.permission_reply(unknown) is .Err(_)
 
-    let failed = blood_mobile_host.Reply { id: 4u32, ok: false, values: ["activity destroyed"], body: [] }
-    assert blood_mobile_host.permission_reply(failed) == .Err("activity destroyed")
-    assert match blood_mobile_host.open_settings_reply(failed) {
+    let failed = venule.Reply { id: 4u32, ok: false, values: ["activity destroyed"], body: [] }
+    assert venule.permission_reply(failed) == .Err("activity destroyed")
+    assert match venule.open_settings_reply(failed) {
         .Err(e) => e == "activity destroyed"
         .Ok(()) => false
     }

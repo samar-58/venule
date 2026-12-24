@@ -8,7 +8,7 @@
 ///   - "not set up" when neither biometrics nor a device passcode is configured
 ///   - "unavailable" when authentication hardware is missing, unavailable or locked out
 ///   - "failed: ..." for any other failure
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show)
 pub enum BiometricError {

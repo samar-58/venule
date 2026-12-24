@@ -68,7 +68,7 @@ describe("bridge protocol", () => {
     expect(() => bridge.fail(request, "", "missing code")).toThrow("Module errors require a code and message");
   });
 
-  test("round-trips the Blood Mobile binary wire format and rejects truncated frames", () => {
+  test("round-trips the Venule binary wire format and rejects truncated frames", () => {
     expect(HOST_EVENT.REPLY).toBe(100);
     expect(REQUEST_BITS.HANDLES_BACK).toBe(8);
 

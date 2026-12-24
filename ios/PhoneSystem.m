@@ -4,7 +4,7 @@
 
 static void handleWatchNetwork(PhoneCall *call) {
     nw_path_monitor_t monitor = nw_path_monitor_create();
-    dispatch_queue_t queue = dispatch_queue_create("dev.bloodmobile.network", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t queue = dispatch_queue_create("dev.venule.network", DISPATCH_QUEUE_SERIAL);
     __block NSString *lastOnline = nil;
     __block NSString *lastKind = nil;
     nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {

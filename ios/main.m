@@ -1,12 +1,12 @@
 #import <UIKit/UIKit.h>
-#import "BloodViewController.h"
+#import "VenuleViewController.h"
 #import "PhoneServices.h"
 
-@interface BloodAppDelegate : UIResponder <UIApplicationDelegate>
+@interface VenuleAppDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic) UIWindow *window;
 @end
 
-@implementation BloodAppDelegate
+@implementation VenuleAppDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     (void)application;
     (void)options;
@@ -14,7 +14,7 @@
     NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
         inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];
     self.window.rootViewController =
-        [[BloodViewController alloc] initWithSnapshotURL:[support URLByAppendingPathComponent:@"blood-state"]];
+        [[VenuleViewController alloc] initWithSnapshotURL:[support URLByAppendingPathComponent:@"venule-state"]];
     [self.window makeKeyAndVisible];
     return YES;
 }
@@ -37,6 +37,6 @@
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        return UIApplicationMain(argc, argv, nil, NSStringFromClass(BloodAppDelegate.class));
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass(VenuleAppDelegate.class));
     }
 }

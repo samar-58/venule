@@ -1,5 +1,5 @@
 /**
- * `bm guide` teaches the framework to people and coding agents. Everything but the basics is read from the
+ * `venule guide` teaches the framework to people and coding agents. Everything but the basics is read from the
  * comments and signatures of the installed code, so it can't fall behind it.
  */
 import { readdir } from "node:fs/promises";
@@ -12,15 +12,15 @@ export interface GuideTopic {
   readonly summary: string;
 }
 
-const BASICS = `# Writing a Blood Mobile app
+const BASICS = `# Writing a Venule app
 
 An app is one value. \`draw\` turns it into a screen, and \`on\` changes it when a message arrives.
 Nothing else holds state, and nothing blocks.
 
-    pub enum Msg { Refresh, Reply { reply: blood_mobile_host.Reply }, Look { dark: bool } }
+    pub enum Msg { Refresh, Reply { reply: venule.Reply }, Look { dark: bool } }
 
     pub struct App {
-        phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+        phone: venule.Phone = venule.Phone.new()
         request: u32 = 0u32
         theme: ui.tokens.Theme = .Dark
         news: str = "Nothing yet"
@@ -28,10 +28,10 @@ Nothing else holds state, and nothing blocks.
 
     pub fn App.open(_saved: [u8]) -> App { App {} } // \`_saved\` is what \`save\` last returned.
 
-    impl blood_mobile_host.MobileApp<Msg> for App {
+    impl venule.MobileApp<Msg> for App {
         fn save(_s: App) -> Vec<u8> { [] }
-        fn requests(mut s: App) -> Vec<blood_mobile_host.Request> { s.phone.take() }
-        fn receive(_s: App, event: blood_mobile_host.PhoneEvent) -> Option<Msg> {
+        fn requests(mut s: App) -> Vec<venule.Request> { s.phone.take() }
+        fn receive(_s: App, event: venule.PhoneEvent) -> Option<Msg> {
             match event {
                 .Reply { reply } => .Some(.Reply { reply: reply.clone() })
                 .Appearance { dark, .. } => .Some(.Look { dark })
@@ -51,7 +51,7 @@ Nothing else holds state, and nothing blocks.
             match msg {
                 .Refresh => { s.request = s.phone.http_get("https://example.com") }
                 .Reply { reply } => {
-                    if reply.id == s.request && blood_mobile_host.http_reply(reply) is .Ok(r) { s.news = r.text() }
+                    if reply.id == s.request && venule.http_reply(reply) is .Ok(r) { s.news = r.text() }
                 }
                 .Look { dark } => { s.theme = if dark { .Dark } else { .Light } }
             }
@@ -78,10 +78,10 @@ Nothing else holds state, and nothing blocks.
 
 ## Checking your work, fastest first
 1. \`blood check --all-errors\` finds mistakes in a second or two.
-2. \`blood test\` runs the app without a phone. \`bm guide testing\` shows how to tap, type and answer requests.
-3. \`bm dev --platform ios\` or \`android\` runs it and reloads within seconds of a save.
-4. \`bm build --platform ios\` or \`android\`. Add \`--release\` for the app people get.
-Every \`bm\` command takes \`--json\`. Look at the app on both platforms before calling it done.
+2. \`blood test\` runs the app without a phone. \`venule guide testing\` shows how to tap, type and answer requests.
+3. \`venule dev --platform ios\` or \`android\` runs it and reloads within seconds of a save.
+4. \`venule build --platform ios\` or \`android\`. Add \`--release\` for the app people get.
+Every \`venule\` command takes \`--json\`. Look at the app on both platforms before calling it done.
 `;
 
 /** Lists every `pub` item in a Blood source file with the comment above it. */

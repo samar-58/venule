@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -9,8 +9,8 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.BatteryManager;
 import android.os.Build;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.util.Locale;
 
 /** Live network and battery status. Wire formats are in examples/host/system.blood. */
@@ -18,7 +18,7 @@ public final class SystemState {
     private SystemState() {}
 
     public static void watchNetwork(Call call) {
-        ConnectivityManager cm = BloodActivity.current().getSystemService(ConnectivityManager.class);
+        ConnectivityManager cm = VenuleActivity.current().getSystemService(ConnectivityManager.class);
         if (cm == null) { call.fail("unavailable"); return; }
 
         String[] last = new String[2];
@@ -60,7 +60,7 @@ public final class SystemState {
     }
 
     public static void watchBattery(Call call) {
-        Context app = BloodActivity.current().getApplicationContext();
+        Context app = VenuleActivity.current().getApplicationContext();
         String[] last = new String[2];
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) { emitBattery(call, intent, last); }

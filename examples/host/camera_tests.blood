@@ -1,7 +1,7 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 struct CameraHarness {
-    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    phone: venule.Phone = venule.Phone.new()
     last_id: u32 = 0u32
     status: str = "idle"
 }
@@ -9,7 +9,7 @@ struct CameraHarness {
 enum CamMsg {
     Take
     Pick
-    Replied { reply: blood_mobile_host.Reply }
+    Replied { reply: venule.Reply }
 }
 
 impl ui.App<CamMsg> for CameraHarness {
@@ -26,7 +26,7 @@ impl ui.App<CamMsg> for CameraHarness {
             .Take => { s.last_id = s.phone.take_photo(1024u32) }
             .Pick => { s.last_id = s.phone.pick_photo(800u32) }
             .Replied { reply } => {
-                s.status = match blood_mobile_host.photo_reply(reply) {
+                s.status = match venule.photo_reply(reply) {
                     .Ok(photo) => "photo:${photo.width}x${photo.height}:${photo.jpeg.len()}"
                     .Err(.Cancelled) => "cam:cancelled"
                     .Err(.Unavailable { reason }) => "cam:unavailable:${reason}"
@@ -38,10 +38,10 @@ impl ui.App<CamMsg> for CameraHarness {
     }
 }
 
-impl blood_mobile_host.MobileApp<CamMsg> for CameraHarness {
+impl venule.MobileApp<CamMsg> for CameraHarness {
     fn save(_s: CameraHarness) -> Vec<u8> { [] }
-    fn requests(mut s: CameraHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
-    fn receive(s: CameraHarness, event: blood_mobile_host.PhoneEvent) -> Option<CamMsg> {
+    fn requests(mut s: CameraHarness) -> Vec<venule.Request> { s.phone.take() }
+    fn receive(s: CameraHarness, event: venule.PhoneEvent) -> Option<CamMsg> {
         match event {
             .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
             _ => .None
@@ -50,7 +50,7 @@ impl blood_mobile_host.MobileApp<CamMsg> for CameraHarness {
 }
 
 test "camera wrappers round-trip success, cancel, unavailable and denied through TestPhone" {
-    let phone = blood_mobile_host.TestPhone.start<CameraHarness, CamMsg>(CameraHarness {}, 390.0, 844.0)
+    let phone = venule.TestPhone.start<CameraHarness, CamMsg>(CameraHarness {}, 390.0, 844.0)
 
     assert phone.tap("Take Photo")
     assert phone.requests[0u64].service == "camera.take"
@@ -78,18 +78,18 @@ test "camera wrappers round-trip success, cancel, unavailable and denied through
 }
 
 test "photo_reply rejects malformed dimensions and non-JPEG bodies" {
-    let short = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["640"], body: [0xFFu8, 0xD8u8] }
-    assert blood_mobile_host.photo_reply(short) is .Err(.Failed { .. })
+    let short = venule.Reply { id: 1u32, ok: true, values: ["640"], body: [0xFFu8, 0xD8u8] }
+    assert venule.photo_reply(short) is .Err(.Failed { .. })
 
-    let zero_dim = blood_mobile_host.Reply { id: 2u32, ok: true, values: ["0", "480"], body: [0xFFu8, 0xD8u8] }
-    assert blood_mobile_host.photo_reply(zero_dim) is .Err(.Failed { .. })
+    let zero_dim = venule.Reply { id: 2u32, ok: true, values: ["0", "480"], body: [0xFFu8, 0xD8u8] }
+    assert venule.photo_reply(zero_dim) is .Err(.Failed { .. })
 
-    let bad_num = blood_mobile_host.Reply { id: 3u32, ok: true, values: ["wide", "480"], body: [0xFFu8, 0xD8u8] }
-    assert blood_mobile_host.photo_reply(bad_num) is .Err(.Failed { .. })
+    let bad_num = venule.Reply { id: 3u32, ok: true, values: ["wide", "480"], body: [0xFFu8, 0xD8u8] }
+    assert venule.photo_reply(bad_num) is .Err(.Failed { .. })
 
-    let not_jpeg = blood_mobile_host.Reply { id: 4u32, ok: true, values: ["100", "100"], body: [0x89u8, 0x50u8] }
-    assert blood_mobile_host.photo_reply(not_jpeg) is .Err(.Failed { .. })
+    let not_jpeg = venule.Reply { id: 4u32, ok: true, values: ["100", "100"], body: [0x89u8, 0x50u8] }
+    assert venule.photo_reply(not_jpeg) is .Err(.Failed { .. })
 
-    let empty_body = blood_mobile_host.Reply { id: 5u32, ok: true, values: ["100", "100"], body: [] }
-    assert blood_mobile_host.photo_reply(empty_body) is .Err(.Failed { .. })
+    let empty_body = venule.Reply { id: 5u32, ok: true, values: ["100", "100"], body: [] }
+    assert venule.photo_reply(empty_body) is .Err(.Failed { .. })
 }

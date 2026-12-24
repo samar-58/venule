@@ -1,5 +1,5 @@
 {
-  "name": "blood-mobile",
+  "name": "venule",
   "version": "0.0.1",
   "private": true,
   "description": "An Expo-style mobile application layer for the Blood language",
@@ -12,7 +12,7 @@
     "modules/*"
   ],
   "scripts": {
-    "bm": "node tools/cli/src/index.ts",
+    "venule": "node tools/cli/src/index.ts",
     "bench": "node tools/cli/src/index.ts bench --json",
     "bench:check": "node tools/cli/src/index.ts bench --trace tools/bench/fixtures/counter.trace.json --baseline tools/bench/fixtures/counter.baseline.synthetic.json --thresholds tools/bench/fixtures/counter.thresholds.synthetic.json --json",
     "bench:capture:ios": "node tools/cli/src/index.ts bench --capture ios --json",

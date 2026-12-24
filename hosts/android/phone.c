@@ -9,7 +9,7 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
-#define PHONE_LOG(...) __android_log_print(ANDROID_LOG_ERROR, "BloodPhone", __VA_ARGS__)
+#define PHONE_LOG(...) __android_log_print(ANDROID_LOG_ERROR, "VenulePhone", __VA_ARGS__)
 // Slow downloads can hold a worker for a minute each, so there have to be enough for storage and pictures too.
 #define PHONE_WORKER_COUNT 32u
 
@@ -30,7 +30,7 @@ struct PhoneCall {
     void (*cancel)(PhoneCall *call);
     uint32_t refs;     // 1 while active in g_active_calls, +1 while a cancel callback is running.
     bool finished;     // Set once a terminal reply or abandon has removed it from g_active_calls.
-    bool java_owned;   // Handed to dev.bloodmobile.Native.
+    bool java_owned;   // Handed to dev.venule.Native.
     PhoneCall *next;   // Linked in g_active_calls, guarded by g_lock.
 };
 

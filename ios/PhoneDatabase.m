@@ -92,15 +92,15 @@ static NSString *sqliteError(sqlite3 *db) {
 
 // ---- Per-database serial handle -----------------------------------------------------------------
 
-@interface BloodDb : NSObject
+@interface VenuleDb : NSObject
 @property(nonatomic) sqlite3 *db;
 @property(nonatomic, strong) dispatch_queue_t queue;
 @end
-@implementation BloodDb
+@implementation VenuleDb
 @end
 
-static NSMutableDictionary<NSNumber *, BloodDb *> *openDbs(void) {
-    static NSMutableDictionary<NSNumber *, BloodDb *> *map;
+static NSMutableDictionary<NSNumber *, VenuleDb *> *openDbs(void) {
+    static NSMutableDictionary<NSNumber *, VenuleDb *> *map;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ map = [NSMutableDictionary dictionary]; });
     return map;
@@ -112,14 +112,14 @@ static NSURL *dbDirectory(void) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *support = [fm URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask
         appropriateForURL:nil create:YES error:nil];
-    NSURL *dir = [support URLByAppendingPathComponent:@"blood-db" isDirectory:YES];
+    NSURL *dir = [support URLByAppendingPathComponent:@"venule-db" isDirectory:YES];
     [fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
     return dir;
 }
 
-static BloodDb *lookupDb(PhoneCall *call) {
+static VenuleDb *lookupDb(PhoneCall *call) {
     uint32_t dbId = (uint32_t)[call arg:0].longLongValue;
-    BloodDb *entry = openDbs()[@(dbId)];
+    VenuleDb *entry = openDbs()[@(dbId)];
     if (!entry) [call failWithReason:@"database not open"];
     return entry;
 }
@@ -135,8 +135,8 @@ static void handleDbOpen(PhoneCall *call) {
         ? @":memory:"
         : [dbDirectory() URLByAppendingPathComponent:[name stringByAppendingString:@".sqlite"] isDirectory:NO].path;
     uint32_t dbId = ++g_nextDbId;
-    NSString *qLabel = [NSString stringWithFormat:@"blood.db.%u", dbId];
-    BloodDb *entry = [[BloodDb alloc] init];
+    NSString *qLabel = [NSString stringWithFormat:@"venule.db.%u", dbId];
+    VenuleDb *entry = [[VenuleDb alloc] init];
     entry.queue = dispatch_queue_create(qLabel.UTF8String, DISPATCH_QUEUE_SERIAL);
     openDbs()[@(dbId)] = entry;
 
@@ -163,7 +163,7 @@ static void handleDbOpen(PhoneCall *call) {
 
 static void handleDbClose(PhoneCall *call) {
     uint32_t dbId = (uint32_t)[call arg:0].longLongValue;
-    BloodDb *entry = openDbs()[@(dbId)];
+    VenuleDb *entry = openDbs()[@(dbId)];
     if (!entry) { [call failWithReason:@"database not open"]; return; }
     [openDbs() removeObjectForKey:@(dbId)];
     dispatch_async(entry.queue, ^{
@@ -176,7 +176,7 @@ static void handleDbClose(PhoneCall *call) {
 }
 
 static void handleDbRun(PhoneCall *call) {
-    BloodDb *entry = lookupDb(call);
+    VenuleDb *entry = lookupDb(call);
     if (!entry) return;
     NSString *sql = [call arg:1];
     NSData *body = call.body ?: [NSData data];
@@ -208,7 +208,7 @@ static void handleDbRun(PhoneCall *call) {
 }
 
 static void handleDbQuery(PhoneCall *call) {
-    BloodDb *entry = lookupDb(call);
+    VenuleDb *entry = lookupDb(call);
     if (!entry) return;
     NSString *sql = [call arg:1];
     NSData *body = call.body ?: [NSData data];
@@ -279,7 +279,7 @@ static void handleDbQuery(PhoneCall *call) {
 }
 
 static void handleDbBatch(PhoneCall *call) {
-    BloodDb *entry = lookupDb(call);
+    VenuleDb *entry = lookupDb(call);
     if (!entry) return;
     NSData *body = call.body ?: [NSData data];
     dispatch_async(entry.queue, ^{
@@ -343,9 +343,9 @@ __attribute__((constructor)) static void registerDatabaseServices(void) {
                                                      queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *note) {
         (void)note;
-        NSDictionary<NSNumber *, BloodDb *> *all = [openDbs() copy];
+        NSDictionary<NSNumber *, VenuleDb *> *all = [openDbs() copy];
         [openDbs() removeAllObjects];
-        for (BloodDb *entry in all.allValues) {
+        for (VenuleDb *entry in all.allValues) {
             dispatch_sync(entry.queue, ^{
                 if (entry.db) { sqlite3_close_v2(entry.db); entry.db = NULL; }
             });

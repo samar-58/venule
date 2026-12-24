@@ -128,7 +128,7 @@ describe("benchmark harness", () => {
           platform: "ios",
           device: "Synthetic",
           os_version: "18.0",
-          app: "blood-counter",
+          app: "venule-counter",
           build_mode: "release",
           clock: "mach_continuous_time",
           captured_at: "2026-12-23T16:00:00Z",
@@ -143,7 +143,7 @@ describe("benchmark harness", () => {
           platform: "web",
           device: "Test Device",
           os_version: "18.0",
-          app: "blood-counter",
+          app: "venule-counter",
           build_mode: "release",
           clock: "mach_continuous_time",
           captured_at: "2026-12-23T16:00:00Z",
@@ -158,7 +158,7 @@ describe("benchmark harness", () => {
           platform: "ios",
           device: "Test Device",
           os_version: "18.0",
-          app: "blood-counter",
+          app: "venule-counter",
           build_mode: "release",
           clock: "mach_continuous_time",
           captured_at: "2026-02-31T00:00:00Z",
@@ -183,7 +183,7 @@ describe("benchmark harness", () => {
       platform: "ios",
       device: "Test Hardware",
       os_version: "18.2",
-      app: "blood-counter",
+      app: "venule-counter",
       build_mode: "release",
       clock: "mach_continuous_time",
       captured_at: "2026-12-23T16:00:00.125Z",
@@ -208,7 +208,7 @@ describe("benchmark harness", () => {
     expect(validateReport(report)).toEqual(report);
   });
 
-  test("validates baseline reports including bm bench CLI envelope and rejects malformed baselines", async () => {
+  test("validates baseline reports including venule bench CLI envelope and rejects malformed baselines", async () => {
     const fixture = await Bun.file(`${import.meta.dir}/../fixtures/counter.trace.json`).json();
     const report = benchmark({ trace: validateTrace(fixture), artifactBytes: 4096 });
 

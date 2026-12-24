@@ -1,10 +1,10 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.provider.CalendarContract;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 
 /** System calendar event editor screen. Wire format: examples/host/contacts.blood. */
 public final class Calendar {
@@ -30,7 +30,7 @@ public final class Calendar {
         if (!notes.isEmpty()) intent.putExtra(CalendarContract.Events.DESCRIPTION, notes);
 
         try {
-            BloodActivity.current().startActivity(intent);
+            VenuleActivity.current().startActivity(intent);
             call.reply();
         } catch (ActivityNotFoundException e) {
             call.fail("unavailable");

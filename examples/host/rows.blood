@@ -1,10 +1,10 @@
 /// Lists of any length. Only the rows near the screen exist, and scrolling redraws them without
 /// calling the app's `draw` until new ones are needed.
 ///
-///     blood_mobile_host.rows(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, s.songs.len(), 64.0, |mut v, i| {
+///     venule.rows(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, s.songs.len(), 64.0, |mut v, i| {
 ///         draw_song(mut v, s.songs[i])
 ///     })
-namespace blood_mobile_host
+namespace venule
 
 /// How far past each edge of the screen rows are drawn, in points. More means drawing them less often.
 const AHEAD: f32 = 320.0

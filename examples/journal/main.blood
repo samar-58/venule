@@ -1,8 +1,8 @@
 /// A journal that uses most of what a phone offers: photos, location, storage, the network, sharing,
-/// haptics and navigation. To run it, `bm init ../journal --name journal`, copy this directory's main,
+/// haptics and navigation. To run it, `venule init ../journal --name journal`, copy this directory's main,
 /// android and ios sources over the new project's `examples/journal/`, and uncomment the camera and
 /// location permissions in its hosts/android/AndroidManifest.xml.
-namespace blood_mobile.journal
+namespace apps.journal
 
 /// Where an entry was written.
 @derive(Eq, Show, Copy, std.Json)
@@ -42,7 +42,7 @@ pub enum Wait {
 }
 
 @derive(Eq, Show, Copy)
-pub struct Loaded { id: u64, picture: blood_mobile_host.Picture }
+pub struct Loaded { id: u64, picture: venule.Picture }
 
 @derive(Eq, Show)
 pub enum Weather {
@@ -53,18 +53,18 @@ pub enum Weather {
 }
 
 pub struct App {
-    pub phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
-    pub pending: blood_mobile_host.Pending<Wait> = blood_mobile_host.Pending.new<Wait>()
-    pub tabs: blood_mobile_host.Tabs = blood_mobile_host.Tabs.new(2u64)
-    pub stack: blood_mobile_host.Stack<Route> = blood_mobile_host.Stack.new<Route>(.List)
-    pub composer: blood_mobile_host.Sheet<bool> = blood_mobile_host.Sheet.closed<bool>()
+    pub phone: venule.Phone = venule.Phone.new()
+    pub pending: venule.Pending<Wait> = venule.Pending.new<Wait>()
+    pub tabs: venule.Tabs = venule.Tabs.new(2u64)
+    pub stack: venule.Stack<Route> = venule.Stack.new<Route>(.List)
+    pub composer: venule.Sheet<bool> = venule.Sheet.closed<bool>()
     /// Oldest first.
     pub entries: Vec<Entry> = []
     pub loaded: bool = false
     pub pictures: Vec<Loaded> = []
     pub draft: ui.TextField = ui.TextField {}
     pub draft_photo: Vec<u8> = []
-    pub draft_preview: Option<blood_mobile_host.Picture> = .None
+    pub draft_preview: Option<venule.Picture> = .None
     pub draft_place: Option<Place> = .None
     pub notice: str = ""
     pub theme: ui.tokens.Theme = .Dark
@@ -73,7 +73,7 @@ pub struct App {
 
 pub enum Msg {
     Look { dark: bool }
-    Reply { reply: blood_mobile_host.Reply }
+    Reply { reply: venule.Reply }
     Back
     SelectTab { index: u64 }
     Compose
@@ -106,7 +106,7 @@ fn App.find(s: App, id: u64) -> Option<u64> {
     .None
 }
 
-fn App.picture(s: App, id: u64) -> Option<blood_mobile_host.Picture> {
+fn App.picture(s: App, id: u64) -> Option<venule.Picture> {
     for loaded in s.pictures { if loaded.id == id { return .Some(loaded.picture) } }
     .None
 }
@@ -160,13 +160,13 @@ fn App.delete(mut s: App, id: u64) {
     let _ = s.stack.pop()
 }
 
-fn App.receive_reply(mut s: App, reply: blood_mobile_host.Reply) {
+fn App.receive_reply(mut s: App, reply: venule.Reply) {
     let .Some(wait) = s.pending.take(reply) else { return }
     match wait {
         .Saved => if !reply.ok { s.notice = "Couldn't save. Is the phone out of space?" }
         .Entries => {
             s.loaded = true
-            match blood_mobile_host.stored_reply(reply) {
+            match venule.stored_reply(reply) {
                 .Ok(.Some(bytes)) => {
                     let entries: Option<Vec<Entry>> = try std.json.decode_bytes<Vec<Entry>>(bytes[..])
                     if entries is .Some(found) { s.entries = found.clone() } else { s.notice = "The saved journal can't be read." }
@@ -179,7 +179,7 @@ fn App.receive_reply(mut s: App, reply: blood_mobile_host.Reply) {
             }
         }
         .NewPhoto => {
-            match blood_mobile_host.photo_reply(reply) {
+            match venule.photo_reply(reply) {
                 .Ok(photo) => {
                     s.notice = ""
                     s.draft_photo = photo.jpeg.clone()
@@ -192,31 +192,31 @@ fn App.receive_reply(mut s: App, reply: blood_mobile_host.Reply) {
             }
         }
         .Preview => {
-            if blood_mobile_host.picture_reply(reply) is .Ok(picture) {
+            if venule.picture_reply(reply) is .Ok(picture) {
                 if s.draft_preview is .Some(old) { let _ = s.phone.free_image(old) }
                 s.draft_preview = .Some(picture)
             }
         }
         .EntryPhoto { id } => {
-            if blood_mobile_host.picture_reply(reply) is .Ok(picture) { s.pictures.push(Loaded { id, picture }) }
+            if venule.picture_reply(reply) is .Ok(picture) { s.pictures.push(Loaded { id, picture }) }
         }
         // Using the camera or location without permission fails, so a refusal is reported there.
         .MayTakePhoto => s.pending.track(s.phone.take_photo(1600u32), .NewPhoto)
         .MayFindPlace => s.pending.track(s.phone.current_location(15_000u64), .NewPlace)
         .MayFindWeatherPlace => s.pending.track(s.phone.current_location(15_000u64), .WeatherPlace)
         .NewPlace => {
-            match blood_mobile_host.location_reply(reply) {
+            match venule.location_reply(reply) {
                 .Ok(at) => { s.notice = ""; s.draft_place = .Some(Place { latitude: at.latitude, longitude: at.longitude }) }
                 .Err(reason) => { s.notice = place_problem(reason) }
             }
         }
         .WeatherPlace => {
-            match blood_mobile_host.location_reply(reply) {
+            match venule.location_reply(reply) {
                 .Ok(at) => s.fetch_weather(Place { latitude: at.latitude, longitude: at.longitude })
                 .Err(reason) => { s.weather = .Failed { why: place_problem(reason) } }
             }
         }
-        .Weather => { s.weather = read_weather(blood_mobile_host.http_reply(reply)) }
+        .Weather => { s.weather = read_weather(venule.http_reply(reply)) }
     }
 }
 
@@ -237,7 +237,7 @@ struct Current { temperature_2m: f64, wind_speed_10m: f64 }
 @derive(std.Json)
 struct Forecast { latitude: f64, longitude: f64, current: Current }
 
-fn read_weather(result: Result<blood_mobile_host.HttpResponse, blood_mobile_host.HttpError>) -> Weather {
+fn read_weather(result: Result<venule.HttpResponse, venule.HttpError>) -> Weather {
     match result {
         .Ok(response) => {
             let forecast: Option<Forecast> = try std.json.decode_bytes<Forecast>(response.body[..])
@@ -255,7 +255,7 @@ pub fn on(mut s: App, msg: Msg) {
     match msg {
         .Look { dark } => { s.theme = if dark { .Dark } else { .Light } }
         .Reply { reply } => s.receive_reply(reply)
-        .Back => { let _ = blood_mobile_host.nav_back(mut s.stack, mut s.composer) }
+        .Back => { let _ = venule.nav_back(mut s.stack, mut s.composer) }
         .SelectTab { index } => {
             let _ = s.tabs.select(index)
             if index == 1u64 && s.weather is .None { on(mut s, .CheckWeather) }
@@ -311,7 +311,7 @@ fn look(mut v: ui.View<Msg>, theme: ui.tokens.Theme) -> Look {
 
 fn place_text(place: Place) -> str { "${rough(place.latitude)}, ${rough(place.longitude)}" }
 
-fn draw_photo(mut v: ui.View<Msg>, look: Look, picture: blood_mobile_host.Picture, width: f32, height: f32) {
+fn draw_photo(mut v: ui.View<Msg>, look: Look, picture: venule.Picture, width: f32, height: f32) {
     v.image_styled("photo", picture.fit(width, height), picture.image, look.photo)
 }
 
@@ -323,7 +323,7 @@ fn draw_list(s: App, mut v: ui.View<Msg>, look: Look) {
         }
         for back in 1u64..=s.entries.len() {
             let entry = s.entries[s.entries.len() - back]
-            blood_mobile_host.tappable(
+            venule.tappable(
                 mut v, "entry-${entry.id}", entry.title, 0u8, ui.Box { w: .Fill, h: .Hug, min_h: 64.0 }, look.card, .Open { id: entry.id },
             ) { mut v =>
                 v.row("row", ui.Box { w: .Fill, h: .Hug, min_h: 64.0, gap: 12.0, align: .Center, pad: ui.Insets.all(12.0) }) { mut v =>
@@ -388,13 +388,13 @@ fn draw_composer(s: App, mut v: ui.View<Msg>, look: Look) {
 fn draw(s: App, mut v: ui.View<Msg>) {
     let look = look(mut v, s.theme)
     let items = [
-        blood_mobile_host.TabItem { icon: "book", label: "Journal" }
-        blood_mobile_host.TabItem { icon: "sun.max", label: "Weather" }
+        venule.TabItem { icon: "book", label: "Journal" }
+        venule.TabItem { icon: "sun.max", label: "Weather" }
     ]
     v.stack("root", ui.Box.fill()) { mut v =>
-        blood_mobile_host.tab_scaffold(mut v, "tabs", s.tabs, items, s.theme, { index => Msg.SelectTab { index } }) { mut v, tab =>
+        venule.tab_scaffold(mut v, "tabs", s.tabs, items, s.theme, { index => Msg.SelectTab { index } }) { mut v, tab =>
             if tab == 0u64 {
-                blood_mobile_host.nav_stack_with_trailing(
+                venule.nav_stack_with_trailing(
                     mut v, "journal", s.stack, .Back, s.theme,
                     { route => match route { .List => "Journal", .Read { .. } => "Entry" } },
                     { mut v, route => if route is .List { v.button_box("new", "New", .Hug, .Hug, look.button, .Compose) } },
@@ -406,22 +406,22 @@ fn draw(s: App, mut v: ui.View<Msg>) {
                     },
                 )
             } else {
-                blood_mobile_host.nav_header(mut v, "header", "Weather", .None, s.theme) { mut _v => }
+                venule.nav_header(mut v, "header", "Weather", .None, s.theme) { mut _v => }
                 draw_weather(s, mut v, look)
             }
         }
-        blood_mobile_host.nav_sheet(mut v, "composer", s.composer, .Cancel, s.theme, { _open => "New entry" }) { mut v, _open =>
+        venule.nav_sheet(mut v, "composer", s.composer, .Cancel, s.theme, { _open => "New entry" }) { mut v, _open =>
             draw_composer(s, mut v, look)
         }
     }
 }
 
-impl blood_mobile_host.MobileApp<Msg> for App {
+impl venule.MobileApp<Msg> for App {
     fn save(s: App) -> Vec<u8> { std.bytes.of_str(s.draft.value) }
 
-    fn requests(mut s: App) -> Vec<blood_mobile_host.Request> { s.phone.take() }
+    fn requests(mut s: App) -> Vec<venule.Request> { s.phone.take() }
 
-    fn receive(s: App, event: blood_mobile_host.PhoneEvent) -> Option<Msg> {
+    fn receive(s: App, event: venule.PhoneEvent) -> Option<Msg> {
         match event {
             .Reply { reply } => .Some(.Reply { reply: reply.clone() })
             .Appearance { dark, .. } => .Some(.Look { dark })
@@ -433,11 +433,11 @@ impl blood_mobile_host.MobileApp<Msg> for App {
 }
 
 impl ui.App<Msg> for App {
-    fn draw(s: App, mut v: ui.View<Msg>) { blood_mobile.journal.draw(s, mut v) }
-    fn on(mut s: App, msg: Msg, mut _cmds: ui.Cmds<Msg>) { blood_mobile.journal.on(mut s, msg) }
+    fn draw(s: App, mut v: ui.View<Msg>) { apps.journal.draw(s, mut v) }
+    fn on(mut s: App, msg: Msg, mut _cmds: ui.Cmds<Msg>) { apps.journal.on(mut s, msg) }
 }
 
 pub fn main() -> u8 {
-    let phone = blood_mobile_host.TestPhone.start<App, Msg>(App.open(""), 390.0, 844.0)
+    let phone = venule.TestPhone.start<App, Msg>(App.open(""), 390.0, 844.0)
     if phone.shows("Journal") { 0u8 } else { 1u8 }
 }

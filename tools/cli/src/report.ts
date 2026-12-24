@@ -74,10 +74,10 @@ export function initText(result: InitResult, compiler: string | null): string {
     ...(compiler === null ? [] : ["Install the Blood compiler first:", `  ${compiler}`, ""]),
     "Run it, and see it change as you save:",
     ...(folder === "" ? [] : [`  cd ${folder}`]),
-    "  bm dev --platform ios",
-    "  bm dev --platform android",
+    "  venule dev --platform ios",
+    "  venule dev --platform android",
     "",
-    `The app is examples/${result.project.replaceAll("-", "_")}/main.blood. \`bm guide\` explains how to write one.`,
+    `The app is examples/${result.project.replaceAll("-", "_")}/main.blood. \`venule guide\` explains how to write one.`,
   ].join("\n");
 }
 

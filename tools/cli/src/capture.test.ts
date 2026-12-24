@@ -3,8 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  BLOOD_BENCH_EVENT_PREFIX,
-  BLOOD_BENCH_META_PREFIX,
+  VENULE_BENCH_EVENT_PREFIX,
+  VENULE_BENCH_META_PREFIX,
   BenchError,
 } from "../../bench/src/index.ts";
 import {
@@ -26,7 +26,7 @@ function iosTraceLog(overrides: Record<string, unknown> = {}): string {
       platform: "ios",
       device: "iPhone 17 Pro Max",
       os_version: "26.3",
-      app: "dev.bloodmobile.counter",
+      app: "dev.venule.counter",
       build_mode: "debug",
       clock: "clock_uptime_raw",
       captured_at: "2026-12-23T16:30:00Z",
@@ -34,14 +34,14 @@ function iosTraceLog(overrides: Record<string, unknown> = {}): string {
     ...overrides,
   };
   return [
-    `2026-12-23 16:30:00.010 Df BloodCounter[410:1] ${BLOOD_BENCH_META_PREFIX} ${JSON.stringify(meta)}`,
-    `2026-12-23 16:30:00.012 Df BloodCounter[410:1] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":200000}`,
-    `2026-12-23 16:30:00.015 Df BloodCounter[410:1] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"resume","at_us":210000}`,
-    `2026-12-23 16:30:00.025 Df BloodCounter[410:1] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":215000,"presented_us":223000}`,
-    `2026-12-23 16:30:00.026 Df BloodCounter[410:1] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"memory","at_us":223100,"bytes":16777216}`,
-    `2026-12-23 16:30:00.035 Df BloodCounter[410:1] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"input","at_us":230000}`,
-    `2026-12-23 16:30:00.043 Df BloodCounter[410:1] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":232000,"presented_us":239000}`,
-    `2026-12-23 16:30:00.050 Df BloodCounter[410:1] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"suspend","at_us":245000}`,
+    `2026-12-23 16:30:00.010 Df VenuleCounter[410:1] ${VENULE_BENCH_META_PREFIX} ${JSON.stringify(meta)}`,
+    `2026-12-23 16:30:00.012 Df VenuleCounter[410:1] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":200000}`,
+    `2026-12-23 16:30:00.015 Df VenuleCounter[410:1] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"resume","at_us":210000}`,
+    `2026-12-23 16:30:00.025 Df VenuleCounter[410:1] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":215000,"presented_us":223000}`,
+    `2026-12-23 16:30:00.026 Df VenuleCounter[410:1] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"memory","at_us":223100,"bytes":16777216}`,
+    `2026-12-23 16:30:00.035 Df VenuleCounter[410:1] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"input","at_us":230000}`,
+    `2026-12-23 16:30:00.043 Df VenuleCounter[410:1] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":232000,"presented_us":239000}`,
+    `2026-12-23 16:30:00.050 Df VenuleCounter[410:1] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"suspend","at_us":245000}`,
   ].join("\n");
 }
 
@@ -108,7 +108,7 @@ describe("live simulator and device trace capture", () => {
       platform: "ios",
       target: "SIM-UDID-2",
       hostTracePath: "tmp/bench.ndjson",
-      provenance: { app: "dev.bloodmobile.counter" },
+      provenance: { app: "dev.venule.counter" },
       runner,
       readFile: async (path) => {
         readPath = path;
@@ -147,7 +147,7 @@ describe("live simulator and device trace capture", () => {
 
   test("captures Android emulator logcat with automatic simulator provenance and blocks device spoofing", async () => {
     const androidLog = [
-      `${BLOOD_BENCH_META_PREFIX} ${JSON.stringify({
+      `${VENULE_BENCH_META_PREFIX} ${JSON.stringify({
         protocol: 1,
         source: "simulator",
         frame_budget_us: 16667,
@@ -155,16 +155,16 @@ describe("live simulator and device trace capture", () => {
           platform: "android",
           device: "sdk_gphone64_arm64",
           os_version: "15",
-          app: "dev.bloodmobile.counter",
+          app: "dev.venule.counter",
           build_mode: "debug",
           clock: "clock_monotonic",
           captured_at: "2026-12-23T16:40:00Z",
         },
       })}`,
-      `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":100000}`,
-      `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"resume","at_us":115000}`,
-      `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":120000,"presented_us":129000}`,
-      `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"memory","at_us":129500,"bytes":33554432}`,
+      `${VENULE_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":100000}`,
+      `${VENULE_BENCH_EVENT_PREFIX} {"kind":"resume","at_us":115000}`,
+      `${VENULE_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":120000,"presented_us":129000}`,
+      `${VENULE_BENCH_EVENT_PREFIX} {"kind":"memory","at_us":129500,"bytes":33554432}`,
     ].join("\n");
 
     const runner: CommandRunner = async (cmd) => {
@@ -244,16 +244,16 @@ describe("live simulator and device trace capture", () => {
       platform: "android",
       device: "Pixel 9",
       os_version: "15",
-      app: "dev.bloodmobile.counter",
+      app: "dev.venule.counter",
       build_mode: "release",
       clock: "clock_monotonic",
     });
   });
 });
 
-describe("bm bench --ingest CLI workflow", () => {
+describe("venule bench --ingest CLI workflow", () => {
   test("ingests host logs, writes normalized trace JSON, and passes a non-synthetic simulator threshold gate", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood-bench-ingest-"));
+    const temp = await mkdtemp(join(tmpdir(), "venule-bench-ingest-"));
     try {
       const rawLogPath = join(temp, "ios-sim.log");
       const traceOutPath = join(temp, "ios-sim.trace.json");
@@ -307,7 +307,7 @@ describe("bm bench --ingest CLI workflow", () => {
       expect(payload.evaluation.passed).toBe(true);
       expect(payload.evaluation.synthetic).toBe(false);
 
-      // The written normalized trace round-trips through `bm bench --trace` with baseline comparison
+      // The written normalized trace round-trips through `venule bench --trace` with baseline comparison
       const replay =
         await Bun.$`node ${entry} bench --trace ${traceOutPath} --artifact ${artifactPath} --baseline ${reportOutPath} --thresholds ${policyPath} --fail-on-regression --json`
           .quiet()
@@ -326,7 +326,7 @@ describe("bm bench --ingest CLI workflow", () => {
   });
 
   test("rejects invalid ingestion combinations and provenance spoofing via CLI", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood-bench-ingest-err-"));
+    const temp = await mkdtemp(join(tmpdir(), "venule-bench-ingest-err-"));
     try {
       const rawLogPath = join(temp, "ios-sim.log");
       await Bun.write(rawLogPath, iosTraceLog());

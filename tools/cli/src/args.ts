@@ -1,4 +1,4 @@
-/** The public `bm` command surface: parsing, validation, and help all derive from `COMMANDS`. */
+/** The public `venule` command surface: parsing, validation, and help all derive from `COMMANDS`. */
 
 export interface OptionSpec {
   readonly name: `--${string}`;
@@ -23,7 +23,7 @@ export const COMMANDS = [
   { name: "doctor", summary: "Check the project, pinned toolchain, and platform SDKs (default)", options: [] },
   {
     name: "init",
-    summary: "Create a minimal Blood Mobile project scaffold",
+    summary: "Create a minimal Venule project scaffold",
     usageCode: "E_INIT_INPUT",
     options: [
       { name: "--out", value: "dir", summary: "Project directory (default: current directory)" },
@@ -38,7 +38,7 @@ export const COMMANDS = [
   {
     name: "guide",
     summary: "Explain how to write an app, one topic at a time",
-    options: [{ name: "--topic", value: "name", summary: "Topic to show, also as `bm guide <topic>` (default: basics and the list)" }],
+    options: [{ name: "--topic", value: "name", summary: "Topic to show, also as `venule guide <topic>` (default: basics and the list)" }],
   },
   { name: "inspect", summary: "Describe the renderer, hosts, and native modules", options: [] },
   {
@@ -57,7 +57,7 @@ export const COMMANDS = [
       { name: "--android", summary: "Shorthand for --platform android" },
       { name: "--device", summary: "iOS only: build for a physical iPhone instead of the simulator" },
       { name: "--release", summary: "Optimize the build. Android release builds need --keystore to be signed" },
-      { name: "--keystore", value: "path", summary: "Android only: sign with this keystore (password: $BLOOD_ANDROID_KEYSTORE_PASSWORD)" },
+      { name: "--keystore", value: "path", summary: "Android only: sign with this keystore (password: $VENULE_ANDROID_KEYSTORE_PASSWORD)" },
       { name: "--key-alias", value: "name", summary: "Android only: key to use from --keystore" },
       { name: "--verify-host", summary: "Android only: check host packaging without compiling the app" },
       { name: "--out", value: "path", summary: "Host executable, or mobile output directory (default: under build/)" },
@@ -66,7 +66,7 @@ export const COMMANDS = [
   {
     name: "run",
     summary: "Build the app for this machine, then launch it",
-    options: [{ name: "--out", value: "path", summary: "Host executable (default: build/blood-mobile-counter)" }],
+    options: [{ name: "--out", value: "path", summary: "Host executable (default: build/venule-counter)" }],
   },
   {
     name: "dev",
@@ -82,7 +82,7 @@ export const COMMANDS = [
     usageCode: "E_BENCH_INPUT",
     options: [
       { name: "--trace", value: "path", summary: "Normalized protocol-1 benchmark trace JSON" },
-      { name: "--ingest", value: "path", summary: "Raw host trace log (BLOOD_BENCH_EVENT) or Android framestats dump" },
+      { name: "--ingest", value: "path", summary: "Raw host trace log (VENULE_BENCH_EVENT) or Android framestats dump" },
       {
         name: "--capture",
         value: "platform",
@@ -187,7 +187,7 @@ function parseOptions(spec: CommandSpec & { readonly name: CommandName }, args: 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? "";
     if (!arg.startsWith("-")) {
-      // `bm init my-app` and `bm guide http` are shorthands. Other commands take options only.
+      // `venule init my-app` and `venule guide http` are shorthands. Other commands take options only.
       const shorthand = spec.name === "init" ? "--out" : spec.name === "guide" ? "--topic" : undefined;
       if (shorthand !== undefined && !values.has(shorthand)) {
         values.set(shorthand, arg);
@@ -250,7 +250,7 @@ export function helpText(name: CommandName | null): string {
   const spec = name === null ? undefined : findCommand(name);
   if (spec === undefined) {
     return [
-      "Usage: bm <command> [options]",
+      "Usage: venule <command> [options]",
       "",
       "Commands:",
       ...table(COMMANDS.map((command) => [command.name, command.summary] as const)),
@@ -258,8 +258,8 @@ export function helpText(name: CommandName | null): string {
       "Options:",
       ...table([
         [JSON_OPTION.name, JSON_OPTION.summary],
-        [HELP_OPTION.name, "Show help, or help for one command: bm <command> --help"],
-        ["--version", "Print the bm version"],
+        [HELP_OPTION.name, "Show help, or help for one command: venule <command> --help"],
+        ["--version", "Print the venule version"],
       ]),
       "",
       "Relative paths resolve from the project root.",
@@ -268,7 +268,7 @@ export function helpText(name: CommandName | null): string {
     ].join("\n");
   }
   return [
-    `Usage: bm ${spec.name} [options]`,
+    `Usage: venule ${spec.name} [options]`,
     "",
     spec.summary,
     "",

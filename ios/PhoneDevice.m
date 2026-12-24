@@ -8,11 +8,11 @@
 
 // ---- Location permission session ----------------------------------------------------------------
 
-@interface BloodLocationPermissionSession : NSObject <CLLocationManagerDelegate>
+@interface VenuleLocationPermissionSession : NSObject <CLLocationManagerDelegate>
 @property(nonatomic, strong) CLLocationManager *manager;
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic) BOOL finished;
-@property(nonatomic, copy) void (^onFinish)(BloodLocationPermissionSession *session);
+@property(nonatomic, copy) void (^onFinish)(VenuleLocationPermissionSession *session);
 @end
 
 static NSString *locationStatusString(CLAuthorizationStatus status) {
@@ -26,14 +26,14 @@ static NSString *locationStatusString(CLAuthorizationStatus status) {
     return @"denied";
 }
 
-@implementation BloodLocationPermissionSession
+@implementation VenuleLocationPermissionSession
 - (void)completeWithStatus:(NSString *)status {
     if (_finished) return;
     _finished = YES;
     _manager.delegate = nil;
     PhoneCall *call = _call;
     _call = nil;
-    void (^cleanup)(BloodLocationPermissionSession *) = _onFinish;
+    void (^cleanup)(VenuleLocationPermissionSession *) = _onFinish;
     _onFinish = nil;
     [call replyWithValues:@[status] body:nil];
     if (cleanup) cleanup(self);
@@ -46,8 +46,8 @@ static NSString *locationStatusString(CLAuthorizationStatus status) {
 }
 @end
 
-static NSMutableSet<BloodLocationPermissionSession *> *activeLocationPermissionSessions(void) {
-    static NSMutableSet<BloodLocationPermissionSession *> *sessions;
+static NSMutableSet<VenuleLocationPermissionSession *> *activeLocationPermissionSessions(void) {
+    static NSMutableSet<VenuleLocationPermissionSession *> *sessions;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ sessions = [NSMutableSet set]; });
     return sessions;
@@ -267,10 +267,10 @@ static void handlePermissionRequest(PhoneCall *call) {
             [call failWithReason:@"missing NSLocationWhenInUseUsageDescription"];
             return;
         }
-        BloodLocationPermissionSession *session = [[BloodLocationPermissionSession alloc] init];
+        VenuleLocationPermissionSession *session = [[VenuleLocationPermissionSession alloc] init];
         session.manager = manager;
         session.call = call;
-        session.onFinish = ^(BloodLocationPermissionSession *done) {
+        session.onFinish = ^(VenuleLocationPermissionSession *done) {
             [activeLocationPermissionSessions() removeObject:done];
         };
         [activeLocationPermissionSessions() addObject:session];

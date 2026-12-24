@@ -1,8 +1,8 @@
-namespace blood_mobile.journal_tests
+namespace apps.journal_tests
 
-fn open(saved: str, entries: str) -> blood_mobile_host.TestPhone<blood_mobile.journal.App, blood_mobile.journal.Msg> {
-    let phone = blood_mobile_host.TestPhone.start<blood_mobile.journal.App, blood_mobile.journal.Msg>(
-        blood_mobile.journal.App.open(std.bytes.of_str(saved)[..]), 390.0, 844.0,
+fn open(saved: str, entries: str) -> venule.TestPhone<apps.journal.App, apps.journal.Msg> {
+    let phone = venule.TestPhone.start<apps.journal.App, apps.journal.Msg>(
+        apps.journal.App.open(std.bytes.of_str(saved)[..]), 390.0, 844.0,
     )
     let found: str = if entries.is_empty() { "missing" } else { "found" }
     phone.reply(phone.requests[0u64].id, true, [found], std.bytes.of_str(entries))
@@ -10,13 +10,13 @@ fn open(saved: str, entries: str) -> blood_mobile_host.TestPhone<blood_mobile.jo
 }
 
 /// The newest request, which must be for `service`.
-fn last(phone: blood_mobile_host.TestPhone<blood_mobile.journal.App, blood_mobile.journal.Msg>, service: str) -> blood_mobile_host.Request {
+fn last(phone: venule.TestPhone<apps.journal.App, apps.journal.Msg>, service: str) -> venule.Request {
     let request = phone.requests[phone.requests.len() - 1u64].clone()
     assert request.service == service
     request
 }
 
-fn stored(phone: blood_mobile_host.TestPhone<blood_mobile.journal.App, blood_mobile.journal.Msg>, key: str) -> Option<str> {
+fn stored(phone: venule.TestPhone<apps.journal.App, apps.journal.Msg>, key: str) -> Option<str> {
     let value: Option<str> = .None
     for request in phone.requests {
         if request.service == "storage" && request.args == ["set", key.clone()] { value = .Some(std.text.from_utf8_lossy(request.body[..])) }
@@ -108,5 +108,5 @@ test "the weather tab explains what went wrong, then recovers" {
 test "an unfinished title survives the app being closed" {
     let phone = open("Half a thou", "")
     assert phone.tap("New")
-    assert std.text.from_utf8_lossy(blood_mobile_host.MobileApp.save(phone.app)[..]) == "Half a thou"
+    assert std.text.from_utf8_lossy(venule.MobileApp.save(phone.app)[..]) == "Half a thou"
 }

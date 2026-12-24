@@ -41,9 +41,9 @@ describe("structured manifest parsers", () => {
     expect(parsed["targets.android"]?.["abi"]).toEqual(["arm64-v8a", "x86_64"]);
   });
 
-  test("parses checked-in blood.mobile.toml and blood-toolchain.toml", async () => {
-    const mobile = parseMobileManifest(await Bun.file(join(root, "blood.mobile.toml")).text());
-    expect(mobile.app.name).toBe("blood-counter");
+  test("parses checked-in venule.toml and blood-toolchain.toml", async () => {
+    const mobile = parseMobileManifest(await Bun.file(join(root, "venule.toml")).text());
+    expect(mobile.app.name).toBe("venule-counter");
     expect(mobile.targets.ios.minimumOs).toBe("17.0");
     expect(mobile.targets.android.minimumApi).toBe(28);
     expect(mobile.targets.android.abi).toContain("arm64-v8a");
@@ -55,18 +55,18 @@ describe("structured manifest parsers", () => {
 
   test("parses package.blood ignoring comments and distinguishing top-level fields from deps", () => {
     const pkg = parseBloodPackage(`
-      // Commented out: entry: "blood_mobile.wrong.main"
+      // Commented out: entry: "apps.wrong.main"
       Package {
           name: "demo" // trailing comment
           toolchain: "0.0.20"
           src: "examples"
-          entry: "blood_mobile.demo.main"
+          entry: "apps.demo.main"
           ffi: .Some {
               value: Ffi {
                   symbols: [
                       // "ignored_symbol",
                       "blood_ios_open",
-                      "blood_mobile_request",
+                      "venule_request",
                   ]
               }
           }
@@ -80,19 +80,19 @@ describe("structured manifest parsers", () => {
     expect(pkg.name).toBe("demo");
     expect(pkg.toolchain).toBe("0.0.20");
     expect(pkg.src).toBe("examples");
-    expect(pkg.entry).toBe("blood_mobile.demo.main");
-    expect(pkg.ffiSymbols).toEqual(["blood_ios_open", "blood_mobile_request"]);
+    expect(pkg.entry).toBe("apps.demo.main");
+    expect(pkg.ffiSymbols).toEqual(["blood_ios_open", "venule_request"]);
     expect(pkg.deps).toEqual(["ui", "ui.android"]);
   });
 
   test("loads symmetric iOS host configuration from xcconfig, Info.plist, and package.blood", async () => {
     const ios = await loadIosHostConfig(root);
-    expect(ios.bundleIdentifier).toBe("dev.bloodmobile.counter");
+    expect(ios.bundleIdentifier).toBe("dev.venule.counter");
     expect(ios.deploymentTarget).toBe("17.0");
     expect(ios.sdkRoot).toBe("iphonesimulator");
     expect(ios.renderer).toBe("blood.pkg.ui.ios.metal");
     expect(ios.exports).toContain("blood_ios_open");
-    expect(ios.exports).toContain("blood_mobile_request");
+    expect(ios.exports).toContain("venule_request");
   });
 
   test("parses xcconfig ignoring // comments", () => {

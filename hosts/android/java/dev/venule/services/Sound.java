@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -13,8 +13,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -48,7 +48,7 @@ public final class Sound {
         }
     };
 
-    private static final BloodActivity.Lifecycle backgroundListener = () -> main.post(() -> {
+    private static final VenuleActivity.Lifecycle backgroundListener = () -> main.post(() -> {
         pauseAllPlayers(false);
         for (RecorderSession r : new ArrayList<>(recorders.values())) r.finishAndDeliver();
     });
@@ -83,7 +83,7 @@ public final class Sound {
         }
         if (!lifecycleRegistered) {
             lifecycleRegistered = true;
-            BloodActivity.addLifecycle(backgroundListener);
+            VenuleActivity.addLifecycle(backgroundListener);
         }
     }
 
@@ -236,7 +236,7 @@ public final class Sound {
     }
 
     public static void play(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         ensureInit(activity);
         String name = call.arg(0);
         boolean loop = "true".equals(call.arg(1));
@@ -258,7 +258,7 @@ public final class Sound {
                 source = Files.storedFile(appContext, name);
                 if (source == null) { call.fail("missing"); return; }
             } else {
-                File dir = new File(appContext.getCacheDir(), "blood-sound");
+                File dir = new File(appContext.getCacheDir(), "venule-sound");
                 dir.mkdirs();
                 temp = new File(dir, "play_" + UUID.randomUUID().toString().replace("-", "") + ".tmp");
                 try (FileOutputStream out = new FileOutputStream(temp)) {
@@ -424,7 +424,7 @@ public final class Sound {
     }
 
     public static void record(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         ensureInit(activity);
         if (!Permissions.granted(activity, "microphone")) { call.fail("permission denied"); return; }
 
@@ -432,7 +432,7 @@ public final class Sound {
         int limitSec = parsedLimit <= 0 ? 60 : (int) Math.min(3600L, parsedLimit);
         if (!requestFocus(true)) { call.fail("audio focus denied"); return; }
 
-        File dir = new File(appContext.getCacheDir(), "blood-sound");
+        File dir = new File(appContext.getCacheDir(), "venule-sound");
         dir.mkdirs();
         File outFile = new File(dir, "rec_" + UUID.randomUUID().toString().replace("-", "") + ".m4a");
 

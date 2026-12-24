@@ -8,21 +8,21 @@
 
 // ---- Contact picker -----------------------------------------------------------------------------
 
-@interface BloodContactSession : NSObject <CNContactPickerDelegate, UIAdaptivePresentationControllerDelegate>
+@interface VenuleContactSession : NSObject <CNContactPickerDelegate, UIAdaptivePresentationControllerDelegate>
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic, weak) UIViewController *picker;
 @property(nonatomic) BOOL finished;
-@property(nonatomic, copy) void (^onFinish)(BloodContactSession *session);
+@property(nonatomic, copy) void (^onFinish)(VenuleContactSession *session);
 @end
 
-@implementation BloodContactSession
+@implementation VenuleContactSession
 - (void)finishWithValues:(NSArray<NSString *> *)values error:(NSString *)error {
     if (_finished) return;
     _finished = YES;
     PhoneCall *call = _call;
     _call = nil;
     _picker = nil;
-    void (^done)(BloodContactSession *) = _onFinish;
+    void (^done)(VenuleContactSession *) = _onFinish;
     _onFinish = nil;
     if (error) [call failWithReason:error];
     else [call replyWithValues:values body:nil];
@@ -35,7 +35,7 @@
     UIViewController *picker = _picker;
     _picker = nil;
     _call = nil;
-    void (^done)(BloodContactSession *) = _onFinish;
+    void (^done)(VenuleContactSession *) = _onFinish;
     _onFinish = nil;
     if (picker.presentingViewController) [picker dismissViewControllerAnimated:YES completion:nil];
     if (done) done(self);
@@ -70,21 +70,21 @@
 
 // ---- Calendar event editor ----------------------------------------------------------------------
 
-@interface BloodEventSession : NSObject <EKEventEditViewDelegate, UIAdaptivePresentationControllerDelegate>
+@interface VenuleEventSession : NSObject <EKEventEditViewDelegate, UIAdaptivePresentationControllerDelegate>
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic, weak) UIViewController *editor;
 @property(nonatomic) BOOL finished;
-@property(nonatomic, copy) void (^onFinish)(BloodEventSession *session);
+@property(nonatomic, copy) void (^onFinish)(VenuleEventSession *session);
 @end
 
-@implementation BloodEventSession
+@implementation VenuleEventSession
 - (void)finish {
     if (_finished) return;
     _finished = YES;
     PhoneCall *call = _call;
     _call = nil;
     _editor = nil;
-    void (^done)(BloodEventSession *) = _onFinish;
+    void (^done)(VenuleEventSession *) = _onFinish;
     _onFinish = nil;
     [call replyWithValues:@[] body:nil];
     if (done) done(self);
@@ -96,7 +96,7 @@
     UIViewController *editor = _editor;
     _editor = nil;
     _call = nil;
-    void (^done)(BloodEventSession *) = _onFinish;
+    void (^done)(VenuleEventSession *) = _onFinish;
     _onFinish = nil;
     if (editor.presentingViewController) [editor dismissViewControllerAnimated:YES completion:nil];
     if (done) done(self);
@@ -125,9 +125,9 @@ static void handlePickContact(PhoneCall *call) {
     if (!presenter) { [call failWithReason:@"no presenter"]; return; }
     if (presenter.presentedViewController) { [call failWithReason:@"presenter busy"]; return; }
 
-    BloodContactSession *session = [[BloodContactSession alloc] init];
+    VenuleContactSession *session = [[VenuleContactSession alloc] init];
     session.call = call;
-    session.onFinish = ^(BloodContactSession *done) { [activeContactSessions() removeObject:done]; };
+    session.onFinish = ^(VenuleContactSession *done) { [activeContactSessions() removeObject:done]; };
     [activeContactSessions() addObject:session];
 
     CNContactPickerViewController *picker = [[CNContactPickerViewController alloc] init];
@@ -135,7 +135,7 @@ static void handlePickContact(PhoneCall *call) {
     picker.presentationController.delegate = session;
     session.picker = picker;
 
-    __weak BloodContactSession *weakSession = session;
+    __weak VenuleContactSession *weakSession = session;
     call.onCancel = ^{ [weakSession cancel]; };
     [presenter presentViewController:picker animated:YES completion:nil];
 }
@@ -164,9 +164,9 @@ static void handleAddEvent(PhoneCall *call) {
     if (place.length) event.location = place;
     if (notes.length) event.notes = notes;
 
-    BloodEventSession *session = [[BloodEventSession alloc] init];
+    VenuleEventSession *session = [[VenuleEventSession alloc] init];
     session.call = call;
-    session.onFinish = ^(BloodEventSession *done) { [activeContactSessions() removeObject:done]; };
+    session.onFinish = ^(VenuleEventSession *done) { [activeContactSessions() removeObject:done]; };
     [activeContactSessions() addObject:session];
 
     EKEventEditViewController *editor = [[EKEventEditViewController alloc] init];
@@ -176,7 +176,7 @@ static void handleAddEvent(PhoneCall *call) {
     editor.presentationController.delegate = session;
     session.editor = editor;
 
-    __weak BloodEventSession *weakSession = session;
+    __weak VenuleEventSession *weakSession = session;
     call.onCancel = ^{ [weakSession cancel]; };
     [presenter presentViewController:editor animated:YES completion:nil];
 }

@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
@@ -26,8 +26,8 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.VideoView;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -119,7 +119,7 @@ public final class Embeds {
             if (event.getKeyCode() != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event);
             if (event.getAction() != KeyEvent.ACTION_UP) return true;
             if (content instanceof WebView && ((WebView) content).canGoBack()) ((WebView) content).goBack();
-            else BloodActivity.current().goBack();
+            else VenuleActivity.current().goBack();
             return true;
         }
     }
@@ -128,7 +128,7 @@ public final class Embeds {
         int slot = (int) call.number(0);
         Frame old = open.remove(slot);
         if (old != null) old.close();
-        Frame frame = new Frame(BloodActivity.current(), content);
+        Frame frame = new Frame(VenuleActivity.current(), content);
         open.put(slot, frame);
         call.onCancel(() -> {
             if (open.get(slot) == frame) open.remove(slot);
@@ -169,13 +169,13 @@ public final class Embeds {
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     public static void web(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         WebView web = new WebView(activity);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
-        web.addJavascriptInterface(new Bridge(call), "blood");
+        web.addJavascriptInterface(new Bridge(call), "venule");
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -218,7 +218,7 @@ public final class Embeds {
     // ---- Video ----
 
     public static void video(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         VideoView video = new VideoView(activity);
         Controls controls = new Controls(activity, video);
         video.setOnPreparedListener(player -> {

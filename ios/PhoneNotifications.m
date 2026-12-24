@@ -2,10 +2,10 @@
 #import <UserNotifications/UserNotifications.h>
 #import <stdlib.h>
 
-@interface BloodNotificationDelegate : NSObject <UNUserNotificationCenterDelegate>
+@interface VenuleNotificationDelegate : NSObject <UNUserNotificationCenterDelegate>
 @end
 
-@implementation BloodNotificationDelegate
+@implementation VenuleNotificationDelegate
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler {
@@ -16,9 +16,9 @@
 @end
 
 static void ensureForegroundDelegate(UNUserNotificationCenter *center) {
-    static BloodNotificationDelegate *delegate;
+    static VenuleNotificationDelegate *delegate;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ delegate = [[BloodNotificationDelegate alloc] init]; });
+    dispatch_once(&once, ^{ delegate = [[VenuleNotificationDelegate alloc] init]; });
     if (center.delegate == nil) center.delegate = delegate;
 }
 

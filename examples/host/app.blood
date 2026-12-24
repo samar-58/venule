@@ -1,8 +1,8 @@
 /// The host both platforms share. Each app's android.blood and ios.blood export C functions that
 /// forward here; everything that isn't platform ABI lives in this file.
-namespace blood_mobile_host
+namespace venule
 
-/// Host events beyond the ones `ui` defines. ios/BloodViewController.m and hosts/android/app_host.c
+/// Host events beyond the ones `ui` defines. ios/VenuleViewController.m and hosts/android/app_host.c
 /// send them with the same numbers.
 pub const EV_REPLY: u32 = 100u32 // a = request id, b = 0 failed, 1 done or 2 more to come, text = packed values then body
 pub const EV_BACK: u32 = 101u32
@@ -25,7 +25,7 @@ pub service Requests {
 }
 
 pub extern service PhoneHost {
-    fn request(handle: u64, id: u32, service: [u8], args: [u8], body: [u8]) = "blood_mobile_request"
+    fn request(handle: u64, id: u32, service: [u8], args: [u8], body: [u8]) = "venule_request"
 }
 
 pub layer NativeRequests: Requests needs { PhoneHost } {

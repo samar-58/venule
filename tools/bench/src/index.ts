@@ -1049,9 +1049,9 @@ export function evaluateBench(input: EvaluateBenchInput): BenchEvaluation {
 }
 
 export {
-  BLOOD_BENCH_EVENT_PREFIX,
-  BLOOD_BENCH_LAUNCH_NS_PREFIX,
-  BLOOD_BENCH_META_PREFIX,
+  VENULE_BENCH_EVENT_PREFIX,
+  VENULE_BENCH_LAUNCH_NS_PREFIX,
+  VENULE_BENCH_META_PREFIX,
   detectIngestFormat,
   ingestHostTrace,
   parseAndroidFramestatsTrace,

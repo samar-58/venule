@@ -12,7 +12,7 @@
 ///   start_ms, end_ms: decimal i64 Unix epoch milliseconds ("0" leaves the time unset)
 ///   -> ok []
 ///   Failure reasons: "invalid time range", "unavailable"
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show)
 pub struct Contact {

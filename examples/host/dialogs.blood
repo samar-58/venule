@@ -11,7 +11,7 @@
 ///   -> ok [year, month, day, hour, minute], or fails with "cancelled"
 ///   kind: "date" | "time" | "date_time"
 ///   month: 1..=12, day: 1..=31, hour: 0..=23, minute: 0..=59 (all local time)
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show, Copy)
 pub enum DialogButtonStyle {

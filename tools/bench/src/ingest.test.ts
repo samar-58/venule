@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
-  BLOOD_BENCH_EVENT_PREFIX,
-  BLOOD_BENCH_LAUNCH_NS_PREFIX,
-  BLOOD_BENCH_META_PREFIX,
+  VENULE_BENCH_EVENT_PREFIX,
+  VENULE_BENCH_LAUNCH_NS_PREFIX,
+  VENULE_BENCH_META_PREFIX,
   BenchError,
   benchmark,
   compareReports,
@@ -13,10 +13,10 @@ import {
 } from "./index.ts";
 
 describe("host trace ingestion", () => {
-  test("ingests iOS BloodViewController NSLog stream with explicit simulator provenance", () => {
+  test("ingests iOS VenuleViewController NSLog stream with explicit simulator provenance", () => {
     const rawLog = [
-      "2026-12-23 16:00:00.001 Df BloodCounter[1234:5678] unrelated system noise",
-      `2026-12-23 16:00:00.010 Df BloodCounter[1234:5678] ${BLOOD_BENCH_META_PREFIX} ${JSON.stringify({
+      "2026-12-23 16:00:00.001 Df VenuleCounter[1234:5678] unrelated system noise",
+      `2026-12-23 16:00:00.010 Df VenuleCounter[1234:5678] ${VENULE_BENCH_META_PREFIX} ${JSON.stringify({
         protocol: 1,
         source: "simulator",
         frame_budget_us: 16667,
@@ -24,20 +24,20 @@ describe("host trace ingestion", () => {
           platform: "ios",
           device: "iPhone 17 Pro Max",
           os_version: "26.3",
-          app: "dev.bloodmobile.counter",
+          app: "dev.venule.counter",
           build_mode: "debug",
           clock: "clock_uptime_raw",
           captured_at: "2026-12-23T16:00:00Z",
         },
       })}`,
-      `2026-12-23 16:00:00.011 Df BloodCounter[1234:5678] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":1000000}`,
-      `2026-12-23 16:00:00.015 Df BloodCounter[1234:5678] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"resume","at_us":1012000}`,
-      `2026-12-23 16:00:00.025 Df BloodCounter[1234:5678] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":1020000,"presented_us":1029000}`,
-      `2026-12-23 16:00:00.026 Df BloodCounter[1234:5678] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"memory","at_us":1029200,"bytes":18874368}`,
-      `2026-12-23 16:00:00.040 Df BloodCounter[1234:5678] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"input","at_us":1040000}`,
-      `2026-12-23 16:00:00.048 Df BloodCounter[1234:5678] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":1042000,"presented_us":1050000}`,
-      `2026-12-23 16:00:00.049 Df BloodCounter[1234:5678] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"memory","at_us":1050100,"bytes":20971520}`,
-      `2026-12-23 16:00:00.060 Df BloodCounter[1234:5678] ${BLOOD_BENCH_EVENT_PREFIX} {"kind":"suspend","at_us":1060000}`,
+      `2026-12-23 16:00:00.011 Df VenuleCounter[1234:5678] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":1000000}`,
+      `2026-12-23 16:00:00.015 Df VenuleCounter[1234:5678] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"resume","at_us":1012000}`,
+      `2026-12-23 16:00:00.025 Df VenuleCounter[1234:5678] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":1020000,"presented_us":1029000}`,
+      `2026-12-23 16:00:00.026 Df VenuleCounter[1234:5678] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"memory","at_us":1029200,"bytes":18874368}`,
+      `2026-12-23 16:00:00.040 Df VenuleCounter[1234:5678] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"input","at_us":1040000}`,
+      `2026-12-23 16:00:00.048 Df VenuleCounter[1234:5678] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":1042000,"presented_us":1050000}`,
+      `2026-12-23 16:00:00.049 Df VenuleCounter[1234:5678] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"memory","at_us":1050100,"bytes":20971520}`,
+      `2026-12-23 16:00:00.060 Df VenuleCounter[1234:5678] ${VENULE_BENCH_EVENT_PREFIX} {"kind":"suspend","at_us":1060000}`,
     ].join("\n");
 
     const ingested = ingestHostTrace(rawLog);
@@ -49,7 +49,7 @@ describe("host trace ingestion", () => {
       platform: "ios",
       device: "iPhone 17 Pro Max",
       os_version: "26.3",
-      app: "dev.bloodmobile.counter",
+      app: "dev.venule.counter",
       build_mode: "debug",
       clock: "clock_uptime_raw",
       captured_at: "2026-12-23T16:00:00Z",
@@ -121,7 +121,7 @@ describe("host trace ingestion", () => {
         platform: "android",
         device: "Pixel 9",
         os_version: "15",
-        app: "dev.bloodmobile.counter",
+        app: "dev.venule.counter",
         build_mode: "release",
         clock: "clock_monotonic",
         captured_at: "2026-12-23T16:10:00Z",
@@ -143,7 +143,7 @@ describe("host trace ingestion", () => {
     const framestats = [
       "Applications Graphics Acceleration Info:",
       "Uptime: 123456 Realtime: 123456",
-      `${BLOOD_BENCH_LAUNCH_NS_PREFIX}=1000000000000`,
+      `${VENULE_BENCH_LAUNCH_NS_PREFIX}=1000000000000`,
       "---PROFILEDATA---",
       "Flags,IntendedVsync,Vsync,OldestInputEvent,NewestInputEvent,HandleInputStart,AnimationStart,PerformTraversalsStart,DrawStart,SyncQueued,SyncStart,IssueDrawCommandsStart,SwapBuffers,FrameCompleted,",
       "0,1000040000000,1000040500000,9223372036854775807,0,1000041000000,1000041500000,1000042000000,1000043000000,1000044000000,1000044500000,1000045000000,1000047000000,1000049500000,",
@@ -167,7 +167,7 @@ describe("host trace ingestion", () => {
         source: "simulator",
         device: "sdk_gphone64_arm64",
         os_version: "15",
-        app: "dev.bloodmobile.counter",
+        app: "dev.venule.counter",
         build_mode: "debug",
         captured_at: "2026-12-23T16:15:00Z",
         frame_budget_us: 16667,
@@ -214,7 +214,7 @@ describe("host trace ingestion", () => {
           source: "simulator",
           device: "sdk_gphone64_arm64",
           os_version: "15",
-          app: "dev.bloodmobile.counter",
+          app: "dev.venule.counter",
           build_mode: "debug",
           captured_at: "2026-12-23T16:15:00Z",
           frame_budget_us: 16667,
@@ -224,7 +224,7 @@ describe("host trace ingestion", () => {
   });
 
   test("rejects synthetic provenance and provenance conflicts", () => {
-    const simMeta = `${BLOOD_BENCH_META_PREFIX} ${JSON.stringify({
+    const simMeta = `${VENULE_BENCH_META_PREFIX} ${JSON.stringify({
       protocol: 1,
       source: "simulator",
       frame_budget_us: 16667,
@@ -232,16 +232,16 @@ describe("host trace ingestion", () => {
         platform: "ios",
         device: "iPhone 17 Pro Max",
         os_version: "26.3",
-        app: "dev.bloodmobile.counter",
+        app: "dev.venule.counter",
         build_mode: "debug",
         clock: "clock_uptime_raw",
         captured_at: "2026-12-23T16:00:00Z",
       },
     })}`;
     const events = [
-      `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":100}`,
-      `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"resume","at_us":110}`,
-      `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":120,"presented_us":130}`,
+      `${VENULE_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":100}`,
+      `${VENULE_BENCH_EVENT_PREFIX} {"kind":"resume","at_us":110}`,
+      `${VENULE_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":120,"presented_us":130}`,
     ].join("\n");
 
     // Reject spoofing simulator trace as physical device
@@ -269,7 +269,7 @@ describe("host trace ingestion", () => {
   test("handles multi-session log buffers strictly by default and selects latest when requested", () => {
     const session = (base: number) =>
       [
-        `${BLOOD_BENCH_META_PREFIX} ${JSON.stringify({
+        `${VENULE_BENCH_META_PREFIX} ${JSON.stringify({
           protocol: 1,
           source: "simulator",
           frame_budget_us: 16667,
@@ -277,19 +277,19 @@ describe("host trace ingestion", () => {
             platform: "ios",
             device: "iPhone 17 Pro Max",
             os_version: "26.3",
-            app: "dev.bloodmobile.counter",
+            app: "dev.venule.counter",
             build_mode: "debug",
             clock: "clock_uptime_raw",
             captured_at: "2026-12-23T16:00:00Z",
           },
         })}`,
-        `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":${base}}`,
-        `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"resume","at_us":${base + 10}}`,
-        `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":${base + 20},"presented_us":${base + 30}}`,
+        `${VENULE_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":${base}}`,
+        `${VENULE_BENCH_EVENT_PREFIX} {"kind":"resume","at_us":${base + 10}}`,
+        `${VENULE_BENCH_EVENT_PREFIX} {"kind":"frame","at_us":${base + 20},"presented_us":${base + 30}}`,
       ].join("\n");
 
     const combined = `${session(1000)}\n${session(5000)}`;
-    expect(() => ingestHostTrace(combined)).toThrow(/multiple BLOOD_BENCH_META/);
+    expect(() => ingestHostTrace(combined)).toThrow(/multiple VENULE_BENCH_META/);
 
     const latest = ingestHostTrace(combined, { selectLatestSession: true });
     expect(latest.warnings).toEqual(["multiple_sessions_detected:2:selected_latest"]);

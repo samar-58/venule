@@ -1,7 +1,7 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 test "contacts and calendar wrappers send requests and decode replies" {
-    let phone = blood_mobile_host.Phone.new()
+    let phone = venule.Phone.new()
     let _ = phone.pick_contact()
     let _ = phone.add_event("Standup", 1700000000000i64, 1700003600000i64, "Room 2", "Bring notes")
     let sent = phone.take()
@@ -11,29 +11,29 @@ test "contacts and calendar wrappers send requests and decode replies" {
     assert sent[1u64].service == "calendar.add_event"
     assert sent[1u64].args == ["Standup", "1700000000000", "1700003600000", "Room 2", "Bring notes"]
 
-    let picked = blood_mobile_host.Reply {
+    let picked = venule.Reply {
         id: 1u32, ok: true, values: ["Ada Lovelace", "2", "+1-555-0100", "+1-555-0101", "ada@example.com"], body: [],
     }
-    let .Ok(c) = blood_mobile_host.contact_reply(picked) else { assert false; return }
+    let .Ok(c) = venule.contact_reply(picked) else { assert false; return }
     assert c.name == "Ada Lovelace"
     assert c.phones == ["+1-555-0100", "+1-555-0101"]
     assert c.emails == ["ada@example.com"]
 
-    let no_phones = blood_mobile_host.Reply {
+    let no_phones = venule.Reply {
         id: 2u32, ok: true, values: ["Bob", "0", "bob@example.com"], body: [],
     }
-    let .Ok(c2) = blood_mobile_host.contact_reply(no_phones) else { assert false; return }
+    let .Ok(c2) = venule.contact_reply(no_phones) else { assert false; return }
     assert c2.phones == []
     assert c2.emails == ["bob@example.com"]
 
-    let cancel = blood_mobile_host.Reply { id: 3u32, ok: false, values: ["cancelled"], body: [] }
-    assert blood_mobile_host.contact_reply(cancel) == .Err("cancelled")
+    let cancel = venule.Reply { id: 3u32, ok: false, values: ["cancelled"], body: [] }
+    assert venule.contact_reply(cancel) == .Err("cancelled")
 
-    let bad = blood_mobile_host.Reply { id: 4u32, ok: true, values: ["Ada", "5", "+1"], body: [] }
-    assert blood_mobile_host.contact_reply(bad) is .Err(_)
+    let bad = venule.Reply { id: 4u32, ok: true, values: ["Ada", "5", "+1"], body: [] }
+    assert venule.contact_reply(bad) is .Err(_)
 
-    assert blood_mobile_host.add_event_reply(blood_mobile_host.Reply { id: 5u32, ok: true, values: [], body: [] }) is .Ok(())
-    assert match blood_mobile_host.add_event_reply(blood_mobile_host.Reply { id: 6u32, ok: false, values: ["invalid time range"], body: [] }) {
+    assert venule.add_event_reply(venule.Reply { id: 5u32, ok: true, values: [], body: [] }) is .Ok(())
+    assert match venule.add_event_reply(venule.Reply { id: 6u32, ok: false, values: ["invalid time range"], body: [] }) {
         .Err(e) => e == "invalid time range"
         .Ok(()) => false
     }

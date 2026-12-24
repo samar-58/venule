@@ -11,7 +11,7 @@ static const NSUInteger MaxKey = 120;
 static dispatch_queue_t storageQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ queue = dispatch_queue_create("blood.storage", DISPATCH_QUEUE_SERIAL); });
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("venule.storage", DISPATCH_QUEUE_SERIAL); });
     return queue;
 }
 
@@ -19,7 +19,7 @@ static NSURL *folder(void) {
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *support = [files URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask
         appropriateForURL:nil create:YES error:nil];
-    NSURL *url = [support URLByAppendingPathComponent:@"blood-store" isDirectory:YES];
+    NSURL *url = [support URLByAppendingPathComponent:@"venule-store" isDirectory:YES];
     [files createDirectoryAtURL:url withIntermediateDirectories:YES attributes:nil error:nil];
     return url;
 }
@@ -54,7 +54,7 @@ static NSArray<NSString *> *keysStartingWith(NSString *prefix) {
 static NSDictionary *secretQuery(NSString *key, NSDictionary *extra) {
     NSMutableDictionary *query = [@{
         (id)kSecClass: (id)kSecClassGenericPassword,
-        (id)kSecAttrService: @"blood-secrets",
+        (id)kSecAttrService: @"venule-secrets",
         (id)kSecAttrAccount: key,
     } mutableCopy];
     [query addEntriesFromDictionary:extra];

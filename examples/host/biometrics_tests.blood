@@ -1,17 +1,17 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 test "biometrics request sends reason and distinguishes all outcomes" {
-    let phone = blood_mobile_host.Phone.new()
+    let phone = venule.Phone.new()
     let id = phone.authenticate("Unlock journal")
     let reqs = phone.take()
     assert reqs[0u64].service == "biometrics.authenticate"
     assert reqs[0u64].args == ["Unlock journal"]
 
-    assert blood_mobile_host.authenticate_reply(blood_mobile_host.Reply { id, ok: true, values: [], body: [] }) is .Ok(())
-    assert blood_mobile_host.authenticate_reply(blood_mobile_host.Reply { id, ok: false, values: ["cancelled"], body: [] }) is .Err(.Cancelled)
-    assert blood_mobile_host.authenticate_reply(blood_mobile_host.Reply { id, ok: false, values: ["not set up"], body: [] }) is .Err(.NotSetUp)
-    assert blood_mobile_host.authenticate_reply(blood_mobile_host.Reply { id, ok: false, values: ["unavailable"], body: [] }) is .Err(.Unavailable)
-    let .Err(.Failed { reason }) = blood_mobile_host.authenticate_reply(blood_mobile_host.Reply { id, ok: false, values: ["failed: bad"], body: [] }) else {
+    assert venule.authenticate_reply(venule.Reply { id, ok: true, values: [], body: [] }) is .Ok(())
+    assert venule.authenticate_reply(venule.Reply { id, ok: false, values: ["cancelled"], body: [] }) is .Err(.Cancelled)
+    assert venule.authenticate_reply(venule.Reply { id, ok: false, values: ["not set up"], body: [] }) is .Err(.NotSetUp)
+    assert venule.authenticate_reply(venule.Reply { id, ok: false, values: ["unavailable"], body: [] }) is .Err(.Unavailable)
+    let .Err(.Failed { reason }) = venule.authenticate_reply(venule.Reply { id, ok: false, values: ["failed: bad"], body: [] }) else {
         assert false; return
     }
     assert reason == "failed: bad"

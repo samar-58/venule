@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.app.Activity;
 import android.app.Application;
@@ -8,8 +8,8 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Bundle;
 import android.os.SystemClock;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.util.Locale;
 
 /** Accelerometer, gyroscope and magnetic heading sensors. Wire format: examples/host/motion.blood. */
@@ -17,7 +17,7 @@ public final class Motion {
     private Motion() {}
 
     public static void watch(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         SensorManager manager = activity.getSystemService(SensorManager.class);
         if (manager == null) { call.fail("unavailable"); return; }
 

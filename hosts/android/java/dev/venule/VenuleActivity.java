@@ -1,4 +1,4 @@
-package dev.bloodmobile;
+package dev.venule;
 
 import android.app.NativeActivity;
 import android.content.Intent;
@@ -17,13 +17,13 @@ import java.util.List;
  * NativeActivity plus the callbacks Android only delivers to Java. Blood draws and handles input in
  * native code, so nothing here runs while an app is scrolling or animating.
  */
-public final class BloodActivity extends NativeActivity {
+public final class VenuleActivity extends NativeActivity {
     public interface Result { void done(int code, Intent data); }
     public interface Permissions { void done(); }
     public interface Links { void opened(String url); }
     public interface Lifecycle { void onBackground(); }
 
-    private static BloodActivity current;
+    private static VenuleActivity current;
     private static String unread;
     private static final List<Links> links = new ArrayList<>();
     private static final List<Lifecycle> lifecycle = new ArrayList<>();
@@ -34,7 +34,7 @@ public final class BloodActivity extends NativeActivity {
     private Accessibility accessibility;
 
     /** The app's activity, or null while it has none. UI thread only. */
-    public static BloodActivity current() { return current; }
+    public static VenuleActivity current() { return current; }
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -58,7 +58,7 @@ public final class BloodActivity extends NativeActivity {
     protected void onDestroy() {
         super.onDestroy();
         if (current == this) current = null;
-        if (isFinishing()) dev.bloodmobile.services.Database.closeAll();
+        if (isFinishing()) dev.venule.services.Database.closeAll();
         for (int i = 0; i < results.size(); i++) results.valueAt(i).done(RESULT_CANCELED, null);
         for (int i = 0; i < permissions.size(); i++) permissions.valueAt(i).done();
     }

@@ -6,7 +6,7 @@ import { join } from "node:path";
 const root = join(import.meta.dir, "../../..");
 const entry = join(import.meta.dir, "index.ts");
 
-async function bm(args: readonly string[], env: Record<string, string> = {}) {
+async function venule(args: readonly string[], env: Record<string, string> = {}) {
   const child = Bun.spawn(["node", entry, ...args], {
     cwd: root,
     env: { ...Bun.env, ...env },
@@ -22,7 +22,7 @@ async function bm(args: readonly string[], env: Record<string, string> = {}) {
   return { stdout, stderr, exitCode };
 }
 
-describe("bm command contract", () => {
+describe("venule command contract", () => {
   test("is directly executable as the package bin", async () => {
     const result = await Bun.$`${entry} --version`.quiet();
     const manifest = (await Bun.file(join(root, "package.json")).json()) as { version: string };
@@ -30,8 +30,8 @@ describe("bm command contract", () => {
   });
 
   test("documents every command in text and JSON help", async () => {
-    const text = await bm(["--help"]);
-    const json = await bm(["help", "--json"]);
+    const text = await venule(["--help"]);
+    const json = await venule(["help", "--json"]);
     const names = (JSON.parse(json.stdout) as { commands: Array<{ name: string }> }).commands.map(({ name }) => name);
     expect([text.exitCode, json.exitCode]).toEqual([0, 0]);
     expect(names).toEqual(["doctor", "init", "upgrade", "guide", "inspect", "codegen", "build", "run", "dev", "bench", "release"]);
@@ -39,11 +39,11 @@ describe("bm command contract", () => {
   });
 
   test("shows command help instead of running the command", async () => {
-    const result = await bm(["build", "--help"]);
+    const result = await venule(["build", "--help"]);
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain("--platform <host|android|ios>");
 
-    const benchHelp = await bm(["bench", "--help"]);
+    const benchHelp = await venule(["bench", "--help"]);
     expect(benchHelp.exitCode).toBe(0);
     expect(benchHelp.stdout).toContain("--ingest <path>");
     expect(benchHelp.stdout).toContain("--capture <ios|android>");
@@ -72,24 +72,24 @@ describe("bm command contract", () => {
     ["E_MODULE_SCHEMA", ["codegen", "--module", "missing.json"]],
     ["E_MODULE_SCHEMA", ["codegen", "--module", "package.json"]],
   ])("rejects invalid input with %s for %p", async (code, args) => {
-    const json = await bm([...args, "--json"]);
+    const json = await venule([...args, "--json"]);
     expect(json.exitCode).toBe(2);
     expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, code });
 
-    const text = await bm(args);
+    const text = await venule(args);
     expect(text.exitCode).toBe(2);
     expect(text.stdout).toBe("");
     expect(text.stderr).toContain(`error[${code}]: `);
   });
 });
 
-describe("bm host builds", () => {
+describe("venule host builds", () => {
   let temp = "";
   let compiler = "";
 
   // Mirrors the pinned compiler: `build --frozen` is refused until `check` has accepted the sources.
   beforeAll(async () => {
-    temp = await mkdtemp(join(tmpdir(), "blood-cli-"));
+    temp = await mkdtemp(join(tmpdir(), "venule-cli-"));
     compiler = join(temp, "blood");
     await Bun.write(
       compiler,
@@ -118,7 +118,7 @@ echo '{"ok":true}'
   afterAll(() => rm(temp, { recursive: true, force: true }));
 
   function host(args: readonly string[], env: Record<string, string> = {}) {
-    return bm([...args, "--out", join(temp, "app")], { BLOOD_BIN: compiler, ...env });
+    return venule([...args, "--out", join(temp, "app")], { BLOOD_BIN: compiler, ...env });
   }
 
   test("builds a fresh checkout by checking before the frozen build", async () => {

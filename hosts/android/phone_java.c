@@ -1,5 +1,5 @@
 // Runs the services written in Java (hosts/android/java) and describes the screen to accessibility
-// services. The other side of each function here is dev.bloodmobile.Native.
+// services. The other side of each function here is dev.venule.Native.
 #undef blood_ui_a11y_update
 #undef blood_ui_a11y_announce
 
@@ -11,7 +11,7 @@
 
 #include "../../ui_host_abi.h"
 
-static jclass g_native; // dev.bloodmobile.Native, kept for as long as this library.
+static jclass g_native; // dev.venule.Native, kept for as long as this library.
 static jmethodID g_start, g_cancel, g_font;
 static PhoneScreen g_screen;
 
@@ -124,7 +124,7 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
     jobject type = jni_object(env, activity->clazz, "getClass", "()Ljava/lang/Class;");
     jobject loader = jni_object(env, type, "getClassLoader", "()Ljava/lang/ClassLoader;");
     jclass native = (jclass)jni_object(env, loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;",
-        (*env)->NewStringUTF(env, "dev.bloodmobile.Native"));
+        (*env)->NewStringUTF(env, "dev.venule.Native"));
     static const JNINativeMethod k_methods[] = {
         { "reply", "(JI[B)V", (void *)native_reply },
         { "elements", "()[B", (void *)native_elements },
@@ -149,7 +149,7 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
 }
 
 /// The app's font for a face from 16 up, or NULL. Called by the pinned text code: see text_android.patch.
-jobject blood_mobile_font(JNIEnv *env, uint32_t slot) {
+jobject venule_font(JNIEnv *env, uint32_t slot) {
     jobject font = g_native != NULL ? (*env)->CallStaticObjectMethod(env, g_native, g_font, (jint)slot) : NULL;
     return phone_jni_clear_exception(env) ? NULL : font;
 }

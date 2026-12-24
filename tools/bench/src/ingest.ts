@@ -10,9 +10,9 @@ import {
   type TraceSource,
 } from "./index.ts";
 
-export const BLOOD_BENCH_META_PREFIX = "BLOOD_BENCH_META";
-export const BLOOD_BENCH_EVENT_PREFIX = "BLOOD_BENCH_EVENT";
-export const BLOOD_BENCH_LAUNCH_NS_PREFIX = "BLOOD_BENCH_LAUNCH_NS";
+export const VENULE_BENCH_META_PREFIX = "VENULE_BENCH_META";
+export const VENULE_BENCH_EVENT_PREFIX = "VENULE_BENCH_EVENT";
+export const VENULE_BENCH_LAUNCH_NS_PREFIX = "VENULE_BENCH_LAUNCH_NS";
 
 export type HostTraceSource = Exclude<TraceSource, "synthetic">;
 export type IngestFormat = "auto" | "host-jsonl" | "android-framestats";
@@ -295,7 +295,7 @@ function resolveTraceHeader(
     provenance?.source,
     defaults?.source,
     true,
-    "Missing trace source provenance (provide BLOOD_BENCH_META or --source simulator|device)",
+    "Missing trace source provenance (provide VENULE_BENCH_META or --source simulator|device)",
   );
   const frame_budget_us = mergeProvenanceField(
     "frame_budget_us",
@@ -303,7 +303,7 @@ function resolveTraceHeader(
     provenance?.frame_budget_us,
     defaults?.frame_budget_us,
     false,
-    "Missing frame_budget_us (provide BLOOD_BENCH_META or --frame-budget-us)",
+    "Missing frame_budget_us (provide VENULE_BENCH_META or --frame-budget-us)",
   );
   const platform = mergeProvenanceField(
     "platform",
@@ -311,7 +311,7 @@ function resolveTraceHeader(
     provenance?.platform,
     defaults?.platform,
     true,
-    "Missing capture.platform (provide BLOOD_BENCH_META or --platform ios|android)",
+    "Missing capture.platform (provide VENULE_BENCH_META or --platform ios|android)",
   );
   const device = mergeProvenanceField(
     "device",
@@ -319,7 +319,7 @@ function resolveTraceHeader(
     provenance?.device,
     defaults?.device,
     false,
-    "Missing capture.device (provide BLOOD_BENCH_META or --device)",
+    "Missing capture.device (provide VENULE_BENCH_META or --device)",
   );
   const os_version = mergeProvenanceField(
     "os_version",
@@ -327,7 +327,7 @@ function resolveTraceHeader(
     provenance?.os_version,
     defaults?.os_version,
     false,
-    "Missing capture.os_version (provide BLOOD_BENCH_META or --os-version)",
+    "Missing capture.os_version (provide VENULE_BENCH_META or --os-version)",
   );
   const app = mergeProvenanceField(
     "app",
@@ -335,7 +335,7 @@ function resolveTraceHeader(
     provenance?.app,
     defaults?.app,
     false,
-    "Missing capture.app (provide BLOOD_BENCH_META or --app)",
+    "Missing capture.app (provide VENULE_BENCH_META or --app)",
   );
   const build_mode = mergeProvenanceField(
     "build_mode",
@@ -343,7 +343,7 @@ function resolveTraceHeader(
     provenance?.build_mode,
     defaults?.build_mode,
     false,
-    "Missing capture.build_mode (provide BLOOD_BENCH_META or --build-mode debug|release)",
+    "Missing capture.build_mode (provide VENULE_BENCH_META or --build-mode debug|release)",
   );
   const clock = mergeProvenanceField(
     "clock",
@@ -351,7 +351,7 @@ function resolveTraceHeader(
     provenance?.clock,
     defaults?.clock,
     false,
-    "Missing capture.clock (provide BLOOD_BENCH_META or --clock)",
+    "Missing capture.clock (provide VENULE_BENCH_META or --clock)",
   );
   const captured_at = mergeProvenanceField(
     "captured_at",
@@ -359,7 +359,7 @@ function resolveTraceHeader(
     provenance?.captured_at,
     defaults?.captured_at,
     false,
-    "Missing capture.captured_at (provide BLOOD_BENCH_META or --captured-at)",
+    "Missing capture.captured_at (provide VENULE_BENCH_META or --captured-at)",
   );
 
   return {
@@ -390,20 +390,20 @@ export function parseHostJsonlTrace(rawText: string, options: IngestTraceOptions
     const trimmed = rawLine.trim();
     if (trimmed.length === 0) continue;
 
-    const metaJson = extractPrefixedJson(rawLine, BLOOD_BENCH_META_PREFIX);
+    const metaJson = extractPrefixedJson(rawLine, VENULE_BENCH_META_PREFIX);
     if (metaJson !== null) {
       let parsed: unknown;
       try {
         parsed = JSON.parse(metaJson);
       } catch {
-        return ingestError(`Line ${lineNumber}: malformed ${BLOOD_BENCH_META_PREFIX} JSON`);
+        return ingestError(`Line ${lineNumber}: malformed ${VENULE_BENCH_META_PREFIX} JSON`);
       }
       const parsedMeta = parseMetaObject(asRecord(parsed, `line ${lineNumber} meta`), `line ${lineNumber} meta`);
       metaCount += 1;
       if (metaCount > 1) {
         if (!options.selectLatestSession) {
           return ingestError(
-            `Line ${lineNumber}: multiple ${BLOOD_BENCH_META_PREFIX} headers found in one trace input`,
+            `Line ${lineNumber}: multiple ${VENULE_BENCH_META_PREFIX} headers found in one trace input`,
           );
         }
         events = [];
@@ -412,13 +412,13 @@ export function parseHostJsonlTrace(rawText: string, options: IngestTraceOptions
       continue;
     }
 
-    const eventJson = extractPrefixedJson(rawLine, BLOOD_BENCH_EVENT_PREFIX);
+    const eventJson = extractPrefixedJson(rawLine, VENULE_BENCH_EVENT_PREFIX);
     if (eventJson !== null) {
       let parsed: unknown;
       try {
         parsed = JSON.parse(eventJson);
       } catch {
-        return ingestError(`Line ${lineNumber}: malformed ${BLOOD_BENCH_EVENT_PREFIX} JSON`);
+        return ingestError(`Line ${lineNumber}: malformed ${VENULE_BENCH_EVENT_PREFIX} JSON`);
       }
       events.push(parseHostEventObject(asRecord(parsed, `line ${lineNumber} event`), `line ${lineNumber} event`));
       continue;
@@ -500,7 +500,7 @@ export function parseAndroidMeminfoBytes(meminfoText: string): number | null {
 }
 
 function extractInlineLaunchNs(rawText: string): bigint | undefined {
-  const pattern = new RegExp(`${BLOOD_BENCH_LAUNCH_NS_PREFIX}[=:\\s]+(\\d+)`);
+  const pattern = new RegExp(`${VENULE_BENCH_LAUNCH_NS_PREFIX}[=:\\s]+(\\d+)`);
   const match = pattern.exec(rawText);
   if (match?.[1] === undefined) return undefined;
   return BigInt(match[1]);
@@ -527,7 +527,7 @@ export function parseAndroidFramestatsTrace(rawText: string, options: IngestTrac
   const launchNs = providedLaunchNs ?? inlineLaunchNs;
   if (launchNs === undefined) {
     return ingestError(
-      "android-framestats ingestion requires an observed monotonic launch timestamp (--launch-at-ns or BLOOD_BENCH_LAUNCH_NS) so startup latency is never fabricated",
+      "android-framestats ingestion requires an observed monotonic launch timestamp (--launch-at-ns or VENULE_BENCH_LAUNCH_NS) so startup latency is never fabricated",
     );
   }
 
@@ -675,7 +675,7 @@ export function parseAndroidFramestatsTrace(rawText: string, options: IngestTrac
 }
 
 export function detectIngestFormat(rawText: string): Exclude<IngestFormat, "auto"> {
-  if (rawText.includes(BLOOD_BENCH_META_PREFIX) || rawText.includes(BLOOD_BENCH_EVENT_PREFIX)) {
+  if (rawText.includes(VENULE_BENCH_META_PREFIX) || rawText.includes(VENULE_BENCH_EVENT_PREFIX)) {
     return "host-jsonl";
   }
   const firstNonEmpty = rawText
@@ -689,7 +689,7 @@ export function detectIngestFormat(rawText: string): Exclude<IngestFormat, "auto
     return "android-framestats";
   }
   return ingestError(
-    "Unrecognized host trace format: expected BLOOD_BENCH_META/BLOOD_BENCH_EVENT JSONL stream or Android dumpsys gfxinfo framestats",
+    "Unrecognized host trace format: expected VENULE_BENCH_META/VENULE_BENCH_EVENT JSONL stream or Android dumpsys gfxinfo framestats",
   );
 }
 

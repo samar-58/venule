@@ -10,7 +10,7 @@
 ///   - "cancelled" when the user cancels the camera or picker
 ///   - "unavailable" when the phone has no camera or no app to choose photos with
 ///   - "permission denied" / "permission restricted" when camera permission is missing
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show)
 pub struct Photo {

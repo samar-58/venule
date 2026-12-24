@@ -22,7 +22,7 @@
 static bool path_for(const char *folder, const char *key, const char *suffix, char out[1024]) {
     size_t length = strlen(key);
     if (length > MAX_KEY) return false;
-    int at = snprintf(out, 1024u, "%s/blood-%s", phone_files_folder(), folder);
+    int at = snprintf(out, 1024u, "%s/venule-%s", phone_files_folder(), folder);
     if (at < 0 || (size_t)at + 2u * length + 32u > 1024u) return false;
     (void)mkdir(out, 0700);
     out[at++] = '/';
@@ -75,7 +75,7 @@ uint8_t *storage_read(const char *key, size_t *length) {
 
 /// The app's AES key, made on first use.
 static jobject secret_key(JNIEnv *env) {
-    jstring provider = phone_jni_new_string(env, "AndroidKeyStore"), alias = phone_jni_new_string(env, "blood-secrets");
+    jstring provider = phone_jni_new_string(env, "AndroidKeyStore"), alias = phone_jni_new_string(env, "venule-secrets");
     jobject store = jni_static(env, "java/security/KeyStore", "getInstance", "(Ljava/lang/String;)Ljava/security/KeyStore;", provider);
     jni_void(env, store, "load", "(Ljava/security/KeyStore$LoadStoreParameter;)V", NULL);
     jobject key = jni_object(env, store, "getKey", "(Ljava/lang/String;[C)Ljava/security/Key;", alias, NULL);
@@ -140,7 +140,7 @@ static void reply_found(PhoneCall *call, const uint8_t *bytes, size_t length) {
 
 static void reply_keys(PhoneCall *call) {
     char folder[1024];
-    snprintf(folder, sizeof(folder), "%s/blood-store", phone_files_folder());
+    snprintf(folder, sizeof(folder), "%s/venule-store", phone_files_folder());
     const char *prefix = phone_arg(call, 1u);
     char **keys = NULL;
     size_t count = 0u;

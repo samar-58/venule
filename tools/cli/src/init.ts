@@ -93,8 +93,8 @@ async function pinnedBlood(root: string): Promise<string> {
 /** Every file of a new app called `name`. `upgrade` compares an older app with these. */
 export async function renderTemplates(root: string, name: string): Promise<TemplateFile[]> {
   const identifier = packageIdentifier(name);
-  const applicationId = `dev.bloodmobile.${identifier}`;
-  const libName = `blood_${identifier}`;
+  const applicationId = `dev.venule.${identifier}`;
+  const libName = `venule_${identifier}`;
   const displayName = titleCaseName(name);
   const [attributes, toolchain, lock, blood, license, main, android, ios, tests] = await Promise.all([
     template(root, ".gitattributes"),
@@ -112,7 +112,7 @@ export async function renderTemplates(root: string, name: string): Promise<Templ
     name: "${name}"
     toolchain: "${blood}"
     src: "examples"
-    entry: "blood_mobile.${identifier}.main"
+    entry: "apps.${identifier}.main"
     ffi: .Some {
         value: Ffi {
             symbols: [
@@ -127,7 +127,7 @@ export async function renderTemplates(root: string, name: string): Promise<Templ
                 "blood_ios_close",
                 "blood_ios_event",
                 "blood_ios_snapshot",
-                "blood_mobile_request",
+                "venule_request",
             ]
         }
     }
@@ -168,7 +168,7 @@ abi = ["arm64-v8a"]
   "abis": ["arm64-v8a"],
   "bloodTarget": "android-arm64",
   "hasCode": true,
-  "activityClass": "dev.bloodmobile.BloodActivity",
+  "activityClass": "dev.venule.VenuleActivity",
   "renderer": "blood.pkg.ui.android.vulkan",
   "abiHeader": "android/AndroidApp.h",
   "exports": [
@@ -179,7 +179,7 @@ abi = ["arm64-v8a"]
     "blood_android_set_insets",
     "ANativeActivity_onCreate",
     "blood_android_native_activity_on_create",
-    "blood_mobile_request"
+    "venule_request"
   ],
   "nativeHostSources": [
     "android/host/native_activity.c",
@@ -242,7 +242,7 @@ abi = ["arm64-v8a"]
         android:hasCode="true"
         android:enableOnBackInvokedCallback="false">
         <activity
-            android:name="dev.bloodmobile.BloodActivity"
+            android:name="dev.venule.VenuleActivity"
             android:launchMode="singleTask"
             android:label="@string/app_name"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode|fontScale|keyboard|navigation|layoutDirection|locale"
@@ -256,7 +256,7 @@ abi = ["arm64-v8a"]
             </intent-filter>
         </activity>
         <receiver
-            android:name="dev.bloodmobile.services.Notifications$Receiver"
+            android:name="dev.venule.services.Notifications$Receiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -264,7 +264,7 @@ abi = ["arm64-v8a"]
             </intent-filter>
         </receiver>
         <provider
-            android:name="dev.bloodmobile.FileShareProvider"
+            android:name="dev.venule.FileShareProvider"
             android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true" />
@@ -279,12 +279,12 @@ abi = ["arm64-v8a"]
 `;
 
   const rename = (source: string): string =>
-    source.replaceAll("blood_mobile.counter", `blood_mobile.${identifier}`).replaceAll("Counter", "App");
+    source.replaceAll("apps.counter", `apps.${identifier}`).replaceAll("Counter", "App");
   const mainSource = rename(main)
-    .replace('v.text("title", "Blood Mobile"', `v.text("title", "${displayName}"`);
+    .replace('v.text("title", "Venule"', `v.text("title", "${displayName}"`);
   const infoPlist = (await template(root, "ios/Info.plist"))
-    .replace("dev.bloodmobile.counter", `dev.bloodmobile.${name}`)
-    .replace("<string>Blood Mobile</string>", `<string>${displayName}</string>`);
+    .replace("dev.venule.counter", `dev.venule.${name}`)
+    .replace("<string>Venule</string>", `<string>${displayName}</string>`);
 
   // Host files are the same in every app, so new ones ship without being listed here.
   const hostFiles = await Promise.all(
@@ -292,8 +292,8 @@ abi = ["arm64-v8a"]
       ...(await listFiles(root, "examples/host", /(?<!_tests)\.blood$/)),
       ...(await listFiles(root, "hosts/android", /\.(c|h|sh|vert|frag|patch)$/)),
       ...(await listFiles(root, "hosts/android/dev", /\.c$/)),
-      ...(await listFiles(root, "hosts/android/java/dev/bloodmobile", /\.java$/)),
-      ...(await listFiles(root, "hosts/android/java/dev/bloodmobile/services", /\.java$/)),
+      ...(await listFiles(root, "hosts/android/java/dev/venule", /\.java$/)),
+      ...(await listFiles(root, "hosts/android/java/dev/venule/services", /\.java$/)),
       ...(await listFiles(root, "ios", /\.(m|h|sh|xcconfig)$/)),
     ].map(async (path) => ({ path, content: await template(root, path) })),
   );
@@ -303,7 +303,7 @@ abi = ["arm64-v8a"]
     { path: ".gitignore", content: GITIGNORE },
     { path: "LICENSE", content: license },
     { path: "blood-toolchain.toml", content: toolchain },
-    { path: "blood.mobile.toml", content: mobileManifest },
+    { path: "venule.toml", content: mobileManifest },
     { path: "package.blood", content: packageBlood },
     { path: "package.lock", content: lock },
     { path: `examples/${identifier}/main.blood`, content: mainSource },

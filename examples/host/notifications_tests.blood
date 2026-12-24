@@ -1,7 +1,7 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 struct NotifHarness {
-    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    phone: venule.Phone = venule.Phone.new()
     last_id: u32 = 0u32
     perm_req: bool = false
     status: str = "idle"
@@ -12,7 +12,7 @@ enum NotifMsg {
     Schedule
     Cancel
     CancelAll
-    Replied { reply: blood_mobile_host.Reply }
+    Replied { reply: venule.Reply }
 }
 
 impl ui.App<NotifMsg> for NotifHarness {
@@ -31,7 +31,7 @@ impl ui.App<NotifMsg> for NotifHarness {
             .Perm => { s.perm_req = true; s.last_id = s.phone.request_notification_permission() }
             .Schedule => {
                 s.perm_req = false
-                s.last_id = s.phone.schedule_notification(blood_mobile_host.LocalNotification {
+                s.last_id = s.phone.schedule_notification(venule.LocalNotification {
                     id: "reminder-1"
                     title: "Hello"
                     body: "Time is up"
@@ -42,14 +42,14 @@ impl ui.App<NotifMsg> for NotifHarness {
             .CancelAll => { s.perm_req = false; s.last_id = s.phone.cancel_all_notifications() }
             .Replied { reply } => {
                 if s.perm_req {
-                    s.status = match blood_mobile_host.permission_reply(reply) {
+                    s.status = match venule.permission_reply(reply) {
                         .Ok(.Granted) => "perm:granted"
                         .Ok(.Denied) => "perm:denied"
                         .Ok(_) => "perm:other"
                         .Err(e) => "perm:err:${e}"
                     }
                 } else {
-                    s.status = match blood_mobile_host.notification_reply(reply) {
+                    s.status = match venule.notification_reply(reply) {
                         .Ok(()) => "notif:ok"
                         .Err(e) => "notif:err:${e}"
                     }
@@ -59,10 +59,10 @@ impl ui.App<NotifMsg> for NotifHarness {
     }
 }
 
-impl blood_mobile_host.MobileApp<NotifMsg> for NotifHarness {
+impl venule.MobileApp<NotifMsg> for NotifHarness {
     fn save(_s: NotifHarness) -> Vec<u8> { [] }
-    fn requests(mut s: NotifHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
-    fn receive(s: NotifHarness, event: blood_mobile_host.PhoneEvent) -> Option<NotifMsg> {
+    fn requests(mut s: NotifHarness) -> Vec<venule.Request> { s.phone.take() }
+    fn receive(s: NotifHarness, event: venule.PhoneEvent) -> Option<NotifMsg> {
         match event {
             .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
             _ => .None
@@ -71,7 +71,7 @@ impl blood_mobile_host.MobileApp<NotifMsg> for NotifHarness {
 }
 
 test "notification wrappers round-trip through TestPhone" {
-    let phone = blood_mobile_host.TestPhone.start<NotifHarness, NotifMsg>(NotifHarness {}, 390.0, 844.0)
+    let phone = venule.TestPhone.start<NotifHarness, NotifMsg>(NotifHarness {}, 390.0, 844.0)
 
     assert phone.tap("Allow Notifs")
     assert phone.requests[0u64].service == "permissions.request"
@@ -99,8 +99,8 @@ test "notification wrappers round-trip through TestPhone" {
 }
 
 test "notification_reply handles empty failure reason" {
-    let fail_empty = blood_mobile_host.Reply { id: 1u32, ok: false, values: [], body: [] }
-    assert match blood_mobile_host.notification_reply(fail_empty) {
+    let fail_empty = venule.Reply { id: 1u32, ok: false, values: [], body: [] }
+    assert match venule.notification_reply(fail_empty) {
         .Err(e) => e == "failed"
         .Ok(()) => false
     }

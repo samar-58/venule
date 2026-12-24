@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Blood Mobile public documentation">
-  <title>iOS build flow · Blood Mobile</title>
+  <meta name="description" content="Venule public documentation">
+  <title>iOS build flow · Venule</title>
   <style>
 :root { color-scheme: dark; --bg: #0b1020; --panel: #121a2f; --panel-2: #17223b; --text: #e8edf7; --muted: #aab6cc; --line: #293754; --accent: #86efac; --accent-2: #67e8f9; --warn: #fbbf24; --danger: #fda4af; }
 * { box-sizing: border-box; }
@@ -50,7 +50,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Venule</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">Platform build</div>
 
@@ -61,26 +61,26 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <p>This runs <code>xcrun --sdk iphonesimulator clang</code> against the checked-in controller and the package's <code>mac/metal_mac.m</code>. It verifies the required UI package files and the iOS 17.0 deployment setting. The command does not need a Blood compiler because it uses a temporary ABI header.</p>
 <h2>2. Build an archive library</h2>
 <pre><code>BLOOD_BIN=/path/to/blood ios/build.sh archive build/ios</code></pre>
-<p>The archive mode runs the pinned Blood compiler for <code>check</code>, then emits a frozen static library and generated <code>BloodApp.h</code>. Set <code>BLOOD_UI_PACKAGE</code> if the package cannot be discovered under <code>.blood/pkgs</code> or the linked worktree cache.</p>
+<p>The archive mode runs the pinned Blood compiler for <code>check</code>, then emits a frozen static library and generated <code>VenuleApp.h</code>. Set <code>VENULE_UI_PACKAGE</code> if the package cannot be discovered under <code>.blood/pkgs</code> or the linked worktree cache.</p>
 <h2>3. Build the simulator app</h2>
 <pre><code>bun run ios:build
 
 # Physical iPhone. iOS only installs signed apps, so name your identity and profile.
-BLOOD_IOS_SIGN_IDENTITY="Apple Development: ..." \
-BLOOD_IOS_PROFILE=/path/to/profile.mobileprovision \
-BLOOD_IOS_BUNDLE_ID=com.example.myapp \
-bun run bm build --platform ios --device --release</code></pre>
-<p>The <code>app</code> mode builds the static library, compiles <code>ios/main.m</code>, <code>BloodViewController.m</code>, and the Metal adapter, then links <code>build/ios/BloodMobile.app</code> for the simulator target. The current target defaults to <code>arm64-apple-ios17.0-simulator</code> and can be overridden with <code>BLOOD_IOS_TARGET</code>.</p>
+VENULE_IOS_SIGN_IDENTITY="Apple Development: ..." \
+VENULE_IOS_PROFILE=/path/to/profile.mobileprovision \
+VENULE_IOS_BUNDLE_ID=com.example.myapp \
+bun run venule build --platform ios --device --release</code></pre>
+<p>The <code>app</code> mode builds the static library, compiles <code>ios/main.m</code>, <code>VenuleViewController.m</code>, and the Metal adapter, then links <code>build/ios/Venule.app</code> for the simulator target. The current target defaults to <code>arm64-apple-ios17.0-simulator</code> and can be overridden with <code>VENULE_IOS_TARGET</code>.</p>
 <h2>Other implemented modes</h2>
 <table><thead><tr><th>Mode</th><th>Purpose</th></tr></thead><tbody>
 <tr><td><code>check</code></td><td>Compile a temporary host contract executable with UIKit, Metal, and the pinned UI ABI.</td></tr>
-<tr><td><code>archive [dir]</code></td><td>Emit <code>libblood_mobile.a</code> and a generated Blood header.</td></tr>
-<tr><td><code>app [dir]</code></td><td>Link the simulator <code>BloodMobile.app</code>.</td></tr>
-<tr><td><code>objects [dir]</code></td><td>Compile the controller object when <code>BLOOD_APP_HEADER</code> is supplied.</td></tr>
+<tr><td><code>archive [dir]</code></td><td>Emit <code>libvenule.a</code> and a generated Blood header.</td></tr>
+<tr><td><code>app [dir]</code></td><td>Link the simulator <code>Venule.app</code>.</td></tr>
+<tr><td><code>objects [dir]</code></td><td>Compile the controller object when <code>VENULE_APP_HEADER</code> is supplied.</td></tr>
 </tbody></table>
 <div class="callout warn"><strong>Availability boundary.</strong> The device build compiles and links, but has not yet been run on a physical iPhone. Creating provisioning profiles, Xcode project generation, and App Store packaging are not implemented by this repository.</div>
 
 </main>
-<footer><div class="shell">Blood Mobile 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
+<footer><div class="shell">Venule 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
 </body>
 </html>

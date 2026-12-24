@@ -26,22 +26,22 @@ function findAbove(start: string, file: string): string | null {
   }
 }
 
-/** The framework files this CLI came with: a Blood Mobile checkout, or the installed package. */
+/** The framework files this CLI came with: a Venule checkout, or the installed package. */
 const toolRoot = findAbove(import.meta.dirname, "blood-toolchain.toml") ?? import.meta.dirname;
 const inCheckout = existsSync(join(toolRoot, "tools/cli"));
-const project = findAbove(process.cwd(), "blood.mobile.toml");
+const project = findAbove(process.cwd(), "venule.toml");
 /** The project being worked on. Inside a checkout that is the checkout itself unless an app is nearer. */
 const root = project ?? (inCheckout ? toolRoot : process.cwd());
 /** Commands that mean nothing without a project. */
 const NEEDS_PROJECT: ReadonlySet<CommandName> = new Set(["upgrade", "inspect", "codegen", "build", "run", "dev"]);
 
 async function projectName(): Promise<string> {
-  const manifest = join(root, "blood.mobile.toml");
-  if (!(await isFile(manifest))) return "blood-mobile";
+  const manifest = join(root, "venule.toml");
+  if (!(await isFile(manifest))) return "venule";
   try {
     return parseMobileManifest(await readText(manifest)).app.name;
   } catch {
-    return "blood-mobile";
+    return "venule";
   }
 }
 
@@ -159,8 +159,8 @@ async function doctor(json: boolean): Promise<number> {
   const generated = modules.every((module) => Object.values(generateArtifacts(module)).every((content) => content.length > 0));
   const iosHost = await validateIosHost(root);
   const androidHost = await validateAndroidHost(root);
-  return finish(root === toolRoot ? "blood-mobile" : await projectName(), [
-    { name: "manifest", ok: await isFile(join(root, "blood.mobile.toml")) },
+  return finish(root === toolRoot ? "venule" : await projectName(), [
+    { name: "manifest", ok: await isFile(join(root, "venule.toml")) },
     { name: "blood_package", ok: await isFile(join(root, "package.blood")) && await isFile(join(root, "package.lock")) },
     { name: "toolchain_pin", ok: toolchainPinOk },
     { name: "module_schemas", ok: modules.length > 0 || root !== toolRoot, detail: `${modules.length}` },
@@ -241,7 +241,7 @@ async function init(args: readonly string[], json: boolean): Promise<number> {
 
 async function upgrade(args: readonly string[], json: boolean): Promise<number> {
   try {
-    if (root === toolRoot) throw new UpgradeError("E_UPGRADE_PROJECT", "This is the framework itself. Run bm upgrade inside an app.");
+    if (root === toolRoot) throw new UpgradeError("E_UPGRADE_PROJECT", "This is the framework itself. Run venule upgrade inside an app.");
     const result = await upgradeProject({ toolRoot, root, version: await version(), dryRun: args.includes("--dry-run") });
     if (json) output(result, true);
     else console.log(upgradeText(result));
@@ -302,7 +302,7 @@ function isReleaseVersion(value: unknown): value is string {
 
 async function releaseCheck(args: readonly string[], json: boolean): Promise<number> {
   if (root !== toolRoot) {
-    output({ ok: false, command: "release", code: "E_RELEASE_PROJECT", message: "bm release checks the Blood Mobile repository itself. To ship an app, use bm build --release." }, json);
+    output({ ok: false, command: "release", code: "E_RELEASE_PROJECT", message: "venule release checks the Venule repository itself. To ship an app, use venule build --release." }, json);
     return 2;
   }
   const rootPackage = (await readJson(join(root, "package.json"))) as { version?: unknown };
@@ -355,7 +355,7 @@ async function releaseCheck(args: readonly string[], json: boolean): Promise<num
     },
     {
       name: "mobile_manifest",
-      ok: await isFile(join(root, "blood.mobile.toml")),
+      ok: await isFile(join(root, "venule.toml")),
     },
     {
       name: "blood_package",
@@ -398,7 +398,7 @@ async function releaseCheck(args: readonly string[], json: boolean): Promise<num
   ];
   const result = {
     ok: checks.every((check) => check.ok),
-    project: "blood-mobile",
+    project: "venule",
     version,
     checks,
     dry_run: dryRun,
@@ -416,7 +416,7 @@ async function dev(args: readonly string[], json: boolean): Promise<number> {
     return 2;
   };
   const platform = optionValue(args, "--platform", "");
-  if (platform !== "ios" && platform !== "android") return fail("E_USAGE", "bm dev needs --platform ios or --platform android");
+  if (platform !== "ios" && platform !== "android") return fail("E_USAGE", "venule dev needs --platform ios or --platform android");
   const compiler = await findBlood();
   if (compiler === null) return fail("E_COMPILER_UNAVAILABLE", await missingBlood(root));
   // With --json, one event per line so tools can follow along.
@@ -451,7 +451,7 @@ async function showGuide(args: string[], json: boolean): Promise<number> {
     output({ ok: true, command: "guide", topic: asked === "" ? "basics" : asked, text, ...(asked === "" ? { topics } : {}) }, true);
   } else {
     console.log(text);
-    if (asked === "") console.log(`## More\n${topics.map(({ name, summary }) => `  bm guide ${name.padEnd(14)} ${summary}`).join("\n")}`);
+    if (asked === "") console.log(`## More\n${topics.map(({ name, summary }) => `  venule guide ${name.padEnd(14)} ${summary}`).join("\n")}`);
   }
   return 0;
 }
@@ -479,7 +479,7 @@ async function main(): Promise<number> {
     if (invocation.command === "doctor") return doctor(json);
     if (invocation.command === "init") return init(args, json);
     if (NEEDS_PROJECT.has(invocation.command) && project === null && !inCheckout) {
-      throw new UsageError("E_NO_PROJECT", "There's no app here. Go into an app's folder, or make one with bm init my-app.", invocation.command);
+      throw new UsageError("E_NO_PROJECT", "There's no app here. Go into an app's folder, or make one with venule init my-app.", invocation.command);
     }
     if (invocation.command === "upgrade") return upgrade(args, json);
     if (invocation.command === "guide") return showGuide(args, json);

@@ -1,6 +1,6 @@
 /**
- * Comment-safe structured parsers for Blood Mobile manifests:
- * `blood.mobile.toml`, `blood-toolchain.toml`, `package.blood`, and iOS host config.
+ * Comment-safe structured parsers for Venule manifests:
+ * `venule.toml`, `blood-toolchain.toml`, `package.blood`, and iOS host config.
  */
 import { join } from "node:path";
 import { readText } from "./sys.ts";
@@ -118,7 +118,7 @@ function parseTomlValue(raw: string): TomlScalar {
   throw new Error(`Unsupported TOML value: ${trimmed}`);
 }
 
-/** Parses the subset of TOML used by Blood Mobile manifests (sections, strings, ints, bools, string arrays, comments). */
+/** Parses the subset of TOML used by Venule manifests (sections, strings, ints, bools, string arrays, comments). */
 export function parseToml(text: string): TomlTable {
   const table: TomlTable = {};
   let section = "";
@@ -337,10 +337,10 @@ export async function loadIosHostConfig(root: string): Promise<IosHostConfig> {
   const xcconfig = parseXcconfig(xcconfigText);
   const pkg = parseBloodPackage(pkgText);
   const bundleId =
-    /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(plistText)?.[1] ?? "dev.bloodmobile.app";
+    /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(plistText)?.[1] ?? "dev.venule.app";
   const deploymentTarget = xcconfig["IPHONEOS_DEPLOYMENT_TARGET"] ?? "17.0";
   const sdkRoot = xcconfig["SDKROOT"] ?? "iphonesimulator";
-  const exports = pkg.ffiSymbols.filter((sym) => sym.startsWith("blood_ios_") || sym === "blood_mobile_request");
+  const exports = pkg.ffiSymbols.filter((sym) => sym.startsWith("blood_ios_") || sym === "venule_request");
 
   return {
     bundleIdentifier: bundleId,

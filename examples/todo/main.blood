@@ -1,7 +1,7 @@
 /// In-memory Todo app: text input, a scrolling list, filters and styling. The repository builds the
-/// counter by default. To run this one, `bm init ../todo --name todo`, then copy this directory's
+/// counter by default. To run this one, `venule init ../todo --name todo`, then copy this directory's
 /// main, android and ios sources over the new project's `examples/todo/`.
-namespace blood_mobile.todo
+namespace apps.todo
 
 @derive(Eq, Show, Copy)
 pub enum Filter { All, Active, Completed }
@@ -126,19 +126,19 @@ pub fn on(mut s: TodoApp, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
 /// Starts with an empty list. Todos live in memory only.
 pub fn TodoApp.open(_saved: [u8]) -> TodoApp { TodoApp {} }
 
-impl blood_mobile_host.MobileApp<Msg> for TodoApp {
+impl venule.MobileApp<Msg> for TodoApp {
     fn save(_s: TodoApp) -> Vec<u8> { [] }
 
-    fn requests(mut _s: TodoApp) -> Vec<blood_mobile_host.Request> { [] }
+    fn requests(mut _s: TodoApp) -> Vec<venule.Request> { [] }
 
-    fn receive(_s: TodoApp, _event: blood_mobile_host.PhoneEvent) -> Option<Msg> { .None }
+    fn receive(_s: TodoApp, _event: venule.PhoneEvent) -> Option<Msg> { .None }
 }
 
 impl ui.App<Msg> for TodoApp {
-    fn draw(s: TodoApp, mut v: ui.View<Msg>) { blood_mobile.todo.draw(s, mut v) }
+    fn draw(s: TodoApp, mut v: ui.View<Msg>) { apps.todo.draw(s, mut v) }
 
     fn on(mut s: TodoApp, msg: Msg, mut cmds: ui.Cmds<Msg>) {
-        cmds = blood_mobile.todo.on(mut s, msg.clone(), move cmds)
+        cmds = apps.todo.on(mut s, msg.clone(), move cmds)
     }
 }
 

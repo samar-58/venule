@@ -1,5 +1,5 @@
 [app]
-name = "blood-counter"
+name = "venule-counter"
 entry = "examples/counter/main.blood"
 ui_package = "ui"
 

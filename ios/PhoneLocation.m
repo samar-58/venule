@@ -3,16 +3,16 @@
 #import <math.h>
 #import <stdlib.h>
 
-@interface BloodLocationSession : NSObject <CLLocationManagerDelegate>
+@interface VenuleLocationSession : NSObject <CLLocationManagerDelegate>
 @property(nonatomic, strong) CLLocationManager *manager;
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic, strong) dispatch_source_t timer;
 @property(nonatomic) BOOL finished;
 @property(nonatomic) BOOL watching; // Report every fix instead of finishing with the first.
-@property(nonatomic, copy) void (^onFinish)(BloodLocationSession *session);
+@property(nonatomic, copy) void (^onFinish)(VenuleLocationSession *session);
 @end
 
-@implementation BloodLocationSession
+@implementation VenuleLocationSession
 - (void)cleanup {
     if (_timer) {
         dispatch_source_cancel(_timer);
@@ -22,7 +22,7 @@
     _manager.delegate = nil;
     _manager = nil;
     _call = nil;
-    void (^done)(BloodLocationSession *) = _onFinish;
+    void (^done)(VenuleLocationSession *) = _onFinish;
     _onFinish = nil;
     if (done) done(self);
 }
@@ -83,15 +83,15 @@
 }
 @end
 
-static NSMutableSet<BloodLocationSession *> *activeLocationSessions(void) {
-    static NSMutableSet<BloodLocationSession *> *sessions;
+static NSMutableSet<VenuleLocationSession *> *activeLocationSessions(void) {
+    static NSMutableSet<VenuleLocationSession *> *sessions;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ sessions = [NSMutableSet set]; });
     return sessions;
 }
 
 /// Starts a session, or fails the call and returns nil when location can't be used.
-static BloodLocationSession *startSession(PhoneCall *call) {
+static VenuleLocationSession *startSession(PhoneCall *call) {
     CLLocationManager *manager = [[CLLocationManager alloc] init];
     CLAuthorizationStatus status = manager.authorizationStatus;
     if (status == kCLAuthorizationStatusRestricted) {
@@ -102,14 +102,14 @@ static BloodLocationSession *startSession(PhoneCall *call) {
         [call failWithReason:@"permission denied"];
         return nil;
     }
-    BloodLocationSession *session = [[BloodLocationSession alloc] init];
+    VenuleLocationSession *session = [[VenuleLocationSession alloc] init];
     session.manager = manager;
     session.call = call;
-    session.onFinish = ^(BloodLocationSession *done) {
+    session.onFinish = ^(VenuleLocationSession *done) {
         [activeLocationSessions() removeObject:done];
     };
     [activeLocationSessions() addObject:session];
-    __weak BloodLocationSession *weakSession = session;
+    __weak VenuleLocationSession *weakSession = session;
     call.onCancel = ^{ [weakSession stop]; };
     manager.desiredAccuracy = kCLLocationAccuracyBest;
     manager.delegate = session;
@@ -119,13 +119,13 @@ static BloodLocationSession *startSession(PhoneCall *call) {
 static void handleCurrentLocation(PhoneCall *call) {
     unsigned long long timeoutMs = strtoull([call arg:0].UTF8String, NULL, 10);
     if (timeoutMs == 0) timeoutMs = 10000;
-    BloodLocationSession *session = startSession(call);
+    VenuleLocationSession *session = startSession(call);
     if (!session) return;
 
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     uint64_t delayNs = timeoutMs > (UINT64_MAX / NSEC_PER_MSEC) ? (60ull * NSEC_PER_SEC) : (timeoutMs * NSEC_PER_MSEC);
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)delayNs), DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
-    __weak BloodLocationSession *weakSession = session;
+    __weak VenuleLocationSession *weakSession = session;
     dispatch_source_set_event_handler(timer, ^{
         [weakSession finishWithError:@"timeout"];
     });
@@ -135,7 +135,7 @@ static void handleCurrentLocation(PhoneCall *call) {
 }
 
 static void handleWatchLocation(PhoneCall *call) {
-    BloodLocationSession *session = startSession(call);
+    VenuleLocationSession *session = startSession(call);
     if (!session) return;
     session.watching = YES;
     double meters = [call arg:0].doubleValue;

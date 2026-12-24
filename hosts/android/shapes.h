@@ -37,4 +37,4 @@ void shapes_submitted(Shapes *shapes);
 /// Stores a picture (RGBA, straight alpha) under `image`, or under a new id if it is 0. Returns the id,
 /// or 0 on failure. NULL pixels free it. Pictures outlive the renderer, which Android destroys whenever
 /// the app leaves the screen.
-uint32_t blood_mobile_set_image(uint32_t image, const uint8_t *rgba, size_t length, uint32_t width, uint32_t height);
+uint32_t venule_set_image(uint32_t image, const uint8_t *rgba, size_t length, uint32_t width, uint32_t height);

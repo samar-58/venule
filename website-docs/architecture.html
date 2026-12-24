@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Blood Mobile public documentation">
-  <title>Architecture · Blood Mobile</title>
+  <meta name="description" content="Venule public documentation">
+  <title>Architecture · Venule</title>
   <style>
 :root { color-scheme: dark; --bg: #0b1020; --panel: #121a2f; --panel-2: #17223b; --text: #e8edf7; --muted: #aab6cc; --line: #293754; --accent: #86efac; --accent-2: #67e8f9; --warn: #fbbf24; --danger: #fda4af; }
 * { box-sizing: border-box; }
@@ -50,7 +50,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Venule</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">System design</div>
 
@@ -59,21 +59,21 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <div class="grid">
   <article class="card"><h3>Blood application</h3><p>Apps implement <code>ui.App</code> and <code>MobileApp</code>, queuing native calls on <code>Phone</code> and correlating replies with <code>Pending&lt;Tag&gt;</code>.</p></article>
   <article class="card"><h3>Shared host core</h3><p><code>examples/host/app.blood</code> unifies safe-area insets, touch/fling physics, navigation, virtualized lists, and snapshot save/restore.</p></article>
-  <article class="card"><h3>Native adapters</h3><p>iOS uses <code>BloodViewController</code> with UIKit/Metal and weak handle guards. Android uses <code>BloodActivity</code>/Vulkan with opaque JNI call handles and a bounded worker pool.</p></article>
+  <article class="card"><h3>Native adapters</h3><p>iOS uses <code>VenuleViewController</code> with UIKit/Metal and weak handle guards. Android uses <code>VenuleActivity</code>/Vulkan with opaque JNI call handles and a bounded worker pool.</p></article>
   <article class="card"><h3>Bridge &amp; codegen</h3><p><code>runtime/bridge</code> implements the canonical wire format and schema validation; <code>tools/codegen</code> emits real Blood, Objective-C, Java, C header, and <code>TestPhone</code> bindings.</p></article>
 </div>
 <h2>Runtime path</h2>
 <ol>
   <li>A native host opens the retained Blood surface with an optional saved snapshot byte buffer.</li>
   <li>Native lifecycle, resize, touch, appearance, and text events call the platform's <code>*_event</code> entrypoint.</li>
-  <li>Blood routes the event, updates app state, submits GPU draw commands directly to Metal or Vulkan, and drains queued <code>Request</code> values to <code>blood_mobile_request</code>.</li>
+  <li>Blood routes the event, updates app state, submits GPU draw commands directly to Metal or Vulkan, and drains queued <code>Request</code> values to <code>venule_request</code>.</li>
   <li>Async native results return via <code>EV_REPLY</code> (single or streaming <code>more: true</code>) and route cleanly through <code>Pending&lt;Tag&gt;</code>.</li>
   <li>Snapshots use one shared format per app via <code>MobileApp.save</code> / <code>App.open</code> on both platforms.</li>
 </ol>
 <h2>Native contracts</h2>
 <table><thead><tr><th>Host</th><th>Contract in the repository</th><th>Current target</th></tr></thead><tbody>
 <tr><td>iOS</td><td>UIKit controller, Metal UI package inputs, exported <code>blood_ios_*</code> functions, weak handle map, and host contract tests.</td><td>Simulator target <code>arm64-apple-ios17.0-simulator</code>, deployment floor 17.0.</td></tr>
-<tr><td>Android</td><td><code>BloodActivity</code> + NativeActivity manifest, <code>AndroidApp.h</code> ABI, Vulkan renderer, opaque monotonic JNI call IDs, bounded JNI worker pool, and checked-in host validation.</td><td>API 28 minimum, API 35 target, <code>arm64-v8a</code>, <code>android-arm64</code>.</td></tr>
+<tr><td>Android</td><td><code>VenuleActivity</code> + NativeActivity manifest, <code>AndroidApp.h</code> ABI, Vulkan renderer, opaque monotonic JNI call IDs, bounded JNI worker pool, and checked-in host validation.</td><td>API 28 minimum, API 35 target, <code>arm64-v8a</code>, <code>android-arm64</code>.</td></tr>
 </tbody></table>
 <h2>Boundary decisions</h2>
 <ul>
@@ -83,6 +83,6 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </ul>
 
 </main>
-<footer><div class="shell">Blood Mobile 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
+<footer><div class="shell">Venule 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
 </body>
 </html>

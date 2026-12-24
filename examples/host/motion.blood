@@ -13,7 +13,7 @@
 ///   - heading: ["heading", degrees, timestamp_ms]
 ///     Units: degrees clockwise from magnetic north, in [0, 360)
 ///   Fails with "unavailable" when the device has no such sensor. Pauses while the app is backgrounded.
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show, Copy)
 pub enum MotionKind {

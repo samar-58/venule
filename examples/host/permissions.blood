@@ -7,7 +7,7 @@
 ///   permission: "camera" | "location" | "notifications" | "microphone"
 ///   status: "not-asked" | "granted" | "denied" | "restricted"
 /// - `permissions.open_settings`: args = [], body = [] -> ok []
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show, Copy)
 pub enum Permission {

@@ -61,7 +61,7 @@ static NSData *encodeDownsampledJpegFromUIImage(UIImage *image, uint32_t maxSide
 
 // ---- Camera capture & picker session ------------------------------------------------------------
 
-@interface BloodCameraSession : NSObject <
+@interface VenuleCameraSession : NSObject <
     UIImagePickerControllerDelegate,
     UINavigationControllerDelegate,
     PHPickerViewControllerDelegate,
@@ -70,16 +70,16 @@ static NSData *encodeDownsampledJpegFromUIImage(UIImage *image, uint32_t maxSide
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic) uint32_t maxSide;
 @property(nonatomic) BOOL finished;
-@property(nonatomic, copy) void (^onFinish)(BloodCameraSession *session);
+@property(nonatomic, copy) void (^onFinish)(VenuleCameraSession *session);
 @end
 
-@implementation BloodCameraSession
+@implementation VenuleCameraSession
 - (void)finishWithJpeg:(NSData *)jpeg width:(uint32_t)width height:(uint32_t)height {
     if (_finished) return;
     _finished = YES;
     PhoneCall *call = _call;
     _call = nil;
-    void (^done)(BloodCameraSession *) = _onFinish;
+    void (^done)(VenuleCameraSession *) = _onFinish;
     _onFinish = nil;
     [call replyWithValues:@[
         [NSString stringWithFormat:@"%u", width],
@@ -93,7 +93,7 @@ static NSData *encodeDownsampledJpegFromUIImage(UIImage *image, uint32_t maxSide
     _finished = YES;
     PhoneCall *call = _call;
     _call = nil;
-    void (^done)(BloodCameraSession *) = _onFinish;
+    void (^done)(VenuleCameraSession *) = _onFinish;
     _onFinish = nil;
     [call failWithReason:reason];
     if (done) done(self);
@@ -162,8 +162,8 @@ didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> 
 }
 @end
 
-static NSMutableSet<BloodCameraSession *> *activeCameraSessions(void) {
-    static NSMutableSet<BloodCameraSession *> *sessions;
+static NSMutableSet<VenuleCameraSession *> *activeCameraSessions(void) {
+    static NSMutableSet<VenuleCameraSession *> *sessions;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ sessions = [NSMutableSet set]; });
     return sessions;
@@ -184,10 +184,10 @@ static void presentCamera(PhoneCall *call, uint32_t maxSide) {
         [call failWithReason:@"presenter busy"];
         return;
     }
-    BloodCameraSession *session = [[BloodCameraSession alloc] init];
+    VenuleCameraSession *session = [[VenuleCameraSession alloc] init];
     session.call = call;
     session.maxSide = maxSide;
-    session.onFinish = ^(BloodCameraSession *done) {
+    session.onFinish = ^(VenuleCameraSession *done) {
         [activeCameraSessions() removeObject:done];
     };
     [activeCameraSessions() addObject:session];
@@ -237,10 +237,10 @@ static void handlePickPhoto(PhoneCall *call) {
         [call failWithReason:@"presenter busy"];
         return;
     }
-    BloodCameraSession *session = [[BloodCameraSession alloc] init];
+    VenuleCameraSession *session = [[VenuleCameraSession alloc] init];
     session.call = call;
     session.maxSide = parseMaxSide(call);
-    session.onFinish = ^(BloodCameraSession *done) {
+    session.onFinish = ^(VenuleCameraSession *done) {
         [activeCameraSessions() removeObject:done];
     };
     [activeCameraSessions() addObject:session];

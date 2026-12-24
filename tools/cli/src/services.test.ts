@@ -26,7 +26,7 @@ test("every service an app can ask for exists on both platforms", async () => {
     const [module, method] = name.split(".") as [string, string];
     if (!ios.includes(`PhoneRegister(@"${name}"`)) missing.push(`ios ${name}`);
     const type = camel(`_${module}`);
-    const java = Bun.file(join(root, `hosts/android/java/dev/bloodmobile/services/${type}.java`));
+    const java = Bun.file(join(root, `hosts/android/java/dev/venule/services/${type}.java`));
     const inJava = (await java.exists()) && (await java.text()).includes(`public static void ${camel(method)}(Call call)`);
     if (!inJava && !c.includes(`"${name}"`)) missing.push(`android ${name}`);
   }

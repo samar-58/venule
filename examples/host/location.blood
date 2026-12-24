@@ -10,7 +10,7 @@
 ///   timestamp_ms: i64 Unix epoch milliseconds
 /// - `location.watch`: args = [meters], body = [] -> the same values for every fix, until cancelled
 ///   meters: decimal u32, how far the phone must move before the next reply ("0" for every fix)
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show, Copy)
 pub struct Location {

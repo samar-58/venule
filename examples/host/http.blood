@@ -8,7 +8,7 @@
 ///
 /// Both phones refuse plain http:// unless the app opts in (`usesCleartextTraffic` in AndroidManifest.xml,
 /// `NSAppTransportSecurity` in Info.plist). Neither keeps cookies or a cache.
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show)
 pub struct Header {

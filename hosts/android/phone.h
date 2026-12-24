@@ -43,7 +43,7 @@ const char *phone_files_folder(void);
 ANativeActivity *phone_activity(void);
 
 /// Handlers run on the UI thread and must not block it. A service no C file registers is looked for in
-/// Java instead, which suits most of Android's own features: see dev.bloodmobile.Native.
+/// Java instead, which suits most of Android's own features: see dev.venule.Native.
 typedef void (*PhoneService)(PhoneCall *call);
 void phone_register(const char *name, PhoneService service);
 
@@ -77,7 +77,7 @@ typedef struct PhoneScreen {
     bool (*back)(void); // False when the app has nothing to go back from.
 } PhoneScreen;
 
-/// Connects dev.bloodmobile.Native to this library. Once per activity.
+/// Connects dev.venule.Native to this library. Once per activity.
 void phone_java_attach(ANativeActivity *activity, PhoneScreen screen);
 
 // ---- Between phone.c and phone_java.c -------------------------------------------------------------
@@ -88,7 +88,7 @@ uint64_t phone_call_id(const PhoneCall *call);
 /// Marks `call` as owned by Java so library reload cleanup can release abandoned calls cleanly.
 void phone_mark_java_owned(PhoneCall *call);
 
-/// Releases all active Java-owned calls without replying (called when dev.bloodmobile.Native resets).
+/// Releases all active Java-owned calls without replying (called when dev.venule.Native resets).
 void phone_abandon_java_calls(void);
 
 /// Starts a service written in Java. `args` is still packed.

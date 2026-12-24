@@ -1,9 +1,9 @@
 {
-  "name": "@blood-mobile/cli",
+  "name": "@venule/cli",
   "version": "0.0.1",
   "private": true,
   "type": "module",
   "bin": {
-    "bm": "src/index.ts"
+    "venule": "src/index.ts"
   }
 }

@@ -6,19 +6,19 @@
 #import <math.h>
 #import <stdlib.h>
 
-@class BloodSoundManager;
+@class VenuleSoundManager;
 
-@interface BloodSoundPlayer : NSObject <AVAudioPlayerDelegate>
+@interface VenuleSoundPlayer : NSObject <AVAudioPlayerDelegate>
 @property(nonatomic) uint32_t soundId;
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic, strong) AVAudioPlayer *player;
 @property(nonatomic, strong) dispatch_source_t timer;
 @property(nonatomic) BOOL pausedByInterruption;
 @property(nonatomic) BOOL finished;
-@property(nonatomic, weak) BloodSoundManager *manager;
+@property(nonatomic, weak) VenuleSoundManager *manager;
 @end
 
-@interface BloodSoundRecorder : NSObject <AVAudioRecorderDelegate>
+@interface VenuleSoundRecorder : NSObject <AVAudioRecorderDelegate>
 @property(nonatomic) uint32_t soundId;
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic, strong) AVAudioRecorder *recorder;
@@ -27,16 +27,16 @@
 @property(nonatomic) uint32_t limitSeconds;
 @property(nonatomic) NSTimeInterval startTime;
 @property(nonatomic) BOOL finished;
-@property(nonatomic, weak) BloodSoundManager *manager;
+@property(nonatomic, weak) VenuleSoundManager *manager;
 @end
 
-@interface BloodSoundManager : NSObject
-- (void)playerFinished:(BloodSoundPlayer *)p;
-- (void)recorderFinished:(BloodSoundRecorder *)r;
+@interface VenuleSoundManager : NSObject
+- (void)playerFinished:(VenuleSoundPlayer *)p;
+- (void)recorderFinished:(VenuleSoundRecorder *)r;
 - (void)updateAudioSession;
 @end
 
-@implementation BloodSoundPlayer
+@implementation VenuleSoundPlayer
 - (uint64_t)positionMs { return (uint64_t)llround(fmax(0.0, _player.currentTime) * 1000.0); }
 - (uint64_t)durationMs { return (uint64_t)llround(fmax(0.0, _player.duration) * 1000.0); }
 
@@ -51,9 +51,9 @@
     [self stopTimer];
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), 250 * NSEC_PER_MSEC, 25 * NSEC_PER_MSEC);
-    __weak BloodSoundPlayer *weakSelf = self;
+    __weak VenuleSoundPlayer *weakSelf = self;
     dispatch_source_set_event_handler(timer, ^{
-        BloodSoundPlayer *s = weakSelf;
+        VenuleSoundPlayer *s = weakSelf;
         if (!s || s.finished || !s.player.isPlaying) return;
         [s.call sendValues:@[@"position", @([s positionMs]).stringValue, @([s durationMs]).stringValue] body:nil];
     });
@@ -106,7 +106,7 @@
 }
 @end
 
-@implementation BloodSoundRecorder
+@implementation VenuleSoundRecorder
 - (void)stopTimer {
     if (_timer) {
         dispatch_source_cancel(_timer);
@@ -173,9 +173,9 @@
 }
 @end
 
-@implementation BloodSoundManager {
-    NSMutableDictionary<NSNumber *, BloodSoundPlayer *> *_players;
-    NSMutableDictionary<NSNumber *, BloodSoundRecorder *> *_recorders;
+@implementation VenuleSoundManager {
+    NSMutableDictionary<NSNumber *, VenuleSoundPlayer *> *_players;
+    NSMutableDictionary<NSNumber *, VenuleSoundRecorder *> *_recorders;
     uint32_t _nextId;
     BOOL _sessionActive;
 }
@@ -212,12 +212,12 @@
     }
 }
 
-- (void)playerFinished:(BloodSoundPlayer *)p {
+- (void)playerFinished:(VenuleSoundPlayer *)p {
     [_players removeObjectForKey:@(p.soundId)];
     [self updateAudioSession];
 }
 
-- (void)recorderFinished:(BloodSoundRecorder *)r {
+- (void)recorderFinished:(VenuleSoundRecorder *)r {
     [_recorders removeObjectForKey:@(r.soundId)];
     [self updateAudioSession];
 }
@@ -225,7 +225,7 @@
 - (void)onInterruption:(NSNotification *)note {
     NSUInteger type = [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
     if (type == AVAudioSessionInterruptionTypeBegan) {
-        for (BloodSoundPlayer *p in _players.allValues) {
+        for (VenuleSoundPlayer *p in _players.allValues) {
             if (p.player.isPlaying) {
                 [p.player pause];
                 [p stopTimer];
@@ -233,7 +233,7 @@
                 [p.call sendValues:@[@"paused", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
             }
         }
-        for (BloodSoundRecorder *r in [_recorders.allValues copy]) {
+        for (VenuleSoundRecorder *r in [_recorders.allValues copy]) {
             [r finishAndDeliver];
         }
     } else if (type == AVAudioSessionInterruptionTypeEnded) {
@@ -241,7 +241,7 @@
         if (!(opts & AVAudioSessionInterruptionOptionShouldResume)) return;
         if (_players.count == 0) return;
         [AVAudioSession.sharedInstance setActive:YES error:nil];
-        for (BloodSoundPlayer *p in _players.allValues) {
+        for (VenuleSoundPlayer *p in _players.allValues) {
             if (p.pausedByInterruption) {
                 p.pausedByInterruption = NO;
                 if ([p.player play]) {
@@ -257,7 +257,7 @@
     NSUInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
     if (reason != AVAudioSessionRouteChangeReasonOldDeviceUnavailable) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        for (BloodSoundPlayer *p in self->_players.allValues) {
+        for (VenuleSoundPlayer *p in self->_players.allValues) {
             if (p.player.isPlaying) {
                 [p.player pause];
                 [p stopTimer];
@@ -269,14 +269,14 @@
 
 - (void)onBackground:(NSNotification *)note {
     (void)note;
-    for (BloodSoundPlayer *p in _players.allValues) {
+    for (VenuleSoundPlayer *p in _players.allValues) {
         if (p.player.isPlaying) {
             [p.player pause];
             [p stopTimer];
             [p.call sendValues:@[@"paused", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
         }
     }
-    for (BloodSoundRecorder *r in [_recorders.allValues copy]) {
+    for (VenuleSoundRecorder *r in [_recorders.allValues copy]) {
         [r finishAndDeliver];
     }
 }
@@ -320,7 +320,7 @@
             uint32_t sid = ++self->_nextId;
             audio.numberOfLoops = loop ? -1 : 0;
             audio.volume = volume;
-            BloodSoundPlayer *p = [[BloodSoundPlayer alloc] init];
+            VenuleSoundPlayer *p = [[VenuleSoundPlayer alloc] init];
             p.soundId = sid;
             p.call = call;
             p.player = audio;
@@ -328,7 +328,7 @@
             audio.delegate = p;
             self->_players[@(sid)] = p;
 
-            __weak BloodSoundPlayer *weakP = p;
+            __weak VenuleSoundPlayer *weakP = p;
             call.onCancel = ^{ [weakP stopFromCancel]; };
             if (![audio play]) {
                 [p stopFromCancel];
@@ -342,7 +342,7 @@
 }
 
 - (void)pause:(PhoneCall *)call {
-    BloodSoundPlayer *p = _players[@((uint32_t)[call arg:0].longLongValue)];
+    VenuleSoundPlayer *p = _players[@((uint32_t)[call arg:0].longLongValue)];
     if (!p) { [call failWithReason:@"not found"]; return; }
     p.pausedByInterruption = NO;
     [p.player pause];
@@ -352,7 +352,7 @@
 }
 
 - (void)resume:(PhoneCall *)call {
-    BloodSoundPlayer *p = _players[@((uint32_t)[call arg:0].longLongValue)];
+    VenuleSoundPlayer *p = _players[@((uint32_t)[call arg:0].longLongValue)];
     if (!p) { [call failWithReason:@"not found"]; return; }
     NSError *err = nil;
     if (![self activateSessionForRecording:NO error:&err]) {
@@ -367,7 +367,7 @@
 }
 
 - (void)seek:(PhoneCall *)call {
-    BloodSoundPlayer *p = _players[@((uint32_t)[call arg:0].longLongValue)];
+    VenuleSoundPlayer *p = _players[@((uint32_t)[call arg:0].longLongValue)];
     if (!p) { [call failWithReason:@"not found"]; return; }
     double sec = (double)strtoull([call arg:1].UTF8String, NULL, 10) / 1000.0;
     if (sec > p.player.duration) sec = p.player.duration;
@@ -377,7 +377,7 @@
 }
 
 - (void)stop:(PhoneCall *)call {
-    BloodSoundPlayer *p = _players[@((uint32_t)[call arg:0].longLongValue)];
+    VenuleSoundPlayer *p = _players[@((uint32_t)[call arg:0].longLongValue)];
     if (!p) { [call failWithReason:@"not found"]; return; }
     [p stopFromCommand];
     [call replyWithValues:@[] body:nil];
@@ -398,7 +398,7 @@
     }
 
     NSURL *fileURL = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
-        URLByAppendingPathComponent:[NSString stringWithFormat:@"blood-rec-%@.m4a", NSUUID.UUID.UUIDString]];
+        URLByAppendingPathComponent:[NSString stringWithFormat:@"venule-rec-%@.m4a", NSUUID.UUID.UUIDString]];
     NSDictionary *settings = @{
         AVFormatIDKey: @(kAudioFormatMPEG4AAC),
         AVSampleRateKey: @44100.0,
@@ -414,7 +414,7 @@
     rec.meteringEnabled = YES;
 
     uint32_t sid = ++_nextId;
-    BloodSoundRecorder *r = [[BloodSoundRecorder alloc] init];
+    VenuleSoundRecorder *r = [[VenuleSoundRecorder alloc] init];
     r.soundId = sid;
     r.call = call;
     r.recorder = rec;
@@ -424,7 +424,7 @@
     rec.delegate = r;
     _recorders[@(sid)] = r;
 
-    __weak BloodSoundRecorder *weakR = r;
+    __weak VenuleSoundRecorder *weakR = r;
     call.onCancel = ^{ [weakR cancel]; };
 
     if (![rec recordForDuration:(NSTimeInterval)limit]) {
@@ -438,7 +438,7 @@
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), 100 * NSEC_PER_MSEC, 20 * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(timer, ^{
-        BloodSoundRecorder *s = weakR;
+        VenuleSoundRecorder *s = weakR;
         if (!s || s.finished || !s.recorder.isRecording) return;
         [s.recorder updateMeters];
         float db = [s.recorder averagePowerForChannel:0];
@@ -451,17 +451,17 @@
 }
 
 - (void)recordStop:(PhoneCall *)call {
-    BloodSoundRecorder *r = _recorders[@((uint32_t)[call arg:0].longLongValue)];
+    VenuleSoundRecorder *r = _recorders[@((uint32_t)[call arg:0].longLongValue)];
     if (!r) { [call failWithReason:@"not found"]; return; }
     [r finishAndDeliver];
     [call replyWithValues:@[] body:nil];
 }
 @end
 
-static BloodSoundManager *sharedSound(void) {
-    static BloodSoundManager *manager;
+static VenuleSoundManager *sharedSound(void) {
+    static VenuleSoundManager *manager;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ manager = [[BloodSoundManager alloc] init]; });
+    dispatch_once(&once, ^{ manager = [[VenuleSoundManager alloc] init]; });
     return manager;
 }
 

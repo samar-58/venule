@@ -18,7 +18,7 @@ export function sha256(content: string): string {
 /** Files that belong to the app from the start. `upgrade` never looks at them. */
 export function isAppFile(path: string): boolean {
   if (path.startsWith("examples/") && !path.startsWith("examples/host/")) return !/\/(android|ios)\.blood$/.test(path);
-  return ["LICENSE", ".gitignore", ".gitattributes", "blood.mobile.toml"].includes(path);
+  return ["LICENSE", ".gitignore", ".gitattributes", "venule.toml"].includes(path);
 }
 
 export function recordOf(version: string, files: ReadonlyArray<{ readonly path: string; readonly content: string }>): string {

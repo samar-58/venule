@@ -5,7 +5,7 @@
 /// - `transfers.download`: args = [url, name, timeout_ms, max_bytes, header_name, header_value, ...], body = []
 ///   -> partial (`more = true`):  ["progress", received_bytes, total_bytes_or_minus_one]
 ///   -> final   (`more = false`): ["done", status, total_bytes, name]
-///   Writes to `<app-files>/blood-files/<name>.part` and renames on 2xx completion. A failed or cancelled
+///   Writes to `<app-files>/venule-files/<name>.part` and renames on 2xx completion. A failed or cancelled
 ///   download keeps its `.part` file so a later call resumes with `Range` when the server supports it.
 /// - `transfers.upload`: args = [method, url, name, timeout_ms, max_body, header_name, header_value, ...], body = []
 ///   -> partial (`more = true`):  ["progress", sent_bytes, total_bytes]
@@ -13,7 +13,7 @@
 ///
 /// Follows http.blood for https rules, no cookies/cache, timeouts and failure words:
 /// "unreachable", "timeout", "bad-url", "tls", "too-large", "cancelled", "missing", or "failed: ...".
-namespace blood_mobile_host
+namespace venule
 
 pub const DEFAULT_MAX_DOWNLOAD: u64 = 268_435_456u64
 

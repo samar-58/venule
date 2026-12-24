@@ -35,7 +35,7 @@ function parsedCompilerOutput(value: string): unknown {
 }
 
 async function hostExecutable(ctx: BuildCommandContext, args: readonly string[]): Promise<string> {
-  const name = ctx.root === ctx.toolRoot ? "blood-mobile-counter" : await ctx.projectName();
+  const name = ctx.root === ctx.toolRoot ? "venule-counter" : await ctx.projectName();
   return resolve(ctx.root, ctx.optionValue(args, "--out", join("build", name)));
 }
 
@@ -308,9 +308,9 @@ async function buildIos(ctx: BuildCommandContext, args: readonly string[], json:
   }
   const { stdout, stderr, exitCode } = await run([join(root, "ios/build.sh"), device ? "device" : "app", outDir], {
     cwd: root,
-    env: { ...process.env, BLOOD_BIN: compiler, BLOOD_IOS_RELEASE: release ? "1" : "" },
+    env: { ...process.env, BLOOD_BIN: compiler, VENULE_IOS_RELEASE: release ? "1" : "" },
   });
-  const artifact = join(outDir, "BloodMobile.app");
+  const artifact = join(outDir, "Venule.app");
   output(
     {
       ok: exitCode === 0,

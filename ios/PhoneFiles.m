@@ -21,7 +21,7 @@ NSURL *PhoneFilesDirectory(void) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *support = [fm URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask
         appropriateForURL:nil create:YES error:nil];
-    NSURL *dir = [support URLByAppendingPathComponent:@"blood-files" isDirectory:YES];
+    NSURL *dir = [support URLByAppendingPathComponent:@"venule-files" isDirectory:YES];
     [fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
     return dir;
 }
@@ -38,7 +38,7 @@ NSURL *PhoneStoredFileURL(NSString *name) {
     for (NSUInteger i = 0; i < bytes.length; i++) [hex appendFormat:@"%02x", ((const uint8_t *)bytes.bytes)[i]];
     NSURL *support = [fm URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask
         appropriateForURL:nil create:NO error:nil];
-    NSURL *stored = [[support URLByAppendingPathComponent:@"blood-store" isDirectory:YES]
+    NSURL *stored = [[support URLByAppendingPathComponent:@"venule-store" isDirectory:YES]
         URLByAppendingPathComponent:hex isDirectory:NO];
     return [fm fileExistsAtPath:stored.path] ? stored : nil;
 }
@@ -63,21 +63,21 @@ static NSArray<UTType *> *contentTypesForArgs(NSArray<NSString *> *args) {
     return types.count ? types : @[UTTypeItem];
 }
 
-@interface BloodFilePickSession : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
+@interface VenuleFilePickSession : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic, weak) UIViewController *picker;
 @property(nonatomic) uint64_t limit;
 @property(nonatomic) BOOL finished;
-@property(nonatomic, copy) void (^onFinish)(BloodFilePickSession *session);
+@property(nonatomic, copy) void (^onFinish)(VenuleFilePickSession *session);
 @end
 
-@implementation BloodFilePickSession
+@implementation VenuleFilePickSession
 - (void)finishWithName:(NSString *)name mime:(NSString *)mime data:(NSData *)data {
     if (_finished) return;
     _finished = YES;
     PhoneCall *call = _call;
     _call = nil;
-    void (^done)(BloodFilePickSession *) = _onFinish;
+    void (^done)(VenuleFilePickSession *) = _onFinish;
     _onFinish = nil;
     [call replyWithValues:@[name ?: @"file", mime ?: @"application/octet-stream"] body:data];
     if (done) done(self);
@@ -88,7 +88,7 @@ static NSArray<UTType *> *contentTypesForArgs(NSArray<NSString *> *args) {
     _finished = YES;
     PhoneCall *call = _call;
     _call = nil;
-    void (^done)(BloodFilePickSession *) = _onFinish;
+    void (^done)(VenuleFilePickSession *) = _onFinish;
     _onFinish = nil;
     [call failWithReason:reason];
     if (done) done(self);
@@ -100,7 +100,7 @@ static NSArray<UTType *> *contentTypesForArgs(NSArray<NSString *> *args) {
     UIViewController *picker = _picker;
     _picker = nil;
     _call = nil;
-    void (^done)(BloodFilePickSession *) = _onFinish;
+    void (^done)(VenuleFilePickSession *) = _onFinish;
     _onFinish = nil;
     if (picker.presentingViewController) [picker dismissViewControllerAnimated:YES completion:nil];
     if (done) done(self);
@@ -178,8 +178,8 @@ static NSArray<UTType *> *contentTypesForArgs(NSArray<NSString *> *args) {
 }
 @end
 
-static NSMutableSet<BloodFilePickSession *> *activePickSessions(void) {
-    static NSMutableSet<BloodFilePickSession *> *sessions;
+static NSMutableSet<VenuleFilePickSession *> *activePickSessions(void) {
+    static NSMutableSet<VenuleFilePickSession *> *sessions;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ sessions = [NSMutableSet set]; });
     return sessions;
@@ -194,10 +194,10 @@ static void handlePickFile(PhoneCall *call) {
     uint64_t limit = parsed > 0 ? (uint64_t)parsed : DefaultPickLimit;
     NSArray<UTType *> *types = contentTypesForArgs(call.args);
 
-    BloodFilePickSession *session = [[BloodFilePickSession alloc] init];
+    VenuleFilePickSession *session = [[VenuleFilePickSession alloc] init];
     session.call = call;
     session.limit = limit;
-    session.onFinish = ^(BloodFilePickSession *done) { [activePickSessions() removeObject:done]; };
+    session.onFinish = ^(VenuleFilePickSession *done) { [activePickSessions() removeObject:done]; };
     [activePickSessions() addObject:session];
 
     UIDocumentPickerViewController *picker =
@@ -207,7 +207,7 @@ static void handlePickFile(PhoneCall *call) {
     picker.presentationController.delegate = session;
     session.picker = picker;
 
-    __weak BloodFilePickSession *weakSession = session;
+    __weak VenuleFilePickSession *weakSession = session;
     call.onCancel = ^{ [weakSession cancel]; };
     [presenter presentViewController:picker animated:YES completion:nil];
 }
@@ -224,7 +224,7 @@ static void handleShareFile(PhoneCall *call) {
     NSData *bytes = call.body ?: [NSData data];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSURL *dir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
-            URLByAppendingPathComponent:[@"blood-share/" stringByAppendingString:NSUUID.UUID.UUIDString]
+            URLByAppendingPathComponent:[@"venule-share/" stringByAppendingString:NSUUID.UUID.UUIDString]
                             isDirectory:YES];
         NSError *err = nil;
         BOOL ok = [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES

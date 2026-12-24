@@ -1,7 +1,7 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 test "motion requests and replies cover accelerometer, gyroscope, heading and errors" {
-    let phone = blood_mobile_host.Phone.new()
+    let phone = venule.Phone.new()
     let acc_id = phone.watch_motion(.Accelerometer, 50u32)
     let gyro_id = phone.watch_motion(.Gyroscope, 100u32)
     let head_id = phone.watch_motion(.Heading, 200u32)
@@ -11,25 +11,25 @@ test "motion requests and replies cover accelerometer, gyroscope, heading and er
     assert reqs[1u64].args == ["gyroscope", "100"]
     assert reqs[2u64].args == ["heading", "200"]
 
-    let acc = blood_mobile_host.motion_reply(blood_mobile_host.Reply {
+    let acc = venule.motion_reply(venule.Reply {
         id: acc_id, ok: true, values: ["accelerometer", "0.01", "-0.02", "-0.99", "1700000000000"], body: [], more: true,
     })
     assert acc == .Ok(.Accelerometer { x: 0.01, y: -0.02, z: -0.99, timestamp_ms: 1700000000000i64 })
 
-    let gyro = blood_mobile_host.motion_reply(blood_mobile_host.Reply {
+    let gyro = venule.motion_reply(venule.Reply {
         id: gyro_id, ok: true, values: ["gyroscope", "0.5", "-0.25", "1.0", "1700000000001"], body: [], more: true,
     })
     assert gyro == .Ok(.Gyroscope { x: 0.5, y: -0.25, z: 1.0, timestamp_ms: 1700000000001i64 })
 
-    let head = blood_mobile_host.motion_reply(blood_mobile_host.Reply {
+    let head = venule.motion_reply(venule.Reply {
         id: head_id, ok: true, values: ["heading", "182.5", "1700000000002"], body: [], more: true,
     })
     assert head == .Ok(.Heading { degrees: 182.5, timestamp_ms: 1700000000002i64 })
 
-    assert blood_mobile_host.motion_reply(blood_mobile_host.Reply {
+    assert venule.motion_reply(venule.Reply {
         id: head_id, ok: true, values: ["heading", "360.0", "1"], body: [],
     }) is .Err(_)
-    assert blood_mobile_host.motion_reply(blood_mobile_host.Reply {
+    assert venule.motion_reply(venule.Reply {
         id: acc_id, ok: false, values: ["unavailable"], body: [],
     }) == .Err("unavailable")
 }

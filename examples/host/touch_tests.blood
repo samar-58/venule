@@ -1,4 +1,4 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 /// A bar with a button and a slider above a list of 100 buttons, each 50 pt tall.
 struct Listing {
@@ -33,10 +33,10 @@ impl ui.App<ListMsg> for Listing {
     }
 }
 
-impl blood_mobile_host.MobileApp<ListMsg> for Listing {
+impl venule.MobileApp<ListMsg> for Listing {
     fn save(_s: Listing) -> Vec<u8> { [] }
-    fn requests(mut _s: Listing) -> Vec<blood_mobile_host.Request> { [] }
-    fn receive(_s: Listing, event: blood_mobile_host.PhoneEvent) -> Option<ListMsg> {
+    fn requests(mut _s: Listing) -> Vec<venule.Request> { [] }
+    fn receive(_s: Listing, event: venule.PhoneEvent) -> Option<ListMsg> {
         match event {
             .Pulled => .Some(.Refresh)
             .Back => .Some(.GoBack)
@@ -50,7 +50,7 @@ struct Hand {
     scene: ui.Scene<ListMsg>
     shell: ui.Window
     app: Listing = Listing {}
-    touch: blood_mobile_host.Touch = blood_mobile_host.Touch.new()
+    touch: venule.Touch = venule.Touch.new()
     now_ns: u64 = 1_000_000_000u64
 }
 
@@ -72,24 +72,24 @@ fn Hand.frames(mut h: Hand, count: u64) {
 fn Hand.send(mut h: Hand, phase: u32, x: f32, y: f32) {
     h.now_ns += 16_666_667u64
     let ev = ui.engine.HostEvent {
-        kind: blood_mobile_host.EV_TOUCH, mods: phase, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: h.now_ns,
+        kind: venule.EV_TOUCH, mods: phase, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: h.now_ns,
     }
     if h.touch.route(mut h.scene, mut h.app, ev) is .Some(event) {
-        if blood_mobile_host.MobileApp.receive(h.app, event) is .Some(msg) { ui.dispatch(mut h.scene, mut h.app, msg) }
+        if venule.MobileApp.receive(h.app, event) is .Some(msg) { ui.dispatch(mut h.scene, mut h.app, msg) }
     }
     let _ = h.scene.step(h.app, mut h.shell, ui.OutlineText {})
 }
 
 /// Moves in ten steps, leaving the finger down.
 fn Hand.drag(mut h: Hand, from_x: f32, from_y: f32, to_x: f32, to_y: f32) {
-    h.send(blood_mobile_host.TOUCH_DOWN, from_x, from_y)
+    h.send(venule.TOUCH_DOWN, from_x, from_y)
     for i in 1u64..11u64 {
         let part = i.to_f32() / 10.0
-        h.send(blood_mobile_host.TOUCH_MOVE, from_x + (to_x - from_x) * part, from_y + (to_y - from_y) * part)
+        h.send(venule.TOUCH_MOVE, from_x + (to_x - from_x) * part, from_y + (to_y - from_y) * part)
     }
 }
 
-fn Hand.lift(mut h: Hand, x: f32, y: f32) { h.send(blood_mobile_host.TOUCH_UP, x, y) }
+fn Hand.lift(mut h: Hand, x: f32, y: f32) { h.send(venule.TOUCH_UP, x, y) }
 
 /// How far the list has moved.
 fn Hand.offset(h: Hand) -> f32 {
@@ -99,8 +99,8 @@ fn Hand.offset(h: Hand) -> f32 {
 
 test "a tap presses, and a scroll doesn't" {
     let h = Hand.open()
-    h.send(blood_mobile_host.TOUCH_DOWN, 200.0, 325.0)
-    h.send(blood_mobile_host.TOUCH_MOVE, 203.0, 322.0)
+    h.send(venule.TOUCH_DOWN, 200.0, 325.0)
+    h.send(venule.TOUCH_MOVE, 203.0, 322.0)
     h.lift(203.0, 322.0)
     assert h.app.pressed == ["row 4"]
 
@@ -120,7 +120,7 @@ test "a flung list keeps moving, and touching it stops it without pressing" {
     let later = h.offset()
     assert later > lifted + 50.0
 
-    h.send(blood_mobile_host.TOUCH_DOWN, 200.0, 400.0)
+    h.send(venule.TOUCH_DOWN, 200.0, 400.0)
     let caught = h.offset()
     h.lift(200.0, 400.0)
     h.frames(10u64)
@@ -173,8 +173,8 @@ test "a slider follows the finger, and an edge swipe goes back" {
     assert h.app.slid == 80.0
     assert h.offset() == 0.0
 
-    h.send(blood_mobile_host.TOUCH_DOWN | blood_mobile_host.TOUCH_EDGE, 5.0, 300.0)
-    h.send(blood_mobile_host.TOUCH_MOVE, 60.0, 305.0)
+    h.send(venule.TOUCH_DOWN | venule.TOUCH_EDGE, 5.0, 300.0)
+    h.send(venule.TOUCH_MOVE, 60.0, 305.0)
     h.lift(120.0, 310.0)
     assert h.app.went_back
     assert h.app.pressed.is_empty()
@@ -184,7 +184,7 @@ struct Songs { drawn: u64 = 0u64 }
 
 impl ui.App<ListMsg> for Songs {
     fn draw(_s: Songs, mut v: ui.View<ListMsg>) {
-        blood_mobile_host.rows_under(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, 90.0, |mut v| { v.label("Songs") }, 10_000u64, 60.0, |mut v, i| {
+        venule.rows_under(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, 90.0, |mut v| { v.label("Songs") }, 10_000u64, 60.0, |mut v, i| {
             v.text("name", "Song ${i}", ui.StyleId.none())
         })
     }
@@ -194,7 +194,7 @@ impl ui.App<ListMsg> for Songs {
 test "a long list only draws the rows near the screen, wherever it is scrolled" {
     let w = ui.Scene.open<ListMsg>(256u64, 400.0, 600.0)
     let shell = ui.Window.headless(.Dark)
-    let app = blood_mobile_host.Padded<Songs> { app: Songs {}, insets: ui.Insets.zero() }
+    let app = venule.Padded<Songs> { app: Songs {}, insets: ui.Insets.zero() }
     let _ = w.step(app, mut shell, ui.OutlineText {})
     let .Some(range) = w.scroll_range(200.0, 300.0) else { assert false; return }
     let list = ui.Id { bits: range.key }
@@ -202,7 +202,7 @@ test "a long list only draws the rows near the screen, wherever it is scrolled" 
 
     for y in [0.0f32, 100.0, 5_000.0, 5_100.0, 300_000.0, 599_490.0, 0.0] {
         let _ = w.eph.scroll_by(list, y - w.eph.scroll_of(list), 599_490.0, w.now_ns)
-        blood_mobile_host.follow_scrolling(mut w, mut app.scrolled)
+        venule.follow_scrolling(mut w, mut app.scrolled)
         w.invalidate()
         let _ = w.step(app, mut shell, ui.OutlineText {})
         assert w.slab.v.node_count() < 90u64

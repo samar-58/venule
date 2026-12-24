@@ -34,7 +34,7 @@ static int64_t parseContentRangeTotal(NSString *header) {
     return v >= 0 ? (int64_t)v : -1;
 }
 
-@interface BloodTransfer : NSObject
+@interface VenuleTransfer : NSObject
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic) BOOL isUpload;
 @property(nonatomic) BOOL tooLarge;
@@ -55,15 +55,15 @@ static int64_t parseContentRangeTotal(NSString *header) {
 @property(nonatomic, strong) NSMutableURLRequest *baseRequest;
 @property(nonatomic, copy) NSString *ioError;
 @end
-@implementation BloodTransfer
+@implementation VenuleTransfer
 @end
 
-@interface BloodTransferSession : NSObject <NSURLSessionDataDelegate>
+@interface VenuleTransferSession : NSObject <NSURLSessionDataDelegate>
 @end
 
-@implementation BloodTransferSession {
+@implementation VenuleTransferSession {
     NSURLSession *_session;
-    NSMutableDictionary<NSNumber *, BloodTransfer *> *_tasks; // Only touched on _queue.
+    NSMutableDictionary<NSNumber *, VenuleTransfer *> *_tasks; // Only touched on _queue.
     NSOperationQueue *_queue;
 }
 
@@ -79,7 +79,7 @@ static int64_t parseContentRangeTotal(NSString *header) {
     return self;
 }
 
-- (void)startDownloadTask:(BloodTransfer *)tr {
+- (void)startDownloadTask:(VenuleTransfer *)tr {
     NSMutableURLRequest *req = [tr.baseRequest mutableCopy];
     NSFileManager *fm = NSFileManager.defaultManager;
     NSDictionary *attrs = [fm attributesOfItemAtPath:tr.partURL.path error:nil];
@@ -100,16 +100,16 @@ static int64_t parseContentRangeTotal(NSString *header) {
     }
     NSURLSessionDataTask *task = [_session dataTaskWithRequest:req];
     _tasks[@(task.taskIdentifier)] = tr;
-    __weak BloodTransferSession *weakSelf = self;
-    __weak BloodTransfer *weakTr = tr;
+    __weak VenuleTransferSession *weakSelf = self;
+    __weak VenuleTransfer *weakTr = tr;
     tr.call.onCancel = ^{
-        BloodTransfer *s = weakTr;
+        VenuleTransfer *s = weakTr;
         if (s) [weakSelf cancelTask:task transfer:s];
     };
     [task resume];
 }
 
-- (void)cancelTask:(NSURLSessionTask *)task transfer:(BloodTransfer *)tr {
+- (void)cancelTask:(NSURLSessionTask *)task transfer:(VenuleTransfer *)tr {
     [_queue addOperationWithBlock:^{
         tr.cancelled = YES;
         [task cancel];
@@ -135,7 +135,7 @@ static int64_t parseContentRangeTotal(NSString *header) {
     }
 
     NSURL *dir = PhoneFilesDirectory();
-    BloodTransfer *tr = [[BloodTransfer alloc] init];
+    VenuleTransfer *tr = [[VenuleTransfer alloc] init];
     tr.call = call;
     tr.isUpload = NO;
     tr.limit = maxBytes;
@@ -173,7 +173,7 @@ static int64_t parseContentRangeTotal(NSString *header) {
         for (NSUInteger i = 5; i + 1 < call.args.count; i += 2) {
             [req addValue:call.args[i + 1] forHTTPHeaderField:call.args[i]];
         }
-        BloodTransfer *tr = [[BloodTransfer alloc] init];
+        VenuleTransfer *tr = [[VenuleTransfer alloc] init];
         tr.call = call;
         tr.isUpload = YES;
         tr.limit = maxBody;
@@ -182,10 +182,10 @@ static int64_t parseContentRangeTotal(NSString *header) {
 
         NSURLSessionUploadTask *task = [self->_session uploadTaskWithRequest:req fromFile:fileURL];
         self->_tasks[@(task.taskIdentifier)] = tr;
-        __weak BloodTransferSession *weakSelf = self;
-        __weak BloodTransfer *weakTr = tr;
+        __weak VenuleTransferSession *weakSelf = self;
+        __weak VenuleTransfer *weakTr = tr;
         call.onCancel = ^{
-            BloodTransfer *s = weakTr;
+            VenuleTransfer *s = weakTr;
             if (s) [weakSelf cancelTask:task transfer:s];
         };
         [task resume];
@@ -197,7 +197,7 @@ static int64_t parseContentRangeTotal(NSString *header) {
 didReceiveResponse:(NSURLResponse *)response
  completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
     (void)session;
-    BloodTransfer *tr = _tasks[@(task.taskIdentifier)];
+    VenuleTransfer *tr = _tasks[@(task.taskIdentifier)];
     if (!tr || tr.isUpload) { completionHandler(NSURLSessionResponseAllow); return; }
 
     NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
@@ -278,7 +278,7 @@ didReceiveResponse:(NSURLResponse *)response
     totalBytesSent:(int64_t)totalBytesSent
 totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
     (void)session; (void)bytesSent;
-    BloodTransfer *tr = _tasks[@(task.taskIdentifier)];
+    VenuleTransfer *tr = _tasks[@(task.taskIdentifier)];
     if (!tr || !tr.isUpload) return;
     int64_t expected = totalBytesExpectedToSend > 0 ? totalBytesExpectedToSend : tr.totalBytes;
     NSTimeInterval now = CACurrentMediaTime();
@@ -290,7 +290,7 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
 
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
     (void)session;
-    BloodTransfer *tr = _tasks[@(task.taskIdentifier)];
+    VenuleTransfer *tr = _tasks[@(task.taskIdentifier)];
     if (!tr) return;
     if (tr.isUpload) {
         if (tr.responseBody.length + data.length > tr.limit) {
@@ -327,7 +327,7 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     (void)session;
-    BloodTransfer *tr = _tasks[@(task.taskIdentifier)];
+    VenuleTransfer *tr = _tasks[@(task.taskIdentifier)];
     [_tasks removeObjectForKey:@(task.taskIdentifier)];
     if (!tr) return;
 
@@ -386,10 +386,10 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
 }
 @end
 
-static BloodTransferSession *sharedTransfers(void) {
-    static BloodTransferSession *session;
+static VenuleTransferSession *sharedTransfers(void) {
+    static VenuleTransferSession *session;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ session = [[BloodTransferSession alloc] init]; });
+    dispatch_once(&once, ^{ session = [[VenuleTransferSession alloc] init]; });
     return session;
 }
 

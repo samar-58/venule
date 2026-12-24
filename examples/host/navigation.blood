@@ -1,4 +1,4 @@
-/// Pure-Blood navigation primitives for Blood Mobile apps: a typed screen stack (`Stack<Route>`),
+/// Pure-Blood navigation primitives for Venule apps: a typed screen stack (`Stack<Route>`),
 /// bottom tab bar (`Tabs`), modal bottom sheet (`Sheet<Route>`), and system Back dispatch (`nav_back`).
 ///
 /// Usage overview:
@@ -9,7 +9,7 @@
 ///   first, then pops the stack; returns `false` at root so the host can exit the activity).
 ///
 /// The host already keeps the app clear of the system bars, so headers and tab bars add no padding for them.
-namespace blood_mobile_host
+namespace venule
 
 /// Minimum phone touch target size in logical points.
 pub const TOUCH_MIN: f32 = 44.0

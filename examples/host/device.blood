@@ -12,7 +12,7 @@
 ///   dark_mode: "true" | "false"
 /// - `device.watch_links`: args = [], body = [] -> [url] for every link that opens the app, until cancelled
 /// - `device.keep_awake`: args = ["true" | "false"], body = [] -> ok []
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show, Copy)
 pub enum Haptic {

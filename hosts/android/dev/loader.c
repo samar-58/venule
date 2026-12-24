@@ -1,6 +1,6 @@
-// Hot reload for Android, packaged only by `bm dev` in place of the app's library. It opens the newest
+// Hot reload for Android, packaged only by `venule dev` in place of the app's library. It opens the newest
 // build from the app's files/dev folder, passes the activity to it, and restarts the activity whenever
-// `bm dev` pushes another. The file `current` there names the build to run. The app's saved state
+// `venule dev` pushes another. The file `current` there names the build to run. The app's saved state
 // carries over because the activity goes through its normal pause and create.
 #include <android/log.h>
 #include <android/looper.h>
@@ -11,7 +11,7 @@
 #include <sys/inotify.h>
 #include <unistd.h>
 
-#define DEV_LOG(...) __android_log_print(ANDROID_LOG_ERROR, "BloodDev", __VA_ARGS__)
+#define DEV_LOG(...) __android_log_print(ANDROID_LOG_ERROR, "VenuleDev", __VA_ARGS__)
 
 static ANativeActivity *g_activity;
 static void (*g_destroy)(ANativeActivity *activity);
@@ -41,7 +41,7 @@ static void *open_current(const char *folder) {
     snprintf(path, sizeof(path), "%s/current", folder);
     FILE *file = fopen(path, "r");
     if (file == NULL || fgets(name, sizeof(name), file) == NULL) {
-        DEV_LOG("no build in %s; start the app with `bm dev`", folder);
+        DEV_LOG("no build in %s; start the app with `venule dev`", folder);
         if (file != NULL) fclose(file);
         return NULL;
     }

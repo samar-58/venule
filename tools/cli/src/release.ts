@@ -18,8 +18,8 @@ export interface ReleaseArtifact {
 
 export interface ReleaseManifest {
   readonly schema: 1;
-  readonly format: "blood-mobile-release-manifest";
-  readonly project: "blood-mobile";
+  readonly format: "venule-release-manifest";
+  readonly project: "venule";
   readonly version: string | null;
   readonly artifacts: readonly ReleaseArtifact[];
 }
@@ -34,7 +34,7 @@ const topLevelFiles = [
   ".gitignore",
   "LICENSE",
   "blood-toolchain.toml",
-  "blood.mobile.toml",
+  "venule.toml",
   "bun.lock",
   "package.blood",
   "package.json",
@@ -102,13 +102,13 @@ export async function createReleaseManifest(
   const androidFiles = files.filter((file) => file.path.startsWith("hosts/android/"));
   return {
     schema: 1,
-    format: "blood-mobile-release-manifest",
-    project: "blood-mobile",
+    format: "venule-release-manifest",
+    project: "venule",
     version,
     artifacts: [
-      { name: "blood-mobile-source", platform: "common", files },
-      { name: "blood-mobile-ios-host", platform: "ios", files: iosFiles },
-      { name: "blood-mobile-android-host", platform: "android", files: androidFiles },
+      { name: "venule-source", platform: "common", files },
+      { name: "venule-ios-host", platform: "ios", files: iosFiles },
+      { name: "venule-android-host", platform: "android", files: androidFiles },
     ],
   };
 }
@@ -120,17 +120,17 @@ export async function writeReleaseManifest(path: string, manifest: ReleaseManife
 
 export async function validateIosHost(root: string): Promise<HostContractValidation> {
   const errors: string[] = [];
-  const requiredFiles = ["ios/BloodViewController.h", "ios/BloodViewController.m", "ios/build.sh", "ios/host.xcconfig"];
+  const requiredFiles = ["ios/VenuleViewController.h", "ios/VenuleViewController.m", "ios/build.sh", "ios/host.xcconfig"];
   for (const path of requiredFiles) {
     if (!await isFile(join(root, path))) errors.push(`missing iOS host input ${path}`);
   }
   if (errors.length > 0) return { ok: false, errors };
 
   const [source, build, config, mobileText] = await Promise.all([
-    readText(join(root, "ios/BloodViewController.m")),
+    readText(join(root, "ios/VenuleViewController.m")),
     readText(join(root, "ios/build.sh")),
     readText(join(root, "ios/host.xcconfig")),
-    readText(join(root, "blood.mobile.toml")),
+    readText(join(root, "venule.toml")),
   ]);
   const sourceRequirements = ["#import \"ui_abi.h\"", "ui_metal_create", "ui_metal_render_frame", "blood_ui_present_frame"];
   for (const requirement of sourceRequirements) {
@@ -143,7 +143,7 @@ export async function validateIosHost(root: string): Promise<HostContractValidat
   const mobile = parseMobileManifest(mobileText);
   if (xcconfig["IPHONEOS_DEPLOYMENT_TARGET"] !== mobile.targets.ios.minimumOs) {
     errors.push(
-      `iOS host deployment target (${xcconfig["IPHONEOS_DEPLOYMENT_TARGET"] ?? "missing"}) does not match blood.mobile.toml minimum_os (${mobile.targets.ios.minimumOs})`,
+      `iOS host deployment target (${xcconfig["IPHONEOS_DEPLOYMENT_TARGET"] ?? "missing"}) does not match venule.toml minimum_os (${mobile.targets.ios.minimumOs})`,
     );
   }
   return { ok: errors.length === 0, errors };

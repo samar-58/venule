@@ -1,10 +1,10 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 test "sound wrappers send playback, control and recording requests" {
-    let phone = blood_mobile_host.Phone.new()
+    let phone = venule.Phone.new()
     let _ = phone.play_sound_bytes([0u8, 1u8, 2u8], true, 1.5)
     let _ = phone.play_sound_file("clip.m4a", false, 0.5)
-    let sid = blood_mobile_host.SoundId { raw: 7u32 }
+    let sid = venule.SoundId { raw: 7u32 }
     let _ = phone.pause_sound(sid)
     let _ = phone.resume_sound(sid)
     let _ = phone.seek_sound(sid, 1250u64)
@@ -36,36 +36,36 @@ test "sound wrappers send playback, control and recording requests" {
 }
 
 test "play_sound_reply and record_sound_reply decode lifecycle events and errors" {
-    let started = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["started", "3", "4500"], body: [], more: true }
-    assert blood_mobile_host.play_sound_reply(started) == .Ok(.Started { sound: blood_mobile_host.SoundId { raw: 3u32 }, duration_ms: 4500u64 })
+    let started = venule.Reply { id: 1u32, ok: true, values: ["started", "3", "4500"], body: [], more: true }
+    assert venule.play_sound_reply(started) == .Ok(.Started { sound: venule.SoundId { raw: 3u32 }, duration_ms: 4500u64 })
 
-    let pos = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["position", "500", "4500"], body: [], more: true }
-    assert blood_mobile_host.play_sound_reply(pos) == .Ok(.Position { position_ms: 500u64, duration_ms: 4500u64 })
+    let pos = venule.Reply { id: 1u32, ok: true, values: ["position", "500", "4500"], body: [], more: true }
+    assert venule.play_sound_reply(pos) == .Ok(.Position { position_ms: 500u64, duration_ms: 4500u64 })
 
-    let paused = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["paused", "500", "4500"], body: [], more: true }
-    assert blood_mobile_host.play_sound_reply(paused) == .Ok(.Paused { position_ms: 500u64, duration_ms: 4500u64 })
+    let paused = venule.Reply { id: 1u32, ok: true, values: ["paused", "500", "4500"], body: [], more: true }
+    assert venule.play_sound_reply(paused) == .Ok(.Paused { position_ms: 500u64, duration_ms: 4500u64 })
 
-    let resumed = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["resumed", "500", "4500"], body: [], more: true }
-    assert blood_mobile_host.play_sound_reply(resumed) == .Ok(.Resumed { position_ms: 500u64, duration_ms: 4500u64 })
+    let resumed = venule.Reply { id: 1u32, ok: true, values: ["resumed", "500", "4500"], body: [], more: true }
+    assert venule.play_sound_reply(resumed) == .Ok(.Resumed { position_ms: 500u64, duration_ms: 4500u64 })
 
-    let fin = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["finished", "4500"], body: [] }
-    assert blood_mobile_host.play_sound_reply(fin) == .Ok(.Finished { duration_ms: 4500u64 })
+    let fin = venule.Reply { id: 1u32, ok: true, values: ["finished", "4500"], body: [] }
+    assert venule.play_sound_reply(fin) == .Ok(.Finished { duration_ms: 4500u64 })
 
-    let stopped = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["stopped", "1200"], body: [] }
-    assert blood_mobile_host.play_sound_reply(stopped) == .Ok(.Stopped { position_ms: 1200u64 })
+    let stopped = venule.Reply { id: 1u32, ok: true, values: ["stopped", "1200"], body: [] }
+    assert venule.play_sound_reply(stopped) == .Ok(.Stopped { position_ms: 1200u64 })
 
-    let rec_start = blood_mobile_host.Reply { id: 2u32, ok: true, values: ["started", "9"], body: [], more: true }
-    assert blood_mobile_host.record_sound_reply(rec_start) == .Ok(.Started { sound: blood_mobile_host.SoundId { raw: 9u32 } })
+    let rec_start = venule.Reply { id: 2u32, ok: true, values: ["started", "9"], body: [], more: true }
+    assert venule.record_sound_reply(rec_start) == .Ok(.Started { sound: venule.SoundId { raw: 9u32 } })
 
-    let rec_lvl = blood_mobile_host.Reply { id: 2u32, ok: true, values: ["level", "0.25", "300"], body: [], more: true }
-    assert blood_mobile_host.record_sound_reply(rec_lvl) == .Ok(.Level { level: 0.25, elapsed_ms: 300u64 })
+    let rec_lvl = venule.Reply { id: 2u32, ok: true, values: ["level", "0.25", "300"], body: [], more: true }
+    assert venule.record_sound_reply(rec_lvl) == .Ok(.Level { level: 0.25, elapsed_ms: 300u64 })
 
-    let rec_done = blood_mobile_host.Reply { id: 2u32, ok: true, values: ["finished", "2500", "audio/mp4"], body: [0u8, 0u8, 0u8, 0x18u8] }
-    let .Ok(.Finished { recording }) = blood_mobile_host.record_sound_reply(rec_done) else { assert false; return }
+    let rec_done = venule.Reply { id: 2u32, ok: true, values: ["finished", "2500", "audio/mp4"], body: [0u8, 0u8, 0u8, 0x18u8] }
+    let .Ok(.Finished { recording }) = venule.record_sound_reply(rec_done) else { assert false; return }
     assert recording.duration_ms == 2500u64
     assert recording.mime_type == "audio/mp4"
     assert recording.bytes == [0u8, 0u8, 0u8, 0x18u8]
 
-    let denied = blood_mobile_host.Reply { id: 3u32, ok: false, values: ["permission denied"], body: [] }
-    assert blood_mobile_host.record_sound_reply(denied) == .Err("permission denied")
+    let denied = venule.Reply { id: 3u32, ok: false, values: ["permission denied"], body: [] }
+    assert venule.record_sound_reply(denied) == .Err("permission denied")
 }

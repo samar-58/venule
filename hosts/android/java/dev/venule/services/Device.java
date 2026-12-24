@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -10,8 +10,8 @@ import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.view.WindowManager;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.util.Locale;
 import java.util.TimeZone;
 
@@ -35,7 +35,7 @@ public final class Device {
                 break;
             default: call.fail("unknown haptic kind"); return;
         }
-        Vibrator vibrator = BloodActivity.current().getSystemService(Vibrator.class);
+        Vibrator vibrator = VenuleActivity.current().getSystemService(Vibrator.class);
         if (vibrator != null && vibrator.hasVibrator()) vibrator.vibrate(effect);
         call.reply();
     }
@@ -46,13 +46,13 @@ public final class Device {
     }
 
     public static void clipboardGet(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         ClipData clip = activity.getSystemService(ClipboardManager.class).getPrimaryClip();
         call.reply(clip == null || clip.getItemCount() == 0 ? "" : clip.getItemAt(0).coerceToText(activity).toString());
     }
 
     public static void clipboardSet(Call call) {
-        BloodActivity.current().getSystemService(ClipboardManager.class)
+        VenuleActivity.current().getSystemService(ClipboardManager.class)
             .setPrimaryClip(ClipData.newPlainText("text", call.arg(0)));
         call.reply();
     }
@@ -60,7 +60,7 @@ public final class Device {
     public static void openUrl(Call call) {
         if (call.arg(0).indexOf(':') < 0) { call.fail("invalid url"); return; }
         try {
-            BloodActivity.current().startActivity(
+            VenuleActivity.current().startActivity(
                 new Intent(Intent.ACTION_VIEW, Uri.parse(call.arg(0))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             call.reply();
         } catch (ActivityNotFoundException e) {
@@ -73,20 +73,20 @@ public final class Device {
         if (text.isEmpty() && url.isEmpty()) { call.fail("nothing to share"); return; }
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, text.isEmpty() || url.isEmpty() ? text + url : text + "\n" + url);
-        BloodActivity.current().startActivity(Intent.createChooser(send, null));
+        VenuleActivity.current().startActivity(Intent.createChooser(send, null));
         call.reply();
     }
 
     public static void info(Call call) {
-        int mode = BloodActivity.current().getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        int mode = VenuleActivity.current().getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         call.reply("android", Build.VERSION.RELEASE, Build.MODEL, Locale.getDefault().toLanguageTag(),
             TimeZone.getDefault().getID(), String.valueOf(mode == Configuration.UI_MODE_NIGHT_YES));
     }
 
     public static void keepAwake(Call call) {
         switch (call.arg(0)) {
-            case "true": BloodActivity.current().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); break;
-            case "false": BloodActivity.current().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); break;
+            case "true": VenuleActivity.current().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); break;
+            case "false": VenuleActivity.current().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); break;
             default: call.fail("invalid keep_awake value"); return;
         }
         call.reply();
@@ -94,8 +94,8 @@ public final class Device {
 
     /** One partial reply for every link that opens the app, starting with the one that launched it. */
     public static void watchLinks(Call call) {
-        BloodActivity.Links listener = call::send;
-        call.onCancel(() -> BloodActivity.removeLinks(listener));
-        BloodActivity.addLinks(listener);
+        VenuleActivity.Links listener = call::send;
+        call.onCancel(() -> VenuleActivity.removeLinks(listener));
+        VenuleActivity.addLinks(listener);
     }
 }

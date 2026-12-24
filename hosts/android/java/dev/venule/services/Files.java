@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
@@ -16,9 +16,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
-import dev.bloodmobile.FileShareProvider;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
+import dev.venule.FileShareProvider;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -42,12 +42,12 @@ public final class Files {
     }
 
     public static File filesDir(Context context) {
-        File dir = new File(context.getFilesDir(), "blood-files");
+        File dir = new File(context.getFilesDir(), "venule-files");
         if (!dir.exists()) dir.mkdirs();
         return dir;
     }
 
-    /** Resolves an existing file in blood-files, falling back to storage.blood's hex-encoded keys. */
+    /** Resolves an existing file in venule-files, falling back to storage.blood's hex-encoded keys. */
     public static File storedFile(Context context, String name) {
         if (!validName(name)) return null;
         File direct = new File(filesDir(context), name);
@@ -56,12 +56,12 @@ public final class Files {
         if (utf8.length > 120) return null;
         StringBuilder hex = new StringBuilder(1 + utf8.length * 2).append('k');
         for (byte b : utf8) hex.append(String.format("%02x", b & 0xFF));
-        File stored = new File(new File(context.getFilesDir(), "blood-store"), hex.toString());
+        File stored = new File(new File(context.getFilesDir(), "venule-store"), hex.toString());
         return stored.isFile() ? stored : null;
     }
 
     public static void pick(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         long limit = call.number(0) > 0 ? call.number(0) : DEFAULT_PICK_LIMIT;
 
         ArrayList<String> mimes = new ArrayList<>();
@@ -85,7 +85,7 @@ public final class Files {
 
         try {
             activity.startForResult(intent, (code, data) -> {
-                if (code != BloodActivity.RESULT_OK || data == null || data.getData() == null) {
+                if (code != VenuleActivity.RESULT_OK || data == null || data.getData() == null) {
                     call.fail("cancelled");
                     return;
                 }
@@ -132,7 +132,7 @@ public final class Files {
         String name = call.arg(0);
         if (!validName(name)) { call.fail("invalid file name"); return; }
         String mime = call.arg(1).isEmpty() ? "application/octet-stream" : call.arg(1);
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         Context app = activity.getApplicationContext();
 
         call.inBackground(() -> {
@@ -147,7 +147,7 @@ public final class Files {
             }
             Uri uri = FileShareProvider.uriFor(app, token, name, mime);
             new Handler(Looper.getMainLooper()).post(() -> {
-                BloodActivity current = BloodActivity.current();
+                VenuleActivity current = VenuleActivity.current();
                 if (current == null) { call.fail("no activity"); return; }
                 Intent send = new Intent(Intent.ACTION_SEND)
                     .setType(mime)
@@ -186,7 +186,7 @@ public final class Files {
             call.fail("not an image");
             return;
         }
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         if (Build.VERSION.SDK_INT < 29 &&
             activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             call.fail("permission denied");
@@ -195,7 +195,7 @@ public final class Files {
         ContentResolver resolver = activity.getApplicationContext().getContentResolver();
         call.inBackground(() -> {
             ContentValues row = new ContentValues();
-            row.put(MediaStore.MediaColumns.DISPLAY_NAME, "blood_" + System.currentTimeMillis() + ".jpg");
+            row.put(MediaStore.MediaColumns.DISPLAY_NAME, "venule_" + System.currentTimeMillis() + ".jpg");
             row.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
             if (Build.VERSION.SDK_INT >= 29) {
                 row.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES);

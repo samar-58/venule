@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.bloodmobile.counter"
+    package="dev.venule.counter"
     android:versionCode="1"
     android:versionName="0.0.1">
 
@@ -44,21 +44,21 @@
         android:hasCode="true"
         android:enableOnBackInvokedCallback="false">
         <activity
-            android:name="dev.bloodmobile.BloodActivity"
+            android:name="dev.venule.VenuleActivity"
             android:launchMode="singleTask"
             android:label="@string/app_name"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode|fontScale|keyboard|navigation|layoutDirection|locale"
             android:exported="true">
             <meta-data
                 android:name="android.app.lib_name"
-                android:value="blood_counter" />
+                android:value="venule_counter" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
         <receiver
-            android:name="dev.bloodmobile.services.Notifications$Receiver"
+            android:name="dev.venule.services.Notifications$Receiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -66,8 +66,8 @@
             </intent-filter>
         </receiver>
         <provider
-            android:name="dev.bloodmobile.FileShareProvider"
-            android:authorities="dev.bloodmobile.counter.files"
+            android:name="dev.venule.FileShareProvider"
+            android:authorities="dev.venule.counter.files"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

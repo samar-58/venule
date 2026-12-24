@@ -145,7 +145,7 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
   const errors: string[] = [];
 
   const [mobileToml, manifestXml, lockText, packageBlood] = await Promise.all([
-    readText(join(root, "blood.mobile.toml")),
+    readText(join(root, "venule.toml")),
     readText(join(root, "hosts/android/AndroidManifest.xml")),
     readText(join(root, "package.lock")),
     readText(join(root, "package.blood")),
@@ -154,12 +154,12 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
   const mobile = parseMobileManifest(mobileToml);
   const pkg = parseBloodPackage(packageBlood);
   if (mobile.targets.android.minimumApi !== config.minSdk) {
-    errors.push(`blood.mobile.toml minimum_api (${mobile.targets.android.minimumApi}) does not match host.json minSdk (${config.minSdk})`);
+    errors.push(`venule.toml minimum_api (${mobile.targets.android.minimumApi}) does not match host.json minSdk (${config.minSdk})`);
   }
 
   for (const abi of config.abis) {
     if (!mobile.targets.android.abi.includes(abi)) {
-      errors.push(`blood.mobile.toml targets.android.abi is missing ${abi}`);
+      errors.push(`venule.toml targets.android.abi is missing ${abi}`);
     }
   }
 
@@ -432,7 +432,7 @@ const HOST_HEADER_FILES = [
   "android/host/vulkan_text_android.h",
 ] as const;
 
-/** Blood Mobile's own C layer, staged beside the locked host. Every hosts/android file but this one. */
+/** Venule's own C layer, staged beside the locked host. Every hosts/android file but this one. */
 const HOST_ABI_CHECK = "abi_check.c";
 
 async function appHostFiles(root: string): Promise<string[]> {
@@ -456,8 +456,8 @@ export interface AndroidSigningKey {
   readonly alias?: string;
 }
 
-export const KEYSTORE_PASSWORD_ENV = "BLOOD_ANDROID_KEYSTORE_PASSWORD";
-export const KEY_PASSWORD_ENV = "BLOOD_ANDROID_KEY_PASSWORD";
+export const KEYSTORE_PASSWORD_ENV = "VENULE_ANDROID_KEYSTORE_PASSWORD";
+export const KEY_PASSWORD_ENV = "VENULE_ANDROID_KEY_PASSWORD";
 
 const DEBUG_KEY = { alias: "androiddebugkey", password: "android" } as const;
 
@@ -522,9 +522,9 @@ export async function copyAndroidAppSources(
   const pkg = parseBloodPackage(await readText(join(root, "package.blood")));
   const sourceRoot = pkg.src;
   const entry = pkg.entry;
-  const app = /^blood_mobile\.(.+)\.main$/.exec(entry ?? "")?.[1]?.replaceAll(".", "/");
+  const app = /^apps\.(.+)\.main$/.exec(entry ?? "")?.[1]?.replaceAll(".", "/");
   if (!sourceRoot || !entry || !app) {
-    throw new Error("package.blood must declare src and a blood_mobile.*.main entry for Android staging");
+    throw new Error("package.blood must declare src and an apps.*.main entry for Android staging");
   }
   const appSources = (await bloodSources(join(root, sourceRoot, app))).filter((name) => name !== "ios.blood");
   for (const source of ["main.blood", "android.blood"]) {
@@ -641,7 +641,7 @@ export async function stageAndroidCdylibPackage(
 
   const manifestContent = [
     "Package {",
-    `    name: "blood-mobile-android"`,
+    `    name: "venule-android"`,
     `    toolchain: "${toolchain}"`,
     `    src: "src"`,
     `    entry: "${entry}"`,
@@ -664,7 +664,7 @@ export async function stageAndroidCdylibPackage(
     sourcesList,
     "                ]",
     `                include_dirs: ["android"]`,
-    `                c_flags: ["-std=c23", ${release ? '"-O2", "-DNDEBUG", ' : ""}"-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DAInputQueue_preDispatchEvent=blood_mobile_pre_dispatch", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard", "-Dblood_ui_a11y_update=blood_mobile_ui_a11y_update", "-Dblood_ui_a11y_announce=blood_mobile_ui_a11y_announce"]`,
+    `                c_flags: ["-std=c23", ${release ? '"-O2", "-DNDEBUG", ' : ""}"-DANativeActivity_onCreate=venule_ui_android_on_create", "-Dblood_android_event=venule_android_event", "-DAKeyEvent_getKeyCode=venule_key_code", "-DAInputQueue_preDispatchEvent=venule_pre_dispatch", "-DANativeActivity_showSoftInput=venule_show_keyboard", "-DANativeActivity_hideSoftInput=venule_hide_keyboard", "-Dblood_ui_a11y_update=venule_ui_a11y_update", "-Dblood_ui_a11y_announce=venule_ui_a11y_announce"]`,
     `                libs: [${libsList}]`,
     "            }",
     "        }",

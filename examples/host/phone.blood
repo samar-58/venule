@@ -1,10 +1,10 @@
 /// How an app talks to the phone. App code stays pure: it queues a `Request`, and the reply comes
 /// back later as a `PhoneEvent` that the app turns into one of its own messages. Tests can read the
 /// queue and make up replies, so no phone is needed to check an app's behavior.
-namespace blood_mobile_host
+namespace venule
 
 /// Work for the native side. `service` names a handler: `camera.take` is registered in ios/PhoneCamera.m
-/// and is the method `take` of hosts/android/java/dev/bloodmobile/services/Camera.java. They also
+/// and is the method `take` of hosts/android/java/dev/venule/services/Camera.java. They also
 /// define what `args` and `body` mean.
 @derive(Eq, Show)
 pub struct Request {

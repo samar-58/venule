@@ -17,7 +17,7 @@
 ///               -> ok [col0, col1, ...], body = u32 row_count + u32 col_count + row_count * col_count encoded values
 /// - `database.batch`: args = [db_id], body = u32 stmt_count + (u32 sql_len + sql_utf8 + u32 val_count + encoded values)*
 ///               -> ok [total_changes]  (runs atomically in a transaction; rolls back on error)
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show, Copy)
 pub struct Db {

@@ -12,7 +12,7 @@
 /// Secrets are for small things like sign-in tokens. They are encrypted by the iOS Keychain or a key in
 /// the Android Keystore, and don't move to a new phone with a backup. iOS keeps them when the app is deleted
 /// and installed again; Android doesn't.
-namespace blood_mobile_host
+namespace venule
 
 pub fn Phone.store_set(mut p: Phone, key: str, move value: Vec<u8>) -> u32 { p.send("storage", ["set", key.clone()], move value) }
 pub fn Phone.store_get(mut p: Phone, key: str) -> u32 { p.send("storage", ["get", key.clone()], []) }

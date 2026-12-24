@@ -1,10 +1,10 @@
-// Hot reload for the iOS simulator, linked only by `bm dev`. The app's Blood code lives in a dylib
+// Hot reload for the iOS simulator, linked only by `venule dev`. The app's Blood code lives in a dylib
 // instead of the executable, so a new build can replace it while the app keeps running.
 //
-// BLOOD_DEV_DIR is a folder on the Mac. Its file `current` names the dylib to run; `bm dev` replaces
+// VENULE_DEV_DIR is a folder on the Mac. Its file `current` names the dylib to run; `venule dev` replaces
 // that file after each successful build. Physical iPhones refuse to load code this way.
-#import "BloodApp.h"
-#import "BloodViewController.h"
+#import "VenuleApp.h"
+#import "VenuleViewController.h"
 #import <dlfcn.h>
 
 static struct {
@@ -16,7 +16,7 @@ static struct {
     typeof(&blood_last_trap_msg) trapMessage;
 } app;
 
-static NSString *devFolder(void) { return NSProcessInfo.processInfo.environment[@"BLOOD_DEV_DIR"]; }
+static NSString *devFolder(void) { return NSProcessInfo.processInfo.environment[@"VENULE_DEV_DIR"]; }
 
 static NSString *currentBuild(void) {
     NSString *name = [NSString stringWithContentsOfFile:[devFolder() stringByAppendingPathComponent:@"current"]
@@ -26,7 +26,7 @@ static NSString *currentBuild(void) {
 
 static BOOL loadBuild(NSString *name) {
     void *image = dlopen([devFolder() stringByAppendingPathComponent:name].fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
-    if (!image) { NSLog(@"Blood dev: %s", dlerror()); return NO; }
+    if (!image) { NSLog(@"Venule dev: %s", dlerror()); return NO; }
     app.open = dlsym(image, "blood_ios_open");
     app.close = dlsym(image, "blood_ios_close");
     app.event = dlsym(image, "blood_ios_event");
@@ -39,7 +39,7 @@ static BOOL loadBuild(NSString *name) {
 __attribute__((constructor)) static void startDev(void) {
     __block NSString *running = currentBuild();
     if (!running.length || !loadBuild(running)) {
-        NSLog(@"Blood dev: no build in %@. Start the app with `bm dev`.", devFolder());
+        NSLog(@"Venule dev: no build in %@. Start the app with `venule dev`.", devFolder());
         exit(1);
     }
     [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *timer) {
@@ -48,7 +48,7 @@ __attribute__((constructor)) static void startDev(void) {
         if (!next.length || [next isEqualToString:running]) return;
         running = next;
         UIWindow *window = UIApplication.sharedApplication.delegate.window;
-        [(BloodViewController *)window.rootViewController reopenAppAfter:^{ loadBuild(next); }];
+        [(VenuleViewController *)window.rootViewController reopenAppAfter:^{ loadBuild(next); }];
     }];
 }
 

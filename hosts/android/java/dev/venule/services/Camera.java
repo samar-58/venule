@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
@@ -11,8 +11,8 @@ import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.MediaStore;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.io.ByteArrayOutputStream;
 
 /** Taking and choosing photos. Wire formats are in examples/host/camera.blood. */
@@ -20,14 +20,14 @@ public final class Camera {
     private Camera() {}
 
     public static void take(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         if (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             call.fail("permission denied");
             return;
         }
         ContentResolver files = activity.getContentResolver();
         ContentValues row = new ContentValues();
-        row.put(MediaStore.MediaColumns.DISPLAY_NAME, "blood_" + System.nanoTime() + ".jpg");
+        row.put(MediaStore.MediaColumns.DISPLAY_NAME, "venule_" + System.nanoTime() + ".jpg");
         row.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
         Uri photo = files.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, row);
         Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
@@ -35,7 +35,7 @@ public final class Camera {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         try {
             activity.startForResult(intent, (code, data) -> {
-                if (code == BloodActivity.RESULT_OK) {
+                if (code == VenuleActivity.RESULT_OK) {
                     read(call, files, photo, true);
                 } else {
                     files.delete(photo, null, null);
@@ -49,14 +49,14 @@ public final class Camera {
     }
 
     public static void pick(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         // The photo picker shows an app only what the user chooses, so it needs no permission.
         Intent intent = Build.VERSION.SDK_INT >= 33
             ? new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")
             : new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
         try {
             activity.startForResult(intent, (code, data) -> {
-                if (code == BloodActivity.RESULT_OK && data != null && data.getData() != null) {
+                if (code == VenuleActivity.RESULT_OK && data != null && data.getData() != null) {
                     read(call, activity.getContentResolver(), data.getData(), false);
                 } else {
                     call.fail("cancelled");

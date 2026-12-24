@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Blood Mobile public documentation">
-  <title>CLI reference · Blood Mobile</title>
+  <meta name="description" content="Venule public documentation">
+  <title>CLI reference · Venule</title>
   <style>
 :root { color-scheme: dark; --bg: #0b1020; --panel: #121a2f; --panel-2: #17223b; --text: #e8edf7; --muted: #aab6cc; --line: #293754; --accent: #86efac; --accent-2: #67e8f9; --warn: #fbbf24; --danger: #fda4af; }
 * { box-sizing: border-box; }
@@ -50,20 +50,20 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Venule</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">Command line</div>
 
-<h1>The <code>bm</code> command surface.</h1>
-<p class="lede">The CLI is implemented in <code>tools/cli/src/index.ts</code>. Run <code>bun run bm &lt;command&gt; --help</code> for the generated command help. Add <code>--json</code> to emit one machine-readable document.</p>
+<h1>The <code>venule</code> command surface.</h1>
+<p class="lede">The CLI is implemented in <code>tools/cli/src/index.ts</code>. Run <code>bun run venule &lt;command&gt; --help</code> for the generated command help. Add <code>--json</code> to emit one machine-readable document.</p>
 <table><thead><tr><th>Command</th><th>Implemented behavior</th><th>Useful invocation</th></tr></thead><tbody>
 <tr><td><code>doctor</code></td><td>Checks manifest, Blood package/lock, toolchain revision, module schemas, codegen, Android host, optional SDK/NDK, compiler presence, and repository hygiene.</td><td><code>bun run doctor -- --json</code></td></tr>
-<tr><td><code>init</code></td><td>Creates the minimal project scaffold. Supports <code>--out</code> and <code>--name</code>.</td><td><code>bun run bm init --out ../app</code></td></tr>
-<tr><td><code>guide</code></td><td>Explains how to write an app, for people and coding agents. Each topic comes from the installed code, so it matches your version.</td><td><code>bm guide location</code></td></tr>
+<tr><td><code>init</code></td><td>Creates the minimal project scaffold. Supports <code>--out</code> and <code>--name</code>.</td><td><code>bun run venule init --out ../app</code></td></tr>
+<tr><td><code>guide</code></td><td>Explains how to write an app, for people and coding agents. Each topic comes from the installed code, so it matches your version.</td><td><code>venule guide location</code></td></tr>
 <tr><td><code>inspect</code></td><td>Reports protocol, renderer, typed C ABI boundary, Android host metadata, and native module operations.</td><td><code>bun run inspect</code></td></tr>
 <tr><td><code>codegen</code></td><td>Validates a module schema and returns generated Blood, C header, Swift, Kotlin, and fake Blood artifacts. <code>--out</code> writes them.</td><td><code>bun run codegen -- --module modules/haptics/module.json --out build/generated</code></td></tr>
 <tr><td><code>build</code></td><td>Builds the host target by default. <code>--android</code> or <code>--platform android</code> runs Android packaging. <code>--platform ios</code> builds the simulator app, or an iPhone app with <code>--device</code>. <code>--release</code> optimizes, and <code>--keystore</code> signs an Android release. <code>--verify-host</code> stops after Android host/resource staging.</td><td><code>bun run build -- --json</code></td></tr>
-<tr><td><code>dev</code></td><td>Runs the app on the iOS simulator or an Android device and swaps in new Blood code on every save, usually in 2 to 7 seconds. The app reopens from what its <code>save</code> returned. A build error leaves the running app alone. Physical iPhones can't load code this way.</td><td><code>bm dev --platform android</code></td></tr>
+<tr><td><code>dev</code></td><td>Runs the app on the iOS simulator or an Android device and swaps in new Blood code on every save, usually in 2 to 7 seconds. The app reopens from what its <code>save</code> returned. A build error leaves the running app alone. Physical iPhones can't load code this way.</td><td><code>venule dev --platform android</code></td></tr>
 <tr><td><code>run</code></td><td>Builds the host target, then launches it. The launched app's exit code is preserved.</td><td><code>bun run start</code></td></tr>
 <tr><td><code>bench</code></td><td>Benchmarks a normalized trace, ingests host logs or Android framestats, captures iOS/Android traces, measures an artifact, compares a baseline, and evaluates thresholds.</td><td><code>bun run bench -- --trace tools/bench/fixtures/counter.trace.json --json</code></td></tr>
 <tr><td><code>release</code></td><td>Checks versioning, licenses, manifests, codegen, host contracts, and reproducible SHA-256 artifact manifests. It does not publish.</td><td><code>bun run release:dry-run</code></td></tr>
@@ -79,6 +79,6 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <p>See <a href="benchmarks.html">Benchmarks</a> for workflows. The implemented inputs include <code>--trace</code>, <code>--ingest</code>, <code>--capture ios|android</code>, <code>--format</code>, provenance fields, <code>--artifact</code>, <code>--baseline</code>, <code>--thresholds</code>, <code>--out</code>, and <code>--fail-on-regression</code>.</p>
 
 </main>
-<footer><div class="shell">Blood Mobile 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
+<footer><div class="shell">Venule 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
 </body>
 </html>

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Blood Mobile public documentation">
-  <title>Getting started · Blood Mobile</title>
+  <meta name="description" content="Venule public documentation">
+  <title>Getting started · Venule</title>
   <style>
 :root { color-scheme: dark; --bg: #0b1020; --panel: #121a2f; --panel-2: #17223b; --text: #e8edf7; --muted: #aab6cc; --line: #293754; --accent: #86efac; --accent-2: #67e8f9; --warn: #fbbf24; --danger: #fda4af; }
 * { box-sizing: border-box; }
@@ -50,7 +50,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Venule</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">Start here</div>
 
@@ -67,31 +67,31 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <pre><code>git clone https://github.com/samar-58/blood-mobile.git
 cd blood-mobile
 bun install --frozen-lockfile
-bun run bm --help
+bun run venule --help
 bun run doctor -- --json
 bun run inspect</code></pre>
 <p><code>bun run doctor</code> is the hygiene and setup check. Android SDK and NDK checks are optional while bootstrapping, but the Android build itself requires them. <code>bun run inspect</code> reports the renderer, Android host metadata, and discovered modules as JSON.</p>
 <h2>Build the host target</h2>
 <pre><code># Build a desktop/host executable using BLOOD_BIN, blood on PATH, or ~/.blood/bin
-bun run build -- --json --out build/blood-mobile-counter
+bun run build -- --json --out build/venule-counter
 
 # Build and launch the host target
-bun run start -- --out build/blood-mobile-counter</code></pre>
+bun run start -- --out build/venule-counter</code></pre>
 <p>The host build runs <code>blood --json check</code> before <code>blood --json build --frozen</code>. The compiler process exit code is passed through. Use the platform pages for the iOS and Android flows.</p>
 <h2>Generate a project scaffold</h2>
-<pre><code>bun run bm init --out ../my-blood-app --name my-blood-app
+<pre><code>bun run venule init --out ../my-venule-app --name my-venule-app
 # or
-bun run bm init ../my-blood-app</code></pre>
+bun run venule init ../my-venule-app</code></pre>
 <h2>Build your app</h2>
-<pre><code>(cd tools/cli && bun link)   # puts bm on your PATH
-cd ../my-blood-app
-bm build                     # this machine
-bm build --android           # installable debug APK
-bm build --platform ios      # iOS simulator app</code></pre>
-<p><code>bm</code> works on the project you run it from: the nearest directory with a <code>blood.mobile.toml</code>. <code>init</code> refuses invalid names and does not overwrite an existing non-empty target. Paths in the CLI resolve from the project root unless an absolute path is supplied.</p>
+<pre><code>(cd tools/cli && bun link)   # puts venule on your PATH
+cd ../my-venule-app
+venule build                     # this machine
+venule build --android           # installable debug APK
+venule build --platform ios      # iOS simulator app</code></pre>
+<p><code>venule</code> works on the project you run it from: the nearest directory with a <code>venule.toml</code>. <code>init</code> refuses invalid names and does not overwrite an existing non-empty target. Paths in the CLI resolve from the project root unless an absolute path is supplied.</p>
 <div class="callout"><strong>Toolchain pin.</strong> <code>blood-toolchain.toml</code> locks the Blood repository revision. Do not describe a build as reproducible unless the compiler and the package lock used by the build match the checked-in pins.</div>
 
 </main>
-<footer><div class="shell">Blood Mobile 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
+<footer><div class="shell">Venule 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
 </body>
 </html>

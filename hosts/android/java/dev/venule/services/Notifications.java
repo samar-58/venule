@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.app.AlarmManager;
 import android.app.Notification;
@@ -10,8 +10,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -22,12 +22,12 @@ import org.json.JSONObject;
  * phone restarts. The app doesn't run for any of this.
  */
 public final class Notifications {
-    private static final String CHANNEL = "blood_mobile_default";
+    private static final String CHANNEL = "venule_default";
 
     private Notifications() {}
 
     public static void schedule(Call call) throws JSONException {
-        Context context = BloodActivity.current();
+        Context context = VenuleActivity.current();
         String id = call.arg(0);
         if (id.isEmpty()) { call.fail("notification id is required"); return; }
         if (!context.getSystemService(NotificationManager.class).areNotificationsEnabled()) {
@@ -48,12 +48,12 @@ public final class Notifications {
 
     public static void cancel(Call call) {
         if (call.arg(0).isEmpty()) { call.fail("notification id is required"); return; }
-        remove(BloodActivity.current(), call.arg(0));
+        remove(VenuleActivity.current(), call.arg(0));
         call.reply();
     }
 
     public static void cancelAll(Call call) {
-        Context context = BloodActivity.current();
+        Context context = VenuleActivity.current();
         for (String id : scheduled(context).getAll().keySet()) remove(context, id);
         context.getSystemService(NotificationManager.class).cancelAll();
         call.reply();
@@ -84,7 +84,7 @@ public final class Notifications {
     }
 
     private static SharedPreferences scheduled(Context context) {
-        return context.getSharedPreferences("blood_notifications", Context.MODE_PRIVATE);
+        return context.getSharedPreferences("venule_notifications", Context.MODE_PRIVATE);
     }
 
     private static void setAlarm(Context context, String id, long at) {

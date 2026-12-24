@@ -68,7 +68,7 @@ function mergePackage(current: string, next: string): { readonly content: string
 }
 
 export async function upgradeProject({ toolRoot, root, version, dryRun }: UpgradeOptions): Promise<UpgradeResult> {
-  const { name } = parseMobileManifest(await readText(join(root, "blood.mobile.toml"))).app;
+  const { name } = parseMobileManifest(await readText(join(root, "venule.toml"))).app;
   const record = await readRecord(root);
   if (record !== null && compareVersions(version, record.version) < 0) {
     throw new UpgradeError("E_UPGRADE_OLDER", `This app is on ${record.version} and this is ${version}. Run the newest one: npx venule@latest upgrade`);

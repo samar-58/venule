@@ -8,7 +8,7 @@
 /// - `system_state.watch_battery`: args = [], body = [] -> partial replies [level, charging] until cancelled
 ///   level: decimal f32 in [0.0, 1.0], or "-1" when unavailable (for example on the iOS simulator)
 ///   charging: "true" | "false"
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show, Copy)
 pub enum NetworkKind {

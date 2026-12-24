@@ -1,4 +1,4 @@
-package dev.bloodmobile;
+package dev.venule;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -8,7 +8,7 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
-import dev.bloodmobile.services.Files;
+import dev.venule.services.Files;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -18,13 +18,13 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Minimal non-exported ContentProvider for sharing files via temporary read URI grants.
- * Serves only files inside {@code <cacheDir>/blood-share/<token>/<name>}.
+ * Serves only files inside {@code <cacheDir>/venule-share/<token>/<name>}.
  */
 public final class FileShareProvider extends ContentProvider {
     private static final ConcurrentHashMap<String, String> mimeTypes = new ConcurrentHashMap<>();
 
     public static File shareRoot(Context context) {
-        File dir = new File(context.getCacheDir(), "blood-share");
+        File dir = new File(context.getCacheDir(), "venule-share");
         if (!dir.exists()) dir.mkdirs();
         return dir;
     }

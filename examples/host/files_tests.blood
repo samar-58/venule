@@ -1,7 +1,7 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 struct FilesHarness {
-    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    phone: venule.Phone = venule.Phone.new()
     last_id: u32 = 0u32
     picking: bool = false
     status: str = "idle"
@@ -11,7 +11,7 @@ enum FilesMsg {
     Pick
     Share
     SavePhoto
-    Replied { reply: blood_mobile_host.Reply }
+    Replied { reply: venule.Reply }
 }
 
 impl ui.App<FilesMsg> for FilesHarness {
@@ -40,7 +40,7 @@ impl ui.App<FilesMsg> for FilesHarness {
             }
             .Replied { reply } => {
                 if s.picking {
-                    s.status = match blood_mobile_host.picked_file_reply(reply) {
+                    s.status = match venule.picked_file_reply(reply) {
                         .Ok(f) => "picked:${f.name}:${f.mime_type}:${f.bytes.len()}"
                         .Err(.Cancelled) => "picked:cancelled"
                         .Err(.TooLarge) => "picked:too-large"
@@ -49,7 +49,7 @@ impl ui.App<FilesMsg> for FilesHarness {
                         .Err(.Failed { reason }) => "picked:err:${reason}"
                     }
                 } else {
-                    s.status = match blood_mobile_host.file_ack_reply(reply) {
+                    s.status = match venule.file_ack_reply(reply) {
                         .Ok(()) => "file:ok"
                         .Err(.PermissionDenied { reason }) => "file:denied:${reason}"
                         .Err(.Failed { reason }) => "file:err:${reason}"
@@ -61,10 +61,10 @@ impl ui.App<FilesMsg> for FilesHarness {
     }
 }
 
-impl blood_mobile_host.MobileApp<FilesMsg> for FilesHarness {
+impl venule.MobileApp<FilesMsg> for FilesHarness {
     fn save(_s: FilesHarness) -> Vec<u8> { [] }
-    fn requests(mut s: FilesHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
-    fn receive(s: FilesHarness, event: blood_mobile_host.PhoneEvent) -> Option<FilesMsg> {
+    fn requests(mut s: FilesHarness) -> Vec<venule.Request> { s.phone.take() }
+    fn receive(s: FilesHarness, event: venule.PhoneEvent) -> Option<FilesMsg> {
         match event {
             .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
             _ => .None
@@ -73,7 +73,7 @@ impl blood_mobile_host.MobileApp<FilesMsg> for FilesHarness {
 }
 
 test "files wrappers send expected requests and decode replies through TestPhone" {
-    let phone = blood_mobile_host.TestPhone.start<FilesHarness, FilesMsg>(FilesHarness {}, 390.0, 844.0)
+    let phone = venule.TestPhone.start<FilesHarness, FilesMsg>(FilesHarness {}, 390.0, 844.0)
 
     assert phone.tap("Pick File")
     assert phone.requests[0u64].service == "files.pick"
@@ -97,20 +97,20 @@ test "files wrappers send expected requests and decode replies through TestPhone
 }
 
 test "files reply decoders classify errors and custom limits" {
-    let phone = blood_mobile_host.Phone.new()
+    let phone = venule.Phone.new()
     let _ = phone.pick_file_limited(["*/*"], 1024u64)
     let sent = phone.take()
     assert sent[0u64].args == ["1024", "*/*"]
 
-    let cancel = blood_mobile_host.Reply { id: 1u32, ok: false, values: ["cancelled"], body: [] }
-    assert blood_mobile_host.picked_file_reply(cancel) is .Err(.Cancelled)
+    let cancel = venule.Reply { id: 1u32, ok: false, values: ["cancelled"], body: [] }
+    assert venule.picked_file_reply(cancel) is .Err(.Cancelled)
 
-    let large = blood_mobile_host.Reply { id: 2u32, ok: false, values: ["too-large"], body: [] }
-    assert blood_mobile_host.picked_file_reply(large) is .Err(.TooLarge)
+    let large = venule.Reply { id: 2u32, ok: false, values: ["too-large"], body: [] }
+    assert venule.picked_file_reply(large) is .Err(.TooLarge)
 
-    let unavail = blood_mobile_host.Reply { id: 3u32, ok: false, values: ["unavailable"], body: [] }
-    assert blood_mobile_host.picked_file_reply(unavail) is .Err(.Unavailable { .. })
+    let unavail = venule.Reply { id: 3u32, ok: false, values: ["unavailable"], body: [] }
+    assert venule.picked_file_reply(unavail) is .Err(.Unavailable { .. })
 
-    let short = blood_mobile_host.Reply { id: 4u32, ok: true, values: ["only-name"], body: [] }
-    assert blood_mobile_host.picked_file_reply(short) is .Err(.Failed { .. })
+    let short = venule.Reply { id: 4u32, ok: true, values: ["only-name"], body: [] }
+    assert venule.picked_file_reply(short) is .Err(.Failed { .. })
 }

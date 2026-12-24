@@ -17,7 +17,7 @@ typedef struct Decoded {
 
 static void upload(void *data) {
     Decoded *d = data;
-    uint32_t image = blood_mobile_set_image(0u, d->rgba, (size_t)d->width * d->height * 4u, d->width, d->height);
+    uint32_t image = venule_set_image(0u, d->rgba, (size_t)d->width * d->height * 4u, d->width, d->height);
     if (image != 0u) {
         char id[16], width[16], height[16];
         snprintf(id, sizeof(id), "%u", image);
@@ -93,7 +93,7 @@ static void image_load(PhoneCall *call) {
 PHONE_SERVICE("image.load", image_load)
 
 static void image_free(PhoneCall *call) {
-    (void)blood_mobile_set_image((uint32_t)strtoul(phone_arg(call, 0u), NULL, 10), NULL, 0u, 0u, 0u);
+    (void)venule_set_image((uint32_t)strtoul(phone_arg(call, 0u), NULL, 10), NULL, 0u, 0u, 0u);
     phone_reply(call, NULL, 0u, NULL, 0u);
 }
 PHONE_SERVICE("image.free", image_free)

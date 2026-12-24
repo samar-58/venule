@@ -1,37 +1,37 @@
-namespace blood_mobile.todo_tests
+namespace apps.todo_tests
 
 test "filters todos and counts active and completed work" {
-    let todos: Vec<blood_mobile.todo.Todo> = [
-        blood_mobile.todo.Todo { id: 1u64, title: "Write app" },
-        blood_mobile.todo.Todo { id: 2u64, title: "Ship app", done: true },
-        blood_mobile.todo.Todo { id: 3u64, title: "Record demo" },
+    let todos: Vec<apps.todo.Todo> = [
+        apps.todo.Todo { id: 1u64, title: "Write app" },
+        apps.todo.Todo { id: 2u64, title: "Ship app", done: true },
+        apps.todo.Todo { id: 3u64, title: "Record demo" },
     ]
 
-    assert blood_mobile.todo.active_count(todos.view_of()) == 2u64
-    assert blood_mobile.todo.completed_count(todos.view_of()) == 1u64
-    assert blood_mobile.todo.visible(todos[0u64], .All)
-    assert blood_mobile.todo.visible(todos[0u64], .Active)
-    assert !blood_mobile.todo.visible(todos[0u64], .Completed)
-    assert !blood_mobile.todo.visible(todos[1u64], .Active)
-    assert blood_mobile.todo.visible(todos[1u64], .Completed)
+    assert apps.todo.active_count(todos.view_of()) == 2u64
+    assert apps.todo.completed_count(todos.view_of()) == 1u64
+    assert apps.todo.visible(todos[0u64], .All)
+    assert apps.todo.visible(todos[0u64], .Active)
+    assert !apps.todo.visible(todos[0u64], .Completed)
+    assert !apps.todo.visible(todos[1u64], .Active)
+    assert apps.todo.visible(todos[1u64], .Completed)
 }
 
 test "adds, toggles, and clears todos through the app's own update" {
-    let app = blood_mobile.todo.TodoApp {}
+    let app = apps.todo.TodoApp {}
     app.draft.set("Ship it")
-    let _ = blood_mobile.todo.on(mut app, .Add, ui.Cmds.new<blood_mobile.todo.Msg>())
+    let _ = apps.todo.on(mut app, .Add, ui.Cmds.new<apps.todo.Msg>())
     assert app.todos.len() == 1u64
     assert app.todos[0u64].title == "Ship it"
     assert app.draft.value.len == 0u64
-    let _ = blood_mobile.todo.on(mut app, .Toggle { id: 1u64 }, ui.Cmds.new<blood_mobile.todo.Msg>())
+    let _ = apps.todo.on(mut app, .Toggle { id: 1u64 }, ui.Cmds.new<apps.todo.Msg>())
     assert app.todos[0u64].done
-    let _ = blood_mobile.todo.on(mut app, .ClearCompleted, ui.Cmds.new<blood_mobile.todo.Msg>())
+    let _ = apps.todo.on(mut app, .ClearCompleted, ui.Cmds.new<apps.todo.Msg>())
     assert app.todos.len() == 0u64
 }
 
 test "a todo is typed, added with Return or the button, completed and cleared" {
-    let phone = blood_mobile_host.TestPhone.start<blood_mobile.todo.TodoApp, blood_mobile.todo.Msg>(
-        blood_mobile.todo.TodoApp {}, 390.0, 844.0,
+    let phone = venule.TestPhone.start<apps.todo.TodoApp, apps.todo.Msg>(
+        apps.todo.TodoApp {}, 390.0, 844.0,
     )
     // Text is ignored until a field has focus.
     phone.type_text("lost")

@@ -2,8 +2,8 @@ import { mkdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   BENCH_PROTOCOL,
-  BLOOD_BENCH_EVENT_PREFIX,
-  BLOOD_BENCH_META_PREFIX,
+  VENULE_BENCH_EVENT_PREFIX,
+  VENULE_BENCH_META_PREFIX,
   BenchError,
   benchmark,
   compareReports,
@@ -342,7 +342,7 @@ export async function verifyBenchHarness(toolRoot: string): Promise<BenchRelease
     try {
       ingestHostTrace(
         [
-          `${BLOOD_BENCH_META_PREFIX} ${JSON.stringify({
+          `${VENULE_BENCH_META_PREFIX} ${JSON.stringify({
             protocol: BENCH_PROTOCOL,
             source: "synthetic",
             frame_budget_us: 16667,
@@ -350,13 +350,13 @@ export async function verifyBenchHarness(toolRoot: string): Promise<BenchRelease
               platform: "ios",
               device: "Synthetic",
               os_version: "18.0",
-              app: "blood-counter",
+              app: "venule-counter",
               build_mode: "debug",
               clock: "clock_uptime_raw",
               captured_at: "2026-12-23T00:00:00Z",
             },
           })}`,
-          `${BLOOD_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":0}`,
+          `${VENULE_BENCH_EVENT_PREFIX} {"kind":"launch","at_us":0}`,
         ].join("\n"),
       );
     } catch (error) {

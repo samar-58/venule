@@ -15,7 +15,7 @@ Adds the app's own fonts as faces 16 to 31. Applied to the pinned ui package whe
  
  static const jint k_face_weights[BLOOD_TEXT_FACE_SLOTS] = { 400, 500, 600, 700, 400, 300, 400 };
 +
-+jobject blood_mobile_font(JNIEnv *env, uint32_t slot);
++jobject venule_font(JNIEnv *env, uint32_t slot);
  
  struct BloodAndroidText {
      pthread_mutex_t mu;
@@ -25,7 +25,7 @@ Adds the app's own fonts as faces 16 to 31. Applied to the pinned ui package whe
          jobject base = (i == 4u || i == 6u) ? mono : sans;
 -        jobject tf = (*env)->CallStaticObjectMethod(
 -            env, t->cls_typeface, t->tf_create_weight, base, k_face_weights[i], (jint)JNI_FALSE);
-+        jobject tf = i >= 16u ? blood_mobile_font(env, i) : NULL;
++        jobject tf = i >= 16u ? venule_font(env, i) : NULL;
 +        if (tf == NULL) tf = (*env)->CallStaticObjectMethod(
 +            env, t->cls_typeface, t->tf_create_weight, base, i < 7u ? k_face_weights[i] : 400, (jint)JNI_FALSE);
          if (!(t->typefaces[i] = jni_take_global(env, tf))) goto done;

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Blood Mobile public documentation">
-  <title>Android build flow · Blood Mobile</title>
+  <meta name="description" content="Venule public documentation">
+  <title>Android build flow · Venule</title>
   <style>
 :root { color-scheme: dark; --bg: #0b1020; --panel: #121a2f; --panel-2: #17223b; --text: #e8edf7; --muted: #aab6cc; --line: #293754; --accent: #86efac; --accent-2: #67e8f9; --warn: #fbbf24; --danger: #fda4af; }
 * { box-sizing: border-box; }
@@ -50,36 +50,36 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Venule</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">Platform build</div>
 
 <h1>Package the NativeActivity/Vulkan Android host.</h1>
-<p class="lede">The Android path is implemented by <code>bm build --android</code>. It validates the manifest, packages resources with <code>aapt2</code>, stages the locked UI host, compiles the Blood app as a shared library, adds that library to an APK, and signs it.</p>
+<p class="lede">The Android path is implemented by <code>venule build --android</code>. It validates the manifest, packages resources with <code>aapt2</code>, stages the locked UI host, compiles the Blood app as a shared library, adds that library to an APK, and signs it.</p>
 <h2>Host contract</h2>
 <table><thead><tr><th>Setting</th><th>Checked-in value</th></tr></thead><tbody>
-<tr><td>Application ID</td><td><code>dev.bloodmobile.counter</code></td></tr>
-<tr><td>Activity</td><td><code>dev.bloodmobile.BloodActivity</code>, a small Java subclass of <code>NativeActivity</code></td></tr>
+<tr><td>Application ID</td><td><code>dev.venule.counter</code></td></tr>
+<tr><td>Activity</td><td><code>dev.venule.VenuleActivity</code>, a small Java subclass of <code>NativeActivity</code></td></tr>
 <tr><td>Renderer</td><td><code>blood.pkg.ui.android.vulkan</code></td></tr>
 <tr><td>Minimum / target SDK</td><td>28 / 35</td></tr>
 <tr><td>ABI and Blood target</td><td><code>arm64-v8a</code> / <code>android-arm64</code></td></tr>
-<tr><td>APK library</td><td><code>libblood_counter.so</code></td></tr>
+<tr><td>APK library</td><td><code>libvenule_counter.so</code></td></tr>
 </tbody></table>
 <h2>1. Verify SDK and host staging</h2>
 <pre><code>ANDROID_HOME=/path/to/android-sdk   bun run android:check</code></pre>
-<p>This is equivalent to <code>bm build --android --verify-host --json</code>. It packages the manifest/resources and stages the native host without compiling the app. The SDK must provide API 28 or newer and <code>aapt2</code>. A complete NDK is required for a full build.</p>
+<p>This is equivalent to <code>venule build --android --verify-host --json</code>. It packages the manifest/resources and stages the native host without compiling the app. The SDK must provide API 28 or newer and <code>aapt2</code>. A complete NDK is required for a full build.</p>
 <h2>2. Build the APK</h2>
 <pre><code>ANDROID_HOME=/path/to/android-sdk bun run build -- --android --out build/android</code></pre>
 <p>The implementation checks the staged Blood package, invokes the Android NDK C compiler directly via <code>BLOOD_CC</code>, creates the shared library, inserts it into an APK, and applies <code>zipalign</code> and <code>apksigner</code> when available. Set <code>ANDROID_NDK_HOME</code> or <code>BLOOD_CC</code> when the NDK compiler is outside the usual SDK layout.</p>
 <h2>Output and limits</h2>
 <ul>
-  <li>Expected outputs include <code>libblood_counter.so</code>, unsigned and aligned APKs, and <code>blood_counter-debug.apk</code>, which is signed with the standard Android debug key and ready to install.</li>
-  <li><code>--release</code> optimizes the build. It is left unsigned unless you pass <code>--keystore</code> and set <code>BLOOD_ANDROID_KEYSTORE_PASSWORD</code>. Use <code>--key-alias</code> and <code>BLOOD_ANDROID_KEY_PASSWORD</code> when the keystore needs them.</li>
+  <li>Expected outputs include <code>libvenule_counter.so</code>, unsigned and aligned APKs, and <code>venule_counter-debug.apk</code>, which is signed with the standard Android debug key and ready to install.</li>
+  <li><code>--release</code> optimizes the build. It is left unsigned unless you pass <code>--keystore</code> and set <code>VENULE_ANDROID_KEYSTORE_PASSWORD</code>. Use <code>--key-alias</code> and <code>VENULE_ANDROID_KEY_PASSWORD</code> when the keystore needs them.</li>
   <li>The manifest declares Vulkan as a required feature. Devices without the required Vulkan capability are outside the checked-in target.</li>
   <li>Play Store bundles (AAB) and multi-ABI builds are not implemented. The checked-in host lists only <code>arm64-v8a</code>.</li>
 </ul>
 
 </main>
-<footer><div class="shell">Blood Mobile 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
+<footer><div class="shell">Venule 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
 </body>
 </html>

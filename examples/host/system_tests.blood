@@ -1,36 +1,36 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 test "system watchers send expected requests and decode replies" {
-    let phone = blood_mobile_host.Phone.new()
+    let phone = venule.Phone.new()
     let net_id = phone.watch_network()
     let bat_id = phone.watch_battery()
     let reqs = phone.take()
     assert reqs[0u64].service == "system_state.watch_network"
     assert reqs[1u64].service == "system_state.watch_battery"
 
-    let net_ok = blood_mobile_host.network_reply(blood_mobile_host.Reply {
+    let net_ok = venule.network_reply(venule.Reply {
         id: net_id, ok: true, values: ["true", "wifi"], body: [], more: true,
     })
-    assert net_ok == .Ok(blood_mobile_host.NetworkStatus { online: true, kind: .Wifi })
+    assert net_ok == .Ok(venule.NetworkStatus { online: true, kind: .Wifi })
 
-    let net_off = blood_mobile_host.network_reply(blood_mobile_host.Reply {
+    let net_off = venule.network_reply(venule.Reply {
         id: net_id, ok: true, values: ["false", "none"], body: [], more: true,
     })
-    assert net_off == .Ok(blood_mobile_host.NetworkStatus { online: false, kind: .None })
-    assert blood_mobile_host.network_reply(blood_mobile_host.Reply {
+    assert net_off == .Ok(venule.NetworkStatus { online: false, kind: .None })
+    assert venule.network_reply(venule.Reply {
         id: net_id, ok: true, values: ["maybe", "wifi"], body: [],
     }) is .Err(_)
 
-    let bat_ok = blood_mobile_host.battery_reply(blood_mobile_host.Reply {
+    let bat_ok = venule.battery_reply(venule.Reply {
         id: bat_id, ok: true, values: ["0.75", "true"], body: [], more: true,
     })
-    assert bat_ok == .Ok(blood_mobile_host.BatteryStatus { level: .Some(0.75), charging: true })
+    assert bat_ok == .Ok(venule.BatteryStatus { level: .Some(0.75), charging: true })
 
-    let bat_unk = blood_mobile_host.battery_reply(blood_mobile_host.Reply {
+    let bat_unk = venule.battery_reply(venule.Reply {
         id: bat_id, ok: true, values: ["-1", "false"], body: [], more: true,
     })
-    assert bat_unk == .Ok(blood_mobile_host.BatteryStatus { level: .None, charging: false })
-    assert blood_mobile_host.battery_reply(blood_mobile_host.Reply {
+    assert bat_unk == .Ok(venule.BatteryStatus { level: .None, charging: false })
+    assert venule.battery_reply(venule.Reply {
         id: bat_id, ok: true, values: ["1.5", "false"], body: [],
     }) is .Err(_)
 }

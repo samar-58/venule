@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Blood Mobile public documentation">
-  <title>Pre-launch status · Blood Mobile</title>
+  <meta name="description" content="Venule public documentation">
+  <title>Pre-launch status · Venule</title>
   <style>
 :root { color-scheme: dark; --bg: #0b1020; --panel: #121a2f; --panel-2: #17223b; --text: #e8edf7; --muted: #aab6cc; --line: #293754; --accent: #86efac; --accent-2: #67e8f9; --warn: #fbbf24; --danger: #fda4af; }
 * { box-sizing: border-box; }
@@ -50,12 +50,12 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Venule</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
   <div class="eyebrow">Read before shipping</div>
 
 <h1>Pre-launch status, stated plainly.</h1>
-<p class="lede">Blood Mobile 0.0.1 is a working implementation slice and an integration testbed. It is not a finished mobile framework or a store-ready release.</p>
+<p class="lede">Venule 0.0.1 is a working implementation slice and an integration testbed. It is not a finished mobile framework or a store-ready release.</p>
 <h2>Implemented now</h2>
 <ul>
   <li>Blood counter sample with shared app state, increment action, and platform entrypoints.</li>
@@ -64,7 +64,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
   <li>Networking, storage, secrets, SQLite databases, files, transfers, sound playback/recording, contacts/calendar, embedded web pages &amp; video, pictures, camera, location, notifications, and device services. The <a href="phone.html">phone page</a> lists what differs on Android.</li>
   <li>Typed async request routing with <code>Pending&lt;Tag&gt;</code> (supporting both one-shot and streaming replies) plus headless <code>TestPhone</code> testing.</li>
   <li>Screen stacks, tabs and sheets, light/dark mode &amp; custom fonts, virtualized long lists, and the Android Back button + iOS edge swipe.</li>
-  <li>Reloading a running app on save with <code>bm dev</code> and built-in documentation with <code>bm guide</code>.</li>
+  <li>Reloading a running app on save with <code>venule dev</code> and built-in documentation with <code>venule guide</code>.</li>
   <li>Images, icons, gradients, lines, curves and arcs on both platforms.</li>
   <li>System keyboard input on both platforms, including composed scripts such as Hindi and Chinese.</li>
   <li>Typed C ABI host contracts for iOS and Android open, close, event, and snapshot calls, with hardened opaque JNI call handles and a bounded Android worker pool.</li>
@@ -96,6 +96,6 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <p class="small">Last assessed from the checked-in source, manifests, tests, and CI workflow for version <code>0.0.1</code>.</p>
 
 </main>
-<footer><div class="shell">Blood Mobile 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
+<footer><div class="shell">Venule 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
 </body>
 </html>

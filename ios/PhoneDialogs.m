@@ -2,11 +2,11 @@
 #import "PhoneServices.h"
 #import <stdlib.h>
 
-@interface BloodSheetDismissDelegate : NSObject <UIPopoverPresentationControllerDelegate>
+@interface VenuleSheetDismissDelegate : NSObject <UIPopoverPresentationControllerDelegate>
 @property(nonatomic, copy) void (^onDismiss)(void);
 @end
 
-@implementation BloodSheetDismissDelegate
+@implementation VenuleSheetDismissDelegate
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
     (void)presentationController;
     void (^done)(void) = _onDismiss;
@@ -44,7 +44,7 @@ static void presentAlert(PhoneCall *call, UIAlertControllerStyle style, NSUInteg
                                                                    message:message.length ? message : nil
                                                             preferredStyle:style];
     __block BOOL finished = NO;
-    __block BloodSheetDismissDelegate *dismissDelegate = nil;
+    __block VenuleSheetDismissDelegate *dismissDelegate = nil;
     void (^releaseDelegate)(void) = ^{
         if (dismissDelegate) {
             [activeDialogRetainers() removeObject:dismissDelegate];
@@ -74,7 +74,7 @@ static void presentAlert(PhoneCall *call, UIAlertControllerStyle style, NSUInteg
         CGRect bounds = presenter.view.bounds;
         alert.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds), 1, 1);
         alert.popoverPresentationController.permittedArrowDirections = 0;
-        dismissDelegate = [[BloodSheetDismissDelegate alloc] init];
+        dismissDelegate = [[VenuleSheetDismissDelegate alloc] init];
         dismissDelegate.onDismiss = ^{
             releaseDelegate();
             if (finished) return;
@@ -98,13 +98,13 @@ static void presentAlert(PhoneCall *call, UIAlertControllerStyle style, NSUInteg
 
 // ---- Date / Time Picker -------------------------------------------------------------------------
 
-@interface BloodDatePickerController : UIViewController <UIAdaptivePresentationControllerDelegate>
+@interface VenuleDatePickerController : UIViewController <UIAdaptivePresentationControllerDelegate>
 @property(nonatomic, strong) UIDatePicker *picker;
 @property(nonatomic, copy) void (^onPick)(NSDate *date);
 @property(nonatomic, copy) void (^onCancelPick)(void);
 @end
 
-@implementation BloodDatePickerController
+@implementation VenuleDatePickerController
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
@@ -183,7 +183,7 @@ static void handlePickDate(PhoneCall *call) {
     picker.timeZone = cal.timeZone;
     picker.date = startDate;
 
-    BloodDatePickerController *controller = [[BloodDatePickerController alloc] init];
+    VenuleDatePickerController *controller = [[VenuleDatePickerController alloc] init];
     controller.picker = picker;
     __block BOOL finished = NO;
     controller.onPick = ^(NSDate *date) {

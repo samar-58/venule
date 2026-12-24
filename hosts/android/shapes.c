@@ -34,7 +34,7 @@ typedef struct Picture {
 static Picture g_pictures[MAX_PICTURES]; // Index is the id minus one.
 static uint32_t g_version;
 
-uint32_t blood_mobile_set_image(uint32_t image, const uint8_t *rgba, size_t length, uint32_t width, uint32_t height) {
+uint32_t venule_set_image(uint32_t image, const uint8_t *rgba, size_t length, uint32_t width, uint32_t height) {
     if (image > MAX_PICTURES) return 0u;
     if (rgba == NULL) {
         if (image != 0u) {
@@ -62,7 +62,7 @@ __attribute__((visibility("default")))
 uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t length, uint64_t width, uint64_t height) {
     (void)host;
     if (image > MAX_PICTURES || width > UINT32_MAX || height > UINT32_MAX) return 0u;
-    return blood_mobile_set_image((uint32_t)image, length > 0u ? rgba : NULL, (size_t)length, (uint32_t)width, (uint32_t)height);
+    return venule_set_image((uint32_t)image, length > 0u ? rgba : NULL, (size_t)length, (uint32_t)width, (uint32_t)height);
 }
 
 // ---- GPU objects --------------------------------------------------------------------------------

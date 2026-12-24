@@ -1,4 +1,4 @@
-package dev.bloodmobile;
+package dev.venule;
 
 import android.content.res.AssetManager;
 import android.graphics.Typeface;
@@ -14,7 +14,7 @@ final class Native {
     static native void reply(long call, int state, byte[] packed);
     /** The visible elements: 64 bytes each in ui's A11yNode layout, after a u32 count, then their text. */
     static native byte[] elements();
-    /** Whether to call {@link BloodActivity#elementsChanged} when they change. */
+    /** Whether to call {@link VenuleActivity#elementsChanged} when they change. */
     static native void watch(boolean on);
     static native void press(long element);
     /** Moves the content under the point down by {@code amount}, all in pixels. */
@@ -28,7 +28,7 @@ final class Native {
     /** The library was loaded, perhaps in place of an older build. */
     static void loaded() {
         Call.abandonAll();
-        dev.bloodmobile.services.Database.closeAll();
+        dev.venule.services.Database.closeAll();
     }
 
     /**
@@ -37,15 +37,15 @@ final class Native {
      */
     static void start(long id, String service, byte[] args, byte[] body) {
         Call call = Call.start(id, args, body);
-        if (BloodActivity.current() == null) { call.fail("no activity"); return; }
+        if (VenuleActivity.current() == null) { call.fail("no activity"); return; }
         try {
             int dot = service.indexOf('.');
-            Class<?> type = Class.forName("dev.bloodmobile.services." + camel(service.substring(0, dot), true));
+            Class<?> type = Class.forName("dev.venule.services." + camel(service.substring(0, dot), true));
             type.getMethod(camel(service.substring(dot + 1), false), Call.class).invoke(null, call);
         } catch (ClassNotFoundException | NoSuchMethodException | StringIndexOutOfBoundsException e) {
             call.fail("unknown service: " + service);
         } catch (InvocationTargetException e) {
-            Log.e("BloodPhone", service, e.getCause());
+            Log.e("VenulePhone", service, e.getCause());
             if (e.getCause() instanceof SecurityException) call.fail("permission denied");
             else call.fail(String.valueOf(e.getCause().getMessage()));
         } catch (IllegalAccessException e) {
@@ -57,7 +57,7 @@ final class Native {
 
     /** The font in assets/fonts whose name starts with the number {@code face}, or null. */
     static Typeface font(int face) throws IOException {
-        AssetManager assets = BloodActivity.current().getAssets();
+        AssetManager assets = VenuleActivity.current().getAssets();
         for (String name : assets.list("fonts")) {
             if (name.startsWith(face + "-")) return Typeface.createFromAsset(assets, "fonts/" + name);
         }

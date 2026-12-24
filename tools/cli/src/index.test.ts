@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateAndroidHost } from "./android.ts";
 
-describe("bm CLI", () => {
+describe("venule CLI", () => {
   test("initializes a deterministic, complete project scaffold without overwriting", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood-init-"));
+    const temp = await mkdtemp(join(tmpdir(), "venule-init-"));
     try {
       const first = join(temp, "first-app");
       const second = join(temp, "second-app");
@@ -23,17 +23,17 @@ describe("bm CLI", () => {
         expect(await Bun.file(join(second, relative)).exists()).toBe(true);
         expect(await Bun.file(join(first, relative)).text()).toBe(await Bun.file(join(second, relative)).text());
       }
-      expect(await Bun.file(join(first, "blood.mobile.toml")).text()).toContain('entry = "examples/sample_app/main.blood"');
-      expect(await Bun.file(join(first, "package.blood")).text()).toContain('entry: "blood_mobile.sample_app.main"');
-      expect(await Bun.file(join(first, "hosts/android/AndroidManifest.xml")).text()).toContain('package="dev.bloodmobile.sample_app"');
+      expect(await Bun.file(join(first, "venule.toml")).text()).toContain('entry = "examples/sample_app/main.blood"');
+      expect(await Bun.file(join(first, "package.blood")).text()).toContain('entry: "apps.sample_app.main"');
+      expect(await Bun.file(join(first, "hosts/android/AndroidManifest.xml")).text()).toContain('package="dev.venule.sample_app"');
       const androidHost = await validateAndroidHost(first);
       expect(androidHost.ok).toBe(true);
       expect(androidHost.errors).toEqual([]);
 
-      // Commands act on the project they run from, not on the Blood Mobile checkout.
+      // Commands act on the project they run from, not on the Venule checkout.
       const nested = join(first, "examples");
       const inspected = await Bun.$`node ${import.meta.dir}/index.ts inspect --json`.cwd(nested).json();
-      expect(inspected.hosts.android.applicationId).toBe("dev.bloodmobile.sample_app");
+      expect(inspected.hosts.android.applicationId).toBe("dev.venule.sample_app");
       const doctor = await Bun.$`node ${import.meta.dir}/index.ts doctor --json`.cwd(first).json();
       expect(doctor).toMatchObject({ ok: true, project: "sample-app" });
 
@@ -41,7 +41,7 @@ describe("bm CLI", () => {
       for (const path of ["ios/main.m", "ios/Info.plist", "examples/sample_app/ios.blood", "hosts/android/app_host.c", "hosts/android/bench_trace.h", "examples/host/text_input.blood", "hosts/android/vulkan_android.patch", "hosts/android/dev/loader.c"]) {
         expect(firstPayload.files).toContain(path);
       }
-      expect(await Bun.file(join(first, "ios/Info.plist")).text()).toContain("dev.bloodmobile.sample-app");
+      expect(await Bun.file(join(first, "ios/Info.plist")).text()).toContain("dev.venule.sample-app");
       expect(await Bun.file(join(first, ".gitignore")).text()).not.toContain("*.md");
 
       const repeat = await Bun.$`node ${import.meta.dir}/index.ts init --out ${first} --json`.quiet().nothrow();
@@ -53,7 +53,7 @@ describe("bm CLI", () => {
   });
 
   test("rejects invalid init names before creating a target", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood-init-invalid-"));
+    const temp = await mkdtemp(join(tmpdir(), "venule-init-invalid-"));
     try {
       const target = join(temp, "invalid");
       const result = await Bun.$`node ${import.meta.dir}/index.ts init --out ${target} --name SampleApp --json`.quiet().nothrow();
@@ -77,10 +77,10 @@ describe("bm CLI", () => {
     };
     expect(payload.protocol).toBe(1);
     expect(payload.renderer).toBe("blood.pkg.ui");
-    expect(payload.hosts.ios.bundleIdentifier).toBe("dev.bloodmobile.counter");
+    expect(payload.hosts.ios.bundleIdentifier).toBe("dev.venule.counter");
     expect(payload.hosts.ios.deploymentTarget).toBe("17.0");
     expect(payload.hosts.ios.renderer).toBe("blood.pkg.ui.ios.metal");
-    expect(payload.hosts.android.applicationId).toBe("dev.bloodmobile.counter");
+    expect(payload.hosts.android.applicationId).toBe("dev.venule.counter");
   });
 
   test("exposes deterministic module artifacts targeting Blood, Objective-C, Java, and TestPhone", async () => {
@@ -117,7 +117,7 @@ describe("bm CLI", () => {
   });
 
   test("dry-run release emits checksummed host artifacts and can write a manifest", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood-release-"));
+    const temp = await mkdtemp(join(tmpdir(), "venule-release-"));
     try {
       const manifestPath = join(temp, "release-manifest.json");
       const result = await Bun.$`node ${import.meta.dir}/index.ts release --dry-run --out ${manifestPath} --json`.text();
@@ -132,9 +132,9 @@ describe("bm CLI", () => {
       expect(payload.manifest_path).toBe(manifestPath);
       expect(await Bun.file(manifestPath).exists()).toBe(true);
       expect(payload.manifest.artifacts.map((artifact) => artifact.name)).toEqual([
-        "blood-mobile-source",
-        "blood-mobile-ios-host",
-        "blood-mobile-android-host",
+        "venule-source",
+        "venule-ios-host",
+        "venule-android-host",
       ]);
       expect(payload.manifest.artifacts.every((artifact) => artifact.files.every((file) => /^[0-9a-f]{64}$/.test(file.sha256)))).toBe(true);
     } finally {
@@ -209,7 +209,7 @@ describe("bm CLI", () => {
     expect(gatePayload.evaluation.synthetic).toBe(true);
     expect(gatePayload.evaluation.checks_failed).toBe(0);
 
-    const temp = await mkdtemp(join(tmpdir(), "blood-bench-cli-"));
+    const temp = await mkdtemp(join(tmpdir(), "venule-bench-cli-"));
     try {
       const savedBaseline = join(temp, "baseline.json");
       const smallArtifact = join(temp, "small.bin");

@@ -4,12 +4,12 @@
 #import <WebKit/WebKit.h>
 
 /// One embed: the visible part of a view that may be larger, or partly scrolled away.
-@interface BloodEmbed : UIView
+@interface VenuleEmbed : UIView
 @property(nonatomic) UIView *content;
 @property(nonatomic) UIViewController *controller; // For video.
 @end
 
-@implementation BloodEmbed
+@implementation VenuleEmbed
 - (void)close {
     [_controller willMoveToParentViewController:nil];
     [self removeFromSuperview];
@@ -17,8 +17,8 @@
 }
 @end
 
-static NSMutableDictionary<NSNumber *, BloodEmbed *> *openEmbeds(void) {
-    static NSMutableDictionary<NSNumber *, BloodEmbed *> *embeds;
+static NSMutableDictionary<NSNumber *, VenuleEmbed *> *openEmbeds(void) {
+    static NSMutableDictionary<NSNumber *, VenuleEmbed *> *embeds;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ embeds = [NSMutableDictionary dictionary]; });
     return embeds;
@@ -27,26 +27,26 @@ static NSMutableDictionary<NSNumber *, BloodEmbed *> *openEmbeds(void) {
 static NSData *g_places;
 
 static void placeAll(void) {
-    NSMutableDictionary<NSNumber *, BloodEmbed *> *hidden = [openEmbeds() mutableCopy];
+    NSMutableDictionary<NSNumber *, VenuleEmbed *> *hidden = [openEmbeds() mutableCopy];
     for (NSUInteger at = 0; at + 36 <= g_places.length; at += 36) {
         uint32_t slot;
         float n[8];
         [g_places getBytes:&slot range:NSMakeRange(at, 4)];
         [g_places getBytes:n range:NSMakeRange(at + 4, 32)];
-        BloodEmbed *embed = openEmbeds()[@(slot)];
+        VenuleEmbed *embed = openEmbeds()[@(slot)];
         if (!embed) continue;
         embed.frame = CGRectMake(n[4], n[5], n[6], n[7]);
         embed.content.frame = CGRectMake(n[0] - n[4], n[1] - n[5], n[2], n[3]);
         embed.hidden = NO;
         [hidden removeObjectForKey:@(slot)];
     }
-    for (BloodEmbed *embed in hidden.allValues) embed.hidden = YES;
+    for (VenuleEmbed *embed in hidden.allValues) embed.hidden = YES;
 }
 
 static void show(PhoneCall *call, UIView *content, UIViewController *controller, void (^stop)(void)) {
     NSNumber *slot = @([call arg:0].intValue);
     [openEmbeds()[slot] close];
-    BloodEmbed *embed = [[BloodEmbed alloc] initWithFrame:CGRectZero];
+    VenuleEmbed *embed = [[VenuleEmbed alloc] initWithFrame:CGRectZero];
     embed.clipsToBounds = YES;
     embed.content = content;
     embed.controller = controller;
@@ -65,11 +65,11 @@ static void show(PhoneCall *call, UIView *content, UIViewController *controller,
 
 // ---- Web pages ----
 
-@interface BloodWebDelegate : NSObject <WKNavigationDelegate, WKScriptMessageHandler>
+@interface VenuleWebDelegate : NSObject <WKNavigationDelegate, WKScriptMessageHandler>
 @property(nonatomic) PhoneCall *call;
 @end
 
-@implementation BloodWebDelegate
+@implementation VenuleWebDelegate
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     (void)controller;
     [_call sendValues:@[@"message", [message.body description]] body:nil];
@@ -109,20 +109,20 @@ static void show(PhoneCall *call, UIView *content, UIViewController *controller,
 @end
 
 static void openWeb(PhoneCall *call) {
-    BloodWebDelegate *delegate = [[BloodWebDelegate alloc] init];
+    VenuleWebDelegate *delegate = [[VenuleWebDelegate alloc] init];
     delegate.call = call;
     WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
     configuration.allowsInlineMediaPlayback = YES;
-    [configuration.userContentController addScriptMessageHandler:delegate name:@"blood"];
+    [configuration.userContentController addScriptMessageHandler:delegate name:@"venule"];
     [configuration.userContentController addUserScript:[[WKUserScript alloc]
-        initWithSource:@"window.blood = { postMessage: (text) => webkit.messageHandlers.blood.postMessage(String(text)) }"
+        initWithSource:@"window.venule = { postMessage: (text) => webkit.messageHandlers.venule.postMessage(String(text)) }"
          injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
     WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:configuration];
     web.navigationDelegate = delegate;
     web.allowsBackForwardNavigationGestures = YES;
     show(call, web, nil, ^{
         [web stopLoading];
-        [web.configuration.userContentController removeScriptMessageHandlerForName:@"blood"];
+        [web.configuration.userContentController removeScriptMessageHandlerForName:@"venule"];
         delegate.call = nil; // The page's configuration keeps its delegate for a while.
     });
     NSString *address = [call arg:1];
@@ -150,12 +150,12 @@ static void runScript(PhoneCall *call) {
 
 // ---- Video ----
 
-@interface BloodVideo : NSObject
+@interface VenuleVideo : NSObject
 @property(nonatomic) PhoneCall *call;
 @property(nonatomic) AVPlayer *player;
 @end
 
-@implementation BloodVideo
+@implementation VenuleVideo
 - (void)start {
     [_player.currentItem addObserver:self forKeyPath:@"status" options:0 context:NULL];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ended:)
@@ -194,7 +194,7 @@ static void openVideo(PhoneCall *call) {
         ? [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:[@"assets/" stringByAppendingString:[address substringFromIndex:6]]]
         : [NSURL URLWithString:address];
     if (!url) { [call failWithReason:@"bad-url"]; return; }
-    BloodVideo *video = [[BloodVideo alloc] init];
+    VenuleVideo *video = [[VenuleVideo alloc] init];
     video.call = call;
     video.player = [AVPlayer playerWithURL:url];
     AVPlayerViewController *controller = [[AVPlayerViewController alloc] init];

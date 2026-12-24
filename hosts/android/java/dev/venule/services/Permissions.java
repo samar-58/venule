@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.Manifest;
 import android.app.NotificationManager;
@@ -9,8 +9,8 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 
 /** Asking for the camera, location and so on. Wire formats are in examples/host/permissions.blood. */
 public final class Permissions {
@@ -41,11 +41,11 @@ public final class Permissions {
 
     public static void status(Call call) {
         if (names(call.arg(0)) == null) call.fail("unknown permission");
-        else call.reply(describe(BloodActivity.current(), call.arg(0)));
+        else call.reply(describe(VenuleActivity.current(), call.arg(0)));
     }
 
     public static void request(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         String permission = call.arg(0);
         String[] names = names(permission);
         if (names == null) { call.fail("unknown permission"); return; }
@@ -58,20 +58,20 @@ public final class Permissions {
     }
 
     public static void openSettings(Call call) {
-        BloodActivity activity = BloodActivity.current();
+        VenuleActivity activity = VenuleActivity.current();
         activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
             .setData(Uri.fromParts("package", activity.getPackageName(), null))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         call.reply();
     }
 
-    private static String describe(BloodActivity activity, String permission) {
+    private static String describe(VenuleActivity activity, String permission) {
         if (granted(activity, permission)) return "granted";
         // Android doesn't tell "never asked" from "refused for good", so the app remembers asking.
         return names(permission).length == 0 || asked(activity).getBoolean(permission, false) ? "denied" : "not-asked";
     }
 
     private static SharedPreferences asked(Context context) {
-        return context.getSharedPreferences("blood_permissions", Context.MODE_PRIVATE);
+        return context.getSharedPreferences("venule_permissions", Context.MODE_PRIVATE);
     }
 }

@@ -1,8 +1,8 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 /// Asks the phone to echo what was typed, so one app covers requests, replies, Back and saving.
 struct Echo {
-    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    phone: venule.Phone = venule.Phone.new()
     waiting: u32 = 0u32
     shown: str = "Nothing yet"
 }
@@ -26,12 +26,12 @@ impl ui.App<Msg> for Echo {
     }
 }
 
-impl blood_mobile_host.MobileApp<Msg> for Echo {
+impl venule.MobileApp<Msg> for Echo {
     fn save(s: Echo) -> Vec<u8> { std.bytes.of_str(s.shown) }
 
-    fn requests(mut s: Echo) -> Vec<blood_mobile_host.Request> { s.phone.take() }
+    fn requests(mut s: Echo) -> Vec<venule.Request> { s.phone.take() }
 
-    fn receive(s: Echo, event: blood_mobile_host.PhoneEvent) -> Option<Msg> {
+    fn receive(s: Echo, event: venule.PhoneEvent) -> Option<Msg> {
         match event {
             .Reply { reply } => if reply.id == s.waiting { .Some(.Answer { text: reply.values[0u64].clone() }) } else { .None }
             .Back => if s.shown == "Nothing yet" { .None } else { .Some(.Clear) }
@@ -41,8 +41,8 @@ impl blood_mobile_host.MobileApp<Msg> for Echo {
 }
 
 /// Stands in for the phone and checks what the host hands over.
-layer Recorder: blood_mobile_host.Requests {
-    fn start(_handle: u64, request: blood_mobile_host.Request) {
+layer Recorder: venule.Requests {
+    fn start(_handle: u64, request: venule.Request) {
         assert request.id == 1u32
         assert request.service == "echo"
         assert request.args == ["hi", ""]
@@ -53,18 +53,18 @@ layer Recorder: blood_mobile_host.Requests {
 test "strings survive packing, and cut-short bytes are refused" {
     let out = std.bytes.Bytes.new()
     let items: Vec<str> = ["", "नमस्ते", "a"]
-    blood_mobile_host.pack_strings(items.view_of(), mut out)
+    venule.pack_strings(items.view_of(), mut out)
     let at = 0u64
-    assert blood_mobile_host.unpack_strings(out.view_of(), mut at) == .Some(items)
+    assert venule.unpack_strings(out.view_of(), mut at) == .Some(items)
     assert at == out.len()
     for cut in 0u64..out.len() {
         let from = 0u64
-        assert blood_mobile_host.unpack_strings(out.view_of()[0u64..cut], mut from) is .None
+        assert venule.unpack_strings(out.view_of()[0u64..cut], mut from) is .None
     }
 }
 
 test "a request's reply becomes a message, and a stale reply is ignored" {
-    let phone = blood_mobile_host.TestPhone.start<Echo, Msg>(Echo {}, 390.0, 844.0)
+    let phone = venule.TestPhone.start<Echo, Msg>(Echo {}, 390.0, 844.0)
     assert phone.shows("Nothing yet")
     assert phone.tap("Ask")
     assert phone.requests.len() == 1u64
@@ -76,7 +76,7 @@ test "a request's reply becomes a message, and a stale reply is ignored" {
 }
 
 test "Back is only handled while the app has something to go back from" {
-    let phone = blood_mobile_host.TestPhone.start<Echo, Msg>(Echo { shown: "x" }, 390.0, 844.0)
+    let phone = venule.TestPhone.start<Echo, Msg>(Echo { shown: "x" }, 390.0, 844.0)
     assert phone.event(.Back)
     assert phone.shows("Nothing yet")
     assert !phone.event(.Back)
@@ -85,41 +85,41 @@ test "Back is only handled while the app has something to go back from" {
 test "the C-facing host sends requests, takes replies, reports Back, saves and insets" {
     provide { ui.WindowHost, Recorder } {
         let empty: Vec<u8> = []
-        let handle = blood_mobile_host.open_app<Echo, Msg>(Echo {})
+        let handle = venule.open_app<Echo, Msg>(Echo {})
         assert handle != 0u64
         let resize = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 390 * 16, b: 844 * 16, t_ns: 1u64 }
-        let first = blood_mobile_host.step_app<Echo, Msg>(handle, resize, true, empty.view_of())
-        assert (first & blood_mobile_host.REQ_HANDLES_BACK) == 0u32
-        assert blood_mobile_host.inset_app<Echo, Msg>(handle, 0, 48 * 16, 0, 0)
-        let _ = blood_mobile_host.step_app<Echo, Msg>(handle, resize, true, empty.view_of())
+        let first = venule.step_app<Echo, Msg>(handle, resize, true, empty.view_of())
+        assert (first & venule.REQ_HANDLES_BACK) == 0u32
+        assert venule.inset_app<Echo, Msg>(handle, 0, 48 * 16, 0, 0)
+        let _ = venule.step_app<Echo, Msg>(handle, resize, true, empty.view_of())
 
         // The button sits below the 48 pt inset, so this tap would miss without it.
         for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
             let ev = ui.engine.HostEvent { kind, mods: 0u32, a: 10 * 16, b: 58 * 16, t_ns: 2u64 }
-            let _ = blood_mobile_host.step_app<Echo, Msg>(handle, ev, true, empty.view_of())
+            let _ = venule.step_app<Echo, Msg>(handle, ev, true, empty.view_of())
         }
 
         let wire = std.bytes.Bytes.new()
         let values: Vec<str> = ["hello"]
-        blood_mobile_host.pack_strings(values.view_of(), mut wire)
-        let answer = ui.engine.HostEvent { kind: blood_mobile_host.EV_REPLY, mods: 0u32, a: 1, b: 1, t_ns: 3u64 }
-        let after = blood_mobile_host.step_app<Echo, Msg>(handle, answer, true, wire.view_of())
-        assert (after & blood_mobile_host.REQ_HANDLES_BACK) != 0u32
+        venule.pack_strings(values.view_of(), mut wire)
+        let answer = ui.engine.HostEvent { kind: venule.EV_REPLY, mods: 0u32, a: 1, b: 1, t_ns: 3u64 }
+        let after = venule.step_app<Echo, Msg>(handle, answer, true, wire.view_of())
+        assert (after & venule.REQ_HANDLES_BACK) != 0u32
         assert (after & 4u32) != 0u32 // Asks the host to save.
 
         let small: Vec<u8> = []
-        assert blood_mobile_host.save_app<Echo, Msg>(handle, mut small.slice_mut(0u64, 0u64)) == 5u64
+        assert venule.save_app<Echo, Msg>(handle, mut small.slice_mut(0u64, 0u64)) == 5u64
         let room: Vec<u8> = [0u8, 0u8, 0u8, 0u8, 0u8]
-        assert blood_mobile_host.save_app<Echo, Msg>(handle, mut room.slice_mut(0u64, 5u64)) == 5u64
+        assert venule.save_app<Echo, Msg>(handle, mut room.slice_mut(0u64, 5u64)) == 5u64
         assert std.text.from_utf8_lossy(room.view_of()) == "hello"
 
-        assert blood_mobile_host.close_app<Echo, Msg>(handle)
-        assert !blood_mobile_host.close_app<Echo, Msg>(handle)
+        assert venule.close_app<Echo, Msg>(handle)
+        assert !venule.close_app<Echo, Msg>(handle)
     }
 }
 
 test "a request that watches something gets many replies and can be cancelled" {
-    let phone = blood_mobile_host.Phone.new()
+    let phone = venule.Phone.new()
     let watching = phone.watch_location(50u32)
     phone.cancel(watching)
     let queued = phone.take()
@@ -129,18 +129,18 @@ test "a request that watches something gets many replies and can be cancelled" {
 
     let wire = std.bytes.Bytes.new()
     let values: Vec<str> = ["28.5", "77.2", "5", "1000"]
-    blood_mobile_host.pack_strings(values.view_of(), mut wire)
-    let first = blood_mobile_host.unpack_reply(watching, true, true, wire.view_of())
+    venule.pack_strings(values.view_of(), mut wire)
+    let first = venule.unpack_reply(watching, true, true, wire.view_of())
     assert first.more
-    assert blood_mobile_host.location_reply(first) is .Ok(_)
-    assert !blood_mobile_host.unpack_reply(watching, true, false, wire.view_of()).more
+    assert venule.location_reply(first) is .Ok(_)
+    assert !venule.unpack_reply(watching, true, false, wire.view_of()).more
 }
 
 @derive(Eq, Show, Copy)
 enum Tag { Load, Stream { channel: u64 } }
 
 test "Pending routes one-shot and streaming replies and supports forget" {
-    let pending = blood_mobile_host.Pending.new<Tag>()
+    let pending = venule.Pending.new<Tag>()
     assert pending.is_empty()
     pending.track(1u32, .Load)
     let stream_id = pending.track_id(2u32, .Stream { channel: 7u64 })
@@ -148,12 +148,12 @@ test "Pending routes one-shot and streaming replies and supports forget" {
     assert pending.len() == 2u64
 
     // Streaming reply (`more: true`) resolves the tag without removing the entry.
-    let tick = blood_mobile_host.Reply { id: stream_id, ok: true, values: ["v1"], body: [], more: true }
+    let tick = venule.Reply { id: stream_id, ok: true, values: ["v1"], body: [], more: true }
     assert pending.take(tick) == .Some(.Stream { channel: 7u64 })
     assert pending.len() == 2u64
 
     // Final reply (`more: false`) resolves and removes the entry.
-    let done = blood_mobile_host.Reply { id: 1u32, ok: true, values: [], body: [], more: false }
+    let done = venule.Reply { id: 1u32, ok: true, values: [], body: [], more: false }
     assert pending.take(done) == .Some(.Load)
     assert pending.len() == 1u64
     assert pending.take(done) is .None
@@ -164,8 +164,8 @@ test "Pending routes one-shot and streaming replies and supports forget" {
     assert pending.is_empty()
 
     // Reply.error surfaces the first value or falls back to "failed".
-    let err = blood_mobile_host.Reply { id: 3u32, ok: false, values: ["denied"], body: [] }
-    let empty_err = blood_mobile_host.Reply { id: 4u32, ok: false, values: [], body: [] }
+    let err = venule.Reply { id: 3u32, ok: false, values: ["denied"], body: [] }
+    let empty_err = venule.Reply { id: 4u32, ok: false, values: [], body: [] }
     assert err.error() == "denied"
     assert empty_err.error() == "failed"
 }

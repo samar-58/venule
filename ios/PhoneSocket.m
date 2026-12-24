@@ -48,24 +48,24 @@ static NSString *socketReasonFor(NSError *error) {
     return [@"failed: " stringByAppendingString:error.localizedDescription ?: @"socket error"];
 }
 
-@interface BloodSocketEntry : NSObject
+@interface VenuleSocketEntry : NSObject
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic, strong) NSURLSessionWebSocketTask *task;
 @property(nonatomic, copy) NSString *socketId;
 @property(nonatomic) BOOL closed;
 @end
 
-@implementation BloodSocketEntry
+@implementation VenuleSocketEntry
 @end
 
-@interface BloodSocketSession : NSObject <NSURLSessionWebSocketDelegate>
+@interface VenuleSocketSession : NSObject <NSURLSessionWebSocketDelegate>
 @end
 
-@implementation BloodSocketSession {
+@implementation VenuleSocketSession {
     NSURLSession *_session;
     NSOperationQueue *_queue;
-    NSMutableDictionary<NSNumber *, BloodSocketEntry *> *_byTask; // Only touched on _queue.
-    NSMutableDictionary<NSString *, BloodSocketEntry *> *_byId;   // Only touched on _queue.
+    NSMutableDictionary<NSNumber *, VenuleSocketEntry *> *_byTask; // Only touched on _queue.
+    NSMutableDictionary<NSString *, VenuleSocketEntry *> *_byId;   // Only touched on _queue.
 }
 
 - (instancetype)init {
@@ -81,7 +81,7 @@ static NSString *socketReasonFor(NSError *error) {
     return self;
 }
 
-- (void)removeEntry:(BloodSocketEntry *)entry {
+- (void)removeEntry:(VenuleSocketEntry *)entry {
     [_byTask removeObjectForKey:@(entry.task.taskIdentifier)];
     if (_byId[entry.socketId] == entry) [_byId removeObjectForKey:entry.socketId];
 }
@@ -106,14 +106,14 @@ static NSString *socketReasonFor(NSError *error) {
     NSURLSessionWebSocketTask *task = [_session webSocketTaskWithRequest:request];
     task.maximumMessageSize = (NSInteger)kMaxSocketMessageBytes;
 
-    BloodSocketEntry *entry = [[BloodSocketEntry alloc] init];
+    VenuleSocketEntry *entry = [[VenuleSocketEntry alloc] init];
     entry.call = call;
     entry.task = task;
     entry.socketId = socketId;
 
-    __weak BloodSocketSession *weakSelf = self;
+    __weak VenuleSocketSession *weakSelf = self;
     call.onCancel = ^{
-        BloodSocketSession *strongSelf = weakSelf;
+        VenuleSocketSession *strongSelf = weakSelf;
         if (!strongSelf) return;
         [strongSelf->_queue addOperationWithBlock:^{
             if (entry.closed) return;
@@ -124,7 +124,7 @@ static NSString *socketReasonFor(NSError *error) {
     };
 
     [_queue addOperationWithBlock:^{
-        BloodSocketEntry *previous = self->_byId[socketId];
+        VenuleSocketEntry *previous = self->_byId[socketId];
         if (previous) {
             previous.closed = YES;
             [self removeEntry:previous];
@@ -136,10 +136,10 @@ static NSString *socketReasonFor(NSError *error) {
     }];
 }
 
-- (void)receiveNext:(BloodSocketEntry *)entry {
-    __weak BloodSocketSession *weakSelf = self;
+- (void)receiveNext:(VenuleSocketEntry *)entry {
+    __weak VenuleSocketSession *weakSelf = self;
     [entry.task receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *message, NSError *error) {
-        BloodSocketSession *strongSelf = weakSelf;
+        VenuleSocketSession *strongSelf = weakSelf;
         if (!strongSelf) return;
         [strongSelf->_queue addOperationWithBlock:^{
             if (entry.closed) return;
@@ -173,7 +173,7 @@ static NSString *socketReasonFor(NSError *error) {
     }
     NSURLSessionWebSocketMessage *message = [[NSURLSessionWebSocketMessage alloc] initWithString:text];
     [_queue addOperationWithBlock:^{
-        BloodSocketEntry *entry = self->_byId[socketId];
+        VenuleSocketEntry *entry = self->_byId[socketId];
         if (!entry || entry.closed) { [call failWithReason:@"closed"]; return; }
         [entry.task sendMessage:message completionHandler:^(NSError *error) {
             if (error) [call failWithReason:socketReasonFor(error)];
@@ -191,7 +191,7 @@ static NSString *socketReasonFor(NSError *error) {
     }
     NSURLSessionWebSocketMessage *message = [[NSURLSessionWebSocketMessage alloc] initWithData:data];
     [_queue addOperationWithBlock:^{
-        BloodSocketEntry *entry = self->_byId[socketId];
+        VenuleSocketEntry *entry = self->_byId[socketId];
         if (!entry || entry.closed) { [call failWithReason:@"closed"]; return; }
         [entry.task sendMessage:message completionHandler:^(NSError *error) {
             if (error) [call failWithReason:socketReasonFor(error)];
@@ -202,7 +202,7 @@ static NSString *socketReasonFor(NSError *error) {
 
 - (void)URLSession:(NSURLSession *)session webSocketTask:(NSURLSessionWebSocketTask *)task didOpenWithProtocol:(NSString *)protocol {
     (void)session; (void)protocol;
-    BloodSocketEntry *entry = _byTask[@(task.taskIdentifier)];
+    VenuleSocketEntry *entry = _byTask[@(task.taskIdentifier)];
     if (!entry || entry.closed) return;
     [entry.call sendValues:@[@"opened"] body:nil];
     [self receiveNext:entry];
@@ -211,7 +211,7 @@ static NSString *socketReasonFor(NSError *error) {
 - (void)URLSession:(NSURLSession *)session webSocketTask:(NSURLSessionWebSocketTask *)task
     didCloseWithCode:(NSURLSessionWebSocketCloseCode)closeCode reason:(NSData *)reason {
     (void)session;
-    BloodSocketEntry *entry = _byTask[@(task.taskIdentifier)];
+    VenuleSocketEntry *entry = _byTask[@(task.taskIdentifier)];
     if (!entry || entry.closed) return;
     entry.closed = YES;
     [self removeEntry:entry];
@@ -224,7 +224,7 @@ static NSString *socketReasonFor(NSError *error) {
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     (void)session;
-    BloodSocketEntry *entry = _byTask[@(task.taskIdentifier)];
+    VenuleSocketEntry *entry = _byTask[@(task.taskIdentifier)];
     if (!entry) return;
     [self removeEntry:entry];
     if (entry.closed) return;
@@ -234,10 +234,10 @@ static NSString *socketReasonFor(NSError *error) {
 }
 @end
 
-static BloodSocketSession *sharedSocketSession(void) {
-    static BloodSocketSession *session;
+static VenuleSocketSession *sharedSocketSession(void) {
+    static VenuleSocketSession *session;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ session = [[BloodSocketSession alloc] init]; });
+    dispatch_once(&once, ^{ session = [[VenuleSocketSession alloc] init]; });
     return session;
 }
 

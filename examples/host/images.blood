@@ -7,7 +7,7 @@
 ///
 /// JPEG, PNG, WebP and GIF (first frame) work on both phones, and photos come out upright. A loaded image stays
 /// in memory until it is freed or the app ends, so don't save its id with the app's state: load it again.
-namespace blood_mobile_host
+namespace venule
 
 // Every phone that runs the app can draw a picture this size.
 const LARGEST_SIDE: u32 = 4096u32

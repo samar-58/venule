@@ -1,5 +1,5 @@
-#import "BloodViewController.h"
-#import "BloodApp.h"
+#import "VenuleViewController.h"
+#import "VenuleApp.h"
 #import "PhoneServices.h"
 #import "ui_abi.h"
 #import "PhoneEmoji.h"
@@ -16,29 +16,29 @@
 
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
-// Blood Mobile's own events, numbered as in examples/host/app.blood.
+// Venule's own events, numbered as in examples/host/app.blood.
 enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256 };
 enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4, HandlesBack = 8, Light = 16 };
 
-static uint64_t bloodBenchNowUs(void) {
+static uint64_t venuleBenchNowUs(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000uLL;
 }
 
 /// Process start on CLOCK_UPTIME_RAW, so startup covers everything after the process launches.
-static uint64_t bloodBenchProcessStartUs(void) {
+static uint64_t venuleBenchProcessStartUs(void) {
     struct kinfo_proc info = {0};
     size_t size = sizeof(info);
     int query[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
     struct timeval wall;
-    uint64_t nowUs = bloodBenchNowUs();
+    uint64_t nowUs = venuleBenchNowUs();
     if (sysctl(query, 4, &info, &size, NULL, 0) != 0 || size == 0 || gettimeofday(&wall, NULL) != 0) return nowUs;
     struct timeval start = info.kp_proc.p_starttime;
     int64_t ageUs = ((int64_t)wall.tv_sec - start.tv_sec) * 1000000 + (int64_t)wall.tv_usec - start.tv_usec;
     return ageUs > 0 && (uint64_t)ageUs < nowUs ? nowUs - (uint64_t)ageUs : nowUs;
 }
 
-static uint64_t bloodBenchMemoryBytes(void) {
+static uint64_t venuleBenchMemoryBytes(void) {
     task_vm_info_data_t vmInfo;
     mach_msg_type_number_t vmCount = TASK_VM_INFO_COUNT;
     if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vmInfo, &vmCount) == KERN_SUCCESS &&
@@ -54,7 +54,7 @@ static uint64_t bloodBenchMemoryBytes(void) {
     return 0uLL;
 }
 
-static NSString *bloodBenchUtcIsoTimestamp(void) {
+static NSString *venuleBenchUtcIsoTimestamp(void) {
     time_t now = time(NULL);
     struct tm utc;
     if (gmtime_r(&now, &utc) == NULL) return @"1970-01-01T00:00:00Z";
@@ -63,7 +63,7 @@ static NSString *bloodBenchUtcIsoTimestamp(void) {
     return n > 0 ? [[NSString alloc] initWithBytes:buf length:n encoding:NSUTF8StringEncoding] : @"1970-01-01T00:00:00Z";
 }
 
-static NSString *bloodBenchTraceSource(void) {
+static NSString *venuleBenchTraceSource(void) {
 #if TARGET_OS_SIMULATOR
     return @"simulator";
 #else
@@ -71,7 +71,7 @@ static NSString *bloodBenchTraceSource(void) {
 #endif
 }
 
-static NSString *bloodBenchBuildMode(void) {
+static NSString *venuleBenchBuildMode(void) {
 #ifdef NDEBUG
     return @"release";
 #else
@@ -79,7 +79,7 @@ static NSString *bloodBenchBuildMode(void) {
 #endif
 }
 
-static NSString *bloodBenchDeviceName(void) {
+static NSString *venuleBenchDeviceName(void) {
 #if TARGET_OS_SIMULATOR
     const char *simName = getenv("SIMULATOR_DEVICE_NAME");
     if (simName && simName[0] != '\0') return [NSString stringWithUTF8String:simName];
@@ -88,30 +88,30 @@ static NSString *bloodBenchDeviceName(void) {
     return model.length > 0 ? model : @"iOS";
 }
 
-static BOOL bloodBenchIsInputEvent(uint32_t kind) {
+static BOOL venuleBenchIsInputEvent(uint32_t kind) {
     return kind == Down || kind == Up || kind == Scroll || kind == Key ||
            kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT || kind == UI_EV_A11Y_ACTION || kind == PhoneTouch;
 }
 
 /// The hidden system keyboard session. UITextField reports nothing when Backspace is pressed while
 /// it is empty, but the Blood field may still hold text from before the session started.
-@interface BloodInput : UITextField
+@interface VenuleInput : UITextField
 @property(nonatomic, copy) void (^deleteWhenEmpty)(void);
 @end
 
-@implementation BloodInput
+@implementation VenuleInput
 - (void)deleteBackward {
     if (!self.hasText && self.deleteWhenEmpty) self.deleteWhenEmpty();
     [super deleteBackward];
 }
 @end
 
-@interface BloodSurface : UIView <UITextFieldDelegate, PhoneSurface>
+@interface VenuleSurface : UIView <UITextFieldDelegate, PhoneSurface>
 @property(nonatomic) uint64_t handle;
 @property(nonatomic) UiMetal *renderer;
 @property(nonatomic) NSURL *snapshotURL;
 @property(nonatomic) CADisplayLink *link;
-@property(nonatomic) BloodInput *input;
+@property(nonatomic) VenuleInput *input;
 @property(nonatomic, copy) NSString *typed; // The part of `input` already sent to Blood.
 @property(nonatomic) BOOL composing, wantsKeyboard;
 @property(nonatomic) NSArray *drawnElements; // What Blood drew, in reading order.
@@ -133,7 +133,7 @@ static BOOL bloodBenchIsInputEvent(uint32_t kind) {
 - (void)traceRecordFrameStartUs:(uint64_t)startUs endUs:(uint64_t)endUs;
 @end
 
-@interface BloodElement : UIAccessibilityElement
+@interface VenuleElement : UIAccessibilityElement
 @property(nonatomic) uint64_t node;
 @end
 
@@ -152,11 +152,11 @@ static UIAccessibilityTraits a11yTraitsForNode(const UiA11yNode *node) {
     return traits;
 }
 
-@implementation BloodElement
+@implementation VenuleElement
 - (BOOL)accessibilityActivate {
     if (!(self.accessibilityTraits & UIAccessibilityTraitButton) ||
         (self.accessibilityTraits & UIAccessibilityTraitNotEnabled)) return NO;
-    BloodSurface *surface = self.accessibilityContainer;
+    VenuleSurface *surface = self.accessibilityContainer;
     if (surface.elements[@(_node)] != self) return NO;
     return [surface send:UI_EV_A11Y_ACTION mods:UI_A11Y_ACT_PRESS a:(int32_t)_node b:(int32_t)(_node >> 32) text:nil];
 }
@@ -164,8 +164,8 @@ static UIAccessibilityTraits a11yTraitsForNode(const UiA11yNode *node) {
 
 // Active synchronous borrows keyed by Blood handle (main thread only).
 // Never interpret a Blood integer as a native pointer.
-static NSMapTable<NSNumber *, BloodSurface *> *activeSurfaces(void) {
-    static NSMapTable<NSNumber *, BloodSurface *> *table;
+static NSMapTable<NSNumber *, VenuleSurface *> *activeSurfaces(void) {
+    static NSMapTable<NSNumber *, VenuleSurface *> *table;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         table = [NSMapTable strongToWeakObjectsMapTable];
@@ -173,9 +173,9 @@ static NSMapTable<NSNumber *, BloodSurface *> *activeSurfaces(void) {
     return table;
 }
 
-static BloodSurface *surface(uint64_t h) {
+static VenuleSurface *surface(uint64_t h) {
     if (!h || !NSThread.isMainThread) return nil;
-    BloodSurface *s = [activeSurfaces() objectForKey:@(h)];
+    VenuleSurface *s = [activeSurfaces() objectForKey:@(h)];
     return s && s.inFlight && s.handle == h ? s : nil;
 }
 
@@ -185,7 +185,7 @@ float blood_ui_measure_text(uint64_t h, const uint8_t *p, uint64_t n, float pt, 
 }
 
 uint64_t blood_ui_font_metrics(uint64_t h, float size_pt, uint64_t face, float *out, uint64_t out_cap) {
-    BloodSurface *s = surface(h);
+    VenuleSurface *s = surface(h);
     if (!s || !s.renderer || !out || out_cap < 4u || face > UINT32_MAX) return 0;
     float m[4] = { 0 };
     if (!ui_metal_font_metrics(s.renderer, size_pt, (uint32_t)face, m)) return 0;
@@ -199,7 +199,7 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
     const IconRun *icons, uint64_t ni, const TextRun *runs, uint64_t nr, const uint8_t *bytes, uint64_t nb,
     const StrokeInst *lines, uint64_t nl, const ImageInst *images, uint64_t nm, const ClipRect *clips, uint64_t nc,
     uint64_t flags, uint64_t sidebar) {
-    BloodSurface *s = surface(h);
+    VenuleSurface *s = surface(h);
     // Accept known PresentArgs.flags bits: active (0x1), frame kind (0x6), offscreen (0x8), sync tx (0x10).
     const uint64_t known_flags = 1uLL | 6uLL | (uint64_t)UI_PRESENT_OFFSCREEN | (uint64_t)UI_PRESENT_SYNC_TX;
     if (!s || (flags & ~known_flags) != 0uLL || sidebar || (nq | nt | ni | nr | nl | nc) > UINT32_MAX) return 0;
@@ -231,14 +231,14 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
     if (sync_tx) ui_metal_trace_sync_tx(s.renderer, 8u, false, 0uLL);
     s.retry = ui_metal_dropped_frames(s.renderer) != dropped;
     if (record_trace && !s.retry) {
-        [s traceRecordFrameStartUs:s.traceEventStartUs endUs:bloodBenchNowUs()];
+        [s traceRecordFrameStartUs:s.traceEventStartUs endUs:venuleBenchNowUs()];
     }
     return us;
 }
 
-void blood_mobile_request(uint64_t h, uint32_t request, const uint8_t *service, size_t service_len,
+void venule_request(uint64_t h, uint32_t request, const uint8_t *service, size_t service_len,
     const uint8_t *args, size_t args_len, const uint8_t *body, size_t body_len) {
-    BloodSurface *s = surface(h);
+    VenuleSurface *s = surface(h);
     if (!s) return;
     PhoneStart(s, request, [[NSString alloc] initWithBytes:service length:service_len encoding:NSUTF8StringEncoding],
                [NSData dataWithBytes:args length:args_len], [NSData dataWithBytes:body length:body_len]);
@@ -252,7 +252,7 @@ static NSString *span(const uint8_t *p, uint64_t n, uint32_t start, uint32_t siz
 uint64_t blood_ui_a11y_update(uint64_t h, const UiA11yNode *nodes, uint64_t count,
     const uint64_t *removed, uint64_t removedCount, const uint8_t *p, uint64_t n, uint64_t focus, uint64_t focusChanged) {
     (void)removed; (void)focus; (void)focusChanged;
-    BloodSurface *s = surface(h);
+    VenuleSurface *s = surface(h);
     // ui.ios.Surface.frame submits the full clipped visible() snapshot, so removed IDs are already absent from nodes.
     if (!s || count > UINT32_MAX || (count && !nodes) || (removedCount && !removed) || (n && !p)) return 0;
     NSArray *prevOrdered = s.drawnElements;
@@ -262,8 +262,8 @@ uint64_t blood_ui_a11y_update(uint64_t h, const UiA11yNode *nodes, uint64_t coun
     for (uint64_t i = 0; i < count; i++) {
         const UiA11yNode *node = &nodes[i];
         NSNumber *key = @(node->id);
-        BloodElement *existing = (BloodElement *)s.elements[key];
-        BloodElement *e = existing ?: [[BloodElement alloc] initWithAccessibilityContainer:s];
+        VenuleElement *existing = (VenuleElement *)s.elements[key];
+        VenuleElement *e = existing ?: [[VenuleElement alloc] initWithAccessibilityContainer:s];
         CGRect frame = CGRectMake(node->x, node->y, node->w, node->h);
         if (!layoutChanged && (!existing || prevOrdered[(NSUInteger)i] != e ||
             !CGRectEqualToRect(e.accessibilityFrameInContainerSpace, frame))) {
@@ -290,7 +290,7 @@ uint64_t blood_ui_a11y_update(uint64_t h, const UiA11yNode *nodes, uint64_t coun
 }
 
 uint64_t blood_ui_a11y_announce(uint64_t h, const uint8_t *p, uint64_t n, uint64_t polite) {
-    BloodSurface *s = surface(h);
+    VenuleSurface *s = surface(h);
     if (!s || !p || !n || n > UINT32_MAX) return 0;
     NSString *msg = span(p, n, 0, (uint32_t)n);
     if (!msg.length) return 0;
@@ -303,7 +303,7 @@ uint64_t blood_ui_a11y_announce(uint64_t h, const uint8_t *p, uint64_t n, uint64
 
 static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
-@implementation BloodSurface
+@implementation VenuleSurface
 + (Class)layerClass { return CAMetalLayer.class; }
 - (BOOL)canBecomeFirstResponder { return YES; }
 
@@ -335,49 +335,49 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     uint64_t budgetUs = fps > 0 ? (uint64_t)lrint(1000000.0 / (double)fps) : 16667uLL;
     NSString *app = NSBundle.mainBundle.bundleIdentifier;
     if (app.length == 0) app = NSProcessInfo.processInfo.processName;
-    if (app.length == 0) app = @"blood-mobile";
+    if (app.length == 0) app = @"venule";
     NSString *osVersion = UIDevice.currentDevice.systemVersion;
     if (osVersion.length == 0) osVersion = @"unknown";
-    [self traceEmitPrefix:@"BLOOD_BENCH_META" object:@{
+    [self traceEmitPrefix:@"VENULE_BENCH_META" object:@{
         @"protocol": @1,
-        @"source": bloodBenchTraceSource(),
+        @"source": venuleBenchTraceSource(),
         @"frame_budget_us": @(budgetUs),
         @"capture": @{
             @"platform": @"ios",
-            @"device": bloodBenchDeviceName(),
+            @"device": venuleBenchDeviceName(),
             @"os_version": osVersion,
             @"app": app,
-            @"build_mode": bloodBenchBuildMode(),
+            @"build_mode": venuleBenchBuildMode(),
             @"clock": @"clock_uptime_raw",
-            @"captured_at": bloodBenchUtcIsoTimestamp(),
+            @"captured_at": venuleBenchUtcIsoTimestamp(),
         },
     }];
     uint64_t launchUs = _traceLaunchAtUs;
     _traceLastAtUs = launchUs;
     _traceLastPresentedUs = launchUs;
     _traceLaunched = YES;
-    [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{@"kind": @"launch", @"at_us": @(launchUs)}];
+    [self traceEmitPrefix:@"VENULE_BENCH_EVENT" object:@{@"kind": @"launch", @"at_us": @(launchUs)}];
 }
 
 - (void)traceRecordResume {
     if (!_traceEnabled || !self.window || _traceResumed) return;
     [self traceEnsureLaunched];
-    uint64_t atUs = [self traceNextAtUs:bloodBenchNowUs()];
+    uint64_t atUs = [self traceNextAtUs:venuleBenchNowUs()];
     _traceResumed = YES;
-    [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{@"kind": @"resume", @"at_us": @(atUs)}];
+    [self traceEmitPrefix:@"VENULE_BENCH_EVENT" object:@{@"kind": @"resume", @"at_us": @(atUs)}];
 }
 
 - (void)traceRecordSuspend {
     if (!_traceEnabled || !_traceResumed) return;
-    uint64_t atUs = [self traceNextAtUs:bloodBenchNowUs()];
+    uint64_t atUs = [self traceNextAtUs:venuleBenchNowUs()];
     _traceResumed = NO;
-    [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{@"kind": @"suspend", @"at_us": @(atUs)}];
+    [self traceEmitPrefix:@"VENULE_BENCH_EVENT" object:@{@"kind": @"suspend", @"at_us": @(atUs)}];
 }
 
 - (void)traceRecordInput {
     if (!_traceEnabled || !_traceResumed) return;
-    uint64_t atUs = [self traceNextAtUs:bloodBenchNowUs()];
-    [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{@"kind": @"input", @"at_us": @(atUs)}];
+    uint64_t atUs = [self traceNextAtUs:venuleBenchNowUs()];
+    [self traceEmitPrefix:@"VENULE_BENCH_EVENT" object:@{@"kind": @"input", @"at_us": @(atUs)}];
 }
 
 - (void)traceRecordFrameStartUs:(uint64_t)startUs endUs:(uint64_t)endUs {
@@ -386,15 +386,15 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     uint64_t presentedUs = endUs < atUs ? atUs : endUs;
     if (presentedUs < _traceLastPresentedUs) presentedUs = _traceLastPresentedUs;
     _traceLastPresentedUs = presentedUs;
-    [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{
+    [self traceEmitPrefix:@"VENULE_BENCH_EVENT" object:@{
         @"kind": @"frame",
         @"at_us": @(atUs),
         @"presented_us": @(presentedUs),
     }];
-    uint64_t memBytes = bloodBenchMemoryBytes();
+    uint64_t memBytes = venuleBenchMemoryBytes();
     if (memBytes > 0uLL) {
-        uint64_t memAtUs = [self traceNextAtUs:bloodBenchNowUs()];
-        [self traceEmitPrefix:@"BLOOD_BENCH_EVENT" object:@{
+        uint64_t memAtUs = [self traceNextAtUs:venuleBenchNowUs()];
+        [self traceEmitPrefix:@"VENULE_BENCH_EVENT" object:@{
             @"kind": @"memory",
             @"at_us": @(memAtUs),
             @"bytes": @(memBytes),
@@ -404,29 +404,29 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
-    const char *tracePath = getenv("BLOOD_BENCH_TRACE_PATH");
-    const char *traceFlag = getenv("BLOOD_BENCH_TRACE");
+    const char *tracePath = getenv("VENULE_BENCH_TRACE_PATH");
+    const char *traceFlag = getenv("VENULE_BENCH_TRACE");
     BOOL wantsLog = traceFlag && (strcmp(traceFlag, "1") == 0 || strcmp(traceFlag, "log") == 0 || strcmp(traceFlag, "true") == 0);
     if ((tracePath && tracePath[0] != '\0') || wantsLog) {
         if (tracePath && tracePath[0] != '\0') {
             _traceFile = fopen(tracePath, "a");
-            if (!_traceFile) NSLog(@"Blood iOS: cannot open BLOOD_BENCH_TRACE_PATH=%s", tracePath);
+            if (!_traceFile) NSLog(@"Venule iOS: cannot open VENULE_BENCH_TRACE_PATH=%s", tracePath);
         }
         _traceToLog = wantsLog;
         if (_traceFile || _traceToLog) {
             _traceEnabled = YES;
-            _traceLaunchAtUs = bloodBenchProcessStartUs();
+            _traceLaunchAtUs = venuleBenchProcessStartUs();
         }
     }
     [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitPreferredContentSizeCategory.class]
-                      withHandler:^(BloodSurface *surface, UITraitCollection *previous) {
+                      withHandler:^(VenuleSurface *surface, UITraitCollection *previous) {
         (void)previous;
         [surface sendAppearance];
     }];
     // Only the system input session lives here. Blood paints the entire field.
-    _input = [[BloodInput alloc] initWithFrame:CGRectZero];
+    _input = [[VenuleInput alloc] initWithFrame:CGRectZero];
     _typed = @"";
-    __weak BloodSurface *weakSelf = self;
+    __weak VenuleSurface *weakSelf = self;
     _input.deleteWhenEmpty = ^{ [weakSelf send:Key mods:0 a:UI_KEY_BACKSPACE b:0 text:nil]; };
     _input.autocorrectionType = UITextAutocorrectionTypeNo;
     _input.isAccessibilityElement = NO;
@@ -534,7 +534,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 - (void)deliverReply:(uint32_t)request state:(PhoneState)state bytes:(NSData *)bytes {
     if (_suspended || !_renderer) {
-        __weak BloodSurface *weakSelf = self;
+        __weak VenuleSurface *weakSelf = self;
         [_waiting addObject:^{ [weakSelf deliverReply:request state:state bytes:bytes]; }];
         return;
     }
@@ -577,12 +577,12 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_suspended || !_renderer || !_handle || _inFlight || !NSThread.isMainThread) return NO;
     uint64_t handle = _handle;
     NSNumber *key = @(handle);
-    NSMapTable<NSNumber *, BloodSurface *> *active = activeSurfaces();
+    NSMapTable<NSNumber *, VenuleSurface *> *active = activeSurfaces();
     if ([active objectForKey:key]) return NO;
-    if (_traceEnabled && bloodBenchIsInputEvent(kind)) {
+    if (_traceEnabled && venuleBenchIsInputEvent(kind)) {
         [self traceRecordInput];
     }
-    if (_traceEnabled) _traceEventStartUs = bloodBenchNowUs();
+    if (_traceEnabled) _traceEventStartUs = venuleBenchNowUs();
     _inFlight = YES;
     [active setObject:self forKey:key];
     uint32_t requests = blood_ios_event(handle, kind, mods, a, b, (uint64_t)(CACurrentMediaTime() * 1e9),
@@ -734,9 +734,9 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 @end
 
-@implementation BloodViewController {
+@implementation VenuleViewController {
     NSURL *_url;
-    BloodSurface *_surface;
+    VenuleSurface *_surface;
 }
 - (instancetype)initWithSnapshotURL:(NSURL *)url {
     if ((self = [super initWithNibName:nil bundle:nil])) _url = url;
@@ -744,7 +744,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    BloodSurface *surface = [[BloodSurface alloc] initWithFrame:CGRectZero];
+    VenuleSurface *surface = [[VenuleSurface alloc] initWithFrame:CGRectZero];
     surface.snapshotURL = _url;
     surface.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:surface];

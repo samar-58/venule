@@ -1,7 +1,7 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
-fn embed_event(ok: bool, move values: Vec<str>) -> blood_mobile_host.EmbedEvent {
-    blood_mobile_host.embed_reply(blood_mobile_host.Reply { id: 1u32, ok, values: move values, body: [], more: ok })
+fn embed_event(ok: bool, move values: Vec<str>) -> venule.EmbedEvent {
+    venule.embed_reply(venule.Reply { id: 1u32, ok, values: move values, body: [], more: ok })
 }
 
 test "what a page or video reports is understood" {
@@ -16,7 +16,7 @@ test "what a page or video reports is understood" {
 }
 
 test "an app asks for pages and videos by the number it draws them with" {
-    let phone = blood_mobile_host.Phone.new()
+    let phone = venule.Phone.new()
     let page = phone.open_html(1u32, "<p>Hi</p>")
     phone.open_video(2u32, "asset:clip.mp4", true)
     phone.cancel(page)

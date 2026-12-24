@@ -1,19 +1,19 @@
-namespace blood_mobile.counter_tests
+namespace apps.counter_tests
 
 test "tapping counts up, and the count survives a restart" {
-    let phone = blood_mobile_host.TestPhone.start<blood_mobile.counter.Counter, blood_mobile.counter.Msg>(
-        blood_mobile.counter.Counter {}, 390.0, 844.0,
+    let phone = venule.TestPhone.start<apps.counter.Counter, apps.counter.Msg>(
+        apps.counter.Counter {}, 390.0, 844.0,
     )
     assert phone.shows("Count 0")
     assert phone.tap("Increment")
     assert phone.tap("Increment")
     assert phone.shows("Count 2")
 
-    let saved: Vec<u8> = blood_mobile_host.MobileApp.save(phone.app)
-    assert blood_mobile.counter.Counter.open(saved.view_of()).count == 2u64
+    let saved: Vec<u8> = venule.MobileApp.save(phone.app)
+    assert apps.counter.Counter.open(saved.view_of()).count == 2u64
 }
 
 test "bad or missing saved state starts from zero" {
-    assert blood_mobile.counter.Counter.open(std.bytes.of_str("").view_of()).count == 0u64
-    assert blood_mobile.counter.Counter.open(std.bytes.of_str("junk").view_of()).count == 0u64
+    assert apps.counter.Counter.open(std.bytes.of_str("").view_of()).count == 0u64
+    assert apps.counter.Counter.open(std.bytes.of_str("junk").view_of()).count == 0u64
 }

@@ -17,7 +17,7 @@
 ///
 /// Both phones refuse plain ws:// unless the app opts in (`usesCleartextTraffic` in AndroidManifest.xml,
 /// `NSAppTransportSecurity` in Info.plist), matching http.blood. Messages are capped at 16 MiB.
-namespace blood_mobile_host
+namespace venule
 
 @derive(Eq, Show)
 pub enum SocketEvent {

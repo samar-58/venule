@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Networking, storage, photos, location, notifications and navigation in Blood Mobile apps.">
-  <title>Phone features · Blood Mobile</title>
+  <meta name="description" content="Networking, storage, photos, location, notifications and navigation in Venule apps.">
+  <title>Phone features · Venule</title>
   <style>
 :root { color-scheme: dark; --bg: #0b1020; --panel: #121a2f; --panel-2: #17223b; --text: #e8edf7; --muted: #aab6cc; --line: #293754; --accent: #86efac; --accent-2: #67e8f9; --warn: #fbbf24; --danger: #fda4af; }
 * { box-sizing: border-box; }
@@ -50,22 +50,22 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </style>
 </head>
 <body>
-<header><div class="shell nav"><a class="brand" href="index.html">Blood Mobile</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
+<header><div class="shell nav"><a class="brand" href="index.html">Venule</a><nav aria-label="Documentation"><a href="getting-started.html">Start</a><a href="cli.html">CLI</a><a href="architecture.html">Architecture</a><a href="ios.html">iOS</a><a href="android.html">Android</a><a href="benchmarks.html">Benchmarks</a><a href="phone.html">Phone</a><a href="modules.html">Modules</a><a href="contributing-release.html">Contribute</a><a href="status.html">Status</a></nav></div></header>
 <main class="shell">
 <p class="eyebrow">Building apps</p>
 <h1>Use the whole phone from Blood.</h1>
 <p class="lede">An app queues requests on a <code>Phone</code> in its state. Replies come back as messages. Nothing blocks, and tests can make up the replies, so no phone is needed to check what an app does.</p>
 <h2>Ask, then read the reply</h2>
 <pre><code>// In your app state:
-//   phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
-//   pending: blood_mobile_host.Pending&lt;Wait&gt; = blood_mobile_host.Pending.new&lt;Wait&gt;()
+//   phone: venule.Phone = venule.Phone.new()
+//   pending: venule.Pending&lt;Wait&gt; = venule.Pending.new&lt;Wait&gt;()
 
 // In your app's `on`:
 .Refresh =&gt; s.pending.track(s.phone.http_get("https://example.com/news.json"), .News)
 .Reply { reply } =&gt; {
     let .Some(wait) = s.pending.take(reply) else { return }
     match wait {
-        .News =&gt; match blood_mobile_host.http_reply(reply) {
+        .News =&gt; match venule.http_reply(reply) {
             .Ok(response) =&gt; { s.news = response.text() }
             .Err(.Unreachable) =&gt; { s.news = "You appear to be offline." }
             .Err(_) =&gt; { s.news = "That didn't work." }
@@ -100,7 +100,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 </tbody></table>
 <p>A <code>watch_</code> request gets one reply for every change until you call <code>cancel</code> with its id.</p>
 <h2>Add your own native code</h2>
-<p>A request names a service, such as <code>camera.take</code>. On iOS, register it with <code>PhoneRegister</code> in any <code>ios/Phone*.m</code> file. On Android, write the method <code>take(Call call)</code> in a class <code>dev.bloodmobile.services.Camera</code> under <code>hosts/android/java</code>, or register it from C. Adding the file is enough on both.</p>
+<p>A request names a service, such as <code>camera.take</code>. On iOS, register it with <code>PhoneRegister</code> in any <code>ios/Phone*.m</code> file. On Android, write the method <code>take(Call call)</code> in a class <code>dev.venule.services.Camera</code> under <code>hosts/android/java</code>, or register it from C. Adding the file is enough on both.</p>
 <h2>Permissions</h2>
 <p>Ask with <code>permission_request</code> before using the camera, location or notifications. On Android, first uncomment the camera, location and microphone lines in <code>hosts/android/AndroidManifest.xml</code>. On iOS, write your own reasons for <code>NSCameraUsageDescription</code> and <code>NSLocationWhenInUseUsageDescription</code> in <code>ios/Info.plist</code>. Both phones refuse plain <code>http://</code> addresses.</p>
 <h2>Moving between screens</h2>
@@ -109,15 +109,15 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <p>Turn <code>PhoneEvent.Appearance</code> into a message in <code>receive</code> and the app follows the phone between light and dark; without it the app stays dark. The event also says how large the user wants text.</p>
 <p>Files in the project's <code>assets</code> folder ship with the app. Show a picture with <code>load_asset_image("logo.png", 400)</code>. A font named <code>assets/fonts/16-Inter.ttf</code> becomes face 16: <code>ui.Font.sized(17.0, 16)</code>. Faces 16 to 31 are yours.</p>
 <h2>Long lists</h2>
-<pre><code>blood_mobile_host.rows(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, s.songs.len(), 64.0, |mut v, i| {
+<pre><code>venule.rows(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, s.songs.len(), 64.0, |mut v, i| {
     draw_song(mut v, s.songs[i])
 })</code></pre>
 <p>Only the rows near the screen exist, so a list of ten thousand scrolls like a list of ten. Every row has the same height. Lists glide when flicked and give at their ends. To refresh one by pulling it down, turn <code>PhoneEvent.Pulled</code> into a message in <code>receive</code>.</p>
 <h2>See changes as you type</h2>
-<pre><code>bm dev --platform ios
-bm dev --platform android</code></pre>
+<pre><code>venule dev --platform ios
+venule dev --platform android</code></pre>
 <p>Saving a file reloads the running app in two to five seconds and keeps what <code>save</code> returns. A mistake is reported in the terminal and leaves the app running.</p>
 </main>
-<footer><div class="shell">Blood Mobile 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
+<footer><div class="shell">Venule 0.0.1 · Apache-2.0 · Static documentation generated from the checked-in implementation.</div></footer>
 </body>
 </html>

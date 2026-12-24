@@ -1,12 +1,12 @@
 {
-  "applicationId": "dev.bloodmobile.counter",
-  "libName": "blood_counter",
+  "applicationId": "dev.venule.counter",
+  "libName": "venule_counter",
   "minSdk": 28,
   "targetSdk": 35,
   "abis": ["arm64-v8a"],
   "bloodTarget": "android-arm64",
   "hasCode": true,
-  "activityClass": "dev.bloodmobile.BloodActivity",
+  "activityClass": "dev.venule.VenuleActivity",
   "renderer": "blood.pkg.ui.android.vulkan",
   "abiHeader": "android/AndroidApp.h",
   "exports": [
@@ -17,7 +17,7 @@
     "blood_android_set_insets",
     "ANativeActivity_onCreate",
     "blood_android_native_activity_on_create",
-    "blood_mobile_request"
+    "venule_request"
   ],
   "nativeHostSources": [
     "android/host/native_activity.c",

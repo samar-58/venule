@@ -1,7 +1,7 @@
 /**
- * Canonical TypeScript reference for Blood Mobile's native wire format.
+ * Canonical TypeScript reference for Venule's native wire format.
  * Byte-for-byte compatible with examples/host/phone.blood, ios/PhoneServices.m,
- * hosts/android/phone.c, and hosts/android/java/dev/bloodmobile/Call.java.
+ * hosts/android/phone.c, and hosts/android/java/dev/venule/Call.java.
  */
 
 export const HOST_EVENT = {

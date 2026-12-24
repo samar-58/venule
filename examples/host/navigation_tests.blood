@@ -1,5 +1,5 @@
-/// Headless tests and a compact complete reference app for `blood_mobile_host`'s navigation library.
-namespace blood_mobile_host_navigation_tests
+/// Headless tests and a compact complete reference app for `venule`'s navigation library.
+namespace venule_navigation_tests
 
 // ---------------------------------------------------------------------------
 // Complete reference app: tabs (each with its own typed stack), header with
@@ -37,10 +37,10 @@ pub enum DemoMsg {
 }
 
 pub struct DemoApp {
-    pub tabs: blood_mobile_host.Tabs = blood_mobile_host.Tabs.new(2u64)
-    pub feed: blood_mobile_host.Stack<FeedRoute> = blood_mobile_host.Stack.new<FeedRoute>(.Home)
-    pub settings: blood_mobile_host.Stack<SettingsRoute> = blood_mobile_host.Stack.new<SettingsRoute>(.Menu)
-    pub sheet: blood_mobile_host.Sheet<SheetRoute> = blood_mobile_host.Sheet.closed<SheetRoute>()
+    pub tabs: venule.Tabs = venule.Tabs.new(2u64)
+    pub feed: venule.Stack<FeedRoute> = venule.Stack.new<FeedRoute>(.Home)
+    pub settings: venule.Stack<SettingsRoute> = venule.Stack.new<SettingsRoute>(.Menu)
+    pub sheet: venule.Sheet<SheetRoute> = venule.Sheet.closed<SheetRoute>()
     pub theme: ui.tokens.Theme = .Dark
     pub hits: Vec<str> = []
 }
@@ -49,16 +49,16 @@ pub struct DemoApp {
 /// active tab's stack. Returns `false` at root with no sheet so Android can close the activity.
 pub fn DemoApp.handle_back(mut s: DemoApp) -> bool {
     match s.tabs.selected {
-        0u64 => blood_mobile_host.nav_back(mut s.feed, mut s.sheet)
-        1u64 => blood_mobile_host.nav_back(mut s.settings, mut s.sheet)
+        0u64 => venule.nav_back(mut s.feed, mut s.sheet)
+        1u64 => venule.nav_back(mut s.settings, mut s.sheet)
         _ => s.sheet.close()
     }
 }
 
-priv fn demo_tab_items() -> [blood_mobile_host.TabItem; 2] {
+priv fn demo_tab_items() -> [venule.TabItem; 2] {
     [
-        blood_mobile_host.TabItem { icon: "house", label: "Feed" },
-        blood_mobile_host.TabItem { icon: "gearshape", label: "Settings" },
+        venule.TabItem { icon: "house", label: "Feed" },
+        venule.TabItem { icon: "gearshape", label: "Settings" },
     ]
 }
 
@@ -112,10 +112,10 @@ priv fn demo_draw(s: DemoApp, mut v: ui.View<DemoMsg>) {
     let tab_items = demo_tab_items()
 
     v.stack("root", ui.Box.fill()) { mut v =>
-        blood_mobile_host.tab_scaffold(mut v, "tabs", s.tabs, tab_items, s.theme, { i => DemoMsg.SelectTab { index: i } }) { mut v, active =>
+        venule.tab_scaffold(mut v, "tabs", s.tabs, tab_items, s.theme, { i => DemoMsg.SelectTab { index: i } }) { mut v, active =>
             match active {
                 0u64 => {
-                    blood_mobile_host.nav_stack_with_trailing(
+                    venule.nav_stack_with_trailing(
                         mut v,
                         "feed-stack",
                         s.feed,
@@ -166,7 +166,7 @@ priv fn demo_draw(s: DemoApp, mut v: ui.View<DemoMsg>) {
                     )
                 }
                 1u64 => {
-                    blood_mobile_host.nav_stack(mut v, "settings-stack", s.settings, .Back, s.theme, { r => settings_title(r) }) { mut v, route =>
+                    venule.nav_stack(mut v, "settings-stack", s.settings, .Back, s.theme, { r => settings_title(r) }) { mut v, route =>
                         match route {
                             .Menu => {
                                 v.col("menu", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
@@ -184,14 +184,14 @@ priv fn demo_draw(s: DemoApp, mut v: ui.View<DemoMsg>) {
                 _ => ()
             }
         }
-        blood_mobile_host.nav_sheet(mut v, "sheet", s.sheet, .CloseSheet, s.theme, { r => sheet_title(r) }) { mut v, route =>
+        venule.nav_sheet(mut v, "sheet", s.sheet, .CloseSheet, s.theme, { r => sheet_title(r) }) { mut v, route =>
             match route {
                 .Share { title } => {
                     v.text("share-msg", "Sharing $title", body_st)
                     v.button_box("confirm-share", "Copy Link", .Fill, .Hug, row_st, .RecordHit { tag: "share:$title" })
                 }
                 .About => {
-                    v.text("about-msg", "Blood Mobile Navigation Demo", body_st)
+                    v.text("about-msg", "Venule Navigation Demo", body_st)
                     v.button_box("confirm-about", "OK", .Fill, .Hug, row_st, .CloseSheet)
                 }
             }
@@ -309,7 +309,7 @@ priv fn name_of(w: ui.Scene<DemoMsg>, id: ui.Id) -> str {
 // ---------------------------------------------------------------------------
 
 test "stack push, pop, replace, reset, top, depth, can_pop, and back semantics" {
-    let s = blood_mobile_host.Stack.new<FeedRoute>(.Home)
+    let s = venule.Stack.new<FeedRoute>(.Home)
     assert s.depth() == 1u64
     assert !s.can_pop()
     assert s.top() == .Home
@@ -363,33 +363,33 @@ test "stack push, pop, replace, reset, top, depth, can_pop, and back semantics" 
 }
 
 test "nav_back closes sheet first, then pops stack, then returns false at root" {
-    let stack = blood_mobile_host.Stack.new<FeedRoute>(.Home)
-    let sheet = blood_mobile_host.Sheet.closed<SheetRoute>()
+    let stack = venule.Stack.new<FeedRoute>(.Home)
+    let sheet = venule.Sheet.closed<SheetRoute>()
 
     assert !sheet.is_open()
-    assert !blood_mobile_host.nav_back(mut stack, mut sheet)
+    assert !venule.nav_back(mut stack, mut sheet)
 
     stack.push(.Article { id: 7u64, title: "Deep" })
     sheet.open(.Share { title: "Deep" })
     assert sheet.is_open()
 
     // First Back closes sheet without popping stack.
-    assert blood_mobile_host.nav_back(mut stack, mut sheet)
+    assert venule.nav_back(mut stack, mut sheet)
     assert !sheet.is_open()
     assert stack.depth() == 2u64
     assert stack.top() == .Article { id: 7u64, title: "Deep" }
 
     // Second Back pops stack to root.
-    assert blood_mobile_host.nav_back(mut stack, mut sheet)
+    assert venule.nav_back(mut stack, mut sheet)
     assert stack.depth() == 1u64
     assert stack.top() == .Home
 
     // Third Back at root with no sheet returns false.
-    assert !blood_mobile_host.nav_back(mut stack, mut sheet)
+    assert !venule.nav_back(mut stack, mut sheet)
 }
 
 test "tabs state enforces bounds and reports selection changes" {
-    let tabs = blood_mobile_host.Tabs.new(3u64)
+    let tabs = venule.Tabs.new(3u64)
     assert tabs.selected == 0u64
     assert tabs.is_selected(0u64)
     assert !tabs.is_selected(1u64)
@@ -476,7 +476,7 @@ test "sheet blocks taps behind it, closes on backdrop tap, and has an accessible
     tap_id(mut w, mut app, mut sh, fstack.child("header").child("bar").child("trailing").child("about"))
     assert app.sheet.is_open()
     assert has_text_run(w, sh, "About")
-    assert has_text_run(w, sh, "Blood Mobile Navigation Demo")
+    assert has_text_run(w, sh, "Venule Navigation Demo")
 
     // Accessibility: panel is Role.Dialog, close button is Role.Button with >= 44 pt touch target.
     let .Some(panel_sem) = w.a11y.node(panel_id) else { assert false; return }
@@ -687,10 +687,10 @@ test "push transition slides horizontally under Full motion and snaps cleanly un
     assert wi.slab.shown.exiting_from.to_u64() == wi.slab.shown.id.len()
 }
 
-priv fn empty_tabs_draw(tabs: blood_mobile_host.Tabs, mut v: ui.View<u64>) {
-    let empty_items: Vec<blood_mobile_host.TabItem> = []
+priv fn empty_tabs_draw(tabs: venule.Tabs, mut v: ui.View<u64>) {
+    let empty_items: Vec<venule.TabItem> = []
     v.col("root", ui.Box.fill()) { mut v =>
-        blood_mobile_host.tab_bar(mut v, "bar", tabs, empty_items, .Dark, { i => i })
+        venule.tab_bar(mut v, "bar", tabs, empty_items, .Dark, { i => i })
     }
 }
 
@@ -698,7 +698,7 @@ test "empty tab_bar emits zero nodes" {
     let w = ui.Scene.open<u64>(32u64, 390.0, 720.0)
     w.prefer(.Instant)
     let sh = ui.Window.headless(.Dark)
-    let _ = w.step_with(blood_mobile_host.Tabs.new(0u64), mut sh, ui.OutlineText {}, empty_tabs_draw)
+    let _ = w.step_with(venule.Tabs.new(0u64), mut sh, ui.OutlineText {}, empty_tabs_draw)
     assert w.slab.v.decl.len() == 1u64
     assert w.slab.v.decl.find(ui.key("root").child("bar")) is .None
 }

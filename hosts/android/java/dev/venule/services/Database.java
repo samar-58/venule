@@ -1,4 +1,4 @@
-package dev.bloodmobile.services;
+package dev.venule.services;
 
 import android.content.Context;
 import android.database.Cursor;
@@ -6,8 +6,8 @@ import android.database.sqlite.SQLiteCursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteProgram;
 import android.database.sqlite.SQLiteStatement;
-import dev.bloodmobile.BloodActivity;
-import dev.bloodmobile.Call;
+import dev.venule.VenuleActivity;
+import dev.venule.Call;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.ByteBuffer;
@@ -128,7 +128,7 @@ public final class Database {
         boolean inMemory = ":memory:".equals(name);
         if (!inMemory && !Files.validName(name)) { call.fail("invalid database name"); return; }
 
-        Context app = BloodActivity.current().getApplicationContext();
+        Context app = VenuleActivity.current().getApplicationContext();
         int id = nextId.incrementAndGet();
         DbHandle handle = new DbHandle();
         openDbs.put(id, handle);
@@ -139,7 +139,7 @@ public final class Database {
                 if (inMemory) {
                     db = SQLiteDatabase.create(null);
                 } else {
-                    File dir = new File(app.getFilesDir(), "blood-db");
+                    File dir = new File(app.getFilesDir(), "venule-db");
                     if (!dir.exists()) dir.mkdirs();
                     File file = new File(dir, name + ".sqlite");
                     // Not enableWriteAheadLogging, which reads on other connections: changes() would be theirs.

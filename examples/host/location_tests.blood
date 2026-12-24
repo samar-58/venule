@@ -1,14 +1,14 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 struct LocationHarness {
-    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    phone: venule.Phone = venule.Phone.new()
     last_id: u32 = 0u32
     status: str = "idle"
 }
 
 enum LocMsg {
     Fetch
-    Replied { reply: blood_mobile_host.Reply }
+    Replied { reply: venule.Reply }
 }
 
 impl ui.App<LocMsg> for LocationHarness {
@@ -23,7 +23,7 @@ impl ui.App<LocMsg> for LocationHarness {
         match msg {
             .Fetch => { s.last_id = s.phone.current_location(5000u64) }
             .Replied { reply } => {
-                s.status = match blood_mobile_host.location_reply(reply) {
+                s.status = match venule.location_reply(reply) {
                     .Ok(loc) => "loc:${loc.timestamp_ms}"
                     .Err(e) => "loc:err:${e}"
                 }
@@ -32,10 +32,10 @@ impl ui.App<LocMsg> for LocationHarness {
     }
 }
 
-impl blood_mobile_host.MobileApp<LocMsg> for LocationHarness {
+impl venule.MobileApp<LocMsg> for LocationHarness {
     fn save(_s: LocationHarness) -> Vec<u8> { [] }
-    fn requests(mut s: LocationHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
-    fn receive(s: LocationHarness, event: blood_mobile_host.PhoneEvent) -> Option<LocMsg> {
+    fn requests(mut s: LocationHarness) -> Vec<venule.Request> { s.phone.take() }
+    fn receive(s: LocationHarness, event: venule.PhoneEvent) -> Option<LocMsg> {
         match event {
             .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
             _ => .None
@@ -44,7 +44,7 @@ impl blood_mobile_host.MobileApp<LocMsg> for LocationHarness {
 }
 
 test "location wrapper sends timeout and decodes position through TestPhone" {
-    let phone = blood_mobile_host.TestPhone.start<LocationHarness, LocMsg>(LocationHarness {}, 390.0, 844.0)
+    let phone = venule.TestPhone.start<LocationHarness, LocMsg>(LocationHarness {}, 390.0, 844.0)
     assert phone.tap("Get Location")
     assert phone.requests[0u64].service == "location.current"
     assert phone.requests[0u64].args == ["5000"]
@@ -53,30 +53,30 @@ test "location wrapper sends timeout and decodes position through TestPhone" {
 }
 
 test "location_reply rejects failures and malformed coordinates" {
-    let ok = blood_mobile_host.Reply {
+    let ok = venule.Reply {
         id: 1u32, ok: true, values: ["37.7749", "-122.4194", "5.0", "1700000000000"], body: [],
     }
-    let parsed = blood_mobile_host.location_reply(ok)
+    let parsed = venule.location_reply(ok)
     assert parsed is .Ok(_)
 
-    let timeout = blood_mobile_host.Reply { id: 2u32, ok: false, values: ["timeout"], body: [] }
-    assert blood_mobile_host.location_reply(timeout) == .Err("timeout")
+    let timeout = venule.Reply { id: 2u32, ok: false, values: ["timeout"], body: [] }
+    assert venule.location_reply(timeout) == .Err("timeout")
 
-    let short = blood_mobile_host.Reply { id: 3u32, ok: true, values: ["37.0", "-122.0"], body: [] }
-    assert blood_mobile_host.location_reply(short) is .Err(_)
+    let short = venule.Reply { id: 3u32, ok: true, values: ["37.0", "-122.0"], body: [] }
+    assert venule.location_reply(short) is .Err(_)
 
-    let bad_lat = blood_mobile_host.Reply { id: 4u32, ok: true, values: ["95.0", "0.0", "5.0", "1"], body: [] }
-    assert blood_mobile_host.location_reply(bad_lat) is .Err(_)
+    let bad_lat = venule.Reply { id: 4u32, ok: true, values: ["95.0", "0.0", "5.0", "1"], body: [] }
+    assert venule.location_reply(bad_lat) is .Err(_)
 
-    let bad_lon = blood_mobile_host.Reply { id: 5u32, ok: true, values: ["0.0", "-181.0", "5.0", "1"], body: [] }
-    assert blood_mobile_host.location_reply(bad_lon) is .Err(_)
+    let bad_lon = venule.Reply { id: 5u32, ok: true, values: ["0.0", "-181.0", "5.0", "1"], body: [] }
+    assert venule.location_reply(bad_lon) is .Err(_)
 
-    let neg_acc = blood_mobile_host.Reply { id: 6u32, ok: true, values: ["0.0", "0.0", "-1.0", "1"], body: [] }
-    assert blood_mobile_host.location_reply(neg_acc) is .Err(_)
+    let neg_acc = venule.Reply { id: 6u32, ok: true, values: ["0.0", "0.0", "-1.0", "1"], body: [] }
+    assert venule.location_reply(neg_acc) is .Err(_)
 
-    let non_num = blood_mobile_host.Reply { id: 7u32, ok: true, values: ["abc", "0.0", "1.0", "1"], body: [] }
-    assert blood_mobile_host.location_reply(non_num) is .Err(_)
+    let non_num = venule.Reply { id: 7u32, ok: true, values: ["abc", "0.0", "1.0", "1"], body: [] }
+    assert venule.location_reply(non_num) is .Err(_)
 
-    let bad_ts = blood_mobile_host.Reply { id: 8u32, ok: true, values: ["0.0", "0.0", "1.0", "not-int"], body: [] }
-    assert blood_mobile_host.location_reply(bad_ts) is .Err(_)
+    let bad_ts = venule.Reply { id: 8u32, ok: true, values: ["0.0", "0.0", "1.0", "not-int"], body: [] }
+    assert venule.location_reply(bad_ts) is .Err(_)
 }

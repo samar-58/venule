@@ -1,12 +1,12 @@
-namespace blood_mobile_host_tests
+namespace venule_tests
 
 /// Packs rows in the same binary layout ios/PhoneDatabase.m and Database.java produce.
-fn pack_rows(rows: [Vec<blood_mobile_host.DbValue>], cols: u32) -> Vec<u8> {
+fn pack_rows(rows: [Vec<venule.DbValue>], cols: u32) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     out.push_u32_le(rows.len().to_u32())
     out.push_u32_le(cols)
     for row in rows {
-        let encoded = blood_mobile_host.encode_db_values(row.view_of())
+        let encoded = venule.encode_db_values(row.view_of())
         // Skip the leading u32 count from encode_db_values.
         out.push_bytes(encoded[4u64..])
     }
@@ -20,7 +20,7 @@ test "database binary wire format preserves extremes of numbers, unicode and raw
     let pi = 3.141592653589793
     let tiny = 5.0e-324
 
-    let row1: Vec<blood_mobile_host.DbValue> = [
+    let row1: Vec<venule.DbValue> = [
         .Null,
         .Int { value: std.i64.MIN },
         .Int { value: std.i64.MAX },
@@ -34,14 +34,14 @@ test "database binary wire format preserves extremes of numbers, unicode and raw
         .Bytes { value: [] },
     ]
     let body = pack_rows([row1], 11u32)
-    let reply = blood_mobile_host.Reply {
+    let reply = venule.Reply {
         id: 1u32
         ok: true
         values: ["n", "imin", "imax", "ineg", "pi", "nz", "tiny", "txt", "empty_txt", "blob", "empty_blob"]
         body: move body
     }
 
-    let .Ok(table) = blood_mobile_host.db_query_reply(reply) else { assert false; return }
+    let .Ok(table) = venule.db_query_reply(reply) else { assert false; return }
     assert table.len() == 1u64
     let .Some(r) = table.row(0u64) else { assert false; return }
     assert r.get("n") == .Some(.Null)
@@ -61,14 +61,14 @@ test "database binary wire format preserves extremes of numbers, unicode and raw
 }
 
 test "database wrappers encode open, run, query, batch and close requests" {
-    let phone = blood_mobile_host.Phone.new()
+    let phone = venule.Phone.new()
     let _ = phone.db_open("notes")
-    let db = blood_mobile_host.Db { id: 4u32 }
+    let db = venule.Db { id: 4u32 }
     let _ = phone.db_run(db, "INSERT INTO items(a, b) VALUES (?, ?)", [.Int { value: 9i64 }, .Text { value: "λ" }])
     let _ = phone.db_query(db, "SELECT a, b FROM items WHERE a = ?", [.Int { value: 9i64 }])
     let _ = phone.db_batch(db, [
-        blood_mobile_host.DbStatement { sql: "INSERT INTO t VALUES (?)", values: [.Int { value: 1i64 }] },
-        blood_mobile_host.DbStatement { sql: "INSERT INTO t VALUES (?)", values: [.Bytes { value: [0xDEu8, 0xADu8] }] },
+        venule.DbStatement { sql: "INSERT INTO t VALUES (?)", values: [.Int { value: 1i64 }] },
+        venule.DbStatement { sql: "INSERT INTO t VALUES (?)", values: [.Bytes { value: [0xDEu8, 0xADu8] }] },
     ])
     let _ = phone.db_close(db)
     let sent = phone.take()
@@ -94,23 +94,23 @@ test "database wrappers encode open, run, query, batch and close requests" {
 }
 
 test "database reply decoders handle errors and truncated buffers" {
-    assert blood_mobile_host.db_open_reply(blood_mobile_host.Reply { id: 1u32, ok: true, values: ["5"], body: [] }) == .Ok(blood_mobile_host.Db { id: 5u32 })
-    assert blood_mobile_host.db_open_reply(blood_mobile_host.Reply { id: 1u32, ok: false, values: ["invalid database name"], body: [] }) == .Err("invalid database name")
+    assert venule.db_open_reply(venule.Reply { id: 1u32, ok: true, values: ["5"], body: [] }) == .Ok(venule.Db { id: 5u32 })
+    assert venule.db_open_reply(venule.Reply { id: 1u32, ok: false, values: ["invalid database name"], body: [] }) == .Err("invalid database name")
 
-    let run_ok = blood_mobile_host.Reply { id: 2u32, ok: true, values: ["1", "42"], body: [] }
-    assert blood_mobile_host.db_run_reply(run_ok) == .Ok(blood_mobile_host.DbRunResult { changes: 1i64, last_insert_rowid: 42i64 })
+    let run_ok = venule.Reply { id: 2u32, ok: true, values: ["1", "42"], body: [] }
+    assert venule.db_run_reply(run_ok) == .Ok(venule.DbRunResult { changes: 1i64, last_insert_rowid: 42i64 })
 
-    let batch_ok = blood_mobile_host.Reply { id: 3u32, ok: true, values: ["3"], body: [] }
-    assert blood_mobile_host.db_batch_reply(batch_ok) == .Ok(3i64)
+    let batch_ok = venule.Reply { id: 3u32, ok: true, values: ["3"], body: [] }
+    assert venule.db_batch_reply(batch_ok) == .Ok(3i64)
 
-    let sql_err = blood_mobile_host.Reply { id: 4u32, ok: false, values: ["UNIQUE constraint failed: items.id"], body: [] }
-    assert blood_mobile_host.db_query_reply(sql_err) == .Err("UNIQUE constraint failed: items.id")
+    let sql_err = venule.Reply { id: 4u32, ok: false, values: ["UNIQUE constraint failed: items.id"], body: [] }
+    assert venule.db_query_reply(sql_err) == .Err("UNIQUE constraint failed: items.id")
 
     // Truncated body must fail cleanly instead of panicking.
-    let truncated = blood_mobile_host.Reply { id: 5u32, ok: true, values: ["a"], body: [1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8] }
-    assert blood_mobile_host.db_query_reply(truncated) is .Err(_)
+    let truncated = venule.Reply { id: 5u32, ok: true, values: ["a"], body: [1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8] }
+    assert venule.db_query_reply(truncated) is .Err(_)
 
     // Trailing garbage bytes must also be rejected.
-    let trailing = blood_mobile_host.Reply { id: 6u32, ok: true, values: [], body: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 99u8] }
-    assert blood_mobile_host.db_query_reply(trailing) is .Err(_)
+    let trailing = venule.Reply { id: 6u32, ok: true, values: [], body: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 99u8] }
+    assert venule.db_query_reply(trailing) is .Err(_)
 }
