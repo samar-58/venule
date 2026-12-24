@@ -286,7 +286,6 @@ public final class Transfers {
                 return;
             }
             if (cancelled.get()) return;
-            if (dest.exists()) dest.delete();
             if (!part.renameTo(dest)) { call.fail("could not finalize download"); return; }
             meta.delete();
             call.reply("done", String.valueOf(status), String.valueOf(received), name);
@@ -447,8 +446,7 @@ public final class Transfers {
             tmp.delete();
             return;
         }
-        if (file.exists()) file.delete();
-        tmp.renameTo(file);
+        tmp.renameTo(file); // Replaces the old one in one step, so neither is missing if the app ends here.
     }
 
     private static int nextJobIdLocked(JSONObject root) {
@@ -1098,7 +1096,6 @@ public final class Transfers {
                 return false;
             }
             if (job.cancelled.get()) return !job.userCancelled.get();
-            if (dest.exists()) dest.delete();
             if (!part.renameTo(dest)) {
                 updateBgRecord(app, tid, r -> {
                     r.put("state", "failed");

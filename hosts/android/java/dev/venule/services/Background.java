@@ -134,8 +134,7 @@ public final class Background {
             tmp.delete();
             return;
         }
-        if (target.exists()) target.delete();
-        tmp.renameTo(target);
+        tmp.renameTo(target); // Replaces the old one in one step, so neither is missing if the app ends here.
     }
 
     private static JSONObject tasksObj(JSONObject root) {
