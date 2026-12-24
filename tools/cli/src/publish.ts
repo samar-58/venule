@@ -154,7 +154,7 @@ function refuseProblems(problems: ReadonlyArray<string | false>): void {
 // --- Asking ---
 
 function table(rows: ReadonlyArray<readonly [string, string]>): string {
-  return rows.filter(([, value]) => value !== "").map(([label, value]) => `  ${label.padEnd(12)}${value}`).join("\n");
+  return rows.filter(([, value]) => value !== "").map(([label, value]) => `  ${label.padEnd(14)}${value}`).join("\n");
 }
 
 /** Shows what is about to happen. True to go on, false for a dry run. Throws when the person says no. */
@@ -163,7 +163,7 @@ async function agreed(job: Job, rows: ReadonlyArray<readonly [string, string]>, 
   if (job.has("--dry-run")) return false;
   if (job.has("--yes")) return true;
   if (job.deps.ask === null) throw usage("Nobody is here to agree to this. Add --yes to send it without asking, or --dry-run to only check.");
-  const answer = (await job.deps.ask(production ? "This goes to everyone's phones. Type production to send it: " : "Send it? [y/N] ")).trim().toLowerCase();
+  const answer = (await job.deps.ask(production ? "This goes to people outside your tests. Type production to send it: " : "Send it? [y/N] ")).trim().toLowerCase();
   if (production ? answer === "production" : answer === "y" || answer === "yes") return true;
   throw new PublishError("E_PUBLISH_CANCELLED", "Nothing was sent.");
 }
@@ -216,14 +216,16 @@ async function sha256(path: string): Promise<string> {
 function describeRelease({ name, versionCodes = [], status, userFraction }: TrackRelease): string {
   const share = userFraction === undefined ? "" : ` for ${Number((userFraction * 100).toFixed(4))}% of people`;
   const state = status === "inProgress" ? "rolling out" : status ?? "unknown";
-  return `${versionCodes.join(", ")}${name === undefined ? "" : ` (${name})`}, ${state}${share}`;
+  // Google's own names already start with the version code: "6 (1.0.0)".
+  const codes = versionCodes.join(", ");
+  return `${name === undefined ? codes : name.startsWith(codes) ? name : `${codes} (${name})`}, ${state}${share}`;
 }
 
 const TRACK_WORDS: Readonly<Record<string, string>> = {
   internal: "internal testing",
   closed: "closed testing",
   open: "open testing",
-  production: "PRODUCTION, everyone on Google Play",
+  production: "PRODUCTION",
 };
 
 function rolloutShare(job: Job, track: string): number {
@@ -313,7 +315,7 @@ async function publishAndroid(job: Job): Promise<Record<string, unknown>> {
     };
     const unfinished = before.filter(({ status, versionCodes }) => (status === "inProgress" || status === "draft") && !versionCodes?.includes(String(versionCode)));
     const version = file === null ? `version code ${versionCode}` : `${file.versionName || "no version name"}, version code ${versionCode}`;
-    const destination = `Google Play, ${TRACK_WORDS[asked] ?? `closed track ${track}`}${job.has("--draft") ? ", as a draft that you roll out in Play Console" : production ? `, ${Number((share * 100).toFixed(4))}% of people` : ""}`;
+    const destination = `Google Play, ${TRACK_WORDS[asked] ?? `closed track ${track}`}${job.has("--draft") ? ", as a draft that you roll out in Play Console" : production ? `, ${share < 1 ? `${Number((share * 100).toFixed(4))}% of people` : "everyone"} on Google Play` : ""}`;
     const result = { app: { id: applicationId, name: manifest.app.displayName ?? manifest.app.name }, version_code: versionCode, track, account: email, release };
 
     const go = await agreed(job, [
@@ -538,8 +540,8 @@ function setupText(applicationId: string, bundleId: string): string {
      A personal account made after 13 November 2023 needs a closed test with 12 testers for 14 days before it may use production.
   2. Create the app: https://play.google.com/console > Create app. Enter the package name exactly as above, because it can never change.
   3. Upload the first AAB by hand. Google's API only works on apps that have one.
-       venule signing --init-android upload.p12          (once; keep the file and its password safe, outside the repository)
-       venule build --platform android --release --format aab --keystore upload.p12
+       venule signing --init-android ~/keys/upload.p12     (once; keep the file and its password safe, outside the repository)
+       venule build --platform android --release --format aab --keystore ~/keys/upload.p12
      Then in Play Console: Test and release > Testing > Internal testing > Create new release > Upload, then Next and Start rollout.
      On the Testers tab, Create email list, and share the link you find there.
   4. Make a Google Cloud project: https://console.cloud.google.com/projectcreate
@@ -560,9 +562,10 @@ App Store, once for each app (${bundleId})
 
   1. Join the Apple Developer Program: https://developer.apple.com/programs/enroll
      The Account Holder accepts the agreements under Business in https://appstoreconnect.apple.com
-  2. Register the bundle ID: https://developer.apple.com/account/resources/identifiers/list > + > App IDs > App. Choose Explicit and enter it as above.
-  3. Make the signing files: https://developer.apple.com/account/resources/certificates/list > + > Apple Distribution,
-     then https://developer.apple.com/account/resources/profiles/list > + > Distribution > App Store Connect. Download the profile.
+  2. Register the bundle ID: https://developer.apple.com/account/resources/identifiers/list > + > App IDs > App. Choose Explicit App ID and enter it as above.
+  3. Make the signing files. On the Mac, Keychain Access > Certificate Assistant > Request a Certificate from a Certificate Authority, Saved to disk.
+     Give that file to https://developer.apple.com/account/resources/certificates/list > + > Apple Distribution, then download the certificate and open it.
+     Then https://developer.apple.com/account/resources/profiles/list > + > under Distribution, App Store Connect. Choose the App ID and certificate, and download it.
   4. Create the app: https://appstoreconnect.apple.com/apps > + > New App. Choose iOS and that bundle ID.
   5. Make the API key: https://appstoreconnect.apple.com/access/integrations/api > Team Keys > Generate API Key (or +), with App Manager under Access.
      Download it: Apple offers the .p8 file only once. Note its Key ID, and the Issuer ID above the list.
