@@ -239,6 +239,19 @@ static void cancel_calls(uint64_t handle, uint32_t request) {
 
 void phone_close(uint64_t handle) { cancel_calls(handle, 0u); }
 
+/// Answers "cancelled" for a call that has no way to stop. Its work goes on, and what comes of it is dropped.
+static void give_up_on(uint64_t handle, uint32_t request) {
+    PhoneCall *answered = calloc(1u, sizeof(*answered));
+    if (answered == NULL) return;
+    *answered = (PhoneCall){ .handle = handle, .request = request, .refs = 1u };
+    pthread_mutex_lock(&g_lock);
+    PhoneCall *call = g_active_calls;
+    while (call != NULL && (call->handle != handle || call->request != request || call->java_owned)) call = call->next;
+    if (call != NULL) call->request = 0u; // Those get no answer.
+    pthread_mutex_unlock(&g_lock);
+    if (call != NULL && request != 0u) phone_fail(answered, "cancelled"); else free(answered);
+}
+
 /// Delivers a reply for `call` with `g_lock` already held; unlocks `g_lock` before returning.
 static void finish_call_locked(PhoneCall *call, PhoneState state, uint8_t *bytes, size_t length) {
     if (call == NULL || call->finished) {
@@ -496,7 +509,9 @@ void phone_start(uint64_t handle, uint32_t request, const uint8_t *service, size
         if (strcmp(entry->name, name) == 0) run = entry->service;
     }
     if (strcmp(name, "cancel") == 0) {
-        cancel_calls(handle, (uint32_t)strtoul(phone_arg(call, 0u), NULL, 10));
+        uint32_t unwanted = (uint32_t)strtoul(phone_arg(call, 0u), NULL, 10);
+        cancel_calls(handle, unwanted);
+        give_up_on(handle, unwanted);
         phone_reply(call, NULL, 0u, NULL, 0u);
     } else if (run != NULL) {
         run(call);
