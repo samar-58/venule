@@ -169,6 +169,8 @@ export interface FeatureUse {
   readonly feature: FeatureName;
   /** Where it is first used, such as `examples/shop/main.blood:12`. */
   readonly at: string;
+  /** Set for native code, which only one of the phones has. */
+  readonly platform?: "android" | "ios";
 }
 
 async function bloodFiles(directory: string): Promise<string[]> {
@@ -177,12 +179,12 @@ async function bloodFiles(directory: string): Promise<string[]> {
 }
 
 /** Blanks `//` comments, keeping every line where it was. */
-function withoutComments(source: string): string {
+export function withoutComments(source: string): string {
   return source.replace(/"(?:[^"\\\n]|\\.)*"|\/\/.*/g, (match) => (match.startsWith("//") ? "" : match));
 }
 
 /** Blanks what is inside strings, where a call is only text. */
-const withoutStrings = (source: string): string => source.replace(/"(?:[^"\\\n]|\\.)*"/g, (match) => `"${" ".repeat(match.length - 2)}"`);
+export const withoutStrings = (source: string): string => source.replace(/"(?:[^"\\\n]|\\.)*"/g, (match) => `"${" ".repeat(match.length - 2)}"`);
 
 function featuresOf(source: string): FeatureName[] {
   const services = [...source.matchAll(/\bsend\s*\(\s*"([a-z_]+\.[a-z_]+)"/g)].map((match) => match[1]!);
@@ -217,17 +219,16 @@ async function phoneMethods(directory: string): Promise<Map<string, ReadonlySet<
 }
 
 /**
- * The features the app's own code asks for. Code in other Blood packages isn't read: what only they use has to
- * be declared in venule.toml.
+ * The features the app's own code asks for, and its Venule libraries', which are copied into it. Code in other Blood
+ * packages isn't read: what only they use has to be declared in venule.toml.
  */
 export async function usedFeatures(root: string, manifest: MobileManifest): Promise<FeatureUse[]> {
   const app = join(root, dirname(manifest.app.entry));
   const source = await readText(join(root, "package.blood")).then((text) => parseBloodPackage(text).src).catch(() => null);
-  const methods = await phoneMethods(join(source === null ? dirname(app) : join(root, source), "host"));
-  const sources = await Promise.all((await bloodFiles(app)).map(async (name) => ({
-    path: relative(root, join(app, name)),
-    source: withoutComments(await readText(join(app, name))),
-  })));
+  const folder = source === null ? dirname(app) : join(root, source);
+  const methods = await phoneMethods(join(folder, "host"));
+  const files = (await Promise.all([app, join(folder, "libraries")].map(async (from) => (await bloodFiles(from)).map((name) => join(from, name))))).flat();
+  const sources = await Promise.all(files.map(async (path) => ({ path: relative(root, path), source: withoutComments(await readText(path)) })));
   // An app may have a function of its own by the same name. Which one is called can't be told apart here.
   const own = new Set(sources.flatMap(({ source }) => [...source.matchAll(/\bfn (?!Phone\.)\w+\.(\w+)/g)].map((match) => match[1]!)));
 
@@ -264,8 +265,10 @@ export interface Declared {
 export function undeclared(uses: readonly FeatureUse[], declared: Declared, platform: "android" | "ios" | "both" = "both"): string[] {
   const errors: string[] = [];
   const reasons = new Set<string>();
-  for (const { feature: used, at } of uses) {
-    const { name, android, ios } = feature(used);
+  for (const { feature: used, at, platform: only } of uses) {
+    const { name, ...need } = feature(used);
+    const android = only === "ios" ? undefined : need.android;
+    const ios = only === "android" ? undefined : need.ios;
     if (platform !== "ios" && android?.asks && !android.asks.some((permission) => declared.android.has(PERMISSION + permission))) {
       errors.push(`${at} uses ${name}. Declare it in venule.toml: add "${android.key}" to permissions under [targets.android].`);
     }

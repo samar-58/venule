@@ -15,6 +15,8 @@ export interface MavenArtifact {
   readonly url: string;
   readonly sha256: string;
   readonly licenses: readonly string[];
+  /** What its manifest asks the phone for, when it asks for anything. */
+  readonly permissions?: readonly string[];
 }
 
 /** Fetches a URL, or null when there is nothing there. */

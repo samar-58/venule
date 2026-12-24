@@ -171,7 +171,7 @@ export const COMMANDS = [
       { name: "--draft", summary: "Android only: leave the release as a draft in Play Console" },
       { name: "--cancel-review", summary: "Android only: withdraw changes Google is reviewing, and send them again with this" },
       { name: "--symbols", value: "path", summary: "Android only: native debug symbols (default: the zip beside the AAB)" },
-      { name: "--mapping", value: "path", summary: "Android only: mapping.txt of shrunk Java code" },
+      { name: "--mapping", value: "path", summary: "Android only: mapping.txt of shrunk Java code (default: the one beside the AAB)" },
       { name: "--service-account", value: "path", summary: "Android only: Google's JSON key file (or $VENULE_PLAY_SERVICE_ACCOUNT, a path or the JSON itself)" },
       { name: "--group", value: "name", summary: "iOS only: TestFlight group that gets the build" },
       { name: "--no-wait", summary: "iOS only: don't wait until Apple has checked the build" },

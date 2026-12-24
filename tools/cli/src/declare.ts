@@ -3,6 +3,7 @@
  * Info.plist say, and what the features it uses need.
  */
 import { join } from "node:path";
+import { manifestPermissions, missingReasons, type NativeDeclarations, nativeDeclarations } from "./declare_native.ts";
 import { androidPermission, type Declared, feature, FEATURE_NAMES, type FeatureName, type FeatureUse, NOTIFICATION_RECEIVER, undeclared, usedFeatures } from "./features.ts";
 import { ANDROID_PERMISSION_ALIASES, IOS_PERMISSION_ALIASES, type MobileManifest, type SignInManifest } from "./manifest.ts";
 import { readText } from "./sys.ts";
@@ -44,7 +45,7 @@ const MANAGED_ANDROID = new Set(Object.values(ANDROID_PERMISSION_ALIASES).flat()
 export const MANAGED_IOS: ReadonlySet<string> = new Set(Object.values(IOS_PERMISSION_ALIASES));
 
 function declaredAndroid(manifest: MobileManifest, xml: string): Set<string> {
-  const own = namesIn(withoutXmlComments(xml), "uses-permission");
+  const own = manifestPermissions(xml).asks;
   const listed = manifest.targets.android.permissions;
   const all = new Set(listed === undefined ? own : [...own.filter((name) => !MANAGED_ANDROID.has(name)), ...listed]);
   if (all.has("android.permission.ACCESS_FINE_LOCATION")) all.add("android.permission.ACCESS_COARSE_LOCATION");
@@ -63,6 +64,8 @@ export interface Declarations {
   /** Used, or named under `background`. */
   readonly active: ReadonlySet<FeatureName>;
   readonly signIn: SignInManifest;
+  /** Already counted in `declared`, except what Maven libraries bring. */
+  readonly native: NativeDeclarations;
 }
 
 export async function declarations(root: string, manifest: MobileManifest): Promise<Declarations> {
@@ -71,14 +74,17 @@ export async function declarations(root: string, manifest: MobileManifest): Prom
     readText(join(root, "hosts/android/AndroidManifest.xml")).catch(() => ""),
     readText(join(root, "ios/Info.plist")).catch(() => ""),
   ]);
+  const native = await nativeDeclarations(root);
   const signIn = manifest.app.signIn ?? { redirects: [], apple: false };
   const redirected = signIn.redirects.length > 0 || withoutXmlComments(xml).includes(`"${SIGN_IN_ACTIVITY}"`);
   return {
     uses,
     signIn,
+    native,
     declared: {
-      android: declaredAndroid(manifest, xml),
-      ios: declaredIos(manifest, plist),
+      // The build merges the native ones in whatever venule.toml lists.
+      android: new Set([...declaredAndroid(manifest, xml), ...native.permissions]),
+      ios: new Set([...declaredIos(manifest, plist), ...native.plistReasons]),
       settings: new Set([...(redirected ? ["redirects" as const] : []), ...(signIn.apple ? ["apple" as const] : [])]),
     },
     active: new Set([
@@ -90,8 +96,15 @@ export async function declarations(root: string, manifest: MobileManifest): Prom
 
 /** What the app uses and doesn't declare, for a build, `dev` or `doctor` to stop at. */
 export async function undeclaredFeatures(root: string, manifest: MobileManifest, platform?: "android" | "ios"): Promise<string[]> {
-  const { uses, declared } = await declarations(root, manifest);
-  return undeclared(uses, declared, platform);
+  const { uses, declared, native } = await declarations(root, manifest);
+  // Java that works with a library's class may count on what that library asks for. The phone's own features don't:
+  // they also need what the build adds for a permission the app itself lists.
+  const withLibraries = { ...declared, android: new Set([...declared.android, ...native.brought.keys()]) };
+  return [
+    ...undeclared(uses, declared, platform),
+    ...undeclared(native.uses, withLibraries, platform),
+    ...(platform === "android" ? [] : missingReasons(native.reasons, declared.ios)),
+  ];
 }
 
 const escapeName = (name: string) => name.replace(/[.$]/g, "\\$&");
@@ -100,11 +113,11 @@ const escapeName = (name: string) => name.replace(/[.$]/g, "\\$&");
  * The features' share of an AndroidManifest.xml. `everything` also declares all that is given without asking, for
  * `venule dev`: the app installed first has to run code that is written later.
  */
-export function declareAndroid(xml: string, { active, declared, signIn }: Declarations, everything = false): string {
+export function declareAndroid(xml: string, { active, declared, signIn, native }: Declarations, everything = false): string {
   const wanted = FEATURE_NAMES.filter((name) => {
     const asks = feature(name).android?.asks;
     if (asks) return asks.some((permission) => declared.android.has(androidPermission(permission)));
-    return everything || active.has(name);
+    return everything || active.has(name) || native.uses.some((use) => use.feature === name);
   }).map((name) => feature(name).android ?? {});
   const until = new Map(wanted.flatMap((need) => Object.entries(need.until ?? {}).map(([name, version]) => [androidPermission(name), version] as const)));
   for (const name of declared.android) until.delete(name); // Declared by the app, for whatever it does with it.
@@ -112,7 +125,9 @@ export function declareAndroid(xml: string, { active, declared, signIn }: Declar
 
   let out = xml.replace(/[ \t]*<uses-permission\b[^>]*?android:name="([^"]+)"[^>]*\/>[ \t]*\r?\n?/g, (line, name: string) =>
     permissions.delete(name) ? line : "");
-  const hardware = new Set(wanted.flatMap((need) => need.hardware ?? []).map((name) => `android.hardware.${name}`));
+  const brings = FEATURE_NAMES.map((name) => feature(name).android ?? {})
+    .filter(({ asks = [] }) => asks.some((permission) => native.brought.has(androidPermission(permission))));
+  const hardware = new Set([...wanted, ...brings].flatMap((need) => need.hardware ?? []).map((name) => `android.hardware.${name}`));
   for (const name of namesIn(out, "uses-feature")) hardware.delete(name);
   const lines = [
     ...[...permissions].sort().map((name) => `    <uses-permission android:name="${name}"${until.has(name) ? ` android:maxSdkVersion="${until.get(name)}"` : ""} />\n`),
@@ -143,10 +158,10 @@ export interface IosDeclarations {
   readonly entitlements: Readonly<Record<string, unknown>>;
 }
 
-export function declareIos({ active, declared, signIn }: Declarations, everything = false): IosDeclarations {
+export function declareIos({ active, declared, signIn, native }: Declarations, everything = false): IosDeclarations {
   const on = (name: FeatureName) => everything || active.has(name);
   return {
-    backgroundModes: FEATURE_NAMES.flatMap((name) => (on(name) ? (feature(name).ios?.backgroundMode ?? []) : [])),
+    backgroundModes: [...new Set([...FEATURE_NAMES.flatMap((name) => (on(name) ? (feature(name).ios?.backgroundMode ?? []) : [])), ...native.backgroundModes])],
     without: FEATURE_NAMES.flatMap((name) => {
       const ios = feature(name).ios;
       if (ios?.code === undefined) return [];

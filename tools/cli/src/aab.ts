@@ -137,6 +137,7 @@ export async function packageAndroidProtoResources(
     sdk.aapt2,
     "link",
     "--proto-format",
+    "--exclude-sources", // Where the files were on this computer is nobody else's business.
     ...(existsSync(assetsDir) ? ["-A", assetsDir] : []),
     "-I",
     sdk.androidJar,

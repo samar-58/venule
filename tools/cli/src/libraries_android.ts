@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type AndroidSdkProbe, runTool, type StagedAndroidApp } from "./android.ts";
+import { aarPermissions, manifestPermissions } from "./declare_native.ts";
 import {
   cached, cacheFolder, eachOf, firstDownload, type LibrarySettings, loadLibraries, readLock, writeLock,
 } from "./libraries.ts";
@@ -23,6 +24,8 @@ export interface AndroidLibraries {
   compile(stage: string): Promise<readonly string[]>;
   /** For the build's result. */
   readonly names: readonly string[];
+  /** Where `compile` puts R8's mapping, which gives crash reports their line numbers back. Null when nothing is shrunk. */
+  readonly mapping: string | null;
   /** What the libraries ask the phone for that the app itself doesn't. */
   readonly permissions: readonly string[];
 }
@@ -75,10 +78,11 @@ async function lockArtifacts(wanted: readonly string[], repositories: readonly s
     return { name: `${group}:${artifact}`, version };
   });
   const found = await resolveMaven(needs, repositories, get);
-  return eachOf(found, async (library) => ({
-    name: library.name, version: library.version, url: library.url,
-    sha256: await firstDownload(library.url, get), licenses: library.licenses,
-  }));
+  return eachOf(found, async ({ name, version, url, licenses }) => {
+    const sha256 = await firstDownload(url, get);
+    const permissions = await aarPermissions(await cached(url, sha256, get));
+    return { name, version, url, sha256, licenses, ...(permissions.length > 0 ? { permissions } : {}) };
+  });
 }
 
 const sameList = (a: readonly string[], b: readonly string[] | undefined): boolean => b !== undefined && a.join("\n") === b.join("\n");
@@ -385,10 +389,11 @@ export async function prepareAndroidLibraries(options: AndroidLibraryOptions): P
 
   const manifestPath = await mergeManifests({ ...options, outDir }, layers, placeholders);
 
-  const permissionsIn = async (path: string) =>
-    [...(await readText(path)).matchAll(/<uses-permission\b[^>]*\bandroid:name="([^"]+)"/g)].map((match) => match[1]!);
-  const already = new Set(await permissionsIn(options.staged.manifestPath));
-  const permissions = (await permissionsIn(manifestPath)).filter((name) => !already.has(name));
+  const [before, after] = await Promise.all([options.staged.manifestPath, manifestPath].map(readText));
+  const already = new Set(manifestPermissions(before!).asks);
+  const applicationId = /<manifest\b[^>]*\bpackage="([^"]+)"/.exec(before!)?.[1];
+  // Those named after the app only keep other apps out.
+  const permissions = manifestPermissions(after!).asks.filter((name) => !already.has(name) && !name.startsWith(`${applicationId}.`));
 
   const compileResources = async (folder: string, output: string): Promise<string> => {
     await must([aapt2, "compile", "--legacy", "--dir", folder, "-o", output]);
@@ -423,6 +428,7 @@ export async function prepareAndroidLibraries(options: AndroidLibraryOptions): P
     "--output-text-symbols", symbolsPath, "--proguard", keptByResources,
   ];
 
+  const mapping = release ? join(outDir, "mapping.txt") : null;
   const libraryJars = layers.flatMap((layer) => layer.jars);
 
   const renderSymbols = async (folder: string): Promise<string[]> => {
@@ -495,7 +501,7 @@ export async function prepareAndroidLibraries(options: AndroidLibraryOptions): P
       }
       const rules = [base, keptByResources, ...layers.flatMap((layer) => layer.rules), ...(await filesIn(embedded, /\.pro$/))].filter((path) => existsSync(path));
       await must([
-        ...tool("R8"), ...common, "--pg-compat", ...rules.flatMap((path) => ["--pg-conf", path]), "--output", dex, ...compiled, ...libraryJars,
+        ...tool("R8"), ...common, "--pg-compat", ...rules.flatMap((path) => ["--pg-conf", path]), "--pg-map-output", mapping!, "--output", dex, ...compiled, ...libraryJars,
       ]).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         throw new Error(/Missing class/.test(message) ? `${message}\nIf the library works without these, add -dontwarn rules for them to native/android/rules.pro.` : message);
@@ -518,7 +524,7 @@ export async function prepareAndroidLibraries(options: AndroidLibraryOptions): P
     return [...new Set([...out, ...plain, ...(await copyNatives(layers, abis, stage))])];
   };
 
-  return { staged: { ...options.staged, manifestPath, linkArgs }, compile, names: layers.map(({ name }) => name), permissions };
+  return { staged: { ...options.staged, manifestPath, linkArgs }, compile, names: layers.map(({ name }) => name), mapping, permissions };
 }
 
 /** Puts what `compile` returned where an app bundle keeps it. */

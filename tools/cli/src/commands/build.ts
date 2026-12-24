@@ -1,4 +1,4 @@
-import { mkdir, rename } from "node:fs/promises";
+import { cp, mkdir, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   packAab,
@@ -304,6 +304,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
     ? join(outDir, `${config.libName}-unsigned.aab`)
     : join(outDir, `${config.libName}-${toolchain.sdk.zipalign ? "aligned" : "unsigned"}.apk`);
   let debugSymbols: string | null = null;
+  const mapping = join(outDir, `${config.libName}-mapping.txt`);
   try {
     if (strip !== null) {
       debugSymbols = join(outDir, `${config.libName}-native-debug-symbols.zip`);
@@ -313,8 +314,10 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
       await rename(`${soPath}.stripped`, soPath);
     }
     let libraryFiles: readonly string[] = [];
+    await rm(mapping, { force: true }); // An older build's would name the wrong lines.
     if (libraries !== null) libraryFiles = await libraries.compile(join(outDir, "apk-stage"));
     else await compileAndroidJava(root, toolchain.sdk, config.minSdk, join(outDir, "apk-stage"));
+    if (libraries?.mapping) await cp(libraries.mapping, mapping);
     if (format === "aab") {
       await packAab(
         protoResources!.protoApkPath!,
@@ -393,6 +396,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
       library: soPath,
       artifact: finalArtifact,
       ...(debugSymbols === null ? {} : { debug_symbols: debugSymbols }),
+      ...(libraries?.mapping ? { mapping } : {}),
       ...(libraries === null ? {} : { libraries: libraries.names, library_permissions: libraries.permissions }),
       mode: release ? "release" : "debug",
       signing,

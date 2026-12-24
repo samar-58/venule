@@ -104,6 +104,16 @@ export async function librariesFolder(root: string): Promise<string> {
   return join(root, src ?? ".", "libraries");
 }
 
+/** The app's own native folder and those of its Venule libraries, whichever there are. */
+export async function nativeFolders(root: string): Promise<NativeFolder[]> {
+  const own = existsSync(join(root, NATIVE)) ? [{ name: "app", path: join(root, NATIVE) }] : [];
+  const added = existsSync(join(root, "package.blood")) ? await librariesFolder(root) : null;
+  if (added === null || !existsSync(added)) return own;
+  const names = (await readdir(added, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  // Without a library.toml it is only Blood code.
+  return [...own, ...names.filter((name) => existsSync(join(added, name, LIBRARY))).map((name) => ({ name: identifier(name), path: join(added, name) }))];
+}
+
 const COORDINATES = /^[\w.-]+:[\w.-]+:(?!latest\.)[\w.-]+(\+[\w.-]+)?(?<!\.)$/;
 
 /** The `libraries` sections of one file. Paths in it are relative to `folder`. */
@@ -172,17 +182,11 @@ const identifier = (name: string): string => name.replaceAll(/[^A-Za-z0-9]/g, "_
 /** Everything the app and its libraries ask for, or null for an app with nothing from outside. */
 export async function loadLibraries(root: string): Promise<LibrarySettings | null> {
   const table = parseToml(await readText(join(root, "venule.toml")));
-  const folders: NativeFolder[] = [];
+  const folders = await nativeFolders(root);
   const parts = [readSections(table, root, "venule.toml")];
-  if (existsSync(join(root, NATIVE))) folders.push({ name: "app", path: join(root, NATIVE) });
-
-  const added = await librariesFolder(root);
-  const names = existsSync(added) ? (await readdir(added, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort() : [];
-  for (const name of names) {
-    const path = join(added, name);
-    if (!existsSync(join(path, LIBRARY))) continue; // Only Blood code, which needs nothing from here.
-    folders.push({ name: identifier(name), path });
-    parts.push(readSections(parseToml(await readText(join(path, LIBRARY))), path, `${name}/${LIBRARY}`));
+  for (const { path } of folders) {
+    if (path === join(root, NATIVE)) continue;
+    parts.push(readSections(parseToml(await readText(join(path, LIBRARY))), path, `${basename(path)}/${LIBRARY}`));
   }
 
   const all = <T>(read: (part: Omit<LibrarySettings, "folders">) => readonly T[]): T[] => {
@@ -413,6 +417,13 @@ A folder with library.toml, Blood files in a namespace of their own, and android
 library.toml takes the same [libraries..] sections. Add one with
     venule add github:owner/repository@v1.0.0
 which copies it into libraries/ in your Blood sources. To remove it, delete that folder.
+
+## What it asks people for
+Permissions and reasons in native/ count like those in venule.toml, and so does what its code uses: a build stops when that
+isn't declared. Android libraries bring permissions of their own. The build and \`venule doctor --store\` list them, and
+libraries.lock says which library each is from. To turn one away, put this in native/android/AndroidManifest.xml:
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+with xmlns:tools="http://schemas.android.com/tools" on its <manifest>.
 
 The licences of Maven libraries and Swift packages end up in the app as assets/library-licenses.txt.
 Release builds with Android libraries are shrunk by R8 with the rules the libraries bring.

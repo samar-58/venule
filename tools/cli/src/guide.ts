@@ -206,13 +206,17 @@ some, that list counts for everything named above.
     venule signing --init-android upload.keystore   # once. Keep it safe, and out of git.
     venule build --platform android --release --format aab --keystore upload.keystore
 
-Upload the \`.aab\`, and the \`native-debug-symbols.zip\` beside it so crash reports have names in them.
+    venule publish android                          # to your internal testers. It asks before it sends anything.
+
+The \`native-debug-symbols.zip\` beside the \`.aab\`, and the \`mapping.txt\` of an app with Android libraries, go along so
+that crash reports have names in them. \`venule publish setup\` explains the first time.
 
 ## App Store and TestFlight
     venule signing --inspect-profile AppStore.mobileprovision
     VENULE_IOS_SIGN_IDENTITY="Apple Distribution: ..." \\
       VENULE_IOS_PROFILE=AppStore.mobileprovision \\
       venule build --platform ios --release --format ipa
+    venule publish ios                              # to TestFlight
 
 Keep the \`.dSYM\` of every build you upload, to put names in its crash reports.
 `;

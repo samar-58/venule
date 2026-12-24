@@ -11,6 +11,7 @@ import {
   cached, cacheFolder, type LibrarySettings, loadLibraries, packageIdentity, readLock, type SwiftPin, writeLock, type XcFramework,
 } from "./libraries.ts";
 import { runTool } from "./android.ts";
+import { missingReasons, reasonsInBinary, type ReasonUse } from "./declare_native.ts";
 import { parseMobileManifest } from "./manifest.ts";
 import { readJson, readText, run, writeText } from "./sys.ts";
 
@@ -272,6 +273,10 @@ export async function prepareIosLibraries({ root, device, release, infoPlist }: 
     "-Wl,-rpath,@executable_path/Frameworks", ...(own.some(({ objc }) => objc.some((name) => /\.(mm|cpp)$/.test(name))) ? ["-lc++"] : []),
     ...ios.linkerFlags,
   );
+  const uses: ReasonUse[] = [];
+  for (const path of [...link.filter((item) => /\.(a|o)$/.test(item)), ...frameworks.map((path) => join(path, basename(path, ".framework")))]) {
+    uses.push(...(await reasonsInBinary(path, basename(path).replace(/\.(a|o)$/, ""))));
+  }
   await writeText(join(out, "link.txt"), `${link.map((item) => `"${item.replaceAll(/["\\]/g, "\\$&")}"`).join("\n")}\n`);
 
   for (const { path } of folders) {
@@ -284,6 +289,9 @@ export async function prepareIosLibraries({ root, device, release, infoPlist }: 
   let plist = await readPlist(infoPlist);
   const additions = folders.map(({ path }) => join(path, "Info.plist")).filter((path) => existsSync(path));
   for (const path of additions) plist = mergePlists(plist, await readPlist(path));
+  // Apple turns down an app with this code and no reason for it, even if it never runs.
+  const missing = missingReasons(uses, new Set(Object.keys(plist as object)));
+  if (missing.length > 0) throw new Error(missing.join("\n"));
   if (additions.length > 0) {
     await writeText(join(out, "Info.plist"), JSON.stringify(plist));
     await must(["plutil", "-convert", "xml1", join(out, "Info.plist")]);

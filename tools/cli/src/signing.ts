@@ -317,6 +317,9 @@ export async function storeReadinessChecks(root: string): Promise<StoreCheck[]> 
     detail: [
       `Android asks people for: ${[...all.declared.android].map((name) => name.replace("android.permission.", "")).join(", ") || "nothing"}`,
       `iPhone gives reasons for: ${[...all.declared.ios].join(", ") || "nothing"}`,
+      ...(all.native.brought.size > 0
+        ? [`Android libraries add: ${[...all.native.brought].map(([name, library]) => `${name.replace("android.permission.", "")} (${library})`).join(", ")}`]
+        : []),
       ...(backgroundModes.length > 0 ? [`iPhone background modes, which App Review looks for in the app: ${backgroundModes.join(", ")}`] : []),
       ...(services.length > 0 ? [`Google Play asks for a video of ${services.map((name) => feature(name).name).join(" and ")} under App content`] : []),
     ].join("; "),
