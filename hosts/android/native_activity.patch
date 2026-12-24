@@ -1,0 +1,29 @@
+Opens an app with all it saved. The package's limit is for what Android itself keeps, and app_host.c saves to a file.
+--- a/native_activity.c
++++ b/native_activity.c
+@@ -41,6 +41,7 @@
+ // transaction buffer (TransactionTooLargeException); persist larger state externally under
+ // `activity->internalDataPath`.
+ #define BLOOD_ANDROID_MAX_SNAPSHOT_BYTES    (512u * 1024u)
++#define VENULE_MAX_SAVED_BYTES              (1024u * 1024u * 1024u)
+ #define BLOOD_ANDROID_MAX_CONFIGURE_REPLAYS 4u
+ #define BLOOD_ANDROID_DRAG_SLOP_DP          7.0f
+ #define BLOOD_ANDROID_WHEEL_NOTCH_DP        24.0f
+@@ -2009,7 +2010,7 @@
+     }
+ 
+     if (saved_state != NULL && saved_state_size > 0) {
+-        if (saved_state_size <= BLOOD_ANDROID_MAX_SNAPSHOT_BYTES) {
++        if (saved_state_size <= VENULE_MAX_SAVED_BYTES) {
+             host->saved_state = (uint8_t *)malloc(saved_state_size);
+             if (host->saved_state != NULL) {
+                 memcpy(host->saved_state, saved_state, saved_state_size);
+@@ -2027,7 +2028,7 @@
+                 BLOOD_ANDROID_LOG_TAG,
+                 "Ignoring oversized saved state (%zu > %u bytes)",
+                 saved_state_size,
+-                BLOOD_ANDROID_MAX_SNAPSHOT_BYTES);
++                VENULE_MAX_SAVED_BYTES);
+         }
+     }
+ 

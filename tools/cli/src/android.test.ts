@@ -156,7 +156,7 @@ describe("Android host integration", () => {
       ]) {
         await Bun.write(join(fakeUi, rel), `// stub ${rel}\n`);
       }
-      for (const name of ["vulkan_android", "text_android", "text_atlas_android"]) {
+      for (const name of ["vulkan_android", "text_android", "text_atlas_android", "native_activity"]) {
         const patch = await Bun.file(join(root, `hosts/android/${name}.patch`)).text();
         await Bun.write(join(fakeUi, `android/host/${name}.c`), patchTarget(patch));
       }
