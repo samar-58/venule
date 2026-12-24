@@ -61,15 +61,16 @@ public final class Call {
     /** Runs {@code work} on another thread. An exception it throws fails the call. */
     public void inBackground(Work work) {
         background.execute(() -> {
-            try { work.run(); } catch (Exception e) { fail(e); }
+            try { work.run(); } catch (Exception e) { fail(e); } catch (OutOfMemoryError e) { fail("out of memory"); }
         });
     }
 
     private void finish(int state, byte[] body, String... values) {
+        byte[] packed = pack(values, body); // First, so that the call can still fail if this takes too much memory.
         synchronized (open) {
             if (open.get(id) != this) return; // Already finished, or cancelled.
             open.remove(id);
-            Native.reply(id, state, pack(values, body));
+            Native.reply(id, state, packed);
         }
     }
 
