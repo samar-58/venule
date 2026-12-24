@@ -1,0 +1,119 @@
+/// Larger text, and what VoiceOver and TalkBack say. Most of it needs nothing from an app.
+///
+/// Text follows the size set in the phone's settings, and boxes with text in them grow so that it fits. An
+/// app that isn't ready for that sets a limit, for everything or for the element drawn last:
+///
+///     fn largest_text(_s: App) -> f32 { 1.5 } // In MobileApp. 1.0 turns it off.
+///     venule.text_limit(mut v, 1.0)
+///
+/// What an app measures or places itself, it can multiply by `venule.text_scale(v)`.
+namespace venule
+
+// ---- Larger text ----------------------------------------------------------------------------------
+
+/// Notes left in a frame's declaration, like the ones in rows.blood.
+/// top = how many times larger text is than drawn.
+const NOTE_SCALE: u64 = 0xB1000000_5CA1E000u64
+/// first = element, top = the most its text may grow.
+const NOTE_LIMIT: u64 = 0xB1000000_11310000u64
+
+/// How much taller a line of text is than its size in points, on both phones or a little more.
+const LINE: f32 = 1.25
+
+/// How many times larger the phone's owner wants text, 1.0 being usual. It is at most what the app's
+/// `largest_text` allows.
+pub fn text_scale<Msg>(v: ui.View<Msg>) -> f32 {
+    for at in v.decl.lists { if at.end == NOTE_SCALE { return at.top } }
+    1.0
+}
+
+/// How much what holds text must grow. Smaller text keeps the room it has.
+fn growth<Msg>(v: ui.View<Msg>) -> f32 {
+    let scale = text_scale(v)
+    if scale > 1.0 { scale } else { 1.0 }
+}
+
+/// Lets the text of the element drawn last, or of everything in it, grow to at most `most` times its size.
+/// 1.0 keeps it as it is.
+pub fn text_limit<Msg>(mut v: ui.View<Msg>, most: f32) {
+    if text_scale(v) == 1.0 { return }
+    v.decl.lists.push(ui.ListAt { first: drawn_last(v).bits, end: NOTE_LIMIT, anchor: 0u64, top: most, sticky: .None, count: 0u64 })
+}
+
+/// The element drawn last: one that has just ended, or else the one that has just begun.
+fn drawn_last<Msg>(v: ui.View<Msg>) -> ui.Id {
+    if v.last_closed != ui.NO_NODE && v.last_closed.to_u64() < v.decl.len() { v.decl.id[v.last_closed.to_u64()] } else { v.last_id() }
+}
+
+/// Says how large text should be, before the app is drawn.
+pub fn note_text_scale<Msg>(mut v: ui.View<Msg>, scale: f32) {
+    if scale == 1.0 { return }
+    v.decl.lists.push(ui.ListAt { first: 0u64, end: NOTE_SCALE, anchor: 0u64, top: scale, sticky: .None, count: 0u64 })
+}
+
+/// The scale to use when the phone asks for `wanted` and the app allows `most`, or anything if that is 0.
+pub fn allowed_scale(wanted: f32, most: f32) -> f32 {
+    if !(wanted > 0.0) { return 1.0 }
+    if most > 0.0 && wanted > most { most } else { wanted }
+}
+
+/// Makes the text the app has drawn as large as noted, and lets the boxes around it grow. Call it after the
+/// app is drawn. It does nothing at the usual size.
+pub fn scale_text<Msg>(mut v: ui.View<Msg>) {
+    let scale = text_scale(v)
+    let n = v.decl.len()
+    if scale == 1.0 || n == 0u64 { return }
+    let scales: Vec<f32> = Vec.filled(n, scale)
+    // Rows of long lists have made themselves taller: all must be the same.
+    let steady: Vec<bool> = Vec.filled(n, false)
+    for at in v.decl.lists {
+        if at.end != NOTE_LIMIT && at.end != NOTE_DRAWN { continue }
+        let .Some(node) = v.decl.find(ui.Id { bits: at.first }) else { continue }
+        let end = v.decl.end[node.to_u64()].to_u64()
+        if at.end == NOTE_LIMIT {
+            for i in node.to_u64()..end { if scales[i] > at.top { scales[i] = at.top } }
+        } else {
+            for i in node.to_u64() + 1u64..end { if v.decl.parent[i] == node { steady[i] = true } }
+        }
+    }
+    // Whether there is larger text in a box, and whether something in it scrolls, which needs no more room.
+    let larger: Vec<bool> = Vec.filled(n, false)
+    let scrolls: Vec<bool> = Vec.filled(n, false)
+    for back in 0u64..n {
+        let i = n - 1u64 - back // What is in a box comes after it.
+        let kind = v.decl.kind[i]
+        if kind is .Text | .Button {
+            let font = v.decl.font[i]
+            let size = font.effective_pt()
+            if size > 0.0 && scales[i] != 1.0 {
+                v.decl.font[i] = ui.Font { scale: font.scale * scales[i], size_pt: font.size_pt * scales[i], ..font }
+                if scales[i] > 1.0 {
+                    larger[i] = true
+                    if v.decl.max_h[i] > 0.0 { v.decl.max_h[i] = v.decl.max_h[i] * scales[i] }
+                }
+            }
+        }
+        if kind is .Scroll | .List { .. } { scrolls[i] = true }
+        if larger[i] && !scrolls[i] && !steady[i] {
+            if v.decl.h[i] is .Fixed { pt } {
+                if kind is .Text {
+                    // It has a fixed number of lines, usually one, and keeps it.
+                    v.decl.h[i] = .Fixed { pt: pt * scales[i] }
+                } else {
+                    if v.decl.w[i] is .Fixed { pt: w } && w == pt { // Round things stay round.
+                        if w > v.decl.min_w[i] { v.decl.min_w[i] = w }
+                        v.decl.w[i] = .Hug
+                    }
+                    if pt > v.decl.min_h[i] { v.decl.min_h[i] = pt }
+                    v.decl.h[i] = .Hug
+                }
+            }
+        }
+        let parent = v.decl.parent[i]
+        if parent != ui.NO_NODE {
+            if larger[i] { larger[parent.to_u64()] = true }
+            if scrolls[i] { scrolls[parent.to_u64()] = true }
+        }
+    }
+    v.memo_edit(0u64) // What `ui` remembers of the layout is for the usual size.
+}

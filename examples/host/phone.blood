@@ -106,7 +106,7 @@ pub enum PhoneEvent {
     Background
     /// The phone's look, sent when the app starts and whenever it changes. Turning it into a message
     /// switches the app to light mode when the phone does; an app that ignores it stays dark.
-    /// `text_scale` is how large the user wants text, 1 being usual.
+    /// `text_scale` is how large the user wants text, 1 being usual. Text already follows it: see accessible.blood.
     Appearance { dark: bool, text_scale: f32 }
 }
 
@@ -148,6 +148,9 @@ pub trait MobileApp<Msg> {
     /// Called by the host before each event and draw with the current UTC time in Unix epoch
     /// milliseconds. Apps that don't read the clock can ignore it.
     fn clock(mut _s: Self, _now_ms: i64) {}
+    /// How many times larger text may get when the phone's owner asks for larger text. 1.0 keeps it as drawn,
+    /// and 0.0 sets no limit. See accessible.blood.
+    fn largest_text(_s: Self) -> f32 { 0.0 }
 }
 
 // ---- Wire format ----------------------------------------------------------------------------------

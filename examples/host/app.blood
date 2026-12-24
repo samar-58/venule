@@ -8,7 +8,7 @@ pub const EV_REPLY: u32 = 100u32 // a = request id, b = 0 failed, 1 done or 2 mo
 pub const EV_BACK: u32 = 101u32
 pub const EV_FOREGROUND: u32 = 102u32
 pub const EV_BACKGROUND: u32 = 103u32
-pub const EV_APPEARANCE: u32 = 105u32 // a = 1 for dark, b = text size in percent
+pub const EV_APPEARANCE: u32 = 105u32 // a = 1 for dark, b = text size in percent. See accessible.blood.
 pub const EV_EDIT: u32 = 106u32 // text = everything now in the field being typed in, a, b = the caret, mods = the text's height. See typing.blood.
 pub const EV_CLOCK: u32 = 107u32 // a = low 32 bits, b = high 32 bits of UTC epoch ms at ev.t_ns. See clock.blood.
 
@@ -46,6 +46,8 @@ pub struct Padded<A> {
     /// A message may have changed the app since it was last saved.
     pub changed: bool = false
     pub theme: ui.tokens.Theme = .Dark
+    /// How many times larger text is than the app draws it. See accessible.blood.
+    pub text_scale: f32 = 1.0
     /// Where its long lists are scrolled. See rows.blood.
     pub scrolled: Vec<Scrolled> = []
     /// The same for what moves sideways. See gestures.blood.
@@ -58,6 +60,7 @@ pub struct Padded<A> {
 
 impl<A: ui.App<Msg>, Msg> ui.App<Msg> for Padded<A> {
     fn draw(s: Padded<A>, mut v: ui.View<Msg>) {
+        note_text_scale(mut v, s.text_scale)
         note_offsets(mut v, s.scrolled)
         note_offsets(mut v, s.slid)
         note_typing(mut v, s.typing)
@@ -65,6 +68,7 @@ impl<A: ui.App<Msg>, Msg> ui.App<Msg> for Padded<A> {
         let paper: Option<ui.Color> = if s.theme is .Light { .Some(ui.Theme.light().bg) } else { .None } // Dark is black.
         let page = v.style(ui.Style { bg: paper })
         v.col("safe-area", ui.Box { h: .Fill, pad: s.insets, style: page }, |mut v| { ui.App.draw(s.app, mut v) })
+        scale_text(mut v)
         finish_fields(mut v, s.typing.field, s.theme)
     }
 
@@ -83,6 +87,8 @@ pub struct Running<A, Msg> {
     pub placed: Vec<ui.engine.SurfacePlacement> = []
     /// Wall-clock anchor sent by the host. See clock.blood.
     pub clock_anchor: Option<ClockAnchor> = .None
+    /// How large the phone's owner wants text, 1.0 being usual.
+    pub text_wanted: f32 = 1.0
 }
 
 /// Puts a new app on a surface and returns its handle, or 0 if it couldn't start.
@@ -121,6 +127,11 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     let pulled = r.touch.pulled(r.surface.window.now_ns)
     if pulled != r.root.pulled {
         r.root.pulled = pulled
+        r.surface.window.invalidate()
+    }
+    let text_scale = allowed_scale(r.text_wanted, MobileApp.largest_text(r.root.app))
+    if text_scale != r.root.text_scale {
+        r.root.text_scale = text_scale
         r.surface.window.invalidate()
     }
     r.touch.place(mut r.surface.window)
@@ -170,6 +181,7 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
             .Back
         }
     }
+    if event is .Appearance { text_scale, .. } { r.text_wanted = text_scale }
     if MobileApp.receive(r.root.app, event) is .Some(msg) {
         if event is .Appearance { dark, .. } {
             r.root.theme = if dark { .Dark } else { .Light }

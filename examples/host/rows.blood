@@ -21,9 +21,9 @@ pub struct Scrolled {
     y: f32
 }
 
-/// A scrolling list of `count` rows, each `height` points tall. `row` draws the content of one, inside
-/// a box of its own. Give it a function rather than nesting rows and columns in the closure, which Blood
-/// refuses.
+/// A scrolling list of `count` rows, each `height` points tall, and taller when the phone's text is larger.
+/// `row` draws the content of one, inside a box of its own. Give it a function rather than nesting rows and
+/// columns in the closure, which Blood refuses.
 pub fn rows<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, count: u64, height: f32, row: |mut ui.View<Msg>, u64| -> ()) {
     rows_under(mut v, key, b, 0.0, |mut _v| {}, count, height, row)
 }
@@ -34,6 +34,9 @@ pub fn rows_under<Msg>(
     count: u64, height: f32, row: |mut ui.View<Msg>, u64| -> (),
 ) {
     let list = v.scope_id().child(key).bits
+    let larger = growth(v)
+    let above = above * larger
+    let height = height * larger
     let from = noted_offset(v.decl.lists, list) - above - AHEAD
     let to = from + v.vp().h + AHEAD * 2.0
     let first = index_at(from, height, count)

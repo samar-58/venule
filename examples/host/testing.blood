@@ -17,6 +17,7 @@ pub struct TestPhone<A, Msg> {
     now_ns: u64 = 0u64
     priv touch: Touch = Touch.new()
     wall_ms: i64 = TEST_EPOCH_MS
+    text_scale: f32 = 1.0
 }
 
 /// Opens `app` on a screen `width` by `height` points and draws it once. Motion is reduced, so
@@ -48,6 +49,34 @@ pub fn TestPhone.set_time<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.
     t.settle()
 }
 
+/// Draws a frame if one is needed, like `Padded` does on a phone.
+fn TestPhone.draw<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
+    if allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) == 1.0 {
+        let _ = t.scene.step(t.app, mut t.shell, ui.OutlineText {})
+        return
+    }
+    // Taken out while the rest of the phone is lent to `draw_larger`.
+    let scene = std.mem.replace(mut t.scene, ui.Scene.open<Msg>(1u64, 1.0, 1.0))
+    let shell = std.mem.replace(mut t.shell, ui.Window.headless(.Dark))
+    let _ = scene.step_with(t, mut shell, ui.OutlineText {}, draw_larger)
+    t.scene = move scene
+    t.shell = move shell
+}
+
+fn draw_larger<A: ui.App<Msg> + MobileApp<Msg>, Msg>(t: TestPhone<A, Msg>, mut v: ui.View<Msg>) {
+    note_text_scale(mut v, allowed_scale(t.text_scale, MobileApp.largest_text(t.app)))
+    ui.App.draw(t.app, mut v)
+    scale_text(mut v)
+}
+
+/// Sets the text size as in the phone's settings, 1.0 being usual and 3.1 the largest on an iPhone.
+pub fn TestPhone.set_text_size<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, scale: f32) {
+    t.text_scale = scale
+    let _ = t.event(.Appearance { dark: false, text_scale: scale })
+    t.scene.invalidate()
+    t.settle()
+}
+
 /// Collects new requests and draws until nothing is pending.
 pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
     let queued: Vec<Request> = MobileApp.requests(mut t.app)
@@ -55,7 +84,7 @@ pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.St
     let moved: Vec<Scrolled> = []
     for _i in 0u64..8u64 {
         t.touch.place(mut t.scene)
-        let _ = t.scene.step(t.app, mut t.shell, ui.OutlineText {})
+        t.draw()
         t.touch.follow(mut t.scene, mut moved)
         if !t.scene.wants_frame_now() { return }
     }

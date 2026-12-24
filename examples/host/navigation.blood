@@ -23,6 +23,10 @@ pub const TAB_BAR_HEIGHT: f32 = 56.0
 priv const BODY_FONT_PT: f32 = 17.0
 priv const TITLE_FONT_PT: f32 = 17.0
 priv const TAB_LABEL_PT: f32 = 12.0
+/// How much a title in a header and the labels of tabs may grow, so that they still fit beside each other and
+/// leave room for the screen.
+priv const TITLE_GROWS: f32 = 2.0
+priv const TAB_GROWS: f32 = 1.5
 /// How a screen slides in and out. A finger that lets go of one uses it too: see touch.blood.
 const SLIDE: ui.motion.Token = ui.motion.Token {
     enter: ui.motion.Spring { duration: 0.35, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.35, bounce: 0.0 }
@@ -265,7 +269,7 @@ pub fn tappable<Msg>(
     }
 }
 
-/// Draws a phone-sized navigation header (52 pt tall) below the host's safe area:
+/// Draws a phone-sized navigation header (52 pt tall, or more with larger text) below the host's safe area:
 /// optional back button (44x44+ target with SF Symbol `"chevron.left"`), 17 pt semibold title,
 /// optional trailing controls, and a 1 pt bottom divider.
 ///
@@ -308,6 +312,7 @@ pub fn nav_header<Msg>(
                 }
             }
             v.text_box("title", title, .Fill, .Hug, title_st)
+            text_limit(mut v, TITLE_GROWS)
             v.row("trailing", ui.Box { w: .Hug, h: .Fixed(TOUCH_MIN), gap: 6.0, align: .Center }) { mut v =>
                 trailing(mut v)
             }
@@ -472,6 +477,7 @@ pub fn tab_bar<Msg>(
                     v.col("stacked", ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .Center, justify: .Center }) { mut v =>
                         v.system_symbol("icon", items[i].icon, 22.0, 18.0, weight, ui.IconTint.Color { color: ink })
                         v.text("label", items[i].label, label_st)
+                        text_limit(mut v, TAB_GROWS)
                     }
                 }
             }
@@ -585,12 +591,16 @@ pub fn nav_sheet<Route, Msg: std.Clone>(
                 v.key(.Escape, ui.Mods {}, on_close.clone())
                 v.row("header", ui.Box { w: .Fill, h: .Hug, min_h: TOUCH_MIN, gap: 8.0, align: .Center }) { mut v =>
                     v.text_box("title", title, .Fill, .Hug, title_st)
+                    text_limit(mut v, TITLE_GROWS)
                     v.button_box("close", "Close", .Hug, .Hug, close_st, on_close.clone())
+                    text_limit(mut v, TITLE_GROWS)
                 }
                 ui.kit.divider_h(mut v, "rule", theme)
-                v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
-                    draw_body(mut v, route)
-                }
+                // Larger text may need more than the sheet has room for.
+                let around = if growth(v) > 1.0 { v.open_scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) }
+                    else { v.open_col("body", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) }
+                draw_body(mut v, route)
+                v.end(move around)
             }
         }
     }
