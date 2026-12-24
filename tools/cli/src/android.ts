@@ -2,7 +2,6 @@ import { chmod, cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { zip } from "./archive.ts";
-import { prepareAndroidBranding } from "./branding.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
 import { type Env, readJson, readText, run, which, writeText } from "./sys.ts";
 
@@ -67,6 +66,13 @@ export interface StagedAndroidPackage {
   readonly uiHash: string;
   readonly manifestPath: string;
   readonly stagedSources: readonly string[];
+}
+
+/** What `aapt2 link` puts together: branding.ts makes the first two, and libraries_android.ts adds to them. */
+export interface StagedAndroidApp {
+  readonly resDir: string;
+  readonly manifestPath: string;
+  readonly linkArgs?: readonly string[];
 }
 
 export interface PackagedAndroidResources {
@@ -550,7 +556,8 @@ export async function copyAndroidAppSources(
   const hostSources = await bloodSources(join(root, sourceRoot, HOST_SUPPORT_DIRECTORY));
 
   await rm(join(stageDir, "src"), { recursive: true, force: true });
-  for (const [directory, sources] of [[app, appSources], [HOST_SUPPORT_DIRECTORY, hostSources]] as const) {
+  const libraries = (await pathExists(join(root, sourceRoot, "libraries"))) ? await bloodSources(join(root, sourceRoot, "libraries")) : [];
+  for (const [directory, sources] of [[app, appSources], [HOST_SUPPORT_DIRECTORY, hostSources], ["libraries", libraries]] as const) {
     for (const source of sources) {
       await cp(join(root, sourceRoot, directory, source), join(stageDir, "src", directory, source));
     }
@@ -723,8 +730,8 @@ export async function packageAndroidResources(
   sdk: AndroidSdkProbe,
   outDir: string,
   libName: string,
-  debuggable = false,
-  staged?: { readonly resDir: string; readonly manifestPath: string },
+  debuggable: boolean,
+  { resDir, manifestPath, linkArgs = [] }: StagedAndroidApp,
 ): Promise<PackagedAndroidResources> {
   if (!sdk.available || !sdk.aapt2 || !sdk.androidJar) {
     return {
@@ -738,9 +745,6 @@ export async function packageAndroidResources(
   await mkdir(outDir, { recursive: true });
   const compiledRes = join(outDir, "res.zip");
   const apkPath = join(outDir, `${libName}-resources.apk`);
-  // `venule dev` gives none. Its app declares everything it can, to run code that is written while it is open.
-  const { resDir, manifestPath } = staged ??
-    (await prepareAndroidBranding(root, parseMobileManifest(await readText(join(root, "venule.toml"))), outDir, true));
 
   const compiled = await run([sdk.aapt2, "compile", "--dir", resDir, "-o", compiledRes]);
   if (compiled.exitCode !== 0) {
@@ -756,6 +760,7 @@ export async function packageAndroidResources(
     sdk.androidJar,
     "--manifest",
     manifestPath,
+    ...linkArgs,
     compiledRes,
     "-o",
     apkPath,

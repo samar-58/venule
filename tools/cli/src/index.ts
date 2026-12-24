@@ -13,6 +13,7 @@ import { runDev, type DevEvent } from "./dev.ts";
 import { guide, guideTopics } from "./guide.ts";
 import { InitError, scaffoldProject } from "./init.ts";
 import { undeclaredFeatures } from "./declare.ts";
+import { addLibrary, addText } from "./libraries.ts";
 import { loadIosHostConfig, parseMobileManifest, parseToolchainManifest } from "./manifest.ts";
 import { createReleaseManifest, validateIosHost, writeReleaseManifest } from "./release.ts";
 import { checksText, initText, resultText, upgradeText } from "./report.ts";
@@ -35,7 +36,7 @@ const project = findAbove(process.cwd(), "venule.toml");
 /** The project being worked on. Inside a checkout that is the checkout itself unless an app is nearer. */
 const root = project ?? (inCheckout ? toolRoot : process.cwd());
 /** Commands that mean nothing without a project. */
-const NEEDS_PROJECT: ReadonlySet<CommandName> = new Set(["upgrade", "inspect", "codegen", "build", "run", "dev"]);
+const NEEDS_PROJECT: ReadonlySet<CommandName> = new Set(["upgrade", "add", "inspect", "codegen", "build", "run", "dev"]);
 
 async function projectName(): Promise<string> {
   const manifest = join(root, "venule.toml");
@@ -259,6 +260,20 @@ async function upgrade(args: readonly string[], json: boolean): Promise<number> 
     if (!(error instanceof UpgradeError)) throw error;
     output({ ok: false, command: "upgrade", code: error.code, message: error.message }, json);
     return 2;
+  }
+}
+
+async function add(args: readonly string[], json: boolean): Promise<number> {
+  const from = optionValue(args, "--from", "");
+  if (from === "") throw new UsageError("E_USAGE", "Say which library to add, such as github:owner/repository@v1.0.0", "add");
+  try {
+    const result = await addLibrary(root, from);
+    if (json) output(result, true);
+    else console.log(addText(result));
+    return 0;
+  } catch (error) {
+    output({ ok: false, command: "add", code: "E_ADD", message: error instanceof Error ? error.message : String(error) }, json);
+    return 1;
   }
 }
 
@@ -536,6 +551,7 @@ async function main(): Promise<number> {
       throw new UsageError("E_NO_PROJECT", "There's no app here. Go into an app's folder, or make one with venule init my-app.", invocation.command);
     }
     if (invocation.command === "upgrade") return upgrade(args, json);
+    if (invocation.command === "add") return add(args, json);
     if (invocation.command === "guide") return showGuide(args, json);
     if (invocation.command === "inspect") return inspect(json);
     if (invocation.command === "codegen") return codegen(args, json);

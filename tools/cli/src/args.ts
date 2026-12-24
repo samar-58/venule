@@ -42,6 +42,11 @@ export const COMMANDS = [
     options: [{ name: "--dry-run", summary: "Show what would change without changing it" }],
   },
   {
+    name: "add",
+    summary: "Add a Venule library, with its Blood code and its native parts",
+    options: [{ name: "--from", value: "library", summary: "github:owner/repository@v1.0.0 or a folder, also as `venule add <library>`" }],
+  },
+  {
     name: "guide",
     summary: "Explain how to write an app, one topic at a time",
     options: [{ name: "--topic", value: "name", summary: "Topic to show, also as `venule guide <topic>` (default: basics and the list)" }],
@@ -206,7 +211,7 @@ function parseOptions(spec: CommandSpec & { readonly name: CommandName }, args: 
     const arg = args[index] ?? "";
     if (!arg.startsWith("-")) {
       // `venule init my-app` and `venule guide http` are shorthands. Other commands take options only.
-      const shorthand = spec.name === "init" ? "--out" : spec.name === "guide" ? "--topic" : undefined;
+      const shorthand = spec.name === "init" ? "--out" : spec.name === "guide" ? "--topic" : spec.name === "add" ? "--from" : undefined;
       if (shorthand !== undefined && !values.has(shorthand)) {
         values.set(shorthand, arg);
         continue;

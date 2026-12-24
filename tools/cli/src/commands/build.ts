@@ -24,6 +24,8 @@ import {
 import { fetchPackages, findBlood, missingBlood } from "../blood.ts";
 import { prepareAndroidBranding, prepareIosBranding } from "../branding.ts";
 import { undeclaredFeatures } from "../declare.ts";
+import { prepareAndroidLibraries, type AndroidLibraries } from "../libraries_android.ts";
+import { prepareIosLibraries, type IosLibraries } from "../libraries_ios.ts";
 import { parseMobileManifest } from "../manifest.ts";
 import { isFile, readText, run } from "../sys.ts";
 
@@ -128,7 +130,15 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
     return 2;
   }
 
-  const resources = await packageAndroidResources(root, toolchain.sdk, outDir, config.libName, false, branding);
+  let libraries: AndroidLibraries | null;
+  try {
+    libraries = await prepareAndroidLibraries({ root, sdk: toolchain.sdk, minSdk: config.minSdk, abis: config.abis, outDir, staged: branding, release });
+  } catch (error) {
+    output({ ok: false, command: "build", platform: "android", code: "E_ANDROID_LIBRARIES", message: error instanceof Error ? error.message : String(error) }, json);
+    return 1;
+  }
+  const app = libraries?.staged ?? branding;
+  const resources = await packageAndroidResources(root, toolchain.sdk, outDir, config.libName, false, app);
   if (!resources.ok) {
     output(
       {
@@ -145,7 +155,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
   }
 
   const protoResources = format === "aab" && !verifyHostOnly
-    ? await packageAndroidProtoResources(root, toolchain.sdk, outDir, config.libName, branding)
+    ? await packageAndroidProtoResources(root, toolchain.sdk, outDir, config.libName, app)
     : null;
   if (protoResources !== null && !protoResources.ok) {
     output(
@@ -302,7 +312,9 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
       if (error !== null) throw new Error(error);
       await rename(`${soPath}.stripped`, soPath);
     }
-    await compileAndroidJava(root, toolchain.sdk, config.minSdk, join(outDir, "apk-stage"));
+    let libraryFiles: readonly string[] = [];
+    if (libraries !== null) libraryFiles = await libraries.compile(join(outDir, "apk-stage"));
+    else await compileAndroidJava(root, toolchain.sdk, config.minSdk, join(outDir, "apk-stage"));
     if (format === "aab") {
       await packAab(
         protoResources!.protoApkPath!,
@@ -311,13 +323,14 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
         soPath,
         config.libName,
         finalArtifact,
+        libraryFiles,
       );
     } else {
       await packApk(
         toolchain.sdk,
         resources.apkPath!,
         join(outDir, "apk-stage"),
-        ["classes.dex", `lib/${abi}/lib${config.libName}.so`],
+        ["classes.dex", `lib/${abi}/lib${config.libName}.so`, ...libraryFiles],
         finalArtifact,
       );
     }
@@ -380,6 +393,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
       library: soPath,
       artifact: finalArtifact,
       ...(debugSymbols === null ? {} : { debug_symbols: debugSymbols }),
+      ...(libraries === null ? {} : { libraries: libraries.names }),
       mode: release ? "release" : "debug",
       signing,
       branding: {
@@ -433,6 +447,13 @@ async function buildIos(ctx: BuildCommandContext, args: readonly string[], json:
     output({ ok: false, command: "build", platform: "ios", code: "E_PACKAGES", message: error instanceof Error ? error.message : String(error) }, json);
     return 1;
   }
+  let libraries: IosLibraries | null;
+  try {
+    libraries = await prepareIosLibraries({ root, device, release, infoPlist: branding.infoPlistPath });
+  } catch (error) {
+    output({ ok: false, command: "build", platform: "ios", code: "E_IOS_LIBRARIES", message: error instanceof Error ? error.message : String(error) }, json);
+    return 1;
+  }
   const { stdout, stderr, exitCode } = await run([join(root, "ios/build.sh"), device ? "device" : "app", outDir], {
     cwd: root,
     env: {
@@ -442,6 +463,7 @@ async function buildIos(ctx: BuildCommandContext, args: readonly string[], json:
       VENULE_IOS_STAGE_DIR: branding.stageDir,
       VENULE_IOS_FORMAT: format,
       VENULE_IOS_IPA_NAME: appName,
+      VENULE_IOS_LIBRARIES: libraries?.folder ?? "",
     },
   });
   const dsymMatch = /^dsym:\s*(.+)$/m.exec(stdout);
@@ -462,6 +484,7 @@ async function buildIos(ctx: BuildCommandContext, args: readonly string[], json:
             artifact,
             signed,
             ...(dsymMatch?.[1] ? { dsym: dsymMatch[1].trim() } : {}),
+            ...(libraries === null ? {} : { libraries: libraries.names }),
             branding: {
               icon: branding.hasIcon,
               splash: branding.hasSplash,

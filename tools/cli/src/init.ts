@@ -277,6 +277,7 @@ permissions = []
       ...(await listFiles(root, "hosts/android/java/dev/venule", /\.java$/)),
       ...(await listFiles(root, "hosts/android/java/dev/venule/services", /\.java$/)),
       ...(await listFiles(root, "ios", /\.(m|h|sh|xcconfig)$/)),
+      ...(await listFiles(root, "ios/swift", /\.(m|h|swift)$/)),
     ].map(async (path) => ({ path, content: await template(root, path) })),
   );
 

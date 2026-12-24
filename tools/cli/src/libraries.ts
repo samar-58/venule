@@ -1,0 +1,419 @@
+/**
+ * Code from outside Blood: Maven libraries, Swift packages, XCFrameworks, the app's own Java, Swift and
+ * Objective-C, and Venule libraries, which hold a Blood side and its native parts in one folder.
+ * This reads what an app asks for and keeps `libraries.lock`. libraries_android.ts and libraries_ios.ts build it.
+ */
+import { existsSync } from "node:fs";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { parseBloodPackage, parseToml, type TomlScalar, type TomlTable } from "./manifest.ts";
+import { fetchUrl, type Fetch, type MavenArtifact, sha256Of } from "./maven.ts";
+import { type Env, isFile, readJson, readText, run, writeText } from "./sys.ts";
+
+export const LOCK = "libraries.lock";
+/** The app's own native code: native/android and native/ios. */
+export const NATIVE = "native";
+/** Describes a Venule library, at the top of its folder. */
+export const LIBRARY = "library.toml";
+
+export interface SwiftPackage {
+  readonly url: string;
+  readonly version: string;
+  readonly products: readonly string[];
+}
+
+export interface XcFramework {
+  readonly name: string;
+  /** A URL with `checksum`, or a full path. */
+  readonly source: string;
+  readonly checksum?: string;
+}
+
+/** A folder with native code: the app's own, or a Venule library's. */
+export interface NativeFolder {
+  /** Letters, digits and underscores. The app's own is `app`. */
+  readonly name: string;
+  readonly path: string;
+}
+
+export interface LibrarySettings {
+  /** The app's own first, whose files win over the libraries'. */
+  readonly folders: readonly NativeFolder[];
+  readonly android: {
+    /** `group:artifact:version` */
+    readonly maven: readonly string[];
+    /** Looked in after Google's and Maven Central. */
+    readonly repositories: readonly string[];
+    /** Full paths of .aar and .jar files. */
+    readonly files: readonly string[];
+    /** Values for `${name}` in the libraries' manifests. */
+    readonly placeholders: Readonly<Record<string, string>>;
+  };
+  readonly ios: {
+    readonly packages: readonly SwiftPackage[];
+    readonly frameworks: readonly XcFramework[];
+    readonly linkerFlags: readonly string[];
+  };
+}
+
+/** Where a Venule library came from, and what it held then. */
+export interface AddedLibrary {
+  readonly from: string;
+  readonly commit?: string;
+  readonly sha256: string;
+}
+
+/** An exact revision, as Swift's own Package.resolved writes it. */
+export interface SwiftPin {
+  readonly identity: string;
+  readonly kind: string;
+  readonly location: string;
+  readonly state: { readonly revision: string; readonly version?: string; readonly branch?: string };
+}
+
+/** `libraries.lock`. `asked` is what the rest was worked out from, so a changed setting is noticed. */
+export interface LibraryLock {
+  readonly added?: Readonly<Record<string, AddedLibrary>>;
+  readonly android?: {
+    readonly asked: readonly string[];
+    readonly libraries: readonly MavenArtifact[];
+    /** Java's newer classes for older phones, when a library asks for them. */
+    readonly desugaring?: readonly MavenArtifact[];
+  };
+  readonly ios?: { readonly asked: readonly string[]; readonly packages: readonly SwiftPin[] };
+}
+
+export async function readLock(root: string): Promise<LibraryLock> {
+  const path = join(root, LOCK);
+  return (await isFile(path)) ? ((await readJson(path)) as LibraryLock) : {};
+}
+
+/** Replaces some parts of the lock. An undefined part is taken out. */
+export async function writeLock(root: string, change: { readonly [K in keyof LibraryLock]?: LibraryLock[K] | undefined }): Promise<void> {
+  const { added, android, ios } = { ...(await readLock(root)), ...change };
+  const lock = { ...(added && Object.keys(added).length > 0 ? { added } : {}), ...(android ? { android } : {}), ...(ios ? { ios } : {}) };
+  await writeText(join(root, LOCK), `${JSON.stringify(lock, null, 2)}\n`);
+}
+
+// ---- Settings -------------------------------------------------------------------------------------
+
+/** Where Venule libraries live, in the app's Blood sources so that the compiler sees their Blood side. */
+export async function librariesFolder(root: string): Promise<string> {
+  const { src } = parseBloodPackage(await readText(join(root, "package.blood")));
+  return join(root, src ?? ".", "libraries");
+}
+
+const COORDINATES = /^[\w.-]+:[\w.-]+:(?!latest\.)[\w.-]+(\+[\w.-]+)?(?<!\.)$/;
+
+/** The `libraries` sections of one file. Paths in it are relative to `folder`. */
+function readSections(table: TomlTable, folder: string, file: string): Omit<LibrarySettings, "folders"> {
+  const fail = (message: string): never => { throw new Error(`${file}: ${message}`); };
+  const section = (name: string, known: readonly string[]): Readonly<Record<string, TomlScalar>> => {
+    const found = table[name] ?? {};
+    const unknown = Object.keys(found).find((key) => !known.includes(key));
+    if (unknown !== undefined) fail(`[${name}] has no setting called ${unknown}`);
+    return found;
+  };
+  const list = (value: TomlScalar | undefined, name: string): readonly string[] =>
+    value === undefined ? [] : Array.isArray(value) ? (value as readonly string[]) : fail(`${name} has to be a list`);
+  const text = (value: TomlScalar | undefined, name: string): string =>
+    typeof value === "string" && value !== "" ? value : fail(`${name} is missing`);
+
+  const android = section("libraries.android", ["maven", "repositories", "files"]);
+  const maven = list(android["maven"], "maven");
+  for (const item of maven) {
+    if (!COORDINATES.test(item)) fail(`${JSON.stringify(item)} in maven should be "group:artifact:version", with an exact version`);
+  }
+  const files = list(android["files"], "files").map((path) => join(folder, path));
+  for (const path of files) {
+    if (!/\.(aar|jar)$/.test(path)) fail(`${basename(path)} in files is neither an .aar nor a .jar`);
+    if (!existsSync(path)) fail(`${relative(folder, path)} doesn't exist`);
+  }
+  const placeholders = Object.fromEntries(
+    Object.entries(table["libraries.android.placeholders"] ?? {}).map(([name, value]) => [name, String(value)]),
+  );
+
+  const ios = section("libraries.ios", ["linker_flags"]);
+  const packages: SwiftPackage[] = [];
+  const frameworks: XcFramework[] = [];
+  for (const name of Object.keys(table)) {
+    if (!name.startsWith("libraries.")) continue;
+    const library = /^libraries\.ios\.([\w-]+)$/.exec(name)?.[1];
+    if (library === undefined) {
+      if (!["libraries.android", "libraries.android.placeholders", "libraries.ios"].includes(name)) fail(`[${name}] isn't a section Venule knows`);
+      continue;
+    }
+    const settings = section(name, ["package", "version", "products", "xcframework", "checksum"]);
+    if (settings["package"] !== undefined) {
+      const version = text(settings["version"], `version in [${name}]`);
+      if (!/^\d+\.\d+\.\d+([-+].+)?$/.test(version)) fail(`version in [${name}] has to be exact, such as "1.2.3"`);
+      const products = list(settings["products"], `products in [${name}]`);
+      packages.push({ url: text(settings["package"], "package"), version, products: products.length > 0 ? products : [library] });
+      continue;
+    }
+    const source = text(settings["xcframework"], `package or xcframework in [${name}]`);
+    if (/^https:/.test(source)) {
+      frameworks.push({ name: library, source, checksum: text(settings["checksum"], `checksum in [${name}], the SHA-256 of the zip,`) });
+    } else {
+      const path = join(folder, source);
+      if (!existsSync(path)) fail(`${source} doesn't exist`);
+      frameworks.push({ name: library, source: path });
+    }
+  }
+  return {
+    android: { maven, repositories: list(android["repositories"], "repositories").map((url) => url.replace(/\/$/, "")), files, placeholders },
+    ios: { packages, frameworks, linkerFlags: list(ios["linker_flags"], "linker_flags") },
+  };
+}
+
+const identifier = (name: string): string => name.replaceAll(/[^A-Za-z0-9]/g, "_");
+
+/** Everything the app and its libraries ask for, or null for an app with nothing from outside. */
+export async function loadLibraries(root: string): Promise<LibrarySettings | null> {
+  const table = parseToml(await readText(join(root, "venule.toml")));
+  const folders: NativeFolder[] = [];
+  const parts = [readSections(table, root, "venule.toml")];
+  if (existsSync(join(root, NATIVE))) folders.push({ name: "app", path: join(root, NATIVE) });
+
+  const added = await librariesFolder(root);
+  const names = existsSync(added) ? (await readdir(added, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort() : [];
+  for (const name of names) {
+    const path = join(added, name);
+    if (!existsSync(join(path, LIBRARY))) continue; // Only Blood code, which needs nothing from here.
+    folders.push({ name: identifier(name), path });
+    parts.push(readSections(parseToml(await readText(join(path, LIBRARY))), path, `${name}/${LIBRARY}`));
+  }
+
+  const all = <T>(read: (part: Omit<LibrarySettings, "folders">) => readonly T[]): T[] => {
+    const seen = new Map(parts.flatMap(read).map((item) => [JSON.stringify(item), item]));
+    return [...seen.values()];
+  };
+  const settings: LibrarySettings = {
+    folders,
+    android: {
+      maven: all((part) => part.android.maven),
+      repositories: all((part) => part.android.repositories),
+      files: all((part) => part.android.files),
+      placeholders: Object.assign({}, ...parts.map((part) => part.android.placeholders).reverse()) as Record<string, string>,
+    },
+    ios: { packages: samePackages(all((part) => part.ios.packages)), frameworks: all((part) => part.ios.frameworks), linkerFlags: all((part) => part.ios.linkerFlags) },
+  };
+  const { android, ios } = settings;
+  const nothing = folders.length + android.maven.length + android.files.length + ios.packages.length + ios.frameworks.length + ios.linkerFlags.length === 0;
+  return nothing ? null : settings;
+}
+
+/** One entry for each Swift package, with every product somebody wants. */
+function samePackages(packages: readonly SwiftPackage[]): SwiftPackage[] {
+  const merged = new Map<string, SwiftPackage>();
+  for (const item of packages) {
+    const key = packageIdentity(item.url);
+    const known = merged.get(key);
+    if (known !== undefined && known.version !== item.version) {
+      throw new Error(`The app and its libraries ask for ${key} ${known.version} and ${item.version}. They have to agree on one version.`);
+    }
+    merged.set(key, { ...item, products: [...new Set([...(known?.products ?? []), ...item.products])] });
+  }
+  return [...merged.values()];
+}
+
+/** What Swift calls a package: the last part of its address. */
+export const packageIdentity = (url: string): string => basename(url).replace(/\.git$/, "").toLowerCase();
+
+// ---- Downloads ------------------------------------------------------------------------------------
+
+/** Everything downloaded for libraries, shared by all apps. `VENULE_CACHE` moves it; deleting it is safe. */
+export function cacheFolder(env: Env = process.env): string {
+  return env.VENULE_CACHE ? env.VENULE_CACHE : join(env.HOME ?? homedir(), ".cache/venule");
+}
+
+/** Puts the file in the cache under its checksum, which nothing else can then be stored as. */
+async function store(bytes: Uint8Array, sha256: string, name: string): Promise<string> {
+  const path = join(cacheFolder(), "files", sha256, name);
+  await mkdir(dirname(path), { recursive: true });
+  const partial = `${path}.${process.pid}.part`;
+  await writeFile(partial, bytes);
+  await rename(partial, path);
+  return path;
+}
+
+/** The file with this checksum, downloaded unless it is here already. */
+export async function cached(url: string, sha256: string, get: Fetch = fetchUrl): Promise<string> {
+  const name = decodeURIComponent(basename(new URL(url).pathname));
+  const path = join(cacheFolder(), "files", sha256, name);
+  if (await isFile(path)) return path;
+  const bytes = await get(url);
+  if (bytes === null) throw new Error(`${url} is gone`);
+  const actual = sha256Of(bytes);
+  if (actual !== sha256) throw new Error(`${url} isn't the file that was agreed on. Its SHA-256 is ${actual}, not ${sha256}.`);
+  return store(bytes, sha256, name);
+}
+
+/** Downloads a file for the first time and says what its checksum is. */
+export async function firstDownload(url: string, get: Fetch = fetchUrl): Promise<string> {
+  const bytes = await get(url);
+  if (bytes === null) throw new Error(`${url} doesn't exist`);
+  const sha256 = sha256Of(bytes);
+  await store(bytes, sha256, decodeURIComponent(basename(new URL(url).pathname)));
+  return sha256;
+}
+
+/** Runs `work` on every item, a few at a time. */
+export async function eachOf<T, R>(items: readonly T[], work: (item: T) => Promise<R>, atOnce = 6): Promise<R[]> {
+  const results: R[] = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(atOnce, items.length) }, async () => {
+    while (next < items.length) {
+      const at = next;
+      next += 1;
+      results[at] = await work(items[at]!);
+    }
+  }));
+  return results;
+}
+
+// ---- Adding a Venule library ----------------------------------------------------------------------
+
+export interface AddResult {
+  readonly ok: true;
+  readonly command: "add";
+  readonly library: string;
+  readonly version: string;
+  readonly path: string;
+  readonly files: readonly string[];
+}
+
+interface Origin {
+  readonly url: string;
+  readonly ref: string;
+  readonly folder: string;
+}
+
+/** `github:owner/repo@v1.0.0`, `github:owner/repo/folder@v1.0.0` or `https://host/repo.git@v1.0.0`. Null for a folder. */
+export function parseOrigin(from: string): Origin | null {
+  if (!/^(github:|https:\/\/)/.test(from)) return null;
+  const at = from.lastIndexOf("@");
+  const ref = at < 0 ? "" : from.slice(at + 1);
+  if (!/^\w[\w./+-]*$/.test(ref)) throw new Error(`Say which version to add, such as ${at < 0 ? from : from.slice(0, at)}@v1.0.0`);
+  const place = from.slice(0, at);
+  if (!place.startsWith("github:")) return { url: place, ref, folder: "" };
+  const [owner, repository, ...folder] = place.slice("github:".length).split("/");
+  if (!owner || !repository || folder.includes("..")) throw new Error(`${place} should be github:owner/repository`);
+  return { url: `https://github.com/${owner}/${repository}`, ref, folder: folder.join("/") };
+}
+
+/** A library's files, without tests, examples and what building it left behind. */
+async function libraryFiles(folder: string): Promise<string[]> {
+  const entries = await readdir(folder, { recursive: true, withFileTypes: true });
+  return entries.filter((entry) => entry.isFile()).map((entry) => relative(folder, join(entry.parentPath, entry.name)))
+    .filter((path) => !/(^|\/)(\.git|\.blood|build|node_modules)\/|^examples?\/|_tests\.blood$|(^|\/)\.DS_Store$/.test(path)).sort();
+}
+
+async function hashFiles(folder: string, files: readonly string[]): Promise<string> {
+  const lines = await Promise.all(files.map(async (path) => `${sha256Of(await readFile(join(folder, path)))} ${path}`));
+  return sha256Of(new TextEncoder().encode(lines.join("\n")));
+}
+
+async function git(folder: string, ...args: string[]): Promise<string> {
+  const { stdout, stderr, exitCode } = await run(["git", "-C", folder, ...args], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  if (exitCode !== 0) throw new Error(stderr.trim() || `git ${args[0]} failed`);
+  return stdout.trim();
+}
+
+/** Copies a Venule library into the app, in place of an older version of it that nobody edited. */
+export async function addLibrary(root: string, from: string): Promise<AddResult> {
+  const origin = parseOrigin(from);
+  const temporary = await mkdtemp(join(tmpdir(), "venule-add-"));
+  try {
+    let folder = origin === null ? resolve(root, from) : join(temporary, origin.folder);
+    let commit: string | undefined;
+    if (origin !== null) {
+      await git(temporary, "init", "-q");
+      await git(temporary, "fetch", "-q", "--depth", "1", origin.url, origin.ref);
+      await git(temporary, "checkout", "-q", "FETCH_HEAD");
+      commit = await git(temporary, "rev-parse", "HEAD");
+      folder = join(temporary, origin.folder);
+    }
+    if (!(await isFile(join(folder, LIBRARY)))) throw new Error(`${from} has no ${LIBRARY}, so it isn't a Venule library`);
+    const table = parseToml(await readText(join(folder, LIBRARY)));
+    const { name, version } = table["library"] ?? {};
+    if (typeof name !== "string" || !/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`${LIBRARY} needs a [library] name of small letters, digits and underscores`);
+    if (typeof version !== "string") throw new Error(`${LIBRARY} needs a [library] version`);
+    readSections(table, folder, LIBRARY); // Refuses settings that wouldn't build.
+
+    const target = join(await librariesFolder(root), name);
+    const { added = {} } = await readLock(root);
+    if (existsSync(target)) {
+      const known = added[name];
+      if (known === undefined) throw new Error(`${relative(root, target)} is already there, and venule add didn't make it`);
+      if ((await hashFiles(target, await libraryFiles(target))) !== known.sha256) {
+        throw new Error(`${relative(root, target)} has been edited. Move your changes somewhere else, delete the folder and add it again.`);
+      }
+      await rm(target, { recursive: true });
+    }
+    const files = await libraryFiles(folder);
+    for (const path of files) {
+      await mkdir(dirname(join(target, path)), { recursive: true });
+      await cp(join(folder, path), join(target, path));
+    }
+    const record: AddedLibrary = { from, ...(commit === undefined ? {} : { commit }), sha256: await hashFiles(target, files) };
+    const present = await readdir(dirname(target));
+    const kept = Object.entries({ ...added, [name]: record }).filter(([library]) => present.includes(library)).sort(([a], [b]) => (a < b ? -1 : 1));
+    await writeLock(root, { added: Object.fromEntries(kept) });
+    return { ok: true, command: "add", library: name, version, path: relative(root, target), files };
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+export function addText({ library, version, path }: AddResult): string {
+  return `Added ${library} ${version} in ${path}. Commit it with your app, along with ${LOCK}.\nIts native parts go in with the next venule build, or when venule dev starts again.`;
+}
+
+export const LIBRARIES_GUIDE = `# Libraries from outside
+
+Everything here ends in a service that Blood calls with \`s.phone.send("name.method", args, body)\`, and whose answer comes
+back as a \`Reply\`, like the built-in ones.
+
+## Your own native code
+    native/android/Scanner.java     package dev.venule.services; public final class Scanner { public static void read(Call call) {..} }
+    native/ios/Scanner.swift        import Venule; a class that follows PhoneServices and calls service("scanner.read") { call in .. }
+    native/ios/Scanner.m            #import "PhoneServices.h"; PhoneRegister(@"scanner.read", ..) in a constructor
+Beside them, when needed: native/android/AndroidManifest.xml, res/, assets/, jni/arm64-v8a/ and rules.pro (for release builds),
+and native/ios/Info.plist (merged into the app's) and resources/ (copied into the app). Java reads its resources from dev.venule.R.
+
+## Other people's
+    [libraries.android]
+    maven = ["androidx.browser:browser:1.8.0"]      # with everything they depend on
+    repositories = ["https://jitpack.io"]           # after Google's and Maven Central
+    files = ["native/android/vendor.aar"]
+
+    [libraries.android.placeholders]                # what a library's manifest writes as \${name}
+    appAuthRedirectScheme = "com.example.todo"
+
+    [libraries.ios.ZIPFoundation]
+    package = "https://github.com/weichsel/ZIPFoundation"
+    version = "0.9.20"
+    products = ["ZIPFoundation"]                    # the section's name when left out
+
+    [libraries.ios.Vendor]
+    xcframework = "https://example.com/Vendor.xcframework.zip"   # or a path
+    checksum = "the SHA-256 of the zip"
+
+    [libraries.ios]
+    linker_flags = ["-lsqlite3"]
+The first build downloads them and writes libraries.lock. Commit it: later builds use exactly those files, without a network.
+
+## A library to share
+A folder with library.toml, Blood files in a namespace of their own, and android/ and ios/ laid out like native/ above.
+    [library]
+    name = "qr"
+    version = "1.0.0"
+library.toml takes the same [libraries..] sections. Add one with
+    venule add github:owner/repository@v1.0.0
+which copies it into libraries/ in your Blood sources. To remove it, delete that folder.
+
+The licences of Maven libraries and Swift packages end up in the app as assets/library-licenses.txt.
+Release builds with Android libraries are shrunk by R8 with the rules the libraries bring.
+`;

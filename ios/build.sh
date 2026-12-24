@@ -174,6 +174,9 @@ sign_app() {
         plutil -replace keychain-access-groups -json "[\"$expected_app_id\"]" "$tmp/entitlements.plist"
     fi
     cp "$VENULE_IOS_PROFILE" "$app/embedded.mobileprovision"
+    for framework in "$app"/Frameworks/*; do
+        [ ! -e "$framework" ] || codesign --force --sign "$VENULE_IOS_SIGN_IDENTITY" "$framework"
+    done
     codesign --force --sign "$VENULE_IOS_SIGN_IDENTITY" --entitlements "$tmp/entitlements.plist" "$app"
     codesign --verify --strict "$app"
     echo "signed: yes"
@@ -253,8 +256,8 @@ int main(void) { return 0; }
 EOF_CHECK
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang $clang_args \
-            -I "$tmp" -I "$ui_package" -I "$ui_package/mac" \
-            "$tmp/ios_host_check.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m" \
+            -I "$tmp" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
+            "$tmp/ios_host_check.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$root/ios/swift/PhoneSwift.m" "$ui_package/mac/metal_mac.m" \
             $frameworks -o "$tmp/venule-ios-host-check"
         # And once more as an app that declares nothing builds it. App Review would turn that app down for any of
         # these, so a new file that uses one needs an #if VENULE_WITHOUT_... around it, as in PhoneServices.h.
@@ -317,6 +320,9 @@ EOF_STUB
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" -c "$tmp/android_stub.c" -o "$tmp/android_stub.o"
         info_plist_src="$root/ios/Info.plist"
         if [ -n "$stage" ] && [ -f "$stage/Info.plist" ]; then info_plist_src="$stage/Info.plist"; fi
+        # Native libraries and the app's own Swift, prepared by tools/cli/src/libraries_ios.ts.
+        libraries=${VENULE_IOS_LIBRARIES:-}
+        if [ -n "$libraries" ] && [ -f "$libraries/Info.plist" ]; then info_plist_src="$libraries/Info.plist"; fi
         # The Keychain only serves apps that say who they are. A device build says it in its signature; the
         # simulator reads it from the binary.
         entitlements=
@@ -332,7 +338,7 @@ EOF_STUB
         if [ "$mode" = dev ]; then unused=; fi
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" $entitlements $unused \
-            $objects "$tmp/android_stub.o" $blood -Wl,-export_dynamic $frameworks -o "$tmp/Venule"
+            $objects "$tmp/android_stub.o" $blood ${libraries:+"@$libraries/link.txt"} -Wl,-export_dynamic $frameworks -o "$tmp/Venule"
         app="$out/Venule.app"
         rm -rf "$app"
         mkdir -p "$app"
@@ -350,6 +356,7 @@ EOF_STUB
             compile_assets "$app" "$tmp" "$stage/Assets.xcassets"
         fi
         if [ -d "$root/assets" ]; then cp -R "$root/assets" "$app/assets"; fi
+        if [ -n "$libraries" ]; then cp -R "$libraries/app/." "$app/"; fi
         if [ -n "${VENULE_IOS_BUNDLE_ID:-}" ]; then
             plutil -replace CFBundleIdentifier -string "$VENULE_IOS_BUNDLE_ID" "$app/Info.plist"
         fi

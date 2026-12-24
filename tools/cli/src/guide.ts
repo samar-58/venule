@@ -5,6 +5,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveLockedUiPackage } from "./android.ts";
+import { LIBRARIES_GUIDE } from "./libraries.ts";
 import { readText } from "./sys.ts";
 
 export interface GuideTopic {
@@ -220,6 +221,7 @@ export async function guideTopics(root: string): Promise<GuideTopic[]> {
   return [
     { name: "basics", summary: "How an app is put together, rules, and how to check your work." },
     { name: "store", summary: "What an app declares, icons, splash screens, signing, and builds for both stores." },
+    { name: "libraries", summary: "Your own Swift and Java, Maven libraries, Swift packages, and libraries to share." },
     { name: "views", summary: "Everything `v.` can draw, and every field of a style." },
     { name: "kit", summary: "Ready-made controls: switches, sliders, dialogs, menus and more." },
     ...[...(await hostFiles(root))].map(([name, source]) => ({ name, summary: firstSentence(heading(source)) })),
@@ -230,6 +232,7 @@ export async function guideTopics(root: string): Promise<GuideTopic[]> {
 export async function guide(root: string, topic: string): Promise<string | null> {
   if (topic === "basics") return BASICS;
   if (topic === "store") return STORE;
+  if (topic === "libraries") return LIBRARIES_GUIDE;
   if (topic === "views" || topic === "kit") {
     const ui = await resolveLockedUiPackage(root);
     if (ui === null) return "The ui package isn't downloaded yet. Run `blood check` once, then ask again.\n";

@@ -5,7 +5,7 @@
  */
 import { existsSync, watch } from "node:fs";
 import { cp, mkdir, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   androidBuildEnv,
@@ -21,9 +21,12 @@ import {
   stageAndroidCdylibPackage,
 } from "./android.ts";
 import { fetchPackages } from "./blood.ts";
-import { prepareIosBranding } from "./branding.ts";
+import { prepareAndroidBranding, prepareIosBranding } from "./branding.ts";
 import { parseAdbDevices, parseSimctlIosDevices, selectAndroidTarget, selectIosSimulator, spawnCommandRunner } from "./capture.ts";
 import { undeclaredFeatures } from "./declare.ts";
+import { librariesFolder, NATIVE } from "./libraries.ts";
+import { prepareAndroidLibraries } from "./libraries_android.ts";
+import { prepareIosLibraries } from "./libraries_ios.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
 import { readText, run, writeText } from "./sys.ts";
 
@@ -95,8 +98,9 @@ async function iosSession(options: DevOptions): Promise<DevSession> {
     },
     async start(library) {
       await use(library);
-      const { stageDir } = await prepareIosBranding(root, await manifestOf(root), out, true);
-      await must([script, "dev", out], { ...env, VENULE_IOS_STAGE_DIR: stageDir });
+      const branding = await prepareIosBranding(root, await manifestOf(root), out, true);
+      const libraries = await prepareIosLibraries({ root, device: false, release: false, infoPlist: branding.infoPlistPath });
+      await must([script, "dev", out], { ...env, VENULE_IOS_STAGE_DIR: branding.stageDir, VENULE_IOS_LIBRARIES: libraries?.folder ?? "" });
       const app = join(out, "Venule.app");
       const plist = await run(["plutil", "-extract", "CFBundleIdentifier", "raw", join(app, "Info.plist")]);
       if (plist.exitCode !== 0) throw new Error(plist.stderr.trim() || "The built app has no bundle ID");
@@ -158,12 +162,16 @@ async function androidSession(options: DevOptions): Promise<DevSession> {
         cc, "-std=c23", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", join(root, "hosts/android/dev/loader.c"),
         "-landroid", "-llog", "-ldl", "-o", join(out, "apk", loader),
       ]);
-      const resources = await packageAndroidResources(root, sdk, out, config.libName, true);
+      const branding = await prepareAndroidBranding(root, await manifestOf(root), out, true);
+      const libraries = await prepareAndroidLibraries({ root, sdk, minSdk: config.minSdk, abis: config.abis, outDir: out, staged: branding, release: false });
+      const resources = await packageAndroidResources(root, sdk, out, config.libName, true, libraries?.staged ?? branding);
       if (!resources.ok) throw new Error(resources.stderr ?? "aapt2 failed");
-      await compileAndroidJava(root, sdk, config.minSdk, join(out, "apk"));
+      let libraryFiles: readonly string[] = [];
+      if (libraries !== null) libraryFiles = await libraries.compile(join(out, "apk"));
+      else await compileAndroidJava(root, sdk, config.minSdk, join(out, "apk"));
       const unsigned = join(out, "dev-unsigned.apk");
       const apk = join(out, "dev.apk");
-      await packApk(sdk, resources.apkPath!, join(out, "apk"), ["classes.dex", loader], unsigned);
+      await packApk(sdk, resources.apkPath!, join(out, "apk"), ["classes.dex", loader, ...libraryFiles], unsigned);
       await signApk(apksigner, await ensureDebugKey(), unsigned, apk);
       await onDevice("install", "-r", apk);
       await onDevice("shell", "am", "force-stop", config.applicationId);
@@ -194,6 +202,7 @@ export async function runDev(options: DevOptions): Promise<void> {
   let changed = false;
   const nativeChanges = new Set<string>();
   const source = parseBloodPackage(await readText(join(options.root, "package.blood"))).src ?? "examples";
+  const outside = [NATIVE, relative(options.root, await librariesFolder(options.root))].filter((folder) => existsSync(join(options.root, folder)));
   const watchers = [
     watch(join(options.root, source), { recursive: true }, (_event, name) => {
       if (!name?.endsWith(".blood") || name.endsWith("_tests.blood")) return;
@@ -210,9 +219,9 @@ export async function runDev(options: DevOptions): Promise<void> {
       nativeChanges.add(join("assets", name)); // Assets live in the installed app, so it starts again.
       wake();
     })] : []),
-    ...session.nativeFolders.map((folder) =>
+    ...[...session.nativeFolders, ...outside].map((folder) =>
       watch(join(options.root, folder), { recursive: true }, (_event, name) => {
-        if (!name || !/\.(c|h|java|m|sh|xml|plist|json)$/.test(name)) return;
+        if (!name || !/\.(c|cpp|h|java|m|mm|swift|sh|xml|plist|json|toml|pro|aar|jar|so)$/.test(name)) return;
         nativeChanges.add(join(folder, name));
         wake();
       }),

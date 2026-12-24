@@ -8,12 +8,14 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   type AndroidSdkProbe,
+  type StagedAndroidApp,
   type AndroidSigningKey,
   KEY_PASSWORD_ENV,
   KEYSTORE_PASSWORD_ENV,
   runTool,
 } from "./android.ts";
 import { zipNew } from "./archive.ts";
+import { addToBundle } from "./libraries_android.ts";
 import { type Env, isFile, run, which } from "./sys.ts";
 
 // --- Minimal protobuf wire encoder (proto3) for android.bundle.BundleConfig ---
@@ -110,7 +112,7 @@ export async function packageAndroidProtoResources(
   sdk: AndroidSdkProbe,
   outDir: string,
   libName: string,
-  { resDir, manifestPath }: { readonly resDir: string; readonly manifestPath: string },
+  { resDir, manifestPath, linkArgs = [] }: StagedAndroidApp,
 ): Promise<PackagedProtoResources> {
   if (!sdk.available || !sdk.aapt2 || !sdk.androidJar) {
     return {
@@ -140,6 +142,7 @@ export async function packageAndroidProtoResources(
     sdk.androidJar,
     "--manifest",
     manifestPath,
+    ...linkArgs,
     compiledRes,
     "-o",
     protoApkPath,
@@ -162,6 +165,7 @@ export async function packAab(
   soPath: string,
   libName: string,
   outputAab: string,
+  libraryFiles: readonly string[] = [],
 ): Promise<void> {
   const stageDir = join(dirname(outputAab), "aab-stage");
   const baseDir = join(stageDir, "base");
@@ -176,6 +180,7 @@ export async function packAab(
   await rename(join(baseDir, "AndroidManifest.xml"), join(baseDir, "manifest/AndroidManifest.xml"));
   await cp(dexPath, join(baseDir, "dex/classes.dex"), { force: true });
   await cp(soPath, join(baseDir, "lib", abi, `lib${libName}.so`), { force: true });
+  await addToBundle(dirname(dexPath), baseDir, libraryFiles);
   await writeFile(join(stageDir, "BundleConfig.pb"), encodeBundleConfig());
   await writeFile(join(baseDir, "native.pb"), encodeNativeLibraries(abi));
   await zipNew(outputAab, stageDir);
