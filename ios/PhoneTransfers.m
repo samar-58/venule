@@ -1,4 +1,5 @@
-// Streaming downloads (with resume) and uploads with progress. Wire formats: examples/host/transfers.blood.
+// Streaming downloads (with resume) and uploads, both foreground and background URLSession.
+// Wire formats: examples/host/transfers.blood.
 #import "PhoneFiles.h"
 #import "PhoneServices.h"
 #import <stdlib.h>
@@ -24,6 +25,11 @@ static BOOL isHttpUrl(NSURL *url) {
         ([url.scheme.lowercaseString isEqualToString:@"https"] || [url.scheme.lowercaseString isEqualToString:@"http"]);
 }
 
+static BOOL isValidTransferId(NSString *tid) {
+    if (!PhoneValidFileName(tid)) return NO;
+    return [tid lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 120;
+}
+
 static int64_t parseContentRangeTotal(NSString *header) {
     if (!header.length) return -1;
     NSRange slash = [header rangeOfString:@"/"];
@@ -33,6 +39,8 @@ static int64_t parseContentRangeTotal(NSString *header) {
     long long v = strtoll(tail.UTF8String, NULL, 10);
     return v >= 0 ? (int64_t)v : -1;
 }
+
+// ---- Foreground streaming transfers -------------------------------------------------------------
 
 @interface VenuleTransfer : NSObject
 @property(nonatomic, strong) PhoneCall *call;
@@ -351,23 +359,21 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
         return;
     }
 
-    // Download completion.
     if (tr.retried416 && !tr.writeBody && !tr.cancelled) {
-        // Retry once from byte 0 after 416 Range Not Satisfiable.
         tr.retried416 = NO;
         [self startDownloadTask:tr];
         return;
     }
     if (tr.tooLarge) { [tr.call failWithReason:@"too-large"]; return; }
     if (tr.ioError) { [tr.call failWithReason:tr.ioError]; return; }
-    if (tr.cancelled) return; // Keeps .part file for resume.
+    if (tr.cancelled) return;
 
     NSHTTPURLResponse *http = (NSHTTPURLResponse *)task.response;
     if (!tr.writeBody && http && (http.statusCode < 200 || http.statusCode >= 300)) {
         [tr.call replyWithValues:@[@"done", @(http.statusCode).stringValue, @"0", tr.fileName] body:nil];
         return;
     }
-    if (error) { [tr.call failWithReason:transferReasonFor(error)]; return; } // Keeps .part file for resume.
+    if (error) { [tr.call failWithReason:transferReasonFor(error)]; return; }
 
     NSError *moveErr = nil;
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -386,6 +392,609 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
 }
 @end
 
+// ---- Background URLSession transfers ------------------------------------------------------------
+
+static const uint64_t kMaxPersistedUploadResponse = 65536ull;
+
+@interface VenuleBgTransferManager : NSObject <NSURLSessionDownloadDelegate, NSURLSessionDataDelegate>
+- (void)prepareIfNeeded;
+- (void)handleBackgroundSession:(NSString *)identifier completionHandler:(void (^)(void))handler;
+- (void)bgDownload:(PhoneCall *)call;
+- (void)bgUpload:(PhoneCall *)call;
+- (void)bgWatch:(PhoneCall *)call;
+- (void)bgList:(PhoneCall *)call;
+- (void)bgCancel:(PhoneCall *)call;
+- (void)bgClear:(PhoneCall *)call;
+@end
+
+@implementation VenuleBgTransferManager {
+    NSURLSession *_session;
+    NSOperationQueue *_queue;
+    NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, id> *> *_records; // Guarded by _queue.
+    NSMutableDictionary<NSString *, NSMutableData *> *_uploadBuffers; // Guarded by _queue.
+    NSMutableDictionary<NSString *, NSNumber *> *_lastProgressAt; // Guarded by _queue.
+    NSMutableArray<PhoneCall *> *_watchers; // Guarded by _queue.
+    void (^_systemCompletion)(void); // Guarded by _queue.
+}
+
+- (instancetype)init {
+    self = [super init];
+    _queue = [[NSOperationQueue alloc] init];
+    _queue.maxConcurrentOperationCount = 1;
+    _records = [NSMutableDictionary dictionary];
+    _uploadBuffers = [NSMutableDictionary dictionary];
+    _lastProgressAt = [NSMutableDictionary dictionary];
+    _watchers = [NSMutableArray array];
+    [self loadIndexSync];
+    return self;
+}
+
+- (NSString *)sessionIdentifier {
+    NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
+    return [NSString stringWithFormat:@"%@.venule.transfers", bundle.length ? bundle : @"dev.venule"];
+}
+
+- (NSURL *)rootDirectory {
+    NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
+                                                          inDomain:NSUserDomainMask
+                                                 appropriateForURL:nil
+                                                            create:YES
+                                                             error:nil];
+    NSURL *dir = [support URLByAppendingPathComponent:@"venule-bg-transfers" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+- (NSURL *)indexURL { return [[self rootDirectory] URLByAppendingPathComponent:@"index.json" isDirectory:NO]; }
+
+- (NSURL *)uploadsDirectory {
+    NSURL *dir = [[self rootDirectory] URLByAppendingPathComponent:@"uploads" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+- (NSURL *)responsesDirectory {
+    NSURL *dir = [[self rootDirectory] URLByAppendingPathComponent:@"responses" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+- (NSURL *)stagedUploadURLForId:(NSString *)tid {
+    return [[self uploadsDirectory] URLByAppendingPathComponent:[tid stringByAppendingString:@".up"] isDirectory:NO];
+}
+
+- (NSURL *)responseBodyURLForId:(NSString *)tid {
+    return [[self responsesDirectory] URLByAppendingPathComponent:[tid stringByAppendingString:@".body"] isDirectory:NO];
+}
+
+- (void)loadIndexSync {
+    NSData *data = [NSData dataWithContentsOfURL:[self indexURL]];
+    if (!data.length) return;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![obj isKindOfClass:[NSDictionary class]]) return;
+    for (id key in (NSDictionary *)obj) {
+        id val = ((NSDictionary *)obj)[key];
+        if ([key isKindOfClass:[NSString class]] && [val isKindOfClass:[NSDictionary class]]) {
+            _records[(NSString *)key] = [(NSDictionary *)val mutableCopy];
+        }
+    }
+}
+
+- (void)saveIndexLocked {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:_records options:0 error:nil];
+    if (data) [data writeToURL:[self indexURL] atomically:YES];
+}
+
+- (NSURLSession *)ensureSessionLocked {
+    if (_session) return _session;
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration backgroundSessionConfigurationWithIdentifier:[self sessionIdentifier]];
+    cfg.sessionSendsLaunchEvents = YES;
+    cfg.discretionary = NO;
+    cfg.HTTPCookieStorage = nil;
+    cfg.URLCache = nil;
+    _session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:_queue];
+    return _session;
+}
+
+- (BOOL)hasActiveRecordsLocked {
+    for (NSDictionary *rec in _records.allValues) {
+        NSString *st = rec[@"state"];
+        if ([st isEqualToString:@"queued"] || [st isEqualToString:@"running"]) return YES;
+    }
+    return NO;
+}
+
+- (void)prepareIfNeeded {
+    [_queue addOperationWithBlock:^{
+        if ([self hasActiveRecordsLocked]) (void)[self ensureSessionLocked];
+    }];
+}
+
+- (void)handleBackgroundSession:(NSString *)identifier completionHandler:(void (^)(void))handler {
+    if (![identifier isEqualToString:[self sessionIdentifier]]) {
+        if (handler) dispatch_async(dispatch_get_main_queue(), handler);
+        return;
+    }
+    [_queue addOperationWithBlock:^{
+        self->_systemCompletion = [handler copy];
+        (void)[self ensureSessionLocked];
+    }];
+}
+
+- (NSArray<NSString *> *)eventValuesForRecord:(NSDictionary *)rec {
+    NSString *state = rec[@"state"] ?: @"failed";
+    NSString *tid = rec[@"id"] ?: @"";
+    NSString *kind = rec[@"kind"] ?: @"download";
+    NSString *name = rec[@"name"] ?: @"";
+    if ([state isEqualToString:@"queued"]) {
+        return @[@"queued", tid, kind, name];
+    } else if ([state isEqualToString:@"running"]) {
+        long long done = [rec[@"doneBytes"] longLongValue];
+        long long total = rec[@"totalBytes"] ? [rec[@"totalBytes"] longLongValue] : -1;
+        return @[@"running", tid, kind, name, @(done).stringValue, @(total).stringValue];
+    } else if ([state isEqualToString:@"done"]) {
+        long long status = [rec[@"status"] longLongValue];
+        long long bytes = [rec[@"bytes"] longLongValue];
+        return @[@"done", tid, kind, name, @(status).stringValue, @(bytes).stringValue];
+    } else if ([state isEqualToString:@"cancelled"]) {
+        return @[@"cancelled", tid, kind, name];
+    }
+    NSString *err = rec[@"error"] ?: @"failed";
+    return @[@"failed", tid, kind, name, err];
+}
+
+- (NSData *)responseBodyForRecord:(NSDictionary *)rec {
+    if (![rec[@"state"] isEqualToString:@"done"] || ![rec[@"kind"] isEqualToString:@"upload"]) return nil;
+    NSString *tid = rec[@"id"];
+    if (!tid.length) return nil;
+    return [NSData dataWithContentsOfURL:[self responseBodyURLForId:tid]];
+}
+
+- (void)notifyWatchersLocked:(NSDictionary *)rec {
+    if (!_watchers.count) return;
+    NSArray<NSString *> *values = [self eventValuesForRecord:rec];
+    NSData *body = [self responseBodyForRecord:rec];
+    for (PhoneCall *watcher in [_watchers copy]) {
+        [watcher sendValues:values body:body];
+    }
+}
+
+/// Detects active records whose URLSession tasks disappeared (e.g., after a user force-quit).
+- (void)reconcileMissingTasksThen:(void (^)(void))done {
+    if (![self hasActiveRecordsLocked]) { done(); return; }
+    NSURLSession *session = [self ensureSessionLocked];
+    [session getAllTasksWithCompletionHandler:^(NSArray<__kindof NSURLSessionTask *> *tasks) {
+        [self->_queue addOperationWithBlock:^{
+            NSMutableSet<NSString *> *live = [NSMutableSet set];
+            for (NSURLSessionTask *t in tasks) {
+                if (t.taskDescription.length) [live addObject:t.taskDescription];
+            }
+            NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+            BOOL changed = NO;
+            for (NSString *tid in [self->_records.allKeys copy]) {
+                NSMutableDictionary *rec = self->_records[tid];
+                NSString *st = rec[@"state"];
+                if (![st isEqualToString:@"queued"] && ![st isEqualToString:@"running"]) continue;
+                double created = [rec[@"createdAt"] doubleValue];
+                if (![live containsObject:tid] && now - created > 2.0) {
+                    rec[@"state"] = @"failed";
+                    rec[@"error"] = @"cancelled";
+                    [NSFileManager.defaultManager removeItemAtURL:[self stagedUploadURLForId:tid] error:nil];
+                    changed = YES;
+                }
+            }
+            if (changed) [self saveIndexLocked];
+            done();
+        }];
+    }];
+}
+
+- (void)bgDownload:(PhoneCall *)call {
+    NSString *tid = [call arg:0];
+    if (!isValidTransferId(tid)) { [call failWithReason:@"invalid transfer id"]; return; }
+    NSURL *url = [NSURL URLWithString:[call arg:1]];
+    if (!isHttpUrl(url)) { [call failWithReason:@"bad-url"]; return; }
+    NSString *name = [call arg:2];
+    if (!PhoneValidFileName(name)) { [call failWithReason:@"invalid file name"]; return; }
+    unsigned long long maxBytes = strtoull([call arg:3].UTF8String, NULL, 10);
+    if (maxBytes == 0) maxBytes = 268435456ull;
+    BOOL wifiOnly = [[call arg:4] isEqualToString:@"true"];
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.HTTPMethod = @"GET";
+    if (wifiOnly) {
+        req.allowsCellularAccess = NO;
+        req.allowsExpensiveNetworkAccess = NO;
+    }
+    for (NSUInteger i = 6; i + 1 < call.args.count; i += 2) {
+        [req addValue:call.args[i + 1] forHTTPHeaderField:call.args[i]];
+    }
+
+    [_queue addOperationWithBlock:^{
+        NSDictionary *existing = self->_records[tid];
+        if (existing) {
+            NSString *st = existing[@"state"];
+            if ([st isEqualToString:@"queued"] || [st isEqualToString:@"running"]) {
+                [call failWithReason:@"already running"];
+                return;
+            }
+        }
+        [NSFileManager.defaultManager removeItemAtURL:[self responseBodyURLForId:tid] error:nil];
+        NSMutableDictionary *rec = [@{
+            @"id": tid,
+            @"kind": @"download",
+            @"name": name,
+            @"state": @"queued",
+            @"maxBytes": @(maxBytes),
+            @"doneBytes": @0,
+            @"totalBytes": @(-1),
+            @"createdAt": @(NSDate.date.timeIntervalSince1970),
+        } mutableCopy];
+        self->_records[tid] = rec;
+        [self saveIndexLocked];
+
+        NSURLSession *session = [self ensureSessionLocked];
+        NSURLSessionDownloadTask *task = [session downloadTaskWithRequest:req];
+        task.taskDescription = tid;
+        [task resume];
+
+        [self notifyWatchersLocked:rec];
+        [call replyWithValues:@[@"queued", tid] body:nil];
+    }];
+}
+
+- (void)bgUpload:(PhoneCall *)call {
+    NSString *tid = [call arg:0];
+    if (!isValidTransferId(tid)) { [call failWithReason:@"invalid transfer id"]; return; }
+    NSString *method = [call arg:1];
+    if (!method.length) method = @"POST";
+    NSURL *url = [NSURL URLWithString:[call arg:2]];
+    if (!isHttpUrl(url)) { [call failWithReason:@"bad-url"]; return; }
+    NSString *name = [call arg:3];
+    if (!PhoneValidFileName(name)) { [call failWithReason:@"invalid file name"]; return; }
+    unsigned long long maxBody = strtoull([call arg:4].UTF8String, NULL, 10);
+    if (maxBody == 0 || maxBody > kMaxPersistedUploadResponse) maxBody = kMaxPersistedUploadResponse;
+    BOOL wifiOnly = [[call arg:5] isEqualToString:@"true"];
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.HTTPMethod = method;
+    if (wifiOnly) {
+        req.allowsCellularAccess = NO;
+        req.allowsExpensiveNetworkAccess = NO;
+    }
+    for (NSUInteger i = 7; i + 1 < call.args.count; i += 2) {
+        [req addValue:call.args[i + 1] forHTTPHeaderField:call.args[i]];
+    }
+
+    [_queue addOperationWithBlock:^{
+        NSDictionary *existing = self->_records[tid];
+        if (existing) {
+            NSString *st = existing[@"state"];
+            if ([st isEqualToString:@"queued"] || [st isEqualToString:@"running"]) {
+                [call failWithReason:@"already running"];
+                return;
+            }
+        }
+        NSURL *srcURL = PhoneStoredFileURL(name);
+        if (!srcURL) { [call failWithReason:@"missing"]; return; }
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSURL *staged = [self stagedUploadURLForId:tid];
+        [fm removeItemAtURL:staged error:nil];
+        NSError *copyErr = nil;
+        if (![fm copyItemAtURL:srcURL toURL:staged error:&copyErr]) {
+            [call failWithReason:copyErr.localizedDescription ?: @"could not stage upload"];
+            return;
+        }
+        [fm removeItemAtURL:[self responseBodyURLForId:tid] error:nil];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:staged.path error:nil];
+        uint64_t fileSize = attrs ? [attrs[NSFileSize] unsignedLongLongValue] : 0;
+
+        NSMutableDictionary *rec = [@{
+            @"id": tid,
+            @"kind": @"upload",
+            @"name": name,
+            @"state": @"queued",
+            @"maxBody": @(maxBody),
+            @"doneBytes": @0,
+            @"totalBytes": @((long long)fileSize),
+            @"createdAt": @(NSDate.date.timeIntervalSince1970),
+        } mutableCopy];
+        self->_records[tid] = rec;
+        self->_uploadBuffers[tid] = [NSMutableData data];
+        [self saveIndexLocked];
+
+        NSURLSession *session = [self ensureSessionLocked];
+        NSURLSessionUploadTask *task = [session uploadTaskWithRequest:req fromFile:staged];
+        task.taskDescription = tid;
+        [task resume];
+
+        [self notifyWatchersLocked:rec];
+        [call replyWithValues:@[@"queued", tid] body:nil];
+    }];
+}
+
+- (void)bgWatch:(PhoneCall *)call {
+    [_queue addOperationWithBlock:^{
+        [self reconcileMissingTasksThen:^{
+            [self->_watchers addObject:call];
+            __weak VenuleBgTransferManager *weakSelf = self;
+            __weak PhoneCall *weakCall = call;
+            call.onCancel = ^{
+                VenuleBgTransferManager *s = weakSelf;
+                PhoneCall *c = weakCall;
+                if (!s || !c) return;
+                [s->_queue addOperationWithBlock:^{ [s->_watchers removeObject:c]; }];
+            };
+            NSArray<NSString *> *keys = [self->_records.allKeys sortedArrayUsingSelector:@selector(compare:)];
+            for (NSString *tid in keys) {
+                NSDictionary *rec = self->_records[tid];
+                [call sendValues:[self eventValuesForRecord:rec] body:[self responseBodyForRecord:rec]];
+            }
+        }];
+    }];
+}
+
+- (void)bgList:(PhoneCall *)call {
+    [_queue addOperationWithBlock:^{
+        [self reconcileMissingTasksThen:^{
+            NSMutableArray<NSString *> *out = [NSMutableArray array];
+            NSArray<NSString *> *keys = [self->_records.allKeys sortedArrayUsingSelector:@selector(compare:)];
+            for (NSString *tid in keys) {
+                NSDictionary *rec = self->_records[tid];
+                NSString *state = rec[@"state"] ?: @"failed";
+                NSString *kind = rec[@"kind"] ?: @"download";
+                NSString *name = rec[@"name"] ?: @"";
+                NSString *a = @"";
+                NSString *b = @"";
+                if ([state isEqualToString:@"queued"]) {
+                    a = @"0"; b = @"-1";
+                } else if ([state isEqualToString:@"running"]) {
+                    a = @([rec[@"doneBytes"] longLongValue]).stringValue;
+                    b = @(rec[@"totalBytes"] ? [rec[@"totalBytes"] longLongValue] : -1).stringValue;
+                } else if ([state isEqualToString:@"done"]) {
+                    a = @([rec[@"status"] longLongValue]).stringValue;
+                    b = @([rec[@"bytes"] longLongValue]).stringValue;
+                } else if ([state isEqualToString:@"failed"]) {
+                    a = rec[@"error"] ?: @"failed";
+                }
+                [out addObjectsFromArray:@[state, tid, kind, name, a, b]];
+            }
+            [call replyWithValues:out body:nil];
+        }];
+    }];
+}
+
+- (void)bgCancel:(PhoneCall *)call {
+    NSString *tid = [call arg:0];
+    if (!tid.length) { [call failWithReason:@"invalid transfer id"]; return; }
+    [_queue addOperationWithBlock:^{
+        NSMutableDictionary *rec = self->_records[tid];
+        if (!rec) { [call failWithReason:@"not found"]; return; }
+        NSString *st = rec[@"state"];
+        if (![st isEqualToString:@"queued"] && ![st isEqualToString:@"running"]) {
+            [call replyWithValues:@[] body:nil];
+            return;
+        }
+        rec[@"state"] = @"cancelled";
+        [self->_uploadBuffers removeObjectForKey:tid];
+        [NSFileManager.defaultManager removeItemAtURL:[self stagedUploadURLForId:tid] error:nil];
+        [self saveIndexLocked];
+        [self notifyWatchersLocked:rec];
+        if (self->_session) {
+            [self->_session getAllTasksWithCompletionHandler:^(NSArray<__kindof NSURLSessionTask *> *tasks) {
+                for (NSURLSessionTask *t in tasks) {
+                    if ([t.taskDescription isEqualToString:tid]) [t cancel];
+                }
+            }];
+        }
+        [call replyWithValues:@[] body:nil];
+    }];
+}
+
+- (void)bgClear:(PhoneCall *)call {
+    NSString *tid = [call arg:0];
+    [_queue addOperationWithBlock:^{
+        NSFileManager *fm = NSFileManager.defaultManager;
+        if (!tid.length) {
+            for (NSString *key in [self->_records.allKeys copy]) {
+                NSString *st = self->_records[key][@"state"];
+                if (![st isEqualToString:@"queued"] && ![st isEqualToString:@"running"]) {
+                    [self->_records removeObjectForKey:key];
+                    [fm removeItemAtURL:[self responseBodyURLForId:key] error:nil];
+                }
+            }
+            [self saveIndexLocked];
+            [call replyWithValues:@[] body:nil];
+            return;
+        }
+        NSDictionary *rec = self->_records[tid];
+        if (!rec) { [call failWithReason:@"not found"]; return; }
+        NSString *st = rec[@"state"];
+        if ([st isEqualToString:@"queued"] || [st isEqualToString:@"running"]) {
+            [call failWithReason:@"transfer still active"];
+            return;
+        }
+        [self->_records removeObjectForKey:tid];
+        [fm removeItemAtURL:[self responseBodyURLForId:tid] error:nil];
+        [self saveIndexLocked];
+        [call replyWithValues:@[] body:nil];
+    }];
+}
+
+// ---- NSURLSessionDownloadDelegate / NSURLSessionDataDelegate ------------------------------------
+
+- (void)URLSession:(NSURLSession *)session
+      downloadTask:(NSURLSessionDownloadTask *)downloadTask
+      didWriteData:(int64_t)bytesWritten
+ totalBytesWritten:(int64_t)totalBytesWritten
+totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite {
+    (void)session; (void)bytesWritten;
+    NSString *tid = downloadTask.taskDescription;
+    if (!tid.length) return;
+    NSMutableDictionary *rec = _records[tid];
+    if (!rec || [rec[@"state"] isEqualToString:@"cancelled"]) return;
+    uint64_t maxBytes = [rec[@"maxBytes"] unsignedLongLongValue];
+    if (maxBytes > 0 && ((totalBytesExpectedToWrite > 0 && (uint64_t)totalBytesExpectedToWrite > maxBytes) ||
+                         (totalBytesWritten > 0 && (uint64_t)totalBytesWritten > maxBytes))) {
+        rec[@"state"] = @"failed";
+        rec[@"error"] = @"too-large";
+        [self saveIndexLocked];
+        [self notifyWatchersLocked:rec];
+        [downloadTask cancel];
+        return;
+    }
+    rec[@"state"] = @"running";
+    rec[@"doneBytes"] = @(totalBytesWritten);
+    rec[@"totalBytes"] = @(totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : -1);
+    NSTimeInterval now = CACurrentMediaTime();
+    if (now - [_lastProgressAt[tid] doubleValue] >= 0.25) {
+        _lastProgressAt[tid] = @(now);
+        [self notifyWatchersLocked:rec];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session
+      downloadTask:(NSURLSessionDownloadTask *)downloadTask
+didFinishDownloadingToURL:(NSURL *)location {
+    (void)session;
+    NSString *tid = downloadTask.taskDescription;
+    if (!tid.length) return;
+    NSMutableDictionary *rec = _records[tid];
+    if (!rec || [rec[@"state"] isEqualToString:@"cancelled"] || [rec[@"state"] isEqualToString:@"failed"]) return;
+
+    NSHTTPURLResponse *http = (NSHTTPURLResponse *)downloadTask.response;
+    NSInteger status = http ? http.statusCode : 200;
+    if (status < 200 || status >= 300) {
+        rec[@"state"] = @"done";
+        rec[@"status"] = @(status);
+        rec[@"bytes"] = @0;
+        [self saveIndexLocked];
+        return;
+    }
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDictionary *attrs = [fm attributesOfItemAtPath:location.path error:nil];
+    uint64_t fileSize = attrs ? [attrs[NSFileSize] unsignedLongLongValue] : 0;
+    uint64_t maxBytes = [rec[@"maxBytes"] unsignedLongLongValue];
+    if (maxBytes > 0 && fileSize > maxBytes) {
+        rec[@"state"] = @"failed";
+        rec[@"error"] = @"too-large";
+        [self saveIndexLocked];
+        return;
+    }
+
+    NSString *name = rec[@"name"];
+    if (!PhoneValidFileName(name)) {
+        rec[@"state"] = @"failed";
+        rec[@"error"] = @"invalid file name";
+        [self saveIndexLocked];
+        return;
+    }
+    NSURL *dest = [PhoneFilesDirectory() URLByAppendingPathComponent:name isDirectory:NO];
+    [fm removeItemAtURL:dest error:nil];
+    NSError *moveErr = nil;
+    if (![fm moveItemAtURL:location toURL:dest error:&moveErr]) {
+        rec[@"state"] = @"failed";
+        rec[@"error"] = moveErr.localizedDescription ?: @"could not finalize download";
+        [self saveIndexLocked];
+        return;
+    }
+    rec[@"state"] = @"done";
+    rec[@"status"] = @(status);
+    rec[@"bytes"] = @(fileSize);
+    rec[@"doneBytes"] = @(fileSize);
+    rec[@"totalBytes"] = @(fileSize);
+    [self saveIndexLocked];
+}
+
+- (void)URLSession:(NSURLSession *)session
+              task:(NSURLSessionTask *)task
+   didSendBodyData:(int64_t)bytesSent
+    totalBytesSent:(int64_t)totalBytesSent
+totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
+    (void)session; (void)bytesSent;
+    NSString *tid = task.taskDescription;
+    if (!tid.length) return;
+    NSMutableDictionary *rec = _records[tid];
+    if (!rec || ![rec[@"kind"] isEqualToString:@"upload"] || [rec[@"state"] isEqualToString:@"cancelled"]) return;
+    rec[@"state"] = @"running";
+    rec[@"doneBytes"] = @(totalBytesSent);
+    if (totalBytesExpectedToSend > 0) rec[@"totalBytes"] = @(totalBytesExpectedToSend);
+    NSTimeInterval now = CACurrentMediaTime();
+    if (now - [_lastProgressAt[tid] doubleValue] >= 0.25 ||
+        (totalBytesExpectedToSend > 0 && totalBytesSent >= totalBytesExpectedToSend)) {
+        _lastProgressAt[tid] = @(now);
+        [self notifyWatchersLocked:rec];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
+    (void)session;
+    NSString *tid = dataTask.taskDescription;
+    if (!tid.length) return;
+    NSMutableDictionary *rec = _records[tid];
+    if (!rec || ![rec[@"kind"] isEqualToString:@"upload"]) return;
+    uint64_t limit = [rec[@"maxBody"] unsignedLongLongValue];
+    if (limit == 0 || limit > kMaxPersistedUploadResponse) limit = kMaxPersistedUploadResponse;
+    NSMutableData *buf = _uploadBuffers[tid];
+    if (!buf) {
+        buf = [NSMutableData data];
+        _uploadBuffers[tid] = buf;
+    }
+    if (buf.length < limit) {
+        NSUInteger take = (NSUInteger)MIN((uint64_t)data.length, limit - buf.length);
+        [buf appendBytes:data.bytes length:take];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    (void)session;
+    NSString *tid = task.taskDescription;
+    if (!tid.length) return;
+    NSMutableDictionary *rec = _records[tid];
+    NSData *respBody = _uploadBuffers[tid];
+    [_uploadBuffers removeObjectForKey:tid];
+    [_lastProgressAt removeObjectForKey:tid];
+    [NSFileManager.defaultManager removeItemAtURL:[self stagedUploadURLForId:tid] error:nil];
+    if (!rec) return;
+
+    NSString *curState = rec[@"state"];
+    if ([curState isEqualToString:@"cancelled"]) {
+        [self notifyWatchersLocked:rec];
+        return;
+    }
+    if ([curState isEqualToString:@"failed"]) {
+        [self notifyWatchersLocked:rec];
+        return;
+    }
+    if (error) {
+        rec[@"state"] = @"failed";
+        rec[@"error"] = transferReasonFor(error);
+        [self saveIndexLocked];
+        [self notifyWatchersLocked:rec];
+        return;
+    }
+    if ([rec[@"kind"] isEqualToString:@"upload"]) {
+        NSHTTPURLResponse *http = (NSHTTPURLResponse *)task.response;
+        rec[@"state"] = @"done";
+        rec[@"status"] = @(http ? http.statusCode : 200);
+        rec[@"bytes"] = @(task.countOfBytesSent > 0 ? task.countOfBytesSent : [rec[@"doneBytes"] longLongValue]);
+        if (respBody.length > 0) {
+            [respBody writeToURL:[self responseBodyURLForId:tid] atomically:YES];
+        }
+        [self saveIndexLocked];
+    }
+    [self notifyWatchersLocked:rec];
+}
+
+- (void)URLSessionDidFinishEventsForBackgroundURLSession:(NSURLSession *)session {
+    (void)session;
+    void (^done)(void) = _systemCompletion;
+    _systemCompletion = nil;
+    if (done) dispatch_async(dispatch_get_main_queue(), done);
+}
+@end
+
 static VenuleTransferSession *sharedTransfers(void) {
     static VenuleTransferSession *session;
     static dispatch_once_t once;
@@ -393,7 +1002,28 @@ static VenuleTransferSession *sharedTransfers(void) {
     return session;
 }
 
+static VenuleBgTransferManager *sharedBgTransfers(void) {
+    static VenuleBgTransferManager *manager;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ manager = [[VenuleBgTransferManager alloc] init]; });
+    return manager;
+}
+
+void PhoneTransfersPrepare(void) {
+    [sharedBgTransfers() prepareIfNeeded];
+}
+
+void PhoneTransfersHandleBackgroundSession(NSString *identifier, void (^completionHandler)(void)) {
+    [sharedBgTransfers() handleBackgroundSession:identifier completionHandler:completionHandler];
+}
+
 __attribute__((constructor)) static void registerTransfers(void) {
     PhoneRegister(@"transfers.download", ^(PhoneCall *call) { [sharedTransfers() download:call]; });
     PhoneRegister(@"transfers.upload", ^(PhoneCall *call) { [sharedTransfers() upload:call]; });
+    PhoneRegister(@"transfers.bg_download", ^(PhoneCall *call) { [sharedBgTransfers() bgDownload:call]; });
+    PhoneRegister(@"transfers.bg_upload", ^(PhoneCall *call) { [sharedBgTransfers() bgUpload:call]; });
+    PhoneRegister(@"transfers.bg_watch", ^(PhoneCall *call) { [sharedBgTransfers() bgWatch:call]; });
+    PhoneRegister(@"transfers.bg_list", ^(PhoneCall *call) { [sharedBgTransfers() bgList:call]; });
+    PhoneRegister(@"transfers.bg_cancel", ^(PhoneCall *call) { [sharedBgTransfers() bgCancel:call]; });
+    PhoneRegister(@"transfers.bg_clear", ^(PhoneCall *call) { [sharedBgTransfers() bgClear:call]; });
 }

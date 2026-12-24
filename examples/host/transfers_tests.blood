@@ -50,3 +50,95 @@ test "upload_reply decodes progress, final http response and missing file" {
     let missing = venule.Reply { id: 2u32, ok: false, values: ["missing"], body: [] }
     assert venule.upload_reply(missing) is .Err(.Missing)
 }
+
+test "background transfer wrappers format download, upload, watch, list, cancel, and clear" {
+    let phone = venule.Phone.new()
+    let _ = phone.start_background_download(venule.BackgroundDownload {
+        id: "ep-1"
+        url: "https://example.com/ep1.mp3"
+        name: "ep1.mp3"
+        headers: [venule.Header { name: "X-Key", value: "v" }]
+        max_bytes: 50_000_000u64
+        wifi_only: true
+        title: "Downloading episode 1"
+    })
+    let _ = phone.start_background_upload(venule.BackgroundUpload {
+        id: "clip-1"
+        method: "PUT"
+        url: "https://example.com/clip"
+        name: "clip.mp4"
+        max_body: 4096u32
+        wifi_only: false
+        title: "Uploading clip"
+    })
+    let _ = phone.watch_background_transfers()
+    let _ = phone.background_transfers()
+    let _ = phone.cancel_background_transfer("ep-1")
+    let _ = phone.clear_background_transfer("ep-1")
+    let sent = phone.take()
+
+    assert sent[0u64].service == "transfers.bg_download"
+    assert sent[0u64].args == [
+        "ep-1", "https://example.com/ep1.mp3", "ep1.mp3", "50000000", "true", "Downloading episode 1", "X-Key", "v",
+    ]
+    assert sent[1u64].service == "transfers.bg_upload"
+    assert sent[1u64].args == ["clip-1", "PUT", "https://example.com/clip", "clip.mp4", "4096", "false", "Uploading clip"]
+    assert sent[2u64].service == "transfers.bg_watch"
+    assert sent[3u64].service == "transfers.bg_list"
+    assert sent[4u64].service == "transfers.bg_cancel"
+    assert sent[4u64].args == ["ep-1"]
+    assert sent[5u64].service == "transfers.bg_clear"
+    assert sent[5u64].args == ["ep-1"]
+}
+
+test "background transfer decoders parse queued, running, done, failed, cancelled, and list" {
+    assert venule.background_transfer_started_reply(
+        venule.Reply { id: 1u32, ok: true, values: ["queued", "ep-1"], body: [] }
+    ) == .Ok("ep-1")
+
+    assert venule.background_transfer_started_reply(
+        venule.Reply { id: 1u32, ok: false, values: ["missing"], body: [] }
+    ) is .Err(.Missing)
+
+    let running = venule.Reply {
+        id: 2u32, ok: true, values: ["running", "ep-1", "download", "ep1.mp3", "1024", "4096"], body: [], more: true,
+    }
+    assert venule.background_transfer_reply(running) == .Ok(venule.BackgroundTransfer {
+        id: "ep-1", kind: .Download, name: "ep1.mp3", state: .Running { done_bytes: 1024u64, total_bytes: .Some(4096u64) },
+    })
+
+    let done = venule.Reply {
+        id: 2u32, ok: true, values: ["done", "clip-1", "upload", "clip.mp4", "201", "8192"], body: std.bytes.of_str("saved"), more: true,
+    }
+    assert venule.background_transfer_reply(done) == .Ok(venule.BackgroundTransfer {
+        id: "clip-1"
+        kind: .Upload
+        name: "clip.mp4"
+        state: .Done { status: 201u32, bytes: 8192u64, name: "clip.mp4", response_body: std.bytes.of_str("saved") }
+    })
+
+    let failed = venule.Reply {
+        id: 2u32, ok: true, values: ["failed", "ep-2", "download", "ep2.mp3", "unreachable"], body: [], more: true,
+    }
+    assert venule.background_transfer_reply(failed) == .Ok(venule.BackgroundTransfer {
+        id: "ep-2", kind: .Download, name: "ep2.mp3", state: .Failed { error: .Unreachable },
+    })
+
+    let list_reply = venule.Reply {
+        id: 3u32
+        ok: true
+        values: [
+            "queued", "a", "download", "a.bin", "0", "-1",
+            "cancelled", "b", "upload", "b.bin", "", "",
+        ]
+        body: []
+    }
+    let .Ok(items) = venule.background_transfers_reply(list_reply) else { assert false; return }
+    assert items.len() == 2u64
+    assert items[0u64].state == .Queued
+    assert items[1u64].state == .Cancelled
+
+    assert venule.background_transfer_ack_reply(venule.Reply { id: 4u32, ok: true, values: [], body: [] }) is .Ok(_)
+    assert venule.background_transfer_ack_reply(venule.Reply { id: 4u32, ok: false, values: ["not found"], body: [] }).err()
+        == .Some("not found")
+}

@@ -1,5 +1,20 @@
-/// Streaming file downloads (with resume) and uploads with progress replies.
-/// Implemented in ios/PhoneTransfers.m and Transfers.java.
+/// Streaming file downloads (with resume) and uploads, both foreground and background.
+/// Implemented in ios/PhoneTransfers.m (NSURLSession, including background URLSession)
+/// and Transfers.java (HttpURLConnection + JobScheduler TransferJobService).
+///
+/// Official platform limits for background transfers:
+/// - iOS: Background `NSURLSession` transfers continue after the app is suspended or terminated by
+///   the OS; iOS relaunches the app via `handleEventsForBackgroundURLSession` when done. If the user
+///   force-quits the app from the app switcher, iOS cancels all background transfers and does not
+///   relaunch the app until the user opens it again.
+///   https://developer.apple.com/documentation/foundation/url_loading_system/downloading_files_in_the_background
+/// - Android: On API 34+ (Android 14+), uses `JobScheduler` user-initiated data transfer jobs
+///   (`setUserInitiated(true)`), which bypass App Standby Bucket quotas and require
+///   `RUN_USER_INITIATED_JOBS`, `Transfers$TransferJobService`, and an ongoing notification.
+///   On API 31-33, uses expedited `JobScheduler` jobs (`setExpedited(true)`); on API 28-30, uses
+///   regular `JobScheduler` jobs (up to ~10 minutes per run, resuming via `.part` and HTTP `Range`
+///   if stopped). Force-stopping cancels all scheduled jobs until the user opens the app again.
+///   https://developer.android.com/develop/background-work/background-tasks/asynchronous/user-initiated-data-transfer
 ///
 /// Wire formats:
 /// - `transfers.download`: args = [url, name, timeout_ms, max_bytes, header_name, header_value, ...], body = []
@@ -10,6 +25,22 @@
 /// - `transfers.upload`: args = [method, url, name, timeout_ms, max_body, header_name, header_value, ...], body = []
 ///   -> partial (`more = true`):  ["progress", sent_bytes, total_bytes]
 ///   -> final   (`more = false`): ["done", status, header_name, header_value, ...], body = response body
+/// - `transfers.bg_download`: args = [id, url, name, max_bytes, wifi_only, title, header_name, header_value, ...]
+///   -> final: ["queued", id]
+/// - `transfers.bg_upload`: args = [id, method, url, name, max_body, wifi_only, title, header_name, header_value, ...]
+///   -> final: ["queued", id]
+/// - `transfers.bg_watch`: args = []
+///   -> partial (`more = true`): replays persisted states (including results finished while the app
+///      was closed) and streams updates:
+///      ["queued", id, kind, name]
+///      ["running", id, kind, name, done_bytes, total_or_minus_one]
+///      ["done", id, kind, name, status, bytes], body = response_body (upload only, up to 64 KiB)
+///      ["failed", id, kind, name, error_code]
+///      ["cancelled", id, kind, name]
+/// - `transfers.bg_list`: args = []
+///   -> final: flat 6-tuples [state, id, kind, name, field_a, field_b, ...]
+/// - `transfers.bg_cancel`: args = [id] -> ok []
+/// - `transfers.bg_clear`: args = [id] ("" clears all finished/failed/cancelled records) -> ok []
 ///
 /// Follows http.blood for https rules, no cookies/cache, timeouts and failure words:
 /// "unreachable", "timeout", "bad-url", "tls", "too-large", "cancelled", "missing", or "failed: ...".
@@ -169,4 +200,235 @@ pub fn upload_reply(reply: Reply) -> Result<UploadEvent, TransferError> {
         }
         _ => .Err(.Failed { reason: "malformed upload reply" })
     }
+}
+
+// ---- Background transfers (survive backgrounding and OS process termination) --------------------
+
+pub const DEFAULT_BG_UPLOAD_RESPONSE_CAP: u32 = 65_536u32
+
+@derive(Eq, Show)
+pub struct BackgroundDownload {
+    /// Stable app-chosen identifier (safe file-like name, <= 120 UTF-8 bytes) used to track the
+    /// transfer across app restarts.
+    pub id: str
+    pub url: str
+    /// Destination file name inside the app's stored files folder.
+    pub name: str
+    pub headers: Vec<Header> = []
+    pub max_bytes: u64 = DEFAULT_MAX_DOWNLOAD
+    /// When true, waits for an unmetered (Wi-Fi) network.
+    pub wifi_only: bool = false
+    /// Optional notification title shown by Android's user-initiated transfer job (API 34+).
+    pub title: str = ""
+}
+
+@derive(Eq, Show)
+pub struct BackgroundUpload {
+    /// Stable app-chosen identifier used to track the upload across app restarts.
+    pub id: str
+    pub method: str = "POST"
+    pub url: str
+    /// Source file name inside the app's stored files folder.
+    pub name: str
+    pub headers: Vec<Header> = []
+    /// Maximum response body bytes persisted on disk for the next launch (capped at 64 KiB).
+    pub max_body: u32 = DEFAULT_BG_UPLOAD_RESPONSE_CAP
+    /// When true, waits for an unmetered (Wi-Fi) network.
+    pub wifi_only: bool = false
+    /// Optional notification title shown by Android's user-initiated transfer job (API 34+).
+    pub title: str = ""
+}
+
+@derive(Eq, Show, Copy)
+pub enum TransferKind {
+    Download
+    Upload
+}
+
+@derive(Eq, Show)
+pub enum BackgroundTransferState {
+    Queued
+    Running { done_bytes: u64, total_bytes: Option<u64> }
+    Done { status: u32, bytes: u64, name: str, response_body: Vec<u8> }
+    Failed { error: TransferError }
+    Cancelled
+}
+
+@derive(Eq, Show)
+pub struct BackgroundTransfer {
+    pub id: str
+    pub kind: TransferKind
+    pub name: str
+    pub state: BackgroundTransferState
+}
+
+/// Queues a download that continues in the background and after OS termination.
+/// Call `watch_background_transfers` (or `background_transfers`) on start to receive results.
+pub fn Phone.start_background_download(mut p: Phone, request: BackgroundDownload) -> u32 {
+    let wifi: str = if request.wifi_only { "true" } else { "false" }
+    let args: Vec<str> = [
+        request.id.clone(),
+        request.url.clone(),
+        request.name.clone(),
+        "${request.max_bytes}",
+        wifi,
+        request.title.clone(),
+    ]
+    for header in request.headers {
+        args.push(header.name.clone())
+        args.push(header.value.clone())
+    }
+    p.send("transfers.bg_download", move args, [])
+}
+
+/// Queues an upload that continues in the background and after OS termination.
+/// Call `watch_background_transfers` (or `background_transfers`) on start to receive results.
+pub fn Phone.start_background_upload(mut p: Phone, request: BackgroundUpload) -> u32 {
+    let wifi: str = if request.wifi_only { "true" } else { "false" }
+    let args: Vec<str> = [
+        request.id.clone(),
+        request.method.clone(),
+        request.url.clone(),
+        request.name.clone(),
+        "${request.max_body}",
+        wifi,
+        request.title.clone(),
+    ]
+    for header in request.headers {
+        args.push(header.name.clone())
+        args.push(header.value.clone())
+    }
+    p.send("transfers.bg_upload", move args, [])
+}
+
+/// Replays every persisted background transfer state (including results that finished while the app
+/// was closed) and streams live updates until `cancel`.
+pub fn Phone.watch_background_transfers(mut p: Phone) -> u32 {
+    p.send("transfers.bg_watch", [], [])
+}
+
+/// Returns a one-shot snapshot of all persisted background transfers.
+pub fn Phone.background_transfers(mut p: Phone) -> u32 {
+    p.send("transfers.bg_list", [], [])
+}
+
+/// Cancels an active or queued background transfer so nothing runs on.
+pub fn Phone.cancel_background_transfer(mut p: Phone, id: str) -> u32 {
+    p.send("transfers.bg_cancel", [id.clone()], [])
+}
+
+/// Clears a finished, failed, or cancelled background transfer record (or all of them when `id` is empty).
+pub fn Phone.clear_background_transfer(mut p: Phone, id: str) -> u32 {
+    p.send("transfers.bg_clear", [id.clone()], [])
+}
+
+priv fn transfer_error_from_code(code: str) -> TransferError {
+    match code {
+        "unreachable" => .Unreachable
+        "timeout" => .Timeout
+        "bad-url" => .BadUrl
+        "tls" => .Insecure
+        "too-large" => .TooLarge
+        "cancelled" => .Cancelled
+        "missing" => .Missing
+        _ => .Failed { reason: if code.is_empty() { "failed" } else { code.clone() } }
+    }
+}
+
+priv fn parse_transfer_kind(text: str) -> Option<TransferKind> {
+    match text {
+        "download" => .Some(.Download)
+        "upload" => .Some(.Upload)
+        _ => .None
+    }
+}
+
+/// Decodes a reply from `start_background_download` or `start_background_upload`, returning the queued id.
+pub fn background_transfer_started_reply(reply: Reply) -> Result<str, TransferError> {
+    if !reply.ok { return .Err(decode_transfer_error(reply)) }
+    if reply.values.len() < 2u64 || reply.values[0u64] != "queued" {
+        return .Err(.Failed { reason: "malformed background transfer reply" })
+    }
+    .Ok(reply.values[1u64].clone())
+}
+
+/// Decodes one partial reply from `watch_background_transfers`.
+pub fn background_transfer_reply(reply: Reply) -> Result<BackgroundTransfer, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() < 4u64 { return .Err("malformed background transfer event") }
+    let tag = reply.values[0u64]
+    let id = reply.values[1u64].clone()
+    let .Some(kind) = parse_transfer_kind(reply.values[2u64]) else {
+        return .Err("malformed background transfer kind")
+    }
+    let name = reply.values[3u64].clone()
+    let state: BackgroundTransferState = match tag {
+        "queued" => .Queued
+        "running" => {
+            if reply.values.len() < 6u64 { return .Err("malformed background transfer progress") }
+            let done_opt: Option<u64> = try std.num.parse_u64(reply.values[4u64])
+            let .Some(done_bytes) = done_opt else { return .Err("malformed background transfer progress") }
+            let total_bytes: Option<u64> = if reply.values[5u64] == "-1" {
+                .None
+            } else {
+                let parsed: Option<u64> = try std.num.parse_u64(reply.values[5u64])
+                let .Some(v) = parsed else { return .Err("malformed background transfer progress") }
+                .Some(v)
+            }
+            .Running { done_bytes, total_bytes }
+        }
+        "done" => {
+            if reply.values.len() < 6u64 { return .Err("malformed background transfer done") }
+            let status_opt: Option<u32> = try std.num.parse_u32(reply.values[4u64])
+            let bytes_opt: Option<u64> = try std.num.parse_u64(reply.values[5u64])
+            match (status_opt, bytes_opt) {
+                (.Some(status), .Some(bytes)) => .Done {
+                    status, bytes, name: name.clone(), response_body: reply.body.clone(),
+                }
+                _ => return .Err("malformed background transfer done")
+            }
+        }
+        "failed" => {
+            if reply.values.len() < 5u64 { return .Err("malformed background transfer failure") }
+            .Failed { error: transfer_error_from_code(reply.values[4u64]) }
+        }
+        "cancelled" => .Cancelled
+        _ => return .Err("malformed background transfer event")
+    }
+    .Ok(BackgroundTransfer { id: move id, kind, name: move name, state: move state })
+}
+
+/// Decodes a snapshot reply from `background_transfers`.
+pub fn background_transfers_reply(reply: Reply) -> Result<Vec<BackgroundTransfer>, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() % 6u64 != 0u64 { return .Err("malformed background transfers list") }
+    let items: Vec<BackgroundTransfer> = []
+    let i = 0u64
+    while i + 5u64 < reply.values.len() {
+        let single = Reply {
+            id: reply.id
+            ok: true
+            values: [
+                reply.values[i].clone(),
+                reply.values[i + 1u64].clone(),
+                reply.values[i + 2u64].clone(),
+                reply.values[i + 3u64].clone(),
+                reply.values[i + 4u64].clone(),
+                reply.values[i + 5u64].clone(),
+            ]
+            body: []
+        }
+        let .Ok(item) = background_transfer_reply(single) else {
+            return .Err("malformed background transfers list")
+        }
+        items.push(move item)
+        i += 6u64
+    }
+    .Ok(move items)
+}
+
+/// Decodes replies from `cancel_background_transfer` and `clear_background_transfer`.
+pub fn background_transfer_ack_reply(reply: Reply) -> Result<(), str> {
+    if !reply.ok { return .Err(reply.error()) }
+    .Ok(())
 }
