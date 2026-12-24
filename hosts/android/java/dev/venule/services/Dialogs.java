@@ -11,6 +11,7 @@ import android.text.format.DateFormat;
 import android.text.style.ForegroundColorSpan;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.TextView;
 import dev.venule.VenuleActivity;
 import dev.venule.Call;
 import java.util.ArrayList;
@@ -38,7 +39,9 @@ public final class Dialogs {
 
         AlertDialog.Builder builder = new AlertDialog.Builder(activity);
         if (!title.isEmpty()) builder.setTitle(title);
-        if (!message.isEmpty()) builder.setMessage(message);
+        // Android leaves the buttons out of a dialog that has both a message and a list of them.
+        boolean messageInList = labels.size() > 3 && !message.isEmpty();
+        if (!message.isEmpty() && !messageInList) builder.setMessage(message);
 
         boolean[] finished = { false };
         int[] destructiveSlots = new int[3];
@@ -64,7 +67,7 @@ public final class Dialogs {
             builder.setItems(items, (d, which) -> {
                 if (finished[0]) return;
                 finished[0] = true;
-                call.reply(String.valueOf(which));
+                call.reply(String.valueOf(messageInList ? which - 1 : which));
             });
         }
 
@@ -78,6 +81,14 @@ public final class Dialogs {
         });
 
         AlertDialog dialog = builder.create();
+        if (messageInList) {
+            TextView text = new TextView(dialog.getContext());
+            text.setText(message);
+            text.setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Medium);
+            int side = Math.round(24 * activity.getResources().getDisplayMetrics().density);
+            text.setPadding(side, side / 2, side, side / 2);
+            dialog.getListView().addHeaderView(text, null, false);
+        }
         call.onCancel(() -> activity.runOnUiThread(() -> { finished[0] = true; dialog.dismiss(); }));
         show(dialog);
         for (int i = 0; i < destructiveCount; i++) {
