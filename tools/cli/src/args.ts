@@ -20,7 +20,13 @@ const JSON_OPTION: OptionSpec = { name: "--json", summary: "Print one machine-re
 const HELP_OPTION: OptionSpec = { name: "--help", summary: "Show help for this command" };
 
 export const COMMANDS = [
-  { name: "doctor", summary: "Check the project, pinned toolchain, and platform SDKs (default)", options: [] },
+  {
+    name: "doctor",
+    summary: "Check the project, pinned toolchain, and platform SDKs (default)",
+    options: [
+      { name: "--store", summary: "Also check Google Play and App Store submission prerequisites" },
+    ],
+  },
   {
     name: "init",
     summary: "Create a minimal Venule project scaffold",
@@ -131,6 +137,17 @@ export const COMMANDS = [
       { name: "--thresholds", value: "path", summary: "Benchmark threshold policy" },
       { name: "--out", value: "path", summary: "Write the benchmark report to this path" },
       { name: "--fail-on-regression", summary: "Fail when the baseline regresses" },
+    ],
+  },
+  {
+    name: "signing",
+    summary: "Create or inspect Android upload keystores and iOS provisioning profiles",
+    options: [
+      { name: "--init-android", value: "path", summary: "Create a PKCS12 Android upload keystore (password: $VENULE_ANDROID_KEYSTORE_PASSWORD)" },
+      { name: "--inspect-keystore", value: "path", summary: "Inspect an Android keystore and print its SHA-256 fingerprint" },
+      { name: "--alias", value: "name", summary: "Android keystore alias (default: upload)" },
+      { name: "--dname", value: "dn", summary: "Certificate distinguished name for --init-android" },
+      { name: "--inspect-profile", value: "path", summary: "Inspect an iOS .mobileprovision file and verify bundle ID match" },
     ],
   },
   {

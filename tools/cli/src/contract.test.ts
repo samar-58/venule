@@ -34,7 +34,7 @@ describe("venule command contract", () => {
     const json = await venule(["help", "--json"]);
     const names = (JSON.parse(json.stdout) as { commands: Array<{ name: string }> }).commands.map(({ name }) => name);
     expect([text.exitCode, json.exitCode]).toEqual([0, 0]);
-    expect(names).toEqual(["doctor", "init", "upgrade", "guide", "inspect", "codegen", "build", "run", "dev", "bench", "release"]);
+    expect(names).toEqual(["doctor", "init", "upgrade", "guide", "inspect", "codegen", "build", "run", "dev", "bench", "signing", "release"]);
     for (const name of names) expect(text.stdout).toContain(`  ${name} `);
   });
 
@@ -67,6 +67,8 @@ describe("venule command contract", () => {
     ["E_USAGE", ["build", "--format", "aab"]],
     ["E_USAGE", ["build", "--platform=android", "--format", "ipa"]],
     ["E_USAGE", ["build", "--platform=ios", "--format", "aab"]],
+    ["E_USAGE", ["signing"]],
+    ["E_USAGE", ["signing", "--init-android", "a.ks", "--inspect-keystore", "b.ks"]],
     ["E_USAGE", ["build", "extra"]],
     ["E_USAGE", ["build", "--out", "a", "--out", "b"]],
     ["E_USAGE", ["codegen", "--out"]],

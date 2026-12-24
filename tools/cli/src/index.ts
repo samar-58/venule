@@ -16,6 +16,7 @@ import { undeclaredFeatures } from "./declare.ts";
 import { loadIosHostConfig, parseMobileManifest, parseToolchainManifest } from "./manifest.ts";
 import { createReleaseManifest, validateIosHost, writeReleaseManifest } from "./release.ts";
 import { checksText, initText, resultText, upgradeText } from "./report.ts";
+import { createAndroidKeystore, inspectAndroidKeystore, inspectIosProfile, storeReadinessChecks } from "./signing.ts";
 import { isFile, readJson, readText, run, which, writeText } from "./sys.ts";
 import { UpgradeError, upgradeProject } from "./upgrade.ts";
 
@@ -139,7 +140,8 @@ async function machineChecks(minSdk: number, targetSdk = minSdk): Promise<Doctor
   ];
 }
 
-async function doctor(json: boolean): Promise<number> {
+async function doctor(args: readonly string[], json: boolean): Promise<number> {
+  const store = args.includes("--store");
   const finish = (name: string | null, checks: readonly DoctorCheck[]): number => {
     const result = { ok: checks.every((check) => check.ok || check.optional), project: name, checks };
     if (json) output(result, true);
@@ -160,6 +162,7 @@ async function doctor(json: boolean): Promise<number> {
   const generated = modules.every((module) => Object.values(generateArtifacts(module)).every((content) => content.length > 0));
   const iosHost = await validateIosHost(root);
   const androidHost = await validateAndroidHost(root);
+  const storeChecks = store ? await storeReadinessChecks(root) : [];
   const missing = await readText(join(root, "venule.toml"))
     .then((text) => parseMobileManifest(text))
     .then((manifest) => undeclaredFeatures(root, manifest));
@@ -174,6 +177,7 @@ async function doctor(json: boolean): Promise<number> {
     { name: "declared_features", ok: missing.length === 0, errors: missing },
     // Keeping documentation out of the tree is this repository's rule, not one for every app.
     ...(root === toolRoot ? [{ name: "repository_hygiene", ok: blockedFiles.length === 0, errors: blockedFiles }] : []),
+    ...storeChecks,
     ...(await machineChecks(androidHost.config.minSdk, androidHost.config.targetSdk)),
   ]);
 }
@@ -467,6 +471,51 @@ async function help(command: Parameters<typeof helpData>[0], json: boolean): Pro
   return 0;
 }
 
+async function signing(args: readonly string[], json: boolean): Promise<number> {
+  const initAndroid = args.includes("--init-android") ? optionValue(args, "--init-android", "") : "";
+  const inspectKeystore = args.includes("--inspect-keystore") ? optionValue(args, "--inspect-keystore", "") : "";
+  const inspectProfile = args.includes("--inspect-profile") ? optionValue(args, "--inspect-profile", "") : "";
+  const actions = [initAndroid, inspectKeystore, inspectProfile].filter((value) => value.length > 0);
+  if (actions.length !== 1) {
+    output(
+      {
+        ok: false,
+        command: "signing",
+        code: "E_USAGE",
+        message: "Pass exactly one of --init-android <path>, --inspect-keystore <path>, or --inspect-profile <path>",
+      },
+      json,
+    );
+    return 2;
+  }
+  const alias = optionValue(args, "--alias", "upload");
+  try {
+    if (initAndroid.length > 0) {
+      const app = await projectName();
+      const dname = optionValue(args, "--dname", `CN=${app}`);
+      const info = await createAndroidKeystore({ keystore: resolve(root, initAndroid), alias, dname });
+      output({ ok: true, command: "signing", action: "init-android", ...info }, json);
+      return 0;
+    }
+    if (inspectKeystore.length > 0) {
+      const explicitAlias = args.includes("--alias") ? alias : undefined;
+      const info = await inspectAndroidKeystore(resolve(root, inspectKeystore), explicitAlias);
+      output({ ok: true, command: "signing", action: "inspect-keystore", ...info }, json);
+      return 0;
+    }
+    const iosHost = await loadIosHostConfig(root).catch(() => null);
+    const info = await inspectIosProfile(resolve(root, inspectProfile), iosHost?.bundleIdentifier);
+    output({ ok: true, command: "signing", action: "inspect-profile", ...info }, json);
+    return 0;
+  } catch (error) {
+    output(
+      { ok: false, command: "signing", code: "E_SIGNING", message: error instanceof Error ? error.message : String(error) },
+      json,
+    );
+    return 1;
+  }
+}
+
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const json = argv.includes("--json");
@@ -481,7 +530,7 @@ async function main(): Promise<number> {
     const args = optionArgs(invocation.options);
     const buildCtx = { root, toolRoot, projectName, optionValue, output };
     const benchCtx = { root, toolRoot, optionValue, output };
-    if (invocation.command === "doctor") return doctor(json);
+    if (invocation.command === "doctor") return doctor(args, json);
     if (invocation.command === "init") return init(args, json);
     if (NEEDS_PROJECT.has(invocation.command) && project === null && !inCheckout) {
       throw new UsageError("E_NO_PROJECT", "There's no app here. Go into an app's folder, or make one with venule init my-app.", invocation.command);
@@ -494,6 +543,7 @@ async function main(): Promise<number> {
     if (invocation.command === "run") return runHostAppCommand(buildCtx, args, json);
     if (invocation.command === "dev") return dev(args, json);
     if (invocation.command === "bench") return runBenchCommand(benchCtx, args, json);
+    if (invocation.command === "signing") return signing(args, json);
     if (invocation.command === "release") return releaseCheck(args, json);
   } catch (error) {
     if (error instanceof UsageError) {

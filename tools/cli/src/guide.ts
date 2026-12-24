@@ -135,9 +135,85 @@ async function hostFiles(root: string): Promise<Map<string, string>> {
   return files;
 }
 
+const STORE = `# Permissions, icons and builds for the stores
+
+All of it is in \`venule.toml\`. Everything here is optional until you publish:
+
+    [app]
+    name = "todo"
+    display_name = "Todo"
+    version = "1.0.0"
+    icon = "assets/icon.png"           # a square PNG, 1024x1024 or larger
+    orientation = "portrait"           # default | portrait | landscape. Tablets with Android 16 ignore it.
+    schemes = ["todo"]                 # todo:// links open the app
+
+    [app.splash]
+    background = "#0c0c0e"
+    image = "assets/splash.png"
+
+    [targets.ios]
+    bundle_id = "com.yourname.todo"    # yours for good once published
+    build_number = 1                   # higher for every upload
+    uses_non_exempt_encryption = false # if HTTPS is all the app does
+
+    [targets.ios.permissions]
+    camera = "Take photos of your receipts."
+
+    [targets.android]
+    application_id = "com.yourname.todo"
+    version_code = 1                   # higher for every upload
+    adaptive_icon_background = "#0c0c0e"
+    permissions = ["camera"]
+
+## Permissions
+Declare what people are asked for. A build stops when the app's code uses something that isn't declared, and
+says what to add. On iPhone you write the reason people read when they are asked, so say what it's for.
+
+| Used for | Android \`permissions\` | iPhone reason |
+| --- | --- | --- |
+| \`take_photo\` | camera | camera |
+| \`current_location\`, \`watch_location\` | location | location |
+| \`watch_motion(.Heading)\` | | location |
+| \`record_sound\` | microphone | microphone |
+| \`schedule_notification\` and the like | notifications | |
+| \`authenticate\` | | face_id |
+| \`save_photo\` | | photos |
+| \`add_calendar_event\` | | calendars |
+
+Full names such as \`android.permission.READ_CONTACTS\` and \`NSContactsUsageDescription\` work too. The build adds
+what is given without asking, such as the internet and vibration, when the app's code uses it.
+
+Work in the background is declared the same way. Only when a package you added does the work, name it:
+
+    [app]
+    background = ["sound", "location", "refresh", "transfers"]
+
+An \`AndroidManifest.xml\` or \`Info.plist\` with permissions of its own keeps working. Once \`venule.toml\` lists
+some, that list counts for everything named above.
+
+## Check before you upload
+    venule doctor --store
+
+## Google Play
+    export VENULE_ANDROID_KEYSTORE_PASSWORD=...
+    venule signing --init-android upload.keystore   # once. Keep it safe, and out of git.
+    venule build --platform android --release --format aab --keystore upload.keystore
+
+Upload the \`.aab\`, and the \`native-debug-symbols.zip\` beside it so crash reports have names in them.
+
+## App Store and TestFlight
+    venule signing --inspect-profile AppStore.mobileprovision
+    VENULE_IOS_SIGN_IDENTITY="Apple Distribution: ..." \\
+      VENULE_IOS_PROFILE=AppStore.mobileprovision \\
+      venule build --platform ios --release --format ipa
+
+Keep the \`.dSYM\` of every build you upload, to put names in its crash reports.
+`;
+
 export async function guideTopics(root: string): Promise<GuideTopic[]> {
   return [
     { name: "basics", summary: "How an app is put together, rules, and how to check your work." },
+    { name: "store", summary: "What an app declares, icons, splash screens, signing, and builds for both stores." },
     { name: "views", summary: "Everything `v.` can draw, and every field of a style." },
     { name: "kit", summary: "Ready-made controls: switches, sliders, dialogs, menus and more." },
     ...[...(await hostFiles(root))].map(([name, source]) => ({ name, summary: firstSentence(heading(source)) })),
@@ -147,6 +223,7 @@ export async function guideTopics(root: string): Promise<GuideTopic[]> {
 /** The text for a topic, or null when there is none by that name. */
 export async function guide(root: string, topic: string): Promise<string | null> {
   if (topic === "basics") return BASICS;
+  if (topic === "store") return STORE;
   if (topic === "views" || topic === "kit") {
     const ui = await resolveLockedUiPackage(root);
     if (ui === null) return "The ui package isn't downloaded yet. Run `blood check` once, then ask again.\n";
