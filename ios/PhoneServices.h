@@ -58,6 +58,8 @@ void PhoneStart(id<PhoneSurface> surface, uint32_t request, NSString *service, N
 
 /// Drops every call `surface` made, stopping their work. Its app has closed.
 void PhoneClose(id<PhoneSurface> surface);
+/// Closes what the app left open once its work is done, without waiting. Implemented in PhoneDatabase.m.
+void PhoneDatabaseCloseAll(void);
 
 /// Tells the app a link opened it. Implemented in PhoneDevice.m.
 void PhoneLinkOpened(NSURL *url);

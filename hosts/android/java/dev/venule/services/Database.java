@@ -6,6 +6,7 @@ import android.database.CursorWindow;
 import android.database.SQLException;
 import android.database.sqlite.SQLiteCursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteDatabaseCorruptException;
 import android.database.sqlite.SQLiteProgram;
 import android.database.sqlite.SQLiteStatement;
 import dev.venule.VenuleActivity;
@@ -20,18 +21,64 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** SQLite database with one serial background queue per database. Wire format: examples/host/database.blood. */
 public final class Database {
     private static final ConcurrentHashMap<Integer, DbHandle> openDbs = new ConcurrentHashMap<>();
     private static final AtomicInteger nextId = new AtomicInteger();
+    private static final String DAMAGED = "database damaged";
+    /** The queues of an app that was opened again, which still have to let go of its databases. UI thread only. */
+    private static List<ExecutorService> closing = new ArrayList<>();
 
     private Database() {}
 
     private static final class DbHandle {
         final ExecutorService queue = Executors.newSingleThreadExecutor();
         SQLiteDatabase db;
+        File file; // Null for one in memory, and for a copy that was set aside before.
+        boolean damaged;
+
+        void close() {
+            if (db == null) return;
+            try {
+                // An open transaction would keep Android's connection, and with it the lock, after closing.
+                while (db.inTransaction()) db.endTransaction();
+            } catch (RuntimeException ignored) {} // It is over all the same.
+            try { db.close(); } catch (RuntimeException ignored) {}
+            db = null;
+        }
+
+        /** Moves a damaged database away, where it can still be opened to read what is left, and closes this one. */
+        void setAside() {
+            damaged = true;
+            close();
+            String name = file.getPath().substring(0, file.getPath().length() - ".sqlite".length()) + ".damaged";
+            if (new File(name + ".sqlite").exists()) name += "-" + System.currentTimeMillis();
+            for (String part : new String[] {"", "-journal", "-wal", "-shm"}) {
+                new File(file.getPath() + part).renameTo(new File(name + ".sqlite" + part));
+            }
+        }
+
+        void fail(Call call, Exception e) {
+            boolean found = false;
+            for (Throwable t = e; t != null; t = t.getCause()) found |= t instanceof SQLiteDatabaseCorruptException;
+            if (found && file != null) setAside();
+            if (damaged) call.fail(DAMAGED); else call.fail(e);
+        }
+    }
+
+    private interface Work { void on(SQLiteDatabase db) throws Exception; }
+
+    /** Runs {@code work} on the queue of the database the call names. */
+    private static void enqueue(Call call, Work work) {
+        DbHandle handle = openDbs.get((int) call.number(0));
+        if (handle == null) { call.fail("database not open"); return; }
+        handle.queue.execute(() -> {
+            if (handle.db == null) { call.fail(handle.damaged ? DAMAGED : "database closed"); return; }
+            try { work.on(handle.db); } catch (Exception e) { handle.fail(call, e); }
+        });
     }
 
     private static final class Value {
@@ -119,12 +166,6 @@ public final class Database {
         }
     }
 
-    private static DbHandle lookup(Call call) {
-        DbHandle handle = openDbs.get((int) call.number(0));
-        if (handle == null) call.fail("database not open");
-        return handle;
-    }
-
     public static void open(Call call) {
         String name = call.arg(0);
         boolean inMemory = ":memory:".equals(name);
@@ -134,9 +175,11 @@ public final class Database {
         int id = nextId.incrementAndGet();
         DbHandle handle = new DbHandle();
         openDbs.put(id, handle);
+        List<ExecutorService> before = closing;
 
         handle.queue.execute(() -> {
             try {
+                for (ExecutorService queue : before) queue.awaitTermination(5, TimeUnit.SECONDS);
                 SQLiteDatabase db;
                 if (inMemory) {
                     db = SQLiteDatabase.create(null);
@@ -144,17 +187,20 @@ public final class Database {
                     File dir = new File(app.getFilesDir(), "venule-db");
                     if (!dir.exists()) dir.mkdirs();
                     File file = new File(dir, name + ".sqlite");
+                    if (!name.contains(".damaged")) handle.file = file;
                     // Not enableWriteAheadLogging, which reads on other connections: changes() would be theirs.
-                    db = SQLiteDatabase.openOrCreateDatabase(file, null);
+                    db = SQLiteDatabase.openOrCreateDatabase(file.getPath(), null, damaged -> {}); // Android's own handler deletes it.
                 }
+                handle.db = db;
+                queryLong(db, "SELECT count(*) FROM sqlite_master"); // Notices most damage now, and not with the first write.
                 try (Cursor c = db.rawQuery("PRAGMA busy_timeout = 5000", null)) { c.moveToFirst(); }
                 db.setForeignKeyConstraintsEnabled(true);
-                handle.db = db;
                 call.reply(String.valueOf(id));
             } catch (Exception e) {
                 openDbs.remove(id);
                 handle.queue.shutdown();
-                call.fail(e);
+                handle.fail(call, e);
+                handle.close();
             }
         });
     }
@@ -164,122 +210,96 @@ public final class Database {
         DbHandle handle = openDbs.remove(id);
         if (handle == null) { call.fail("database not open"); return; }
         handle.queue.execute(() -> {
-            try {
-                if (handle.db != null) {
-                    handle.db.close();
-                    handle.db = null;
-                }
-                call.reply();
-            } catch (Exception e) {
-                call.fail(e);
-            } finally {
-                handle.queue.shutdown();
-            }
+            handle.close();
+            call.reply();
         });
+        handle.queue.shutdown();
     }
 
-    /** Closes every open database when the app closes or reloads. */
+    /** Closes every open database when the app closes or reloads, once what it asked for is done. */
     public static void closeAll() {
         ArrayList<DbHandle> all = new ArrayList<>(openDbs.values());
         openDbs.clear();
+        if (all.isEmpty()) return;
+        closing = new ArrayList<>();
         for (DbHandle handle : all) {
-            handle.queue.execute(() -> {
-                if (handle.db != null) {
-                    try { handle.db.close(); } catch (Exception ignored) {}
-                    handle.db = null;
-                }
-            });
+            handle.queue.execute(handle::close);
             handle.queue.shutdown();
+            closing.add(handle.queue);
         }
     }
 
     public static void run(Call call) {
-        DbHandle handle = lookup(call);
-        if (handle == null) return;
         String sql = call.arg(1);
         byte[] body = call.body;
-        handle.queue.execute(() -> {
-            SQLiteDatabase db = handle.db;
-            if (db == null) { call.fail("database closed"); return; }
-            try {
-                List<Value> values = body.length > 0
-                    ? decodeValues(ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN))
-                    : List.of();
-                try (SQLiteStatement stmt = db.compileStatement(sql)) {
-                    bindAll(stmt, values);
-                    stmt.execute();
-                }
-                long changes = queryLong(db, "SELECT changes()");
-                long rowid = queryLong(db, "SELECT last_insert_rowid()");
-                call.reply(String.valueOf(changes), String.valueOf(rowid));
-            } catch (Exception e) {
-                call.fail(e);
+        enqueue(call, db -> {
+            List<Value> values = body.length > 0
+                ? decodeValues(ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN))
+                : List.of();
+            try (SQLiteStatement stmt = db.compileStatement(sql)) {
+                bindAll(stmt, values);
+                stmt.execute();
             }
+            long changes = queryLong(db, "SELECT changes()");
+            long rowid = queryLong(db, "SELECT last_insert_rowid()");
+            call.reply(String.valueOf(changes), String.valueOf(rowid));
         });
     }
 
     public static void query(Call call) {
-        DbHandle handle = lookup(call);
-        if (handle == null) return;
         String sql = call.arg(1);
         byte[] body = call.body;
-        handle.queue.execute(() -> {
-            SQLiteDatabase db = handle.db;
-            if (db == null) { call.fail("database closed"); return; }
-            try {
-                List<Value> values = body.length > 0
-                    ? decodeValues(ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN))
-                    : List.of();
-                // rawQueryWithFactory lets us bind typed values directly onto SQLiteQuery (a SQLiteProgram),
-                // unlike rawQuery(sql, String[]) which coerces everything to TEXT.
-                try (Cursor cursor = db.rawQueryWithFactory((sqldb, master, editTable, query) -> {
-                    bindAll(query, values);
-                    SQLiteCursor rows = new SQLiteCursor(master, editTable, query);
-                    // Each row must fit in this, and usually gets 2 MB. A photo can be saved larger than that.
-                    rows.setWindow(new CursorWindow("venule", 32L * 1024 * 1024));
-                    return rows;
-                }, sql, null, null)) {
-                    String[] cols = cursor.getColumnNames();
-                    int colCount = cols.length;
-                    ByteArrayOutputStream out = new ByteArrayOutputStream();
-                    putIntLE(out, 0); // row_count placeholder
-                    putIntLE(out, colCount);
-                    int rowCount = 0;
-                    while (cursor.moveToNext()) {
-                        rowCount++;
-                        for (int c = 0; c < colCount; c++) {
-                            int type = cursor.getType(c);
-                            if (type == Cursor.FIELD_TYPE_NULL) {
-                                out.write(0);
-                            } else if (type == Cursor.FIELD_TYPE_INTEGER) {
-                                out.write(1);
-                                putLongLE(out, cursor.getLong(c));
-                            } else if (type == Cursor.FIELD_TYPE_FLOAT) {
-                                out.write(2);
-                                putLongLE(out, Double.doubleToRawLongBits(cursor.getDouble(c)));
-                            } else if (type == Cursor.FIELD_TYPE_STRING) {
-                                out.write(3);
-                                byte[] utf8 = cursor.getString(c).getBytes(StandardCharsets.UTF_8);
-                                putIntLE(out, utf8.length);
-                                out.write(utf8);
-                            } else {
-                                out.write(4);
-                                byte[] blob = cursor.getBlob(c);
-                                if (blob == null) blob = new byte[0];
-                                putIntLE(out, blob.length);
-                                out.write(blob);
-                            }
+        enqueue(call, db -> {
+            List<Value> values = body.length > 0
+                ? decodeValues(ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN))
+                : List.of();
+            // rawQueryWithFactory lets us bind typed values directly onto SQLiteQuery (a SQLiteProgram),
+            // unlike rawQuery(sql, String[]) which coerces everything to TEXT.
+            try (Cursor cursor = db.rawQueryWithFactory((sqldb, master, editTable, query) -> {
+                bindAll(query, values);
+                SQLiteCursor rows = new SQLiteCursor(master, editTable, query);
+                // Each row must fit in this, and usually gets 2 MB. A photo can be saved larger than that.
+                rows.setWindow(new CursorWindow("venule", 32L * 1024 * 1024));
+                return rows;
+            }, sql, null, null)) {
+                String[] cols = cursor.getColumnNames();
+                int colCount = cols.length;
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                putIntLE(out, 0); // row_count placeholder
+                putIntLE(out, colCount);
+                int rowCount = 0;
+                while (cursor.moveToNext()) {
+                    rowCount++;
+                    for (int c = 0; c < colCount; c++) {
+                        int type = cursor.getType(c);
+                        if (type == Cursor.FIELD_TYPE_NULL) {
+                            out.write(0);
+                        } else if (type == Cursor.FIELD_TYPE_INTEGER) {
+                            out.write(1);
+                            putLongLE(out, cursor.getLong(c));
+                        } else if (type == Cursor.FIELD_TYPE_FLOAT) {
+                            out.write(2);
+                            putLongLE(out, Double.doubleToRawLongBits(cursor.getDouble(c)));
+                        } else if (type == Cursor.FIELD_TYPE_STRING) {
+                            out.write(3);
+                            byte[] utf8 = cursor.getString(c).getBytes(StandardCharsets.UTF_8);
+                            putIntLE(out, utf8.length);
+                            out.write(utf8);
+                        } else {
+                            out.write(4);
+                            byte[] blob = cursor.getBlob(c);
+                            if (blob == null) blob = new byte[0];
+                            putIntLE(out, blob.length);
+                            out.write(blob);
                         }
                     }
-                    byte[] packed = out.toByteArray();
-                    packed[0] = (byte) (rowCount & 0xFF);
-                    packed[1] = (byte) ((rowCount >>> 8) & 0xFF);
-                    packed[2] = (byte) ((rowCount >>> 16) & 0xFF);
-                    packed[3] = (byte) ((rowCount >>> 24) & 0xFF);
-                    call.reply(packed, cols);
                 }
-            } catch (Exception e) {
-                call.fail(e);
+                byte[] packed = out.toByteArray();
+                packed[0] = (byte) (rowCount & 0xFF);
+                packed[1] = (byte) ((rowCount >>> 8) & 0xFF);
+                packed[2] = (byte) ((rowCount >>> 16) & 0xFF);
+                packed[3] = (byte) ((rowCount >>> 24) & 0xFF);
+                call.reply(packed, cols);
             }
         });
     }
@@ -296,12 +316,8 @@ public final class Database {
     }
 
     public static void batch(Call call) {
-        DbHandle handle = lookup(call);
-        if (handle == null) return;
         byte[] body = call.body;
-        handle.queue.execute(() -> {
-            SQLiteDatabase db = handle.db;
-            if (db == null) { call.fail("database closed"); return; }
+        enqueue(call, db -> {
             ByteBuffer in = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN);
             if (in.remaining() < 4) { call.fail("malformed batch"); return; }
             int stmtCount = in.getInt();
@@ -332,7 +348,7 @@ public final class Database {
                 call.reply(String.valueOf(totalChanges));
             } catch (Exception e) {
                 if (!db.inTransaction()) undo(db);
-                call.fail(e);
+                throw e;
             }
         });
     }

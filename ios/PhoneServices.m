@@ -149,6 +149,7 @@ void PhoneClose(id<PhoneSurface> surface) {
         [openCalls() removeObject:call];
         stopCall(call);
     }
+    PhoneDatabaseCloseAll();
 }
 
 void PhoneStart(id<PhoneSurface> surface, uint32_t request, NSString *service, NSData *args, NSData *body) {

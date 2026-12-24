@@ -2,6 +2,12 @@
 /// Implemented in ios/PhoneDatabase.m (libsqlite3) and Database.java (android.database.sqlite).
 /// Each open database runs its calls in order on its own serial background queue.
 ///
+/// An app that failed and was opened again opens its databases anew. A transaction it had begun with `BEGIN` is undone.
+///
+/// Any call can fail with "database damaged", which a phone does cause now and then. The database "notes" is then set
+/// aside as "notes.damaged" and closed, and opening "notes" again starts an empty one. "notes.damaged" can be opened
+/// too, to save what can still be read. It is never written over: another one gets a number behind its name.
+///
 /// Binary value format (little-endian):
 ///   tag 0: null
 ///   tag 1: i64   (8 bytes LE)

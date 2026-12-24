@@ -85,6 +85,8 @@ static BOOL bindValues(sqlite3_stmt *stmt, const uint8_t *buf, size_t len, size_
     return YES;
 }
 
+static NSString *const Damaged = @"database damaged";
+
 static NSString *sqliteError(sqlite3 *db) {
     const char *msg = sqlite3_errmsg(db);
     return msg ? [NSString stringWithUTF8String:msg] : @"sqlite error";
@@ -95,9 +97,49 @@ static NSString *sqliteError(sqlite3 *db) {
 @interface VenuleDb : NSObject
 @property(nonatomic) sqlite3 *db;
 @property(nonatomic, strong) dispatch_queue_t queue;
+@property(nonatomic, copy) NSString *path; // Nil for one in memory, and for a copy that was set aside before.
+@property(nonatomic) BOOL damaged;
 @end
 @implementation VenuleDb
+/// Undoes an open transaction as well.
+- (void)close {
+    if (_db) sqlite3_close_v2(_db);
+    _db = NULL;
+}
+
+/// Whether the last thing SQLite did failed because the file is broken.
+- (BOOL)foundDamage {
+    int code = sqlite3_errcode(_db) & 0xff;
+    return _path && (code == SQLITE_CORRUPT || code == SQLITE_NOTADB);
+}
+
+/// Moves a damaged database away, where it can still be opened to read what is left, and closes this one.
+- (void)setAside {
+    _damaged = YES;
+    [self close];
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *name = [_path.stringByDeletingPathExtension stringByAppendingString:@".damaged"];
+    if ([files fileExistsAtPath:[name stringByAppendingString:@".sqlite"]])
+        name = [name stringByAppendingFormat:@"-%lld", (long long)(NSDate.date.timeIntervalSince1970 * 1000)];
+    for (NSString *part in @[@"", @"-journal", @"-wal", @"-shm"])
+        [files moveItemAtPath:[_path stringByAppendingString:part] toPath:[NSString stringWithFormat:@"%@.sqlite%@", name, part] error:nil];
+}
+
+/// Fails with what SQLite last said.
+- (void)fail:(PhoneCall *)call {
+    NSString *reason = sqliteError(_db);
+    if (self.foundDamage) [self setAside];
+    [call failWithReason:_damaged ? Damaged : reason];
+}
+
+- (BOOL)canWork:(PhoneCall *)call {
+    if (!_db) [call failWithReason:_damaged ? Damaged : @"database closed"];
+    return _db != NULL;
+}
 @end
+
+/// The databases of an app that was opened again, until they are closed. Main thread only.
+static dispatch_group_t closing;
 
 static NSMutableDictionary<NSNumber *, VenuleDb *> *openDbs(void) {
     static NSMutableDictionary<NSNumber *, VenuleDb *> *map;
@@ -138,9 +180,12 @@ static void handleDbOpen(PhoneCall *call) {
     NSString *qLabel = [NSString stringWithFormat:@"venule.db.%u", dbId];
     VenuleDb *entry = [[VenuleDb alloc] init];
     entry.queue = dispatch_queue_create(qLabel.UTF8String, DISPATCH_QUEUE_SERIAL);
+    if (!inMemory && ![name containsString:@".damaged"]) entry.path = path;
     openDbs()[@(dbId)] = entry;
+    dispatch_group_t before = closing;
 
     dispatch_async(entry.queue, ^{
+        if (before) dispatch_group_wait(before, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
         sqlite3 *handle = NULL;
         int rc = sqlite3_open_v2(path.UTF8String, &handle,
             SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
@@ -157,6 +202,13 @@ static void handleDbOpen(PhoneCall *call) {
         sqlite3_exec(handle, "PRAGMA foreign_keys = ON;", NULL, NULL, NULL);
         if (!inMemory) sqlite3_exec(handle, "PRAGMA journal_mode = WAL;", NULL, NULL, NULL);
         entry.db = handle;
+        // Notices most damage now, and not with the first write.
+        if (sqlite3_exec(handle, "SELECT count(*) FROM sqlite_master;", NULL, NULL, NULL) != SQLITE_OK) {
+            [entry fail:call];
+            [entry close];
+            dispatch_async(dispatch_get_main_queue(), ^{ [openDbs() removeObjectForKey:@(dbId)]; });
+            return;
+        }
         [call replyWithValues:@[@(dbId).stringValue] body:nil];
     });
 }
@@ -167,10 +219,7 @@ static void handleDbClose(PhoneCall *call) {
     if (!entry) { [call failWithReason:@"database not open"]; return; }
     [openDbs() removeObjectForKey:@(dbId)];
     dispatch_async(entry.queue, ^{
-        if (entry.db) {
-            sqlite3_close_v2(entry.db);
-            entry.db = NULL;
-        }
+        [entry close];
         [call replyWithValues:@[] body:nil];
     });
 }
@@ -181,10 +230,10 @@ static void handleDbRun(PhoneCall *call) {
     NSString *sql = [call arg:1];
     NSData *body = call.body ?: [NSData data];
     dispatch_async(entry.queue, ^{
-        if (!entry.db) { [call failWithReason:@"database closed"]; return; }
+        if (![entry canWork:call]) return;
         sqlite3_stmt *stmt = NULL;
         if (sqlite3_prepare_v2(entry.db, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) {
-            [call failWithReason:sqliteError(entry.db)];
+            [entry fail:call];
             return;
         }
         size_t at = 0;
@@ -198,7 +247,7 @@ static void handleDbRun(PhoneCall *call) {
         do { rc = sqlite3_step(stmt); } while (rc == SQLITE_ROW);
         sqlite3_finalize(stmt);
         if (rc != SQLITE_DONE) {
-            [call failWithReason:sqliteError(entry.db)];
+            [entry fail:call];
             return;
         }
         long long changes = (long long)sqlite3_changes(entry.db);
@@ -213,10 +262,10 @@ static void handleDbQuery(PhoneCall *call) {
     NSString *sql = [call arg:1];
     NSData *body = call.body ?: [NSData data];
     dispatch_async(entry.queue, ^{
-        if (!entry.db) { [call failWithReason:@"database closed"]; return; }
+        if (![entry canWork:call]) return;
         sqlite3_stmt *stmt = NULL;
         if (sqlite3_prepare_v2(entry.db, sql.UTF8String, -1, &stmt, NULL) != SQLITE_OK) {
-            [call failWithReason:sqliteError(entry.db)];
+            [entry fail:call];
             return;
         }
         size_t at = 0;
@@ -269,7 +318,7 @@ static void handleDbQuery(PhoneCall *call) {
         }
         sqlite3_finalize(stmt);
         if (rc != SQLITE_DONE) {
-            [call failWithReason:sqliteError(entry.db)];
+            [entry fail:call];
             return;
         }
         uint32_t countLE = CFSwapInt32HostToLittle(rowCount);
@@ -283,17 +332,14 @@ static void handleDbBatch(PhoneCall *call) {
     if (!entry) return;
     NSData *body = call.body ?: [NSData data];
     dispatch_async(entry.queue, ^{
-        if (!entry.db) { [call failWithReason:@"database closed"]; return; }
+        if (![entry canWork:call]) return;
         const uint8_t *buf = body.bytes;
         size_t len = body.length, at = 0;
         uint32_t stmtCount = 0;
         if (!readU32(buf, len, &at, &stmtCount)) { [call failWithReason:@"malformed batch"]; return; }
 
-        char *beginErr = NULL;
-        if (sqlite3_exec(entry.db, "BEGIN IMMEDIATE;", NULL, NULL, &beginErr) != SQLITE_OK) {
-            NSString *msg = beginErr ? [NSString stringWithUTF8String:beginErr] : sqliteError(entry.db);
-            sqlite3_free(beginErr);
-            [call failWithReason:msg];
+        if (sqlite3_exec(entry.db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) {
+            [entry fail:call];
             return;
         }
         long long totalChanges = 0;
@@ -320,21 +366,22 @@ static void handleDbBatch(PhoneCall *call) {
             if (rc != SQLITE_DONE) { errMsg = sqliteError(entry.db); break; }
             totalChanges += sqlite3_changes(entry.db);
         }
+        if (!errMsg && sqlite3_exec(entry.db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) errMsg = sqliteError(entry.db);
         if (errMsg) {
-            sqlite3_exec(entry.db, "ROLLBACK;", NULL, NULL, NULL);
-            [call failWithReason:errMsg];
-            return;
-        }
-        char *commitErr = NULL;
-        if (sqlite3_exec(entry.db, "COMMIT;", NULL, NULL, &commitErr) != SQLITE_OK) {
-            NSString *msg = commitErr ? [NSString stringWithUTF8String:commitErr] : sqliteError(entry.db);
-            sqlite3_free(commitErr);
-            sqlite3_exec(entry.db, "ROLLBACK;", NULL, NULL, NULL);
-            [call failWithReason:msg];
+            if (entry.foundDamage) [entry setAside]; // That undoes it too.
+            else sqlite3_exec(entry.db, "ROLLBACK;", NULL, NULL, NULL);
+            [call failWithReason:entry.damaged ? Damaged : errMsg];
             return;
         }
         [call replyWithValues:@[@(totalChanges).stringValue] body:nil];
     });
+}
+
+void PhoneDatabaseCloseAll(void) {
+    if (!openDbs().count) return;
+    closing = dispatch_group_create();
+    for (VenuleDb *entry in openDbs().allValues) dispatch_group_async(closing, entry.queue, ^{ [entry close]; });
+    [openDbs() removeAllObjects];
 }
 
 __attribute__((constructor)) static void registerDatabaseServices(void) {
@@ -343,13 +390,8 @@ __attribute__((constructor)) static void registerDatabaseServices(void) {
                                                      queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *note) {
         (void)note;
-        NSDictionary<NSNumber *, VenuleDb *> *all = [openDbs() copy];
-        [openDbs() removeAllObjects];
-        for (VenuleDb *entry in all.allValues) {
-            dispatch_sync(entry.queue, ^{
-                if (entry.db) { sqlite3_close_v2(entry.db); entry.db = NULL; }
-            });
-        }
+        PhoneDatabaseCloseAll();
+        if (closing) dispatch_group_wait(closing, DISPATCH_TIME_FOREVER);
     }];
     PhoneRegister(@"database.open", ^(PhoneCall *call) { handleDbOpen(call); });
     PhoneRegister(@"database.close", ^(PhoneCall *call) { handleDbClose(call); });
