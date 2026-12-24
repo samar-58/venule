@@ -123,6 +123,17 @@ export async function upgradeProject({ toolRoot, root, version, dryRun }: Upgrad
     }
   }
 
+  // An app that is a workspace has the compiler's version there, for all its packages.
+  const workspace = join(root, "workspace.blood");
+  if (await isFile(workspace)) {
+    const [current, next] = [await readText(workspace), parseBloodPackage(await readText(join(toolRoot, "package.blood"))).toolchain];
+    const content = current.replace(/^(?!\s*\/\/)(.*?\btoolchain\s*:\s*)"[^"]*"/m, `$1"${next}"`);
+    if (content !== current) {
+      updated.push("workspace.blood");
+      writes.push({ path: "workspace.blood", content });
+    }
+  }
+
   const shipped = new Set(templates.map(({ path }) => path));
   for (const [path, hash] of Object.entries(record?.files ?? {})) {
     if (shipped.has(path) || !(await isFile(join(root, path)))) continue;

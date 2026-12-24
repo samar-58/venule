@@ -1,8 +1,9 @@
 /** Finds the Blood compiler, and fetches what an app needs before its first build. */
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { resolveLockedUiPackage } from "./android.ts";
-import { parseBloodPackage } from "./manifest.ts";
+import { parseLockedBloodDeps } from "./android.ts";
+import { appToolchain } from "./packages.ts";
 import { isFile, readText, run, which } from "./sys.ts";
 
 /** $BLOOD_BIN, then PATH, then where Blood installs itself, which many shells don't have on PATH. */
@@ -20,7 +21,7 @@ export interface CompilerStatus {
 }
 
 export async function compilerStatus(root: string): Promise<CompilerStatus> {
-  const wanted = parseBloodPackage(await readText(join(root, "package.blood"))).toolchain ?? "latest";
+  const wanted = (await appToolchain(root)) ?? "latest";
   const path = await findBlood();
   const said = path === null ? null : await run([path, "--version"], { cwd: root }).catch(() => null);
   const version = /^blood (\S+)/.exec(said?.stdout ?? "")?.[1] ?? null;
@@ -40,7 +41,9 @@ export async function missingBlood(root: string): Promise<string> {
 
 /** Downloads the locked packages if this app hasn't been built on this machine yet. Throws the compiler's message. */
 export async function fetchPackages(root: string, compiler: string): Promise<void> {
-  if ((await resolveLockedUiPackage(root)) !== null) return;
+  const locked = parseLockedBloodDeps(await readText(join(root, "package.lock")));
+  const caches = [join(root, ".blood"), ...(process.env.BLOOD_CACHE ? [process.env.BLOOD_CACHE] : []), join(homedir(), ".cache/blood")];
+  if (locked.length > 0 && locked.every(({ hash }) => caches.some((cache) => existsSync(join(cache, "pkgs", hash))))) return;
   const { stdout, stderr, exitCode } = await run([compiler, "pkg", "fetch"], { cwd: root });
   if (exitCode !== 0) throw new Error(`Couldn't download the app's packages.\n${stderr.trim() || stdout.trim()}`);
 }

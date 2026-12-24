@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { zip } from "./archive.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
+import { appToolchain, copyWorkspace, packageLists } from "./packages.ts";
 import { type Env, readJson, readText, run, which, writeText } from "./sys.ts";
 
 export interface AndroidHostConfig {
@@ -562,7 +563,8 @@ export async function copyAndroidAppSources(
       await cp(join(root, sourceRoot, directory, source), join(stageDir, "src", directory, source));
     }
   }
-  return { entry, toolchain: pkg.toolchain ?? "0.0.20" };
+  await copyWorkspace(root, stageDir);
+  return { entry, toolchain: (await appToolchain(root)) ?? "0.0.20" };
 }
 
 /** Compiles everything in hosts/android/java into `outDir`/classes.dex. */
@@ -674,6 +676,7 @@ export async function stageAndroidCdylibPackage(
   }
 
   await cp(join(root, "package.lock"), join(stageDir, "package.lock"), { force: true });
+  const packageBlood = await readText(join(root, "package.blood"));
 
   const symbolsList = [...config.exports, "JNI_OnLoad", "venule_on_load"].map((symbol) => `                "${symbol}",`).join("\n");
   const sourcesList = sources.map((source) => `                    "${source}",`).join("\n");
@@ -682,18 +685,12 @@ export async function stageAndroidCdylibPackage(
   const manifestContent = [
     "Package {",
     `    name: "venule-android"`,
-    `    toolchain: "${toolchain}"`,
+    // A workspace says it for all its packages.
+    ...((await pathExists(join(stageDir, "workspace.blood"))) ? [] : [`    toolchain: "${toolchain}"`]),
     `    src: "src"`,
     `    entry: "${entry}"`,
-    "    deps: [",
-    "        Dep {",
-    `            name: "ui"`,
-    "            source: .Blood",
-    "            allow_ffi: true",
-    `            allow_callbacks: ["blood_ui_live_relayout_cb"]`,
-    "        }",
-    `        Dep { name: "ui.android", source: .Blood, allow_ffi: true }`,
-    "    ]",
+    // The app's own packages, just as it asks for them. They have to match package.lock, which is copied too.
+    ...packageLists(packageBlood),
     "    ffi: .Some {",
     "        value: Ffi {",
     "            symbols: [",

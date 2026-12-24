@@ -28,6 +28,7 @@ import { librariesFolder, NATIVE } from "./libraries.ts";
 import { prepareAndroidLibraries } from "./libraries_android.ts";
 import { prepareIosLibraries } from "./libraries_ios.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
+import { workspacePackages } from "./packages.ts";
 import { readText, run, writeText } from "./sys.ts";
 
 export type DevPlatform = "ios" | "android";
@@ -204,14 +205,15 @@ export async function runDev(options: DevOptions): Promise<void> {
   const source = parseBloodPackage(await readText(join(options.root, "package.blood"))).src ?? "examples";
   const outside = [NATIVE, relative(options.root, await librariesFolder(options.root))].filter((folder) => existsSync(join(options.root, folder)));
   const watchers = [
-    watch(join(options.root, source), { recursive: true }, (_event, name) => {
+    ...[source, ...(await workspacePackages(options.root))].map((folder) => watch(join(options.root, folder), { recursive: true }, (_event, name) => {
       if (!name?.endsWith(".blood") || name.endsWith("_tests.blood")) return;
       changed = true;
       wake();
-    }),
+    })),
     watch(options.root, (_event, name) => {
-      if (name !== "venule.toml") return;
-      nativeChanges.add(name); // What it declares is part of the installed app too.
+      // What it declares is part of the installed app too, and Android builds have a copy of the other two.
+      if (name === null || !["venule.toml", "package.blood", "workspace.blood"].includes(name)) return;
+      nativeChanges.add(name);
       wake();
     }),
     ...(existsSync(join(options.root, "assets")) ? [watch(join(options.root, "assets"), { recursive: true }, (_event, name) => {

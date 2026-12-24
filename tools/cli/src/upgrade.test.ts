@@ -136,3 +136,15 @@ test("an app with a manifest of its own still builds after the upgrade", async (
   expect((await validateAndroidHost(app)).errors).toEqual([]);
   expect(await readText(join(app, MERGE_FOLDER, "hosts/android/AndroidManifest.xml"))).toContain("android.permission.INTERNET");
 });
+
+test("moves the compiler's version in the workspace, for an app that has one", async () => {
+  const own = await readText(join(app, "package.blood"));
+  await writeText(join(app, "package.blood"), own.replace(/^\s*toolchain:.*\n/m, ""));
+  await writeText(join(app, "workspace.blood"), '// toolchain: "1"\nWorkspace { toolchain: "0.0.19", members: [".", "packages/*"] }\n');
+  await edit(framework, "ios/main.m", "// new");
+  const { updated, merge } = await upgrade();
+  expect(updated).toContain("workspace.blood");
+  expect(merge).toEqual([]);
+  expect(await readText(join(app, "workspace.blood"))).toBe(`// toolchain: "1"\nWorkspace { toolchain: "${parseBloodPackage(own).toolchain}", members: [".", "packages/*"] }\n`);
+  expect(await readText(join(app, "package.blood"))).not.toContain("toolchain");
+});

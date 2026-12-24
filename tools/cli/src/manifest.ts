@@ -474,7 +474,7 @@ export function parseToolchainManifest(text: string): ToolchainManifest {
 }
 
 /** Strips `//` line comments outside double-quoted strings in Blood manifest syntax. */
-function stripBloodComments(text: string): string {
+export function stripBloodComments(text: string): string {
   const out: string[] = [];
   for (const line of text.split(/\r?\n/)) {
     let inString = false;
@@ -522,6 +522,13 @@ function extractBalancedBlock(text: string, startIndex: number, open: string, cl
     }
   }
   return null;
+}
+
+/** What is inside one of the lists of a `package.blood`, such as `deps`, as it is written there. Null when it has none. */
+export function bloodPackageList(text: string, name: string): string | null {
+  const clean = stripBloodComments(text);
+  const at = clean.search(new RegExp(`\\b${name}\\s*:\\s*\\[`));
+  return at < 0 ? null : extractBalancedBlock(clean, at, "[", "]");
 }
 
 /** Parses `package.blood` ignoring comments and nested dep fields. */

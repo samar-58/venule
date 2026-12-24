@@ -409,6 +409,13 @@ and native/ios/Info.plist (merged into the app's) and resources/ (copied into th
     linker_flags = ["-lsqlite3"]
 The first build downloads them and writes libraries.lock. Commit it: later builds use exactly those files, without a network.
 
+## Packages of Blood code
+    blood pkg add csv
+is all it takes, for one of Blood's own or one from git. For packages in the app's folder, write a workspace.blood beside
+package.blood and move the toolchain line there:
+    Workspace { toolchain: "0.0.20", members: [".", "packages/*"] }
+Such packages can't use \`venule.\` names. Code that talks to the phone belongs in the app, or in a library like this:
+
 ## A library to share
 A folder with library.toml, Blood files in a namespace of their own, and android/ and ios/ laid out like native/ above.
     [library]
