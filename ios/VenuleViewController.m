@@ -679,7 +679,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         _clockSynced = YES;
         _clockOffsetMs = offsetMs;
     }
-    uint32_t requests = blood_ios_event(handle, kind, mods, a, b, nowNs, reduceMotion, text.bytes, text.length);
+    // The clock runs the app's code as well, and another call would clear what went wrong in it.
+    uint32_t requests = blood_last_trap_code() ? 0 : blood_ios_event(handle, kind, mods, a, b, nowNs, reduceMotion, text.bytes, text.length);
     if ([active objectForKey:key] == self) [active removeObjectForKey:key];
     _inFlight = NO;
     if (blood_last_trap_code()) { [self fail]; return NO; }
