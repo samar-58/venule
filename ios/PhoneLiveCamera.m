@@ -670,27 +670,27 @@ static void scan(PhoneCall *call) {
     [call sendValues:[@[@"reading"] arrayByAddingObjectsFromArray:kinds] body:nil];
 }
 
-static void withCamera(NSString *service, void (^work)(VenuleLiveCamera *camera, PhoneCall *call)) {
-    PhoneRegister(service, ^(PhoneCall *call) {
+static PhoneService withCamera(void (^work)(VenuleLiveCamera *camera, PhoneCall *call)) {
+    return ^(PhoneCall *call) {
         if (g_camera) work(g_camera, call);
         else [call failWithReason:@"no camera open"];
-    });
+    };
 }
 
 __attribute__((constructor)) static void registerLiveCamera(void) {
     PhoneRegister(@"live_camera.open", ^(PhoneCall *call) { openCamera(call); });
     PhoneRegister(@"live_camera.scan", ^(PhoneCall *call) { scan(call); });
-    withCamera(@"live_camera.photo", ^(VenuleLiveCamera *camera, PhoneCall *call) { [camera takePhoto:call]; });
-    withCamera(@"live_camera.torch", ^(VenuleLiveCamera *camera, PhoneCall *call) { [camera torch:call]; });
-    withCamera(@"live_camera.zoom", ^(VenuleLiveCamera *camera, PhoneCall *call) { [camera zoom:call]; });
-    withCamera(@"live_camera.focus", ^(VenuleLiveCamera *camera, PhoneCall *call) { [camera focus:call]; });
-    withCamera(@"live_camera.stop", ^(VenuleLiveCamera *camera, PhoneCall *call) { [camera stopFilm:call]; });
-    withCamera(@"live_camera.record", ^(VenuleLiveCamera *camera, PhoneCall *call) {
+    PhoneRegister(@"live_camera.photo", withCamera(^(VenuleLiveCamera *camera, PhoneCall *call) { [camera takePhoto:call]; }));
+    PhoneRegister(@"live_camera.torch", withCamera(^(VenuleLiveCamera *camera, PhoneCall *call) { [camera torch:call]; }));
+    PhoneRegister(@"live_camera.zoom", withCamera(^(VenuleLiveCamera *camera, PhoneCall *call) { [camera zoom:call]; }));
+    PhoneRegister(@"live_camera.focus", withCamera(^(VenuleLiveCamera *camera, PhoneCall *call) { [camera focus:call]; }));
+    PhoneRegister(@"live_camera.stop", withCamera(^(VenuleLiveCamera *camera, PhoneCall *call) { [camera stopFilm:call]; }));
+    PhoneRegister(@"live_camera.record", withCamera(^(VenuleLiveCamera *camera, PhoneCall *call) {
         // Asked again after the answer: by then the camera may be closed, or busy.
         (void)camera;
         askFor(AVMediaTypeAudio, call, ^{
             if (g_camera) [g_camera record:call];
             else [call failWithReason:@"no camera open"];
         });
-    });
+    }));
 }

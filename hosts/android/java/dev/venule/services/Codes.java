@@ -18,7 +18,7 @@ final class Codes {
     static final class Code {
         /** As in examples/host/live_camera.blood. A UPC-A code is an "ean-13" with a 0 in front. */
         final String kind, text;
-        /** Four corners in the picture's pixels: x, y, x, y and so on. */
+        /** Four corners in the picture's pixels: x, y, x, y and so on. A barcode's are those of an upright box around it. */
         final float[] corners;
         Code(String kind, String text, float[] corners) { this.kind = kind; this.text = text; this.corners = corners; }
     }
@@ -845,8 +845,7 @@ final class Codes {
 
         private static final class Votes {
             int lines;
-            float far;
-            final float[] corners = new float[8];
+            float left = Float.MAX_VALUE, top = left, right = -left, bottom = -left; // Around them all.
         }
 
         private final byte[] grey;
@@ -895,20 +894,16 @@ final class Codes {
             for (Map.Entry<String, Votes> entry : votes.entrySet()) {
                 Votes mine = entry.getValue();
                 boolean best = mine.lines >= LINES_THAT_AGREE;
-                for (Votes other : votes.values()) if (other != mine && near(mine, other) && other.lines * 4 > mine.lines) best = false;
+                for (Votes other : votes.values()) if (other != mine && overlap(mine, other) && other.lines * 4 > mine.lines) best = false;
                 if (!best) continue;
                 int space = entry.getKey().indexOf(' ');
-                out.add(new Code(entry.getKey().substring(0, space), entry.getKey().substring(space + 1), mine.corners));
+                float[] corners = {mine.left, mine.top, mine.right, mine.top, mine.right, mine.bottom, mine.left, mine.bottom};
+                out.add(new Code(entry.getKey().substring(0, space), entry.getKey().substring(space + 1), corners));
             }
             return out;
         }
 
-        private static boolean near(Votes a, Votes b) {
-            float ax = 0, ay = 0, bx = 0, by = 0;
-            for (int i = 0; i < 8; i += 2) { ax += a.corners[i] / 4; ay += a.corners[i + 1] / 4; bx += b.corners[i] / 4; by += b.corners[i + 1] / 4; }
-            double wide = Math.hypot(a.corners[0] - a.corners[2], a.corners[1] - a.corners[3]);
-            return Math.hypot(ax - bx, ay - by) < wide * 0.6;
-        }
+        private static boolean overlap(Votes a, Votes b) { return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }
 
         private void line(float x, float y, float dx, float dy) {
             // A few pixels across the line, too, which takes out some noise.
@@ -943,12 +938,11 @@ final class Codes {
         private void vote(String code, float x, float y, float endX, float endY) {
             Votes mine = votes.get(code);
             if (mine == null) votes.put(code, mine = new Votes());
-            float[] at = mine.corners;
-            if (mine.lines++ == 0) { at[0] = x; at[1] = y; at[2] = endX; at[3] = endY; }
-            float far = (float) Math.hypot(x - at[0], y - at[1]);
-            if (far < mine.far) return;
-            mine.far = far;
-            at[4] = endX; at[5] = endY; at[6] = x; at[7] = y;
+            mine.lines++;
+            mine.left = Math.min(mine.left, Math.min(x, endX));
+            mine.top = Math.min(mine.top, Math.min(y, endY));
+            mine.right = Math.max(mine.right, Math.max(x, endX));
+            mine.bottom = Math.max(mine.bottom, Math.max(y, endY));
         }
 
         private int pixel(int x, int y) {
