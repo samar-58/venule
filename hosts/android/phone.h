@@ -29,8 +29,8 @@ void phone_fail(PhoneCall *call, const char *reason);
 /// call being finished, now or later. Set it before anything else can finish the call.
 void phone_on_cancel(PhoneCall *call, void (*cancel)(PhoneCall *call));
 
-/// Runs `work` on a new thread with JNI attached. Any Java exception it leaves is cleared.
-/// Fails the call if no thread can start.
+/// Runs `work` on the bounded background worker pool with JNI attached. Any Java exception it leaves
+/// is cleared. Fails the call if no worker can start or memory runs out.
 void phone_in_background(PhoneCall *call, void (*work)(JNIEnv *env, PhoneCall *call));
 
 /// Runs `work(data)` on the UI thread soon.
@@ -82,8 +82,21 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen);
 
 // ---- Between phone.c and phone_java.c -------------------------------------------------------------
 
+/// Opaque non-zero call identifier safe to pass across JNI instead of a raw pointer.
+uint64_t phone_call_id(const PhoneCall *call);
+
+/// Marks `call` as owned by Java so library reload cleanup can release abandoned calls cleanly.
+void phone_mark_java_owned(PhoneCall *call);
+
+/// Releases all active Java-owned calls without replying (called when dev.bloodmobile.Native resets).
+void phone_abandon_java_calls(void);
+
 /// Starts a service written in Java. `args` is still packed.
 void phone_java_start(PhoneCall *call, const char *service, const uint8_t *args, size_t args_length);
 
 /// Like `phone_reply` and friends for a reply that is already packed. Takes `bytes`.
 void phone_reply_packed(PhoneCall *call, PhoneState state, uint8_t *bytes, size_t length);
+
+/// Resolves `call_id` in the active handle table and delivers a packed reply. Ignores stale or
+/// already-finished ids cleanly (still freeing `bytes`), eliminating pointer-as-jlong UAF hazards.
+void phone_reply_by_id(uint64_t call_id, PhoneState state, uint8_t *bytes, size_t length);

@@ -74,11 +74,11 @@ uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t len
 
 // ---- Native methods -----------------------------------------------------------------------------
 
-static void native_reply(JNIEnv *env, jclass type, jlong call, jint state, jbyteArray packed) {
+static void native_reply(JNIEnv *env, jclass type, jlong call_id, jint state, jbyteArray packed) {
     (void)type;
     size_t length = 0u;
     uint8_t *bytes = jni_copy_bytes(env, packed, &length);
-    phone_reply_packed((PhoneCall *)(intptr_t)call, (PhoneState)state, bytes, bytes != NULL ? length : 0u);
+    phone_reply_by_id((uint64_t)call_id, (PhoneState)state, bytes, bytes != NULL ? length : 0u);
 }
 
 /// A u32 count, the elements, then the text their labels and values are offsets into.
@@ -139,6 +139,7 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
         g_font = (*env)->GetStaticMethodID(env, native, "font", "(I)Landroid/graphics/Typeface;");
         jmethodID loaded = (*env)->GetStaticMethodID(env, native, "loaded", "()V");
         if (!(*env)->ExceptionCheck(env)) {
+            phone_abandon_java_calls();
             (*env)->CallStaticVoidMethod(env, native, loaded);
             g_native = (*env)->NewGlobalRef(env, native);
         }
@@ -156,7 +157,7 @@ jobject blood_mobile_font(JNIEnv *env, uint32_t slot) {
 static void cancel(PhoneCall *call) {
     ANativeActivity *activity = phone_activity();
     if (activity == NULL) return;
-    (*activity->env)->CallStaticVoidMethod(activity->env, g_native, g_cancel, (jlong)(intptr_t)call);
+    (*activity->env)->CallStaticVoidMethod(activity->env, g_native, g_cancel, (jlong)phone_call_id(call));
     phone_jni_clear_exception(activity->env);
 }
 
@@ -174,10 +175,12 @@ void phone_java_start(PhoneCall *call, const char *service, const uint8_t *args,
         phone_jni_clear_exception(env);
         phone_fail(call, "out of memory");
     } else {
-        // Java now owns the call and may finish it before this returns.
+        // Java receives an opaque monotonic id; it may finish the call before this returns.
+        uint64_t call_id = phone_call_id(call);
+        phone_mark_java_owned(call);
         phone_on_cancel(call, cancel);
-        (*env)->CallStaticVoidMethod(env, g_native, g_start, (jlong)(intptr_t)call, name, java_args, java_body);
-        phone_jni_clear_exception(env);
+        (*env)->CallStaticVoidMethod(env, g_native, g_start, (jlong)call_id, name, java_args, java_body);
+        if (phone_jni_clear_exception(env)) phone_reply_by_id(call_id, PHONE_FAILED, NULL, 0u);
     }
     (void)(*env)->PopLocalFrame(env, NULL);
 }

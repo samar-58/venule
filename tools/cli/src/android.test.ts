@@ -298,4 +298,22 @@ describe("Android host integration", () => {
     expect(payload.hosts.android.renderer).toBe("blood.pkg.ui.android.vulkan");
     expect(payload.hosts.android.activityClass).toBe("dev.bloodmobile.BloodActivity");
   });
+
+  test("hardens the Android native/JNI boundary with opaque call handles and a bounded worker pool", async () => {
+    const [phoneC, phoneJavaC] = await Promise.all([
+      Bun.file(join(root, "hosts/android/phone.c")).text(),
+      Bun.file(join(root, "hosts/android/phone_java.c")).text(),
+    ]);
+    // Never cast raw native pointers across JNI.
+    expect(phoneJavaC).not.toContain("(PhoneCall *)(intptr_t)");
+    expect(phoneJavaC).not.toContain("(jlong)(intptr_t)call");
+    expect(phoneJavaC).toContain("phone_call_id(call)");
+    expect(phoneJavaC).toContain("phone_reply_by_id(");
+    expect(phoneJavaC).toContain("phone_abandon_java_calls()");
+
+    // Use a bounded reusable worker pool instead of spawning an unbounded thread per request.
+    expect(phoneC).toContain("PHONE_WORKER_COUNT");
+    expect(phoneC).toContain("pthread_cond_wait");
+    expect(phoneC).toContain("phone_reply_by_id(");
+  });
 });

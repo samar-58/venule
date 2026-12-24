@@ -43,7 +43,7 @@ uint32_t blood_mobile_set_image(uint32_t image, const uint8_t *rgba, size_t leng
         }
         return 0u;
     }
-    if (width == 0u || height == 0u || width > 16384u || height > 16384u) return 0u;
+    if (width == 0u || height == 0u || width > 16384u || height > 16384u || (size_t)width > SIZE_MAX / 4u / (size_t)height) return 0u;
     size_t size = (size_t)width * height * 4u;
     if (length < size) return 0u;
     for (uint32_t i = 0u; image == 0u && i < MAX_PICTURES; i += 1u) {
@@ -238,7 +238,8 @@ static bool create_pipeline(Shapes *s, VkRenderPass render_pass) {
         attributes[i] = (VkVertexInputAttributeDescription){
             i, 0u, i == 8u ? VK_FORMAT_R32G32B32A32_UINT : VK_FORMAT_R32G32B32A32_SFLOAT, i * 16u };
     }
-    static_assert(sizeof(Shape) == 9u * 16u && offsetof(Shape, meta) == 8u * 16u, "Shape must match the attributes");
+    static_assert(sizeof(Shape) == 9u * 16u, "Shape size must match the attributes");
+    static_assert(offsetof(Shape, meta) == 8u * 16u, "Shape.meta offset must match the attributes");
     const VkVertexInputBindingDescription binding = { 0u, sizeof(Shape), VK_VERTEX_INPUT_RATE_INSTANCE };
     const VkPipelineVertexInputStateCreateInfo input = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
