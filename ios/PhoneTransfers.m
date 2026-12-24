@@ -92,7 +92,9 @@ static int64_t parseContentRangeTotal(NSString *header) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSDictionary *attrs = [fm attributesOfItemAtPath:tr.partURL.path error:nil];
     uint64_t existing = attrs ? [attrs[NSFileSize] unsignedLongLongValue] : 0;
-    if (existing > tr.limit) {
+    // Without a validator nothing says that the rest still belongs to this part.
+    NSString *validator = [NSString stringWithContentsOfURL:tr.metaURL encoding:NSUTF8StringEncoding error:nil];
+    if (existing > tr.limit || !validator.length) {
         [fm removeItemAtURL:tr.partURL error:nil];
         [fm removeItemAtURL:tr.metaURL error:nil];
         existing = 0;
@@ -103,8 +105,7 @@ static int64_t parseContentRangeTotal(NSString *header) {
     tr.writeBody = NO;
     if (existing > 0) {
         [req setValue:[NSString stringWithFormat:@"bytes=%llu-", existing] forHTTPHeaderField:@"Range"];
-        NSString *validator = [NSString stringWithContentsOfURL:tr.metaURL encoding:NSUTF8StringEncoding error:nil];
-        if (validator.length) [req setValue:validator forHTTPHeaderField:@"If-Range"];
+        [req setValue:validator forHTTPHeaderField:@"If-Range"];
     }
     NSURLSessionDataTask *task = [_session dataTaskWithRequest:req];
     _tasks[@(task.taskIdentifier)] = tr;
@@ -248,6 +249,7 @@ didReceiveResponse:(NSURLResponse *)response
 
     NSString *validator = [http valueForHTTPHeaderField:@"ETag"] ?: [http valueForHTTPHeaderField:@"Last-Modified"];
     if (validator.length) [validator writeToURL:tr.metaURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    else [NSFileManager.defaultManager removeItemAtURL:tr.metaURL error:nil];
 
     NSFileManager *fm = NSFileManager.defaultManager;
     if (!resuming || ![fm fileExistsAtPath:tr.partURL.path]) {
