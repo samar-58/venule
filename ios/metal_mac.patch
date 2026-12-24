@@ -1,0 +1,13 @@
+Keeps centred and right-aligned paragraphs of right-to-left text in their box. Applied to the pinned ui package by ios/build.sh.
+--- a/metal_mac.m
++++ b/metal_mac.m
+@@ -3537,7 +3537,8 @@
+                         CTLineRef ln = (CTLineRef)CFArrayGetValueAtIndex(lines, first + li);
+                         float bx = tr->rect[0] + (float)origins[li].x;
+                         if (al == 1u || al == 2u) {
+-                            bx += (float)CTLineGetPenOffsetForFlush(ln, al == 1u ? 0.5 : 1.0, (double)tr->rect[2]);
++                            // Not from where the frame put it: right-to-left lines are at its right already.
++                            bx = tr->rect[0] + (float)CTLineGetPenOffsetForFlush(ln, al == 1u ? 0.5 : 1.0, (double)tr->rect[2]);
+                         }
+                         float by = tr->rect[1] + tr->rect[3] - (float)origins[li].y;
+                         ok = emit_ct_line_glyphs(m, ln, tr->size_milli, tr->face, bx, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count);

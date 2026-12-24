@@ -38,7 +38,7 @@ describe("venule CLI", () => {
       expect(doctor).toMatchObject({ ok: true, project: "sample-app" });
 
       // Everything ios/build.sh and the Android stage read has to be in the scaffold.
-      for (const path of ["ios/main.m", "ios/Info.plist", "examples/sample_app/ios.blood", "hosts/android/app_host.c", "hosts/android/bench_trace.h", "examples/host/typing.blood", "hosts/android/vulkan_android.patch", "hosts/android/dev/loader.c"]) {
+      for (const path of ["ios/main.m", "ios/Info.plist", "ios/metal_mac.patch", "examples/sample_app/ios.blood", "hosts/android/app_host.c", "hosts/android/bench_trace.h", "examples/host/typing.blood", "hosts/android/vulkan_android.patch", "hosts/android/dev/loader.c"]) {
         expect(firstPayload.files).toContain(path);
       }
       expect(await Bun.file(join(first, "ios/Info.plist")).text()).toContain("dev.venule.sample-app");

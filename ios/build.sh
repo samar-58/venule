@@ -89,6 +89,16 @@ quietly() {
     fi
 }
 
+# The pinned renderer with our own corrections, as hosts/android/*.patch has for Android. The package stays as it is.
+patch_renderer() {
+    cp "$ui_package/mac/metal_mac.m" "$1/metal_mac.m"
+    chmod u+w "$1/metal_mac.m" # The package cache is read-only.
+    quietly patch -s "$1/metal_mac.m" "$root/ios/metal_mac.patch" || {
+        echo "ios/metal_mac.patch does not fit the locked ui package." >&2
+        exit 1
+    }
+}
+
 build_archive() {
     out=$1
     compiler=${BLOOD_BIN:-}
@@ -254,10 +264,11 @@ uint64_t blood_last_trap_code(void) { return 0; }
 const char *blood_last_trap_msg(void) { return ""; }
 int main(void) { return 0; }
 EOF_CHECK
+        patch_renderer "$tmp"
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang $clang_args \
             -I "$tmp" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
-            "$tmp/ios_host_check.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$root/ios/swift/PhoneSwift.m" "$ui_package/mac/metal_mac.m" \
+            "$tmp/ios_host_check.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$root/ios/swift/PhoneSwift.m" "$tmp/metal_mac.m" \
             $frameworks -o "$tmp/venule-ios-host-check"
         # And once more as an app that declares nothing builds it. App Review would turn that app down for any of
         # these, so a new file that uses one needs an #if VENULE_WITHOUT_... around it, as in PhoneServices.h.
@@ -310,7 +321,8 @@ EOF_STUB
         # The ui package is in the shared cache at an app's first build and in its .blood later. Debug information, and
         # the id made from it, get one name for both.
         objects=
-        set -- "$root/ios/main.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m"
+        patch_renderer "$tmp"
+        set -- "$root/ios/main.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$tmp/metal_mac.m"
         if [ "$mode" = dev ]; then set -- "$@" "$root/ios/VenuleDev.m"; fi
         for source in "$@"; do
             object="$tmp/$(basename "$source" .m).o"
