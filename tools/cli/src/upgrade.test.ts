@@ -2,8 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cp, mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { validateAndroidHost } from "./android.ts";
 import { scaffoldProject } from "./init.ts";
 import { parseBloodPackage } from "./manifest.ts";
+import { sha256 } from "./record.ts";
 import { isFile, readText, writeText } from "./sys.ts";
 import { MERGE_FOLDER, upgradeProject } from "./upgrade.ts";
 
@@ -88,4 +90,49 @@ test("leaves differing files alone in an app with no record of what was written"
   await edit(app, "ios/main.m", "// mine");
   expect(await upgrade()).toMatchObject({ from: null, updated: [], merge: ["ios/main.m"] });
   expect(await readText(join(app, "ios/main.m"))).toEndWith("// mine\n");
+});
+
+/** Gives the app the framework's manifests as they were when permissions still lived there. */
+async function beforeVenuleToml(change: (xml: string) => string = (xml) => xml) {
+  const manifest = join(app, "hosts/android/AndroidManifest.xml");
+  const plist = join(app, "ios/Info.plist");
+  const xml = (await readText(manifest)).replace(/<uses-sdk[^>]*>\n/, (sdk) => `${sdk.replace("36", "35")}
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Uncomment what the app uses. Without these, requests for the camera, location or microphone are denied.
+    <uses-permission android:name="android.permission.CAMERA" />
+    -->
+`);
+  const info = (await readText(plist)).replace("</dict>\n</plist>", "    <key>NSCameraUsageDescription</key><string>This app uses the camera to take photos.</string>\n</dict>\n</plist>");
+  const record = JSON.parse(await readText(join(app, "framework.lock"))) as { files: Record<string, string> };
+  record.files["hosts/android/AndroidManifest.xml"] = sha256(xml);
+  record.files["ios/Info.plist"] = sha256(info);
+  await writeText(join(app, "framework.lock"), JSON.stringify(record));
+  await writeText(manifest, change(xml));
+  await writeText(plist, info);
+  await writeText(join(app, "venule.toml"), (await readText(join(app, "venule.toml"))).replace(/^permissions = .*\n/m, "").replace("[targets.ios.permissions]\n", ""));
+  return { manifest, plist };
+}
+
+test("an app from before venule.toml had permissions keeps the ones it has, and no others", async () => {
+  const { manifest, plist } = await beforeVenuleToml();
+  expect(await upgrade()).toMatchObject({ updated: ["hosts/android/AndroidManifest.xml"], merge: [] });
+  const xml = await readText(manifest);
+  expect([...xml.matchAll(/<uses-permission android:name="([^"]+)"/g)].map((match) => match[1])).toEqual(["android.permission.INTERNET", "android.permission.VIBRATE"]);
+  expect(xml).toContain('android:targetSdkVersion="36"');
+  expect(await readText(plist)).toContain("<key>NSCameraUsageDescription</key>");
+  expect(await upgrade()).toMatchObject({ updated: [], merge: [] });
+
+  // Once venule.toml has a list, the framework's files go back to having none.
+  await writeText(join(app, "venule.toml"), `${await readText(join(app, "venule.toml"))}permissions = ["camera"]\n`);
+  expect(await upgrade()).toMatchObject({ updated: ["hosts/android/AndroidManifest.xml"] });
+  expect(await readText(manifest)).not.toContain("<uses-permission");
+});
+
+test("an app with a manifest of its own still builds after the upgrade", async () => {
+  const { manifest } = await beforeVenuleToml((xml) => xml.replace("</manifest>", "    <!-- mine -->\n</manifest>"));
+  expect(await upgrade()).toMatchObject({ merge: ["hosts/android/AndroidManifest.xml"] });
+  expect(await readText(manifest)).toContain("<!-- mine -->");
+  expect((await validateAndroidHost(app)).errors).toEqual([]);
+  expect(await readText(join(app, MERGE_FOLDER, "hosts/android/AndroidManifest.xml"))).toContain("android.permission.INTERNET");
 });

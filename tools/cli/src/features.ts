@@ -1,0 +1,249 @@
+/**
+ * What each phone feature has to be declared as, and which features an app uses. The builds declare from this
+ * what the system gives without asking, and refuse to build when the app forgot what people are asked for.
+ */
+import { readdir } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
+import { type MobileManifest, parseBloodPackage } from "./manifest.ts";
+import { readText } from "./sys.ts";
+
+const PERMISSION = "android.permission.";
+const SERVICES = "dev.venule.services.";
+
+const JOB = `android:permission="${PERMISSION}BIND_JOB_SERVICE"`;
+const service = (name: string, attributes: string) =>
+  `        <service android:name="${SERVICES}${name}" ${attributes} android:exported="false" />`;
+
+/** Hears a restart and a changed clock, to set alarms again. The names must match Notifications.java. */
+export const NOTIFICATION_RECEIVER = `        <receiver
+            android:name="${SERVICES}Notifications$Receiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>`;
+
+export interface Feature {
+  readonly name: string;
+  /** The requests in examples/host that need it. */
+  readonly services: RegExp;
+  /** Calls that only need it with some arguments. */
+  readonly calls?: RegExp;
+  readonly android?: {
+    /** What the app asks its user for. One of them is enough. The app declares these itself. */
+    readonly asks?: readonly string[];
+    /** What to call it under `permissions`. */
+    readonly key?: string;
+    /** Given without asking, so the build declares them. */
+    readonly permissions?: readonly string[];
+    /** Hardware a permission would otherwise make Google Play insist on. */
+    readonly hardware?: readonly string[];
+    readonly component?: string;
+  };
+  readonly ios?: {
+    /** The Info.plist key for the reason people read, and its name in venule.toml. */
+    readonly reason?: string;
+    readonly key?: string;
+    readonly backgroundMode?: string;
+    /** `VENULE_WITHOUT_<this>` keeps the code out of the app. See ios/PhoneServices.h. */
+    readonly code?: string;
+  };
+}
+
+const asked = (name: string) => new RegExp(String.raw`permissions?[._](?:status|request)\W[^)]*(?:\.${name}\b|"${name.toLowerCase()}")`);
+
+export const FEATURES = {
+  camera: {
+    name: "the camera", services: /^camera\.take$/, calls: asked("Camera"),
+    android: { asks: ["CAMERA"], key: "camera", hardware: ["camera", "camera.autofocus"] },
+    ios: { reason: "NSCameraUsageDescription", key: "camera", code: "CAMERA" },
+  },
+  location: {
+    name: "location", services: /^location\./, calls: asked("Location"),
+    android: { asks: ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"], key: "location", hardware: ["location", "location.gps"] },
+    ios: { reason: "NSLocationWhenInUseUsageDescription", key: "location", code: "LOCATION" },
+  },
+  // The compass comes from Core Location, and Apple wants a reason from every app with that in it.
+  heading: {
+    name: "the compass", services: /^$/, calls: /\bwatch_motion\s*\([^)]*\.Heading\b/,
+    ios: { reason: "NSLocationWhenInUseUsageDescription", key: "location" },
+  },
+  microphone: {
+    name: "the microphone", services: /^sound\.record$/, calls: asked("Microphone"),
+    android: { asks: ["RECORD_AUDIO"], key: "microphone", hardware: ["microphone"] },
+    ios: { reason: "NSMicrophoneUsageDescription", key: "microphone", code: "MICROPHONE" },
+  },
+  notifications: {
+    name: "notifications", services: /^notifications\.schedule/, calls: asked("Notifications"),
+    android: { asks: ["POST_NOTIFICATIONS"], key: "notifications", permissions: ["RECEIVE_BOOT_COMPLETED"], component: NOTIFICATION_RECEIVER },
+  },
+  biometrics: {
+    name: "Face ID", services: /^biometrics\./,
+    android: { permissions: ["USE_BIOMETRIC"] },
+    ios: { reason: "NSFaceIDUsageDescription", key: "face_id", code: "BIOMETRICS" },
+  },
+  photos: {
+    name: "the photo library", services: /^files\.save_photo$/,
+    ios: { reason: "NSPhotoLibraryAddUsageDescription", key: "photos", code: "PHOTOS" },
+  },
+  calendar: {
+    name: "the calendar", services: /^calendar\./,
+    ios: { reason: "NSCalendarsWriteOnlyAccessUsageDescription", key: "calendars", code: "CALENDAR" },
+  },
+  motion: { name: "motion", services: /^motion\./, ios: { code: "MOTION" } },
+  internet: {
+    name: "the internet",
+    services: /^(http|socket|transfers)\.|^background\.schedule_refresh$|^embeds\.(web|video)$/,
+    android: { permissions: ["INTERNET"] },
+  },
+  network: { name: "the network's state", services: /^system_state\.watch_network$/, android: { permissions: ["ACCESS_NETWORK_STATE"] } },
+  haptics: { name: "haptics", services: /^device\.haptic$/, android: { permissions: ["VIBRATE"] } },
+
+  // Background work. Both stores ask why an app has it, so it is only there in apps that use it.
+  background_sound: {
+    name: "background sound", services: /^sound\.play_background$/,
+    android: {
+      permissions: ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PLAYBACK"],
+      component: service("Sound$PlaybackService", 'android:foregroundServiceType="mediaPlayback"'),
+    },
+    ios: { backgroundMode: "audio" },
+  },
+  // It starts while the app is open and shows a notification, so it needs no ACCESS_BACKGROUND_LOCATION.
+  background_location: {
+    name: "background location", services: /^location\.watch_background$/,
+    android: {
+      permissions: ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_LOCATION"],
+      component: service("Location$TrackingService", 'android:foregroundServiceType="location"'),
+    },
+    ios: { backgroundMode: "location" },
+  },
+  background_refresh: {
+    name: "background refresh", services: /^background\.schedule_refresh$/,
+    // Since Android 14 a job that waits for a network throws without ACCESS_NETWORK_STATE.
+    android: { permissions: ["INTERNET", "ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED"], component: service("Background$RefreshJobService", JOB) },
+    ios: { backgroundMode: "fetch" },
+  },
+  background_transfers: {
+    name: "background transfers", services: /^transfers\.bg_(download|upload)$/,
+    android: { permissions: ["INTERNET", "ACCESS_NETWORK_STATE", "RUN_USER_INITIATED_JOBS"], component: service("Transfers$TransferJobService", JOB) },
+  },
+} as const satisfies Record<string, Feature>;
+
+export type FeatureName = keyof typeof FEATURES;
+
+export const feature = (name: FeatureName): Feature => FEATURES[name];
+export const FEATURE_NAMES = Object.keys(FEATURES) as readonly FeatureName[];
+
+export interface FeatureUse {
+  readonly feature: FeatureName;
+  /** Where it is first used, such as `examples/shop/main.blood:12`. */
+  readonly at: string;
+}
+
+async function bloodFiles(directory: string): Promise<string[]> {
+  const names = await readdir(directory, { recursive: true }).catch(() => [] as string[]);
+  return names.filter((name) => name.endsWith(".blood") && !name.endsWith("_tests.blood")).sort();
+}
+
+/** Blanks `//` comments, keeping every line where it was. */
+function withoutComments(source: string): string {
+  return source.replace(/"(?:[^"\\\n]|\\.)*"|\/\/.*/g, (match) => (match.startsWith("//") ? "" : match));
+}
+
+/** Blanks what is inside strings, where a call is only text. */
+const withoutStrings = (source: string): string => source.replace(/"(?:[^"\\\n]|\\.)*"/g, (match) => `"${" ".repeat(match.length - 2)}"`);
+
+function featuresOf(source: string): FeatureName[] {
+  const services = [...source.matchAll(/\bsend\s*\(\s*"([a-z_]+\.[a-z_]+)"/g)].map((match) => match[1]!);
+  return FEATURE_NAMES.filter((name) => {
+    const { services: wanted, calls } = feature(name);
+    return services.some((found) => wanted.test(found)) || (calls?.test(source) ?? false);
+  });
+}
+
+/** What each `Phone` method in examples/host needs, read from its code, so a new one is noticed without a list here. */
+async function phoneMethods(directory: string): Promise<Map<string, ReadonlySet<FeatureName>>> {
+  const bodies = new Map<string, string>();
+  for (const name of await bloodFiles(directory)) {
+    const source = withoutComments(await readText(join(directory, name)));
+    for (const item of source.split(/^(?=(?:pub |priv )?fn )/m)) {
+      const method = /^(?:pub |priv )?fn Phone\.(\w+)/.exec(item)?.[1];
+      if (method !== undefined) bodies.set(method, item.slice(item.indexOf("(")));
+    }
+  }
+  const needs = new Map([...bodies].map(([method, body]) => [method, new Set(featuresOf(body))] as const));
+  // Some methods only call another one.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [method, body] of bodies) {
+      const mine = needs.get(method)!;
+      const before = mine.size;
+      for (const [, called] of body.matchAll(/\.(\w+)\s*\(/g)) for (const name of needs.get(called!) ?? []) mine.add(name);
+      changed ||= mine.size > before;
+    }
+  }
+  return needs;
+}
+
+/**
+ * The features the app's own code asks for. Code in other Blood packages isn't read: what only they use has to
+ * be declared in venule.toml.
+ */
+export async function usedFeatures(root: string, manifest: MobileManifest): Promise<FeatureUse[]> {
+  const app = join(root, dirname(manifest.app.entry));
+  const source = await readText(join(root, "package.blood")).then((text) => parseBloodPackage(text).src).catch(() => null);
+  const methods = await phoneMethods(join(source === null ? dirname(app) : join(root, source), "host"));
+  const sources = await Promise.all((await bloodFiles(app)).map(async (name) => ({
+    path: relative(root, join(app, name)),
+    source: withoutComments(await readText(join(app, name))),
+  })));
+  // An app may have a function of its own by the same name. Which one is called can't be told apart here.
+  const own = new Set(sources.flatMap(({ source }) => [...source.matchAll(/\bfn (?!Phone\.)\w+\.(\w+)/g)].map((match) => match[1]!)));
+
+  const uses = new Map<FeatureName, string>();
+  const add = (name: FeatureName, path: string, source: string, index: number) => {
+    if (!uses.has(name)) uses.set(name, `${path}:${source.slice(0, index).split("\n").length}`);
+  };
+  for (const { path, source } of sources) {
+    for (const match of withoutStrings(source).matchAll(/\.(\w+)\s*\(/g)) {
+      if (own.has(match[1]!)) continue;
+      for (const name of methods.get(match[1]!) ?? []) add(name, path, source, match.index);
+    }
+    for (const name of featuresOf(source)) {
+      const { services, calls } = feature(name);
+      const sent = [...source.matchAll(/\bsend\s*\(\s*"([a-z_]+\.[a-z_]+)"/g)].find((match) => services.test(match[1]!));
+      add(name, path, source, sent?.index ?? calls?.exec(source)?.index ?? 0);
+    }
+  }
+  return [...uses].map(([name, at]) => ({ feature: name, at }));
+}
+
+export interface Declared {
+  /** Every Android permission the app declares itself. */
+  readonly android: ReadonlySet<string>;
+  /** Every reason in the app's Info.plist. */
+  readonly ios: ReadonlySet<string>;
+}
+
+/** What the app uses without declaring, and what to write where. */
+export function undeclared(uses: readonly FeatureUse[], declared: Declared, platform: "android" | "ios" | "both" = "both"): string[] {
+  const errors: string[] = [];
+  const reasons = new Set<string>();
+  for (const { feature: used, at } of uses) {
+    const { name, android, ios } = feature(used);
+    if (platform !== "ios" && android?.asks && !android.asks.some((permission) => declared.android.has(PERMISSION + permission))) {
+      errors.push(`${at} uses ${name}. Declare it in venule.toml: add "${android.key}" to permissions under [targets.android].`);
+    }
+    if (platform !== "android" && ios?.reason && !declared.ios.has(ios.reason) && !reasons.has(ios.reason)) {
+      reasons.add(ios.reason);
+      errors.push(`${at} uses ${name}. Say why in venule.toml, for people to read when they are asked: ${ios.key} = "..." under [targets.ios.permissions].`);
+    }
+  }
+  return errors;
+}
+
+/** `name` as Android spells it. */
+export const androidPermission = (name: string): string => PERMISSION + name;

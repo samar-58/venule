@@ -5,8 +5,9 @@
  */
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { renderTemplates } from "./init.ts";
-import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
+import { withoutXmlComments } from "./declare.ts";
+import { renderTemplates, type TemplateFile } from "./init.ts";
+import { type MobileManifest, parseBloodPackage, parseMobileManifest } from "./manifest.ts";
 import { isAppFile, readRecord, RECORD, recordOf, sha256 } from "./record.ts";
 import { isFile, readText, writeText } from "./sys.ts";
 
@@ -56,6 +57,22 @@ function compareVersions(a: string, b: string): number {
 
 const TOOLCHAIN = /^(\s*toolchain:\s*)"[^"]*"/m;
 
+/**
+ * Before venule.toml had them, an app's permissions were in the framework's own files. One that hasn't moved
+ * them yet keeps what it has, so that it still works.
+ */
+function keepPermissions(path: string, current: string, next: string, { targets }: MobileManifest): string {
+  if (path === "hosts/android/AndroidManifest.xml" && targets.android.permissions === undefined) {
+    const own = withoutXmlComments(current).match(/^[ \t]*<uses-permission\b[^>]*\/>[ \t]*\n/gm) ?? [];
+    return own.length === 0 ? next : next.replace(/<uses-sdk\b[^>]*\/>[ \t]*\n/, (sdk) => `${sdk}\n${own.join("")}`);
+  }
+  if (path === "ios/Info.plist" && targets.ios.permissions === undefined) {
+    const own = withoutXmlComments(current).match(/^[ \t]*<key>NS\w+UsageDescription<\/key>\s*<string>[^<]*<\/string>[ \t]*\n/gm) ?? [];
+    return next.replace(/<\/dict>\s*<\/plist>/, (end) => own.join("") + end);
+  }
+  return next;
+}
+
 /** Apps edit package.blood to add packages. Everything they rely on stays, and only the compiler version moves. */
 function mergePackage(current: string, next: string): { readonly content: string; readonly complete: boolean } {
   const [app, framework] = [parseBloodPackage(current), parseBloodPackage(next)];
@@ -68,7 +85,8 @@ function mergePackage(current: string, next: string): { readonly content: string
 }
 
 export async function upgradeProject({ toolRoot, root, version, dryRun }: UpgradeOptions): Promise<UpgradeResult> {
-  const { name } = parseMobileManifest(await readText(join(root, "venule.toml"))).app;
+  const manifest = parseMobileManifest(await readText(join(root, "venule.toml")));
+  const { name } = manifest.app;
   const record = await readRecord(root);
   if (record !== null && compareVersions(version, record.version) < 0) {
     throw new UpgradeError("E_UPGRADE_OLDER", `This app is on ${record.version} and this is ${version}. Run the newest one: npx venule@latest upgrade`);
@@ -77,11 +95,15 @@ export async function upgradeProject({ toolRoot, root, version, dryRun }: Upgrad
   const templates = (await renderTemplates(toolRoot, name)).filter(({ path }) => !isAppFile(path));
   const writes: Array<{ readonly path: string; readonly content: string }> = [];
   const [added, updated, removed, merge]: [string[], string[], string[], string[]] = [[], [], [], []];
+  const ships: TemplateFile[] = [];
 
-  for (const { path, content } of templates) {
+  for (const template of templates) {
+    const { path } = template;
     const written = record?.files[path];
     const file = join(root, path);
     const current = (await isFile(file)) ? await readText(file) : null;
+    const content = current === null ? template.content : keepPermissions(path, current, template.content, manifest);
+    ships.push({ path, content });
     if (current === content) continue;
     if (current === null && written === undefined) {
       added.push(path);
@@ -111,7 +133,7 @@ export async function upgradeProject({ toolRoot, root, version, dryRun }: Upgrad
     // The record goes last, so an upgrade that was cut short can simply be run again.
     for (const { path, content } of writes) await writeText(join(root, path), content);
     for (const path of removed) await rm(join(root, path));
-    await writeText(join(root, RECORD), recordOf(version, templates));
+    await writeText(join(root, RECORD), recordOf(version, ships));
   }
   return { ok: true, command: "upgrade", project: name, from: record?.version ?? null, to: version, dry_run: dryRun, added, updated, removed, merge };
 }

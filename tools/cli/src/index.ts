@@ -12,6 +12,7 @@ import { runBuildCommand, runHostAppCommand } from "./commands/build.ts";
 import { runDev, type DevEvent } from "./dev.ts";
 import { guide, guideTopics } from "./guide.ts";
 import { InitError, scaffoldProject } from "./init.ts";
+import { undeclaredFeatures } from "./declare.ts";
 import { loadIosHostConfig, parseMobileManifest, parseToolchainManifest } from "./manifest.ts";
 import { createReleaseManifest, validateIosHost, writeReleaseManifest } from "./release.ts";
 import { checksText, initText, resultText, upgradeText } from "./report.ts";
@@ -113,8 +114,8 @@ interface DoctorCheck {
 }
 
 /** What this machine needs before it can build for either phone. */
-async function machineChecks(minSdk: number): Promise<DoctorCheck[]> {
-  const [blood, { sdk, ndk }] = await Promise.all([compilerStatus(project ?? toolRoot), probeAndroidToolchain(minSdk)]);
+async function machineChecks(minSdk: number, targetSdk = minSdk): Promise<DoctorCheck[]> {
+  const [blood, { sdk, ndk }] = await Promise.all([compilerStatus(project ?? toolRoot), probeAndroidToolchain(minSdk, process.env, targetSdk)]);
   const javac = process.env.JAVA_HOME ? which(join(process.env.JAVA_HOME, "bin/javac")) : null;
   const java = await run([javac ?? "javac", "-version"]).catch(() => null);
   const xcode = process.platform === "darwin" ? await run(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"]).catch(() => null) : null;
@@ -145,7 +146,7 @@ async function doctor(json: boolean): Promise<number> {
     else console.log(checksText(checks));
     return result.ok ? 0 : 1;
   };
-  if (project === null && !inCheckout) return finish(null, await machineChecks(28));
+  if (project === null && !inCheckout) return finish(null, await machineChecks(28, 36));
 
   const modules = await loadModuleSchemas();
   const blockedFiles = root === toolRoot ? forbiddenTrackedFiles(await trackedFiles()) : [];
@@ -159,6 +160,9 @@ async function doctor(json: boolean): Promise<number> {
   const generated = modules.every((module) => Object.values(generateArtifacts(module)).every((content) => content.length > 0));
   const iosHost = await validateIosHost(root);
   const androidHost = await validateAndroidHost(root);
+  const missing = await readText(join(root, "venule.toml"))
+    .then((text) => parseMobileManifest(text))
+    .then((manifest) => undeclaredFeatures(root, manifest));
   return finish(root === toolRoot ? "venule" : await projectName(), [
     { name: "manifest", ok: await isFile(join(root, "venule.toml")) },
     { name: "blood_package", ok: await isFile(join(root, "package.blood")) && await isFile(join(root, "package.lock")) },
@@ -167,9 +171,10 @@ async function doctor(json: boolean): Promise<number> {
     { name: "codegen", ok: generated },
     { name: "ios_host", ok: iosHost.ok, errors: iosHost.errors },
     { name: "android_host", ok: androidHost.ok, errors: androidHost.errors },
+    { name: "declared_features", ok: missing.length === 0, errors: missing },
     // Keeping documentation out of the tree is this repository's rule, not one for every app.
     ...(root === toolRoot ? [{ name: "repository_hygiene", ok: blockedFiles.length === 0, errors: blockedFiles }] : []),
-    ...(await machineChecks(androidHost.config.minSdk)),
+    ...(await machineChecks(androidHost.config.minSdk, androidHost.config.targetSdk)),
   ]);
 }
 

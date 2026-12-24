@@ -2,7 +2,7 @@
   "applicationId": "dev.venule.counter",
   "libName": "venule_counter",
   "minSdk": 28,
-  "targetSdk": 35,
+  "targetSdk": 36,
   "abis": ["arm64-v8a"],
   "bloodTarget": "android-arm64",
   "hasCode": true,

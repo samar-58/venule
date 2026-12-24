@@ -83,6 +83,9 @@ build/
 .idea/
 .vscode/
 node_modules/
+*.keystore
+*.jks
+*.mobileprovision
 `;
 
 /** The Blood version every new app is written for, as this checkout's own package names it. */
@@ -147,6 +150,7 @@ export async function renderTemplates(root: string, name: string): Promise<Templ
 name = "${name}"
 entry = "examples/${identifier}/main.blood"
 ui_package = "ui"
+version = "0.0.1"
 
 [toolchain]
 compiler = "blood"
@@ -154,17 +158,25 @@ version = "pinned-by-project"
 
 [targets.ios]
 minimum_os = "17.0"
+build_number = 1
+
+# Why the app wants what people are asked for, in words for them. "venule guide store" lists the names.
+[targets.ios.permissions]
+# camera = "Take photos of your receipts."
 
 [targets.android]
 minimum_api = 28
 abi = ["arm64-v8a"]
+version_code = 1
+# What people are asked for, such as "camera", "location", "microphone" or "notifications".
+permissions = []
 `;
 
   const hostConfig = `{
   "applicationId": "${applicationId}",
   "libName": "${libName}",
   "minSdk": 28,
-  "targetSdk": 35,
+  "targetSdk": 36,
   "abis": ["arm64-v8a"],
   "bloodTarget": "android-arm64",
   "hasCode": true,
@@ -201,20 +213,9 @@ abi = ["arm64-v8a"]
 
     <uses-sdk
         android:minSdkVersion="28"
-        android:targetSdkVersion="35" />
+        android:targetSdkVersion="36" />
 
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Uncomment what the app uses. Without these, requests for the camera, location or microphone are denied.
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    -->
+    <!-- Permissions belong in venule.toml. The build adds them here, with the services the app's features need. -->
 
     <uses-feature
         android:name="android.hardware.vulkan.version"
@@ -224,19 +225,8 @@ abi = ["arm64-v8a"]
         android:name="android.hardware.vulkan.level"
         android:version="0"
         android:required="false" />
-    <uses-feature
-        android:name="android.hardware.camera"
-        android:required="false" />
-    <uses-feature
-        android:name="android.hardware.location.gps"
-        android:required="false" />
 
-    <queries>
-        <intent>
-            <action android:name="android.media.action.IMAGE_CAPTURE" />
-        </intent>
-    </queries>
-
+    <!-- Android would otherwise do Back by itself, before the app can. -->
     <application
         android:label="@string/app_name"
         android:hasCode="true"
@@ -256,15 +246,6 @@ abi = ["arm64-v8a"]
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <receiver
-            android:name="dev.venule.services.Notifications$Receiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
-            </intent-filter>
-        </receiver>
         <provider
             android:name="dev.venule.FileShareProvider"
             android:authorities="${applicationId}.files"

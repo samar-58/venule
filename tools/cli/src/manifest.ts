@@ -8,19 +8,55 @@ import { readText } from "./sys.ts";
 export type TomlScalar = string | number | boolean | readonly string[];
 export type TomlTable = Record<string, Record<string, TomlScalar>>;
 
+export type AppOrientation = "default" | "portrait" | "landscape";
+
+export interface SplashManifest {
+  readonly background?: string;
+  readonly image?: string;
+}
+
+/** Work an app does while it isn't on screen, as named under `background` in venule.toml. */
+export const BACKGROUND_WORK = ["sound", "location", "refresh", "transfers"] as const;
+export type BackgroundWork = (typeof BACKGROUND_WORK)[number];
+
 export interface MobileManifest {
   readonly app: {
     readonly name: string;
+    readonly displayName?: string;
+    readonly version?: string;
     readonly entry: string;
     readonly uiPackage: string;
+    readonly icon?: string;
+    readonly orientation?: AppOrientation;
+    readonly schemes?: readonly string[];
+    readonly splash?: SplashManifest;
+    /** The build finds this in the app's code. It only has to be here when a package does the work. */
+    readonly background?: readonly BackgroundWork[];
   };
   readonly toolchain: {
     readonly compiler: string;
     readonly version: string;
   };
   readonly targets: {
-    readonly ios: { readonly minimumOs: string };
-    readonly android: { readonly minimumApi: number; readonly abi: readonly string[] };
+    readonly ios: {
+      readonly minimumOs: string;
+      readonly bundleId?: string;
+      readonly buildNumber?: string;
+      readonly usesNonExemptEncryption?: boolean;
+      readonly privacyTracking?: boolean;
+      readonly privacyTrackingDomains?: readonly string[];
+      readonly permissions?: Readonly<Record<string, string>>;
+    };
+    readonly android: {
+      readonly minimumApi: number;
+      readonly targetApi?: number;
+      readonly abi: readonly string[];
+      readonly applicationId?: string;
+      readonly versionCode?: number;
+      readonly adaptiveIconForeground?: string;
+      readonly adaptiveIconBackground?: string;
+      readonly permissions?: readonly string[];
+    };
   };
 }
 
@@ -47,6 +83,60 @@ export interface IosHostConfig {
   readonly exports: readonly string[];
 }
 
+/** Short Android permission names accepted in `[targets.android].permissions`. */
+export const ANDROID_PERMISSION_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  internet: ["android.permission.INTERNET"],
+  network_state: ["android.permission.ACCESS_NETWORK_STATE"],
+  biometrics: ["android.permission.USE_BIOMETRIC"],
+  camera: ["android.permission.CAMERA"],
+  // Since Android 12 people can choose an approximate place, and asking for only the exact one does nothing.
+  location: ["android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION"],
+  coarse_location: ["android.permission.ACCESS_COARSE_LOCATION"],
+  microphone: ["android.permission.RECORD_AUDIO"],
+  notifications: ["android.permission.POST_NOTIFICATIONS"],
+  vibrate: ["android.permission.VIBRATE"],
+  boot_completed: ["android.permission.RECEIVE_BOOT_COMPLETED"],
+  contacts: ["android.permission.READ_CONTACTS"],
+};
+
+/** Short names for the reasons accepted in `[targets.ios.permissions]`. */
+export const IOS_PERMISSION_ALIASES: Readonly<Record<string, string>> = {
+  camera: "NSCameraUsageDescription",
+  location: "NSLocationWhenInUseUsageDescription",
+  location_always: "NSLocationAlwaysAndWhenInUseUsageDescription",
+  microphone: "NSMicrophoneUsageDescription",
+  face_id: "NSFaceIDUsageDescription",
+  photos: "NSPhotoLibraryAddUsageDescription",
+  photos_read: "NSPhotoLibraryUsageDescription",
+  contacts: "NSContactsUsageDescription",
+  calendars: "NSCalendarsWriteOnlyAccessUsageDescription",
+  motion: "NSMotionUsageDescription",
+};
+
+const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+/** Apple allows letters, digits, hyphens and periods. */
+const BUNDLE_ID_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+const ANDROID_PACKAGE_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
+const URL_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*$/;
+
+export function resolveAndroidPermission(entry: string): readonly string[] {
+  const mapped = ANDROID_PERMISSION_ALIASES[entry];
+  if (mapped !== undefined) return mapped;
+  if (/^[a-zA-Z][a-zA-Z0-9_.]*\.[A-Z0-9_]+$/.test(entry)) return [entry];
+  throw new Error(
+    `Unknown Android permission ${JSON.stringify(entry)} (use a full android.permission.* name or one of: ${Object.keys(ANDROID_PERMISSION_ALIASES).join(", ")})`,
+  );
+}
+
+export function resolveIosPermissionKey(key: string): string {
+  const mapped = IOS_PERMISSION_ALIASES[key];
+  if (mapped !== undefined) return mapped;
+  if (/^NS[A-Za-z0-9]+UsageDescription$/.test(key)) return key;
+  throw new Error(
+    `Unknown iOS permission key ${JSON.stringify(key)} (use an NS*UsageDescription key or one of: ${Object.keys(IOS_PERMISSION_ALIASES).join(", ")})`,
+  );
+}
+
 /** Strips a `#` comment outside double-quoted strings. */
 function stripTomlComment(line: string): string {
   let inString = false;
@@ -67,11 +157,7 @@ function stripTomlComment(line: string): string {
 }
 
 function unescapeString(raw: string): string {
-  return raw
-    .replace(/\\"/g, '"')
-    .replace(/\\\\/g, "\\")
-    .replace(/\\n/g, "\n")
-    .replace(/\\t/g, "\t");
+  return raw.replace(/\\(.)/g, (_, escaped: string) => ({ n: "\n", t: "\t" })[escaped] ?? escaped);
 }
 
 function parseTomlStringArray(raw: string): string[] {
@@ -157,9 +243,32 @@ function requireString(section: Record<string, TomlScalar> | undefined, key: str
   return value;
 }
 
+function optionalString(section: Record<string, TomlScalar> | undefined, key: string, label: string): string | undefined {
+  const value = section?.[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.length === 0) throw new Error(`Invalid string ${label}.${key}`);
+  return value;
+}
+
 function requireInt(section: Record<string, TomlScalar> | undefined, key: string, label: string): number {
   const value = section?.[key];
   if (typeof value !== "number" || !Number.isInteger(value)) throw new Error(`Missing or invalid integer ${label}.${key}`);
+  return value;
+}
+
+function optionalPositiveInt(section: Record<string, TomlScalar> | undefined, key: string, label: string): number | undefined {
+  const value = section?.[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new Error(`Invalid positive integer ${label}.${key}`);
+  }
+  return value;
+}
+
+function optionalBoolean(section: Record<string, TomlScalar> | undefined, key: string, label: string): boolean | undefined {
+  const value = section?.[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new Error(`Invalid boolean ${label}.${key}`);
   return value;
 }
 
@@ -169,13 +278,132 @@ function requireStringArray(section: Record<string, TomlScalar> | undefined, key
   return value;
 }
 
+function optionalStringArray(section: Record<string, TomlScalar> | undefined, key: string, label: string): readonly string[] | undefined {
+  const value = section?.[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error(`Invalid array ${label}.${key}`);
+  return value;
+}
+
+function optionalHexColor(section: Record<string, TomlScalar> | undefined, key: string, label: string): string | undefined {
+  const value = optionalString(section, key, label);
+  if (value === undefined) return undefined;
+  if (!HEX_COLOR_PATTERN.test(value)) {
+    throw new Error(`Invalid hex color ${label}.${key} (expected #RRGGBB or #AARRGGBB, got ${JSON.stringify(value)})`);
+  }
+  return value;
+}
+
+function optionalOrientation(section: Record<string, TomlScalar> | undefined, key: string, label: string): AppOrientation | undefined {
+  const value = optionalString(section, key, label);
+  if (value === undefined) return undefined;
+  if (value !== "default" && value !== "portrait" && value !== "landscape") {
+    throw new Error(`Invalid ${label}.${key} (expected default, portrait, or landscape, got ${JSON.stringify(value)})`);
+  }
+  return value;
+}
+
+function optionalBackground(section: Record<string, TomlScalar> | undefined): readonly BackgroundWork[] | undefined {
+  const value = optionalStringArray(section, "background", "app");
+  for (const name of value ?? []) {
+    if (!(BACKGROUND_WORK as readonly string[]).includes(name)) {
+      throw new Error(`Unknown app.background ${JSON.stringify(name)} (use any of: ${BACKGROUND_WORK.join(", ")})`);
+    }
+  }
+  return value as readonly BackgroundWork[] | undefined;
+}
+
+function parseIosPermissions(section: Record<string, TomlScalar> | undefined): Readonly<Record<string, string>> | undefined {
+  if (section === undefined) return undefined;
+  const resolved: Record<string, string> = {};
+  for (const [rawKey, value] of Object.entries(section)) {
+    if (typeof value !== "string" || value.trim().length === 0) {
+      throw new Error(`Invalid string targets.ios.permissions.${rawKey}`);
+    }
+    const key = resolveIosPermissionKey(rawKey);
+    resolved[key] = value;
+  }
+  return resolved;
+}
+
 export function parseMobileManifest(text: string): MobileManifest {
   const data = parseToml(text);
+  const appSection = data["app"];
+  const splashSection = data["app.splash"];
+  const iosSection = data["targets.ios"];
+  const androidSection = data["targets.android"];
+
+  const displayName = optionalString(appSection, "display_name", "app");
+  const version = optionalString(appSection, "version", "app");
+  const icon = optionalString(appSection, "icon", "app");
+  const orientation = optionalOrientation(appSection, "orientation", "app");
+  const schemes = optionalStringArray(appSection, "schemes", "app");
+  if (schemes !== undefined) {
+    for (const scheme of schemes) {
+      if (!URL_SCHEME_PATTERN.test(scheme)) {
+        throw new Error(`Invalid URL scheme in app.schemes: ${JSON.stringify(scheme)}`);
+      }
+    }
+  }
+
+  const background = optionalBackground(appSection);
+  const splashBackground = optionalHexColor(splashSection, "background", "app.splash");
+  const splashImage = optionalString(splashSection, "image", "app.splash");
+  const splash: SplashManifest | undefined =
+    splashBackground !== undefined || splashImage !== undefined
+      ? {
+          ...(splashBackground === undefined ? {} : { background: splashBackground }),
+          ...(splashImage === undefined ? {} : { image: splashImage }),
+        }
+      : undefined;
+
+  const bundleId = optionalString(iosSection, "bundle_id", "targets.ios");
+  if (bundleId !== undefined && !BUNDLE_ID_PATTERN.test(bundleId)) {
+    throw new Error(`Invalid targets.ios.bundle_id: ${JSON.stringify(bundleId)}`);
+  }
+  const rawBuildNumber = iosSection?.["build_number"];
+  let buildNumber: string | undefined;
+  if (rawBuildNumber !== undefined) {
+    if (typeof rawBuildNumber === "number" && Number.isInteger(rawBuildNumber) && rawBuildNumber >= 1) {
+      buildNumber = String(rawBuildNumber);
+    } else if (typeof rawBuildNumber === "string" && /^\d+(?:\.\d+)*$/.test(rawBuildNumber)) {
+      buildNumber = rawBuildNumber;
+    } else {
+      throw new Error(`Invalid targets.ios.build_number: ${JSON.stringify(rawBuildNumber)}`);
+    }
+  }
+  const usesNonExemptEncryption = optionalBoolean(iosSection, "uses_non_exempt_encryption", "targets.ios");
+  const privacyTracking = optionalBoolean(iosSection, "privacy_tracking", "targets.ios");
+  const privacyTrackingDomains = optionalStringArray(iosSection, "privacy_tracking_domains", "targets.ios");
+  const iosPermissions = parseIosPermissions(data["targets.ios.permissions"]);
+
+  const applicationId = optionalString(androidSection, "application_id", "targets.android") ??
+    optionalString(androidSection, "package", "targets.android");
+  if (applicationId !== undefined && !ANDROID_PACKAGE_PATTERN.test(applicationId)) {
+    throw new Error(`Invalid targets.android.application_id: ${JSON.stringify(applicationId)}`);
+  }
+  const targetApi = optionalPositiveInt(androidSection, "target_api", "targets.android");
+  const versionCode = optionalPositiveInt(androidSection, "version_code", "targets.android");
+  if (versionCode !== undefined && versionCode > 2_100_000_000) {
+    throw new Error("targets.android.version_code can be at most 2100000000 on Google Play");
+  }
+  const adaptiveIconForeground = optionalString(androidSection, "adaptive_icon_foreground", "targets.android");
+  const adaptiveIconBackground = optionalHexColor(androidSection, "adaptive_icon_background", "targets.android");
+  const rawAndroidPermissions = optionalStringArray(androidSection, "permissions", "targets.android");
+  const androidPermissions = rawAndroidPermissions === undefined ? undefined : [...new Set(rawAndroidPermissions.flatMap(resolveAndroidPermission))];
+
   return {
     app: {
-      name: requireString(data["app"], "name", "app"),
-      entry: requireString(data["app"], "entry", "app"),
-      uiPackage: requireString(data["app"], "ui_package", "app"),
+      name: requireString(appSection, "name", "app"),
+      ...(displayName === undefined ? {} : { displayName }),
+      ...(version === undefined ? {} : { version }),
+      entry: requireString(appSection, "entry", "app"),
+      uiPackage: requireString(appSection, "ui_package", "app"),
+      ...(icon === undefined ? {} : { icon }),
+      ...(orientation === undefined ? {} : { orientation }),
+      ...(schemes === undefined ? {} : { schemes }),
+      ...(splash === undefined ? {} : { splash }),
+      ...(background === undefined ? {} : { background }),
     },
     toolchain: {
       compiler: requireString(data["toolchain"], "compiler", "toolchain"),
@@ -183,11 +411,23 @@ export function parseMobileManifest(text: string): MobileManifest {
     },
     targets: {
       ios: {
-        minimumOs: requireString(data["targets.ios"], "minimum_os", "targets.ios"),
+        minimumOs: requireString(iosSection, "minimum_os", "targets.ios"),
+        ...(bundleId === undefined ? {} : { bundleId }),
+        ...(buildNumber === undefined ? {} : { buildNumber }),
+        ...(usesNonExemptEncryption === undefined ? {} : { usesNonExemptEncryption }),
+        ...(privacyTracking === undefined ? {} : { privacyTracking }),
+        ...(privacyTrackingDomains === undefined ? {} : { privacyTrackingDomains }),
+        ...(iosPermissions === undefined ? {} : { permissions: iosPermissions }),
       },
       android: {
-        minimumApi: requireInt(data["targets.android"], "minimum_api", "targets.android"),
-        abi: requireStringArray(data["targets.android"], "abi", "targets.android"),
+        minimumApi: requireInt(androidSection, "minimum_api", "targets.android"),
+        ...(targetApi === undefined ? {} : { targetApi }),
+        abi: requireStringArray(androidSection, "abi", "targets.android"),
+        ...(applicationId === undefined ? {} : { applicationId }),
+        ...(versionCode === undefined ? {} : { versionCode }),
+        ...(adaptiveIconForeground === undefined ? {} : { adaptiveIconForeground }),
+        ...(adaptiveIconBackground === undefined ? {} : { adaptiveIconBackground }),
+        ...(androidPermissions === undefined ? {} : { permissions: androidPermissions }),
       },
     },
   };
@@ -329,15 +569,18 @@ export function parseXcconfig(text: string): Record<string, string> {
 }
 
 export async function loadIosHostConfig(root: string): Promise<IosHostConfig> {
-  const [xcconfigText, plistText, pkgText] = await Promise.all([
+  const [xcconfigText, plistText, pkgText, mobileText] = await Promise.all([
     readText(join(root, "ios/host.xcconfig")),
     readText(join(root, "ios/Info.plist")),
     readText(join(root, "package.blood")),
+    readText(join(root, "venule.toml")).catch(() => null),
   ]);
   const xcconfig = parseXcconfig(xcconfigText);
   const pkg = parseBloodPackage(pkgText);
-  const bundleId =
+  const mobile = mobileText !== null ? parseMobileManifest(mobileText) : null;
+  const plistBundleId =
     /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(plistText)?.[1] ?? "dev.venule.app";
+  const bundleId = mobile?.targets.ios.bundleId ?? plistBundleId;
   const deploymentTarget = xcconfig["IPHONEOS_DEPLOYMENT_TARGET"] ?? "17.0";
   const sdkRoot = xcconfig["SDKROOT"] ?? "iphonesimulator";
   const exports = pkg.ffiSymbols.filter((sym) => sym.startsWith("blood_ios_") || sym === "venule_request");

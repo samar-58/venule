@@ -14,6 +14,8 @@ export interface RunOptions {
   readonly inherit?: boolean;
   /** Lets the program read from this terminal. */
   readonly stdin?: boolean;
+  /** What the program reads instead. */
+  readonly input?: string;
 }
 
 export interface RunResult {
@@ -72,7 +74,7 @@ export function run(command: readonly string[], options: RunOptions = {}): Promi
   return new Promise((resolve, reject) => {
     const io = options.inherit ? "inherit" : "pipe";
     const child = spawn(program, args, {
-      stdio: [options.stdin ? "inherit" : "ignore", io, io],
+      stdio: [options.input !== undefined ? "pipe" : options.stdin ? "inherit" : "ignore", io, io],
       env: options.env ?? process.env,
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     });
@@ -81,6 +83,8 @@ export function run(command: readonly string[], options: RunOptions = {}): Promi
     child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
     child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
     child.once("error", reject);
+    child.stdin?.on("error", () => {}); // It stopped reading. Its exit code says whether that matters.
+    child.stdin?.end(options.input);
     child.once("close", (code, signal) => {
       resolve({
         stdout: Buffer.concat(stdout).toString("utf8"),

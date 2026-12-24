@@ -21,8 +21,10 @@ import {
   stageAndroidCdylibPackage,
 } from "./android.ts";
 import { fetchPackages } from "./blood.ts";
+import { prepareIosBranding } from "./branding.ts";
 import { parseAdbDevices, parseSimctlIosDevices, selectAndroidTarget, selectIosSimulator, spawnCommandRunner } from "./capture.ts";
-import { parseBloodPackage } from "./manifest.ts";
+import { undeclaredFeatures } from "./declare.ts";
+import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
 import { readText, run, writeText } from "./sys.ts";
 
 export type DevPlatform = "ios" | "android";
@@ -62,6 +64,8 @@ async function must(cmd: string[], env?: Record<string, string | undefined>, cwd
   if (error !== null) throw new Error(error);
 }
 
+const manifestOf = async (root: string) => parseMobileManifest(await readText(join(root, "venule.toml")));
+
 /** Replaces `path` in one step, so a watcher never reads half of it. */
 async function replaceFile(path: string, content: string): Promise<void> {
   await writeText(`${path}.next`, content);
@@ -91,7 +95,8 @@ async function iosSession(options: DevOptions): Promise<DevSession> {
     },
     async start(library) {
       await use(library);
-      await must([script, "dev", out], env);
+      const { stageDir } = await prepareIosBranding(root, await manifestOf(root), out, true);
+      await must([script, "dev", out], { ...env, VENULE_IOS_STAGE_DIR: stageDir });
       const app = join(out, "Venule.app");
       const plist = await run(["plutil", "-extract", "CFBundleIdentifier", "raw", join(app, "Info.plist")]);
       if (plist.exitCode !== 0) throw new Error(plist.stderr.trim() || "The built app has no bundle ID");
@@ -173,10 +178,16 @@ async function androidSession(options: DevOptions): Promise<DevSession> {
 export async function runDev(options: DevOptions): Promise<void> {
   await fetchPackages(options.root, options.compiler);
   const session = options.platform === "ios" ? await iosSession(options) : await androidSession(options);
+  // An iPhone ends an app that reaches for the camera without having declared it, so it doesn't get that far.
+  const compile = async (number: number) => {
+    const missing = await undeclaredFeatures(options.root, await manifestOf(options.root), options.platform);
+    if (missing.length > 0) throw new Error(missing.join("\n"));
+    return session.build(number);
+  };
   let build = 1;
   let started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
-  await session.start(await session.build(build));
+  await session.start(await compile(build));
   options.report({ event: "started", build, ms: elapsed(), target: session.target });
 
   let wake: () => void = () => {};
@@ -187,6 +198,11 @@ export async function runDev(options: DevOptions): Promise<void> {
     watch(join(options.root, source), { recursive: true }, (_event, name) => {
       if (!name?.endsWith(".blood") || name.endsWith("_tests.blood")) return;
       changed = true;
+      wake();
+    }),
+    watch(options.root, (_event, name) => {
+      if (name !== "venule.toml") return;
+      nativeChanges.add(name); // What it declares is part of the installed app too.
       wake();
     }),
     ...(existsSync(join(options.root, "assets")) ? [watch(join(options.root, "assets"), { recursive: true }, (_event, name) => {
@@ -216,7 +232,7 @@ export async function runDev(options: DevOptions): Promise<void> {
       nativeChanges.clear();
       try {
         if (native !== undefined) await session.refreshNative();
-        const library = await session.build(build + 1);
+        const library = await compile(build + 1);
         build += 1;
         if (native === undefined) {
           await session.swap(library);

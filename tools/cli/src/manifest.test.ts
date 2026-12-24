@@ -7,6 +7,8 @@ import {
   parseToolchainManifest,
   parseToml,
   parseXcconfig,
+  resolveAndroidPermission,
+  resolveIosPermissionKey,
 } from "./manifest.ts";
 
 const root = join(import.meta.dir, "../../..");
@@ -103,5 +105,105 @@ describe("structured manifest parsers", () => {
     `);
     expect(cfg["SDKROOT"]).toBe("iphonesimulator");
     expect(cfg["IPHONEOS_DEPLOYMENT_TARGET"]).toBe("17.0");
+  });
+
+  test("parses optional app branding, versioning, splash, schemes, and permissions in venule.toml", () => {
+    const mobile = parseMobileManifest(`
+      [app]
+      name = "todo"
+      display_name = "Todo"
+      version = "1.2.3"
+      entry = "examples/todo/main.blood"
+      ui_package = "ui"
+      icon = "assets/icon.png"
+      orientation = "portrait"
+      schemes = ["todo", "venule-todo"]
+
+      [app.splash]
+      background = "#0c0c0e"
+      image = "assets/splash.png"
+
+      [toolchain]
+      compiler = "blood"
+      version = "pinned-by-project"
+
+      [targets.ios]
+      minimum_os = "17.0"
+      bundle_id = "com.example.todo"
+      build_number = 42
+      uses_non_exempt_encryption = false
+      privacy_tracking = false
+
+      [targets.ios.permissions]
+      camera = "Scan task barcodes."
+      NSLocationWhenInUseUsageDescription = "Attach places to tasks."
+
+      [targets.android]
+      minimum_api = 28
+      target_api = 36
+      abi = ["arm64-v8a"]
+      application_id = "com.example.todo"
+      version_code = 42
+      adaptive_icon_foreground = "assets/icon-fg.png"
+      adaptive_icon_background = "#161619"
+      permissions = ["internet", "vibrate", "android.permission.CAMERA"]
+    `);
+
+    expect(mobile.app.displayName).toBe("Todo");
+    expect(mobile.app.version).toBe("1.2.3");
+    expect(mobile.app.icon).toBe("assets/icon.png");
+    expect(mobile.app.orientation).toBe("portrait");
+    expect(mobile.app.schemes).toEqual(["todo", "venule-todo"]);
+    expect(mobile.app.splash).toEqual({ background: "#0c0c0e", image: "assets/splash.png" });
+    expect(mobile.targets.ios).toEqual({
+      minimumOs: "17.0",
+      bundleId: "com.example.todo",
+      buildNumber: "42",
+      usesNonExemptEncryption: false,
+      privacyTracking: false,
+      permissions: {
+        NSCameraUsageDescription: "Scan task barcodes.",
+        NSLocationWhenInUseUsageDescription: "Attach places to tasks.",
+      },
+    });
+    expect(mobile.targets.android).toEqual({
+      minimumApi: 28,
+      targetApi: 36,
+      abi: ["arm64-v8a"],
+      applicationId: "com.example.todo",
+      versionCode: 42,
+      adaptiveIconForeground: "assets/icon-fg.png",
+      adaptiveIconBackground: "#161619",
+      permissions: [
+        "android.permission.INTERNET",
+        "android.permission.VIBRATE",
+        "android.permission.CAMERA",
+      ],
+    });
+  });
+
+  test("validates branding colors, orientations, identifiers, and permission names", () => {
+    const base = (extra: string) => `
+      [app]
+      name = "demo"
+      entry = "examples/demo/main.blood"
+      ui_package = "ui"
+      ${extra}
+      [toolchain]
+      compiler = "blood"
+      version = "pinned"
+      [targets.ios]
+      minimum_os = "17.0"
+      [targets.android]
+      minimum_api = 28
+      abi = ["arm64-v8a"]
+    `;
+
+    expect(() => parseMobileManifest(base('orientation = "diagonal"'))).toThrow("orientation");
+    expect(() => parseMobileManifest(base('schemes = ["123bad"]'))).toThrow("URL scheme");
+    expect(() => parseMobileManifest(base('[app.splash]\nbackground = "black"'))).toThrow("hex color");
+    expect(() => parseMobileManifest(base('background = ["everything"]'))).toThrow("app.background");
+    expect(() => resolveAndroidPermission("not-a-perm")).toThrow("Unknown Android permission");
+    expect(() => resolveIosPermissionKey("invalid_key")).toThrow("Unknown iOS permission key");
   });
 });

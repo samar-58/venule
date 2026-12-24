@@ -90,20 +90,20 @@ describe("Android host integration", () => {
       expect(missingProbe.ndk.missing).toContain("aarch64-linux-android28-clang");
       expect(missingProbe.ndk.missing).toContain("API 28 crtbegin_so.o");
 
-      // Create synthetic SDK with platform 35 + build-tools 35.0.0, without NDK.
+      // Create synthetic SDK with platform 36 + build-tools 36.0.0, without NDK.
       const sdkRoot = join(temp, "sdk");
-      await mkdir(join(sdkRoot, "platforms/android-35"), { recursive: true });
-      await mkdir(join(sdkRoot, "build-tools/35.0.0"), { recursive: true });
-      await Bun.write(join(sdkRoot, "platforms/android-35/android.jar"), "");
-      await Bun.write(join(sdkRoot, "build-tools/35.0.0/aapt2"), "");
+      await mkdir(join(sdkRoot, "platforms/android-36"), { recursive: true });
+      await mkdir(join(sdkRoot, "build-tools/36.0.0"), { recursive: true });
+      await Bun.write(join(sdkRoot, "platforms/android-36/android.jar"), "");
+      await Bun.write(join(sdkRoot, "build-tools/36.0.0/aapt2"), "");
 
       const sdkOnlyProbe = await probeAndroidToolchain(28, {
         HOME: temp,
         ANDROID_HOME: sdkRoot,
       });
       expect(sdkOnlyProbe.sdk.available).toBe(true);
-      expect(sdkOnlyProbe.sdk.platformApi).toBe(35);
-      expect(sdkOnlyProbe.sdk.buildToolsVersion).toBe("35.0.0");
+      expect(sdkOnlyProbe.sdk.platformApi).toBe(36);
+      expect(sdkOnlyProbe.sdk.buildToolsVersion).toBe("36.0.0");
       expect(sdkOnlyProbe.ndk.available).toBe(false);
 
       // Add a complete synthetic NDK under $ANDROID_HOME/ndk/27.2.12479018.

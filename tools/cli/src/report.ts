@@ -38,14 +38,28 @@ function failureText(failure: Failure): string {
 interface Built {
   readonly artifact: string;
   readonly platform?: string;
+  readonly format?: string;
+  readonly target?: string;
   readonly mode?: string;
   readonly signing?: string | null;
+  readonly signed?: boolean;
+  readonly debug_symbols?: string | null;
+  readonly dsym?: string | null;
 }
 
-function builtText({ artifact, platform, mode, signing }: Built): string {
-  const unsigned = platform === "android" && signing === null;
-  return `Built ${relative(process.cwd(), artifact)}${mode === "release" ? ", optimized" : ""}` +
-    (unsigned ? "\nIt isn't signed, so a phone won't install it. Add --keystore to sign it." : "");
+function builtText({ artifact, platform, target, mode, signing, signed, debug_symbols, dsym }: Built): string {
+  const unsignedAndroid = platform === "android" && signing === null;
+  const unsignedIos = platform === "ios" && target === "device" && signed === false;
+  const extras = [
+    ...(debug_symbols ? [`Debug symbols: ${relative(process.cwd(), debug_symbols)}`] : []),
+    ...(dsym ? [`dSYM: ${relative(process.cwd(), dsym)}`] : []),
+    ...(unsignedAndroid ? ["It isn't signed, so a store or phone won't accept it. Add --keystore to sign it."] : []),
+    ...(unsignedIos ? ["It isn't signed, so App Store Connect / TestFlight won't accept it. Set VENULE_IOS_SIGN_IDENTITY and VENULE_IOS_PROFILE to sign it."] : []),
+  ];
+  return [
+    `Built ${relative(process.cwd(), artifact)}${mode === "release" ? ", optimized" : ""}`,
+    ...extras,
+  ].join("\n");
 }
 
 /** Any other command's result: its own summary when it has one, otherwise the whole thing. */

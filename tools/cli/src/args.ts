@@ -55,6 +55,7 @@ export const COMMANDS = [
     options: [
       { name: "--platform", value: "name", choices: ["host", "android", "ios"], summary: "Target platform (default: host)" },
       { name: "--android", summary: "Shorthand for --platform android" },
+      { name: "--format", value: "name", choices: ["apk", "aab", "app", "ipa"], summary: "Mobile output format (Android: apk, aab; iOS: app, ipa)" },
       { name: "--device", summary: "iOS only: build for a physical iPhone instead of the simulator" },
       { name: "--release", summary: "Optimize the build. Android release builds need --keystore to be signed" },
       { name: "--keystore", value: "path", summary: "Android only: sign with this keystore (password: $VENULE_ANDROID_KEYSTORE_PASSWORD)" },

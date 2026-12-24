@@ -1,6 +1,8 @@
 import { chmod, cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { zip } from "./archive.ts";
+import { prepareAndroidBranding } from "./branding.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
 import { type Env, readJson, readText, run, which, writeText } from "./sys.ts";
 
@@ -102,7 +104,18 @@ function compareNumericVersions(a: string, b: string): number {
   return b.localeCompare(a);
 }
 
+/** hosts/android/host.json, with the names venule.toml gives the app instead. */
 export async function loadAndroidHostConfig(root: string): Promise<AndroidHostConfig> {
+  const config = await readHostConfig(root);
+  const app = await readText(join(root, "venule.toml")).then(parseMobileManifest).catch(() => null);
+  return {
+    ...config,
+    applicationId: app?.targets.android.applicationId ?? config.applicationId,
+    targetSdk: app?.targets.android.targetApi ?? config.targetSdk,
+  };
+}
+
+async function readHostConfig(root: string): Promise<AndroidHostConfig> {
   const raw = (await readJson(join(root, "hosts/android/host.json"))) as Partial<AndroidHostConfig>;
   if (
     typeof raw.applicationId !== "string" ||
@@ -141,7 +154,7 @@ export function parseLockedBloodDeps(lockText: string): LockedBloodDep[] {
 }
 
 export async function validateAndroidHost(root: string): Promise<AndroidHostValidation> {
-  const config = await loadAndroidHostConfig(root);
+  const config = await readHostConfig(root);
   const errors: string[] = [];
 
   const [mobileToml, manifestXml, lockText, packageBlood] = await Promise.all([
@@ -168,9 +181,6 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
   }
   if (!manifestXml.includes(`android:minSdkVersion="${config.minSdk}"`)) {
     errors.push(`AndroidManifest.xml minSdkVersion does not match ${config.minSdk}`);
-  }
-  if (!manifestXml.includes(`android:targetSdkVersion="${config.targetSdk}"`)) {
-    errors.push(`AndroidManifest.xml targetSdkVersion does not match ${config.targetSdk}`);
   }
   if (!manifestXml.includes(`android:hasCode="${String(config.hasCode)}"`)) {
     errors.push(`AndroidManifest.xml hasCode does not match ${String(config.hasCode)}`);
@@ -199,7 +209,7 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
     }
   }
 
-  return { ok: errors.length === 0, config, errors };
+  return { ok: errors.length === 0, config: await loadAndroidHostConfig(root), errors };
 }
 
 export async function resolveLockedUiPackage(
@@ -280,6 +290,7 @@ async function probeNdkDirectory(
 export async function probeAndroidToolchain(
   minSdk: number,
   env: Env = process.env,
+  platformApiFloor = minSdk,
 ): Promise<AndroidToolchainProbe> {
   const home = env.HOME ?? homedir();
   const sdkCandidates = [
@@ -314,7 +325,7 @@ export async function probeAndroidToolchain(
         .map((entry) => /^android-(\d+)$/.exec(entry.name)?.[1])
         .filter((value): value is string => value !== undefined)
         .map((value) => Number.parseInt(value, 10))
-        .filter((api) => api >= minSdk)
+        .filter((api) => api >= platformApiFloor)
         .sort((a, b) => b - a);
       for (const api of apis) {
         const jar = join(platformsDir, `android-${api}/android.jar`);
@@ -461,6 +472,12 @@ export const KEY_PASSWORD_ENV = "VENULE_ANDROID_KEY_PASSWORD";
 
 const DEBUG_KEY = { alias: "androiddebugkey", password: "android" } as const;
 
+/** Takes the symbols out of a library, for the copy people download. Null when this NDK has no llvm-strip. */
+export async function stripTool(ndkCc: string): Promise<string | null> {
+  const tool = join(dirname(ndkCc), "llvm-strip");
+  return (await pathExists(tool)) ? tool : null;
+}
+
 /** Runs a command and returns null, or what went wrong. */
 export async function runTool(
   cmd: string[],
@@ -559,7 +576,7 @@ export async function compileAndroidJava(root: string, sdk: AndroidSdkProbe, min
     ])) ??
     (await runTool([
       sdk.d8, "--release", "--min-api", String(minSdk), "--lib", sdk.androidJar, "--output", outDir,
-      ...(await readdir(classes, { recursive: true })).filter((name) => name.endsWith(".class")).map((name) => join(classes, name)),
+      ...(await readdir(classes, { recursive: true })).filter((name) => name.endsWith(".class")).sort().map((name) => join(classes, name)),
     ]));
   if (error !== null) throw new Error(error);
 }
@@ -574,9 +591,10 @@ export async function packApk(
 ): Promise<void> {
   const unaligned = sdk.zipalign ? `${output}.unaligned` : output;
   await cp(resourcesApk, unaligned, { force: true });
-  const error =
-    (await runTool(["zip", "-q", "-0", "-u", unaligned, ...files], process.env, stageDir)) ??
-    (sdk.zipalign ? await runTool([sdk.zipalign, "-f", "-p", "4", unaligned, output]) : null);
+  await zip(unaligned, stageDir, files, { stored: true });
+  // Phones with 16 KB memory pages load a library straight from the APK only when it starts on such a page.
+  const pages = compareNumericVersions("35.0.0", sdk.buildToolsVersion ?? "0") <= 0 ? ["-P", "16"] : ["-p"];
+  const error = sdk.zipalign ? await runTool([sdk.zipalign, "-f", ...pages, "4", unaligned, output]) : null;
   if (sdk.zipalign) await rm(unaligned, { force: true });
   if (error !== null) throw new Error(error);
 }
@@ -691,6 +709,7 @@ export async function packageAndroidResources(
   outDir: string,
   libName: string,
   debuggable = false,
+  staged?: { readonly resDir: string; readonly manifestPath: string },
 ): Promise<PackagedAndroidResources> {
   if (!sdk.available || !sdk.aapt2 || !sdk.androidJar) {
     return {
@@ -704,8 +723,11 @@ export async function packageAndroidResources(
   await mkdir(outDir, { recursive: true });
   const compiledRes = join(outDir, "res.zip");
   const apkPath = join(outDir, `${libName}-resources.apk`);
+  // `venule dev` gives none. Its app declares everything it can, to run code that is written while it is open.
+  const { resDir, manifestPath } = staged ??
+    (await prepareAndroidBranding(root, parseMobileManifest(await readText(join(root, "venule.toml"))), outDir, true));
 
-  const compiled = await run([sdk.aapt2, "compile", "--dir", join(root, "hosts/android/res"), "-o", compiledRes]);
+  const compiled = await run([sdk.aapt2, "compile", "--dir", resDir, "-o", compiledRes]);
   if (compiled.exitCode !== 0) {
     return { ok: false, apkPath: null, badging: null, stderr: compiled.stderr.trim() || "aapt2 compile failed" };
   }
@@ -718,7 +740,7 @@ export async function packageAndroidResources(
     "-I",
     sdk.androidJar,
     "--manifest",
-    join(root, "hosts/android/AndroidManifest.xml"),
+    manifestPath,
     compiledRes,
     "-o",
     apkPath,

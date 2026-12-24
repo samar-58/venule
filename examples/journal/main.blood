@@ -1,7 +1,13 @@
 /// A journal that uses most of what a phone offers: photos, location, storage, the network, sharing,
 /// haptics and navigation. To run it, `venule init ../journal --name journal`, copy this directory's main,
-/// android and ios sources over the new project's `examples/journal/`, and uncomment the camera and
-/// location permissions in its hosts/android/AndroidManifest.xml.
+/// android and ios sources over the new project's `examples/journal/`, and declare in its venule.toml:
+///
+///     [targets.ios.permissions]
+///     camera = "Take photos for your entries."
+///     location = "Note where an entry was written, and show the weather there."
+///
+///     [targets.android]
+///     permissions = ["camera", "location"]
 namespace apps.journal
 
 /// Where an entry was written.
