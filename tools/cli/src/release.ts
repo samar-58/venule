@@ -1,6 +1,7 @@
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { parseMobileManifest, parseXcconfig } from "./manifest.ts";
 
 export interface ReleaseFile {
   readonly path: string;
@@ -124,10 +125,11 @@ export async function validateIosHost(root: string): Promise<HostContractValidat
   }
   if (errors.length > 0) return { ok: false, errors };
 
-  const [source, build, config] = await Promise.all([
+  const [source, build, config, mobileText] = await Promise.all([
     Bun.file(join(root, "ios/BloodViewController.m")).text(),
     Bun.file(join(root, "ios/build.sh")).text(),
     Bun.file(join(root, "ios/host.xcconfig")).text(),
+    Bun.file(join(root, "blood.mobile.toml")).text(),
   ]);
   const sourceRequirements = ["#import \"ui_abi.h\"", "ui_metal_create", "ui_metal_render_frame", "blood_ui_present_frame"];
   for (const requirement of sourceRequirements) {
@@ -136,8 +138,12 @@ export async function validateIosHost(root: string): Promise<HostContractValidat
   for (const requirement of ["ios/surface.blood", "mac/metal_mac.m"]) {
     if (!build.includes(requirement)) errors.push(`iOS build does not pin ${requirement}`);
   }
-  if (!config.includes("IPHONEOS_DEPLOYMENT_TARGET = 17.0")) {
-    errors.push("iOS host deployment target is not pinned to 17.0");
+  const xcconfig = parseXcconfig(config);
+  const mobile = parseMobileManifest(mobileText);
+  if (xcconfig["IPHONEOS_DEPLOYMENT_TARGET"] !== mobile.targets.ios.minimumOs) {
+    errors.push(
+      `iOS host deployment target (${xcconfig["IPHONEOS_DEPLOYMENT_TARGET"] ?? "missing"}) does not match blood.mobile.toml minimum_os (${mobile.targets.ios.minimumOs})`,
+    );
   }
   return { ok: errors.length === 0, errors };
 }

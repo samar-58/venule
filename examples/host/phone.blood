@@ -25,6 +25,77 @@ pub struct Reply {
     pub more: bool = false
 }
 
+/// The failure reason carried by a failed reply, or `"failed"` if none was provided.
+pub fn Reply.error(r: Reply) -> str {
+    if r.values.len() > 0u64 && !r.values[0u64].is_empty() {
+        r.values[0u64].clone()
+    } else {
+        "failed"
+    }
+}
+
+priv struct Tracked<Tag> {
+    id: u32
+    tag: Tag
+}
+
+/// Maps in-flight `Phone` request ids to your app's own typed tags, so replies can be routed with a
+/// single `match` instead of hand-rolled tables. Keeps entries alive while `reply.more` is true so
+/// streaming `watch_*` requests receive every update automatically.
+pub struct Pending<Tag> {
+    priv entries: Vec<Tracked<Tag>> = []
+}
+
+/// Creates an empty request tracker.
+pub fn Pending.new<Tag>() -> Pending<Tag> { Pending<Tag> {} }
+
+/// Records `tag` for the request `id` returned by a `Phone` method.
+pub fn Pending.track<Tag>(mut p: Pending<Tag>, id: u32, move tag: Tag) {
+    p.entries.push(Tracked { id, tag: move tag })
+}
+
+/// Records `tag` for `id` and returns `id`, useful when you also keep the id to call `phone.cancel(id)`.
+pub fn Pending.track_id<Tag>(mut p: Pending<Tag>, id: u32, move tag: Tag) -> u32 {
+    p.entries.push(Tracked { id, tag: move tag })
+    id
+}
+
+/// Resolves the tag for `reply`. Removes the entry once `reply.more` is false; keeps it while streaming.
+pub fn Pending.take<Tag: std.Clone>(mut p: Pending<Tag>, reply: Reply) -> Option<Tag> {
+    let found: Option<Tag> = .None
+    let kept: Vec<Tracked<Tag>> = []
+    for entry in p.entries {
+        if entry.id == reply.id && found is .None {
+            found = .Some(entry.tag.clone())
+            if reply.more { kept.push(Tracked { id: entry.id, tag: entry.tag.clone() }) }
+        } else {
+            kept.push(Tracked { id: entry.id, tag: entry.tag.clone() })
+        }
+    }
+    p.entries = move kept
+    found
+}
+
+/// Stops tracking `id` (for example after `phone.cancel(id)`). Returns true if it was tracked.
+pub fn Pending.forget<Tag: std.Clone>(mut p: Pending<Tag>, id: u32) -> bool {
+    let removed = false
+    let kept: Vec<Tracked<Tag>> = []
+    for entry in p.entries {
+        if entry.id == id { removed = true } else { kept.push(Tracked { id: entry.id, tag: entry.tag.clone() }) }
+    }
+    p.entries = move kept
+    removed
+}
+
+/// Number of requests still awaiting a final reply.
+pub fn Pending.len<Tag>(p: Pending<Tag>) -> u64 { p.entries.len() }
+
+/// True when no tracked requests are in flight.
+pub fn Pending.is_empty<Tag>(p: Pending<Tag>) -> bool { p.entries.len() == 0u64 }
+
+/// Drops all tracked entries.
+pub fn Pending.clear<Tag>(mut p: Pending<Tag>) { p.entries.clear() }
+
 pub enum PhoneEvent {
     Reply { reply: Reply }
     /// The system Back button or gesture.

@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { chmod, access, cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
 
 export interface AndroidHostConfig {
   readonly applicationId: string;
@@ -154,14 +155,14 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
     Bun.file(join(root, "package.blood")).text(),
   ]);
 
-  const androidSection = /\[targets\.android\]([\s\S]*?)(?:\n\[|$)/.exec(mobileToml)?.[1] ?? "";
-  const minApiMatch = /minimum_api\s*=\s*(\d+)/.exec(androidSection)?.[1];
-  if (minApiMatch !== String(config.minSdk)) {
-    errors.push(`blood.mobile.toml minimum_api (${minApiMatch ?? "missing"}) does not match host.json minSdk (${config.minSdk})`);
+  const mobile = parseMobileManifest(mobileToml);
+  const pkg = parseBloodPackage(packageBlood);
+  if (mobile.targets.android.minimumApi !== config.minSdk) {
+    errors.push(`blood.mobile.toml minimum_api (${mobile.targets.android.minimumApi}) does not match host.json minSdk (${config.minSdk})`);
   }
 
   for (const abi of config.abis) {
-    if (!androidSection.includes(`"${abi}"`)) {
+    if (!mobile.targets.android.abi.includes(abi)) {
       errors.push(`blood.mobile.toml targets.android.abi is missing ${abi}`);
     }
   }
@@ -197,7 +198,7 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
   }
 
   for (const symbol of config.exports) {
-    if (!packageBlood.includes(`"${symbol}"`)) {
+    if (!pkg.ffiSymbols.includes(symbol)) {
       errors.push(`package.blood ffi.symbols is missing required AndroidApp.h export ${symbol}`);
     }
   }
@@ -533,9 +534,9 @@ export async function copyAndroidAppSources(
   root: string,
   stageDir: string,
 ): Promise<{ readonly entry: string; readonly toolchain: string }> {
-  const manifest = await Bun.file(join(root, "package.blood")).text();
-  const sourceRoot = /src:\s*"([^"]+)"/.exec(manifest)?.[1];
-  const entry = /entry:\s*"([^"]+)"/.exec(manifest)?.[1];
+  const pkg = parseBloodPackage(await Bun.file(join(root, "package.blood")).text());
+  const sourceRoot = pkg.src;
+  const entry = pkg.entry;
   const app = /^blood_mobile\.(.+)\.main$/.exec(entry ?? "")?.[1]?.replaceAll(".", "/");
   if (!sourceRoot || !entry || !app) {
     throw new Error("package.blood must declare src and a blood_mobile.*.main entry for Android staging");
@@ -552,7 +553,7 @@ export async function copyAndroidAppSources(
       await cp(join(root, sourceRoot, directory, source), join(stageDir, "src", directory, source));
     }
   }
-  return { entry, toolchain: /toolchain:\s*"([^"]+)"/.exec(manifest)?.[1] ?? "0.0.19" };
+  return { entry, toolchain: pkg.toolchain ?? "0.0.19" };
 }
 
 /** Compiles everything in hosts/android/java into `outDir`/classes.dex. */

@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #define PHONE_LOG(...) __android_log_print(ANDROID_LOG_ERROR, "BloodPhone", __VA_ARGS__)
+#define PHONE_WORKER_COUNT 4u
 
 typedef struct Registration {
     const char *name;
@@ -18,15 +19,18 @@ typedef struct Registration {
 } Registration;
 
 struct PhoneCall {
+    uint64_t id; // Monotonic non-zero handle; safe to pass across JNI.
     uint64_t handle;
     uint32_t request;
     char **args;
     size_t arg_count;
     uint8_t *body;
     size_t body_length;
-    void (*work)(JNIEnv *env, PhoneCall *call);
     void (*cancel)(PhoneCall *call);
-    PhoneCall *next; // In g_cancellable, once `cancel` is set.
+    uint32_t refs;     // 1 while active in g_active_calls, +1 while a cancel callback is running.
+    bool finished;     // Set once a terminal reply or abandon has removed it from g_active_calls.
+    bool java_owned;   // Handed to dev.bloodmobile.Native.
+    PhoneCall *next;   // Linked in g_active_calls, guarded by g_lock.
 };
 
 typedef struct Finished {
@@ -44,15 +48,29 @@ typedef struct UiWork {
     struct UiWork *next;
 } UiWork;
 
+typedef struct BgJob {
+    PhoneCall *call;
+    void (*work)(JNIEnv *env, PhoneCall *call);
+    struct BgJob *next;
+} BgJob;
+
 static Registration *g_services;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static Finished *g_first, *g_last; // Guarded by g_lock, as are g_work_first, g_work_last and g_wake.
+static Finished *g_first, *g_last; // Guarded by g_lock, as are g_work_first, g_work_last, g_active_calls and g_wake.
 static UiWork *g_work_first, *g_work_last;
-static PhoneCall *g_cancellable; // Guarded by g_lock.
+static PhoneCall *g_active_calls;
+static uint64_t g_next_call_id;
 static char g_files_folder[512];
 static int g_wake = -1;
 static void (*g_ready)(void);
 static JavaVM *g_vm;
+
+// Bounded background worker pool: each worker attaches to the JVM once and reuses its JNIEnv.
+static pthread_mutex_t g_bg_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_bg_cond = PTHREAD_COND_INITIALIZER;
+static BgJob *g_bg_first, *g_bg_last;
+static size_t g_workers_started;
+static size_t g_workers_busy;
 
 void phone_register(const char *name, PhoneService service) {
     Registration *entry = malloc(sizeof(*entry));
@@ -102,6 +120,25 @@ static void free_call(PhoneCall *call) {
     free(call);
 }
 
+static PhoneCall *find_active_locked(uint64_t call_id) {
+    if (call_id == 0u) return NULL;
+    for (PhoneCall *call = g_active_calls; call != NULL; call = call->next) {
+        if (call->id == call_id) return call;
+    }
+    return NULL;
+}
+
+static void unlink_active_locked(PhoneCall *call) {
+    for (PhoneCall **at = &g_active_calls; *at != NULL; at = &(*at)->next) {
+        if (*at == call) {
+            *at = call->next;
+            call->next = NULL;
+            return;
+        }
+    }
+}
+
+uint64_t phone_call_id(const PhoneCall *call) { return call != NULL ? call->id : 0u; }
 const char *phone_arg(const PhoneCall *call, size_t index) { return index < call->arg_count ? call->args[index] : ""; }
 size_t phone_arg_count(const PhoneCall *call) { return call->arg_count; }
 
@@ -129,51 +166,122 @@ void phone_on_ui_thread(void (*work)(void *data), void *data) {
 const char *phone_files_folder(void) { return g_files_folder; }
 
 void phone_on_cancel(PhoneCall *call, void (*cancel)(PhoneCall *call)) {
+    if (call == NULL) return;
     pthread_mutex_lock(&g_lock);
-    call->cancel = cancel;
-    call->next = g_cancellable;
-    g_cancellable = call;
+    if (!call->finished) call->cancel = cancel;
     pthread_mutex_unlock(&g_lock);
+}
+
+void phone_mark_java_owned(PhoneCall *call) {
+    if (call == NULL) return;
+    pthread_mutex_lock(&g_lock);
+    if (!call->finished) call->java_owned = true;
+    pthread_mutex_unlock(&g_lock);
+}
+
+void phone_abandon_java_calls(void) {
+    PhoneCall *to_free = NULL;
+    pthread_mutex_lock(&g_lock);
+    PhoneCall **at = &g_active_calls;
+    while (*at != NULL) {
+        PhoneCall *call = *at;
+        if (!call->java_owned) {
+            at = &call->next;
+            continue;
+        }
+        *at = call->next;
+        call->next = NULL;
+        call->finished = true;
+        call->cancel = NULL;
+        call->java_owned = false;
+        if (call->refs > 0u) call->refs -= 1u;
+        if (call->refs == 0u) {
+            call->next = to_free;
+            to_free = call;
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    while (to_free != NULL) {
+        PhoneCall *next = to_free->next;
+        free_call(to_free);
+        to_free = next;
+    }
 }
 
 /// Cancels the calls of `handle`, or just one of them when `request` isn't 0.
 static void cancel_calls(uint64_t handle, uint32_t request) {
     for (;;) {
         pthread_mutex_lock(&g_lock);
-        PhoneCall *call = g_cancellable;
+        PhoneCall *call = g_active_calls;
         while (call != NULL && (call->cancel == NULL || call->handle != handle || (request != 0u && call->request != request))) {
             call = call->next;
         }
         void (*cancel)(PhoneCall *) = call != NULL ? call->cancel : NULL;
-        if (call != NULL) call->cancel = NULL; // Only once.
+        if (call != NULL) {
+            call->cancel = NULL; // Only once.
+            call->refs += 1u;    // Keep `call` alive even if a worker finishes it concurrently.
+        }
         pthread_mutex_unlock(&g_lock);
         if (cancel == NULL) return;
         cancel(call);
+        pthread_mutex_lock(&g_lock);
+        bool should_free = false;
+        if (call->refs > 0u) {
+            call->refs -= 1u;
+            should_free = call->refs == 0u;
+        }
+        pthread_mutex_unlock(&g_lock);
+        if (should_free) free_call(call);
     }
 }
 
 void phone_close(uint64_t handle) { cancel_calls(handle, 0u); }
 
-void phone_reply_packed(PhoneCall *call, PhoneState state, uint8_t *bytes, size_t length) {
-    Finished *done = malloc(sizeof(*done));
-    if (done == NULL || bytes == NULL) PHONE_LOG("out of memory answering request %u", call->request);
-    else *done = (Finished){ .handle = call->handle, .request = call->request, .state = state, .bytes = bytes, .length = length };
+/// Delivers a reply for `call` with `g_lock` already held; unlocks `g_lock` before returning.
+static void finish_call_locked(PhoneCall *call, PhoneState state, uint8_t *bytes, size_t length) {
+    if (call == NULL || call->finished) {
+        pthread_mutex_unlock(&g_lock);
+        free(bytes);
+        return;
+    }
 
-    pthread_mutex_lock(&g_lock);
-    bool wanted = call->request != 0u; // The host's own requests have the id 0 and get no answer.
-    if (done != NULL && bytes != NULL && wanted) {
+    uint64_t handle = call->handle;
+    uint32_t request = call->request;
+    bool wanted = request != 0u; // The host's own requests have the id 0 and get no answer.
+    Finished *done = wanted && bytes != NULL ? malloc(sizeof(*done)) : NULL;
+    if (wanted && (done == NULL || bytes == NULL)) {
+        PHONE_LOG("out of memory answering request %u", request);
+    } else if (done != NULL) {
+        *done = (Finished){ .handle = handle, .request = request, .state = state, .bytes = bytes, .length = length };
         if (g_last != NULL) g_last->next = done; else g_first = done;
         g_last = done;
         wake_ui_thread();
     }
+
+    bool should_free = false;
     if (state != PHONE_MORE) {
-        for (PhoneCall **at = &g_cancellable; *at != NULL; at = &(*at)->next) {
-            if (*at == call) { *at = call->next; break; }
-        }
+        call->finished = true;
+        call->cancel = NULL;
+        call->java_owned = false;
+        unlink_active_locked(call);
+        if (call->refs > 0u) call->refs -= 1u;
+        should_free = call->refs == 0u;
     }
     pthread_mutex_unlock(&g_lock);
-    if (done == NULL || bytes == NULL || !wanted) { free(done); free(bytes); }
-    if (state != PHONE_MORE) free_call(call);
+
+    if (done == NULL) free(bytes);
+    if (should_free) free_call(call);
+}
+
+void phone_reply_packed(PhoneCall *call, PhoneState state, uint8_t *bytes, size_t length) {
+    pthread_mutex_lock(&g_lock);
+    finish_call_locked(call, state, bytes, length);
+}
+
+void phone_reply_by_id(uint64_t call_id, PhoneState state, uint8_t *bytes, size_t length) {
+    pthread_mutex_lock(&g_lock);
+    PhoneCall *call = find_active_locked(call_id);
+    finish_call_locked(call, state, bytes, length);
 }
 
 static void answer(
@@ -265,24 +373,92 @@ void phone_on_replies(ANativeActivity *activity, void (*ready)(void)) {
     pthread_mutex_unlock(&g_lock);
 }
 
-static void *run_work(void *data) {
-    PhoneCall *call = data;
+static void *worker_main(void *unused) {
+    (void)unused;
     JNIEnv *env = NULL;
-    if ((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != JNI_OK) {
-        phone_fail(call, "can't attach to the Java VM");
+    JavaVM *vm = g_vm;
+    if (vm == NULL || (*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) {
+        BgJob *orphaned = NULL;
+        pthread_mutex_lock(&g_bg_lock);
+        if (g_workers_started > 0u) g_workers_started -= 1u;
+        if (g_workers_started == 0u) {
+            orphaned = g_bg_first;
+            g_bg_first = g_bg_last = NULL;
+        }
+        pthread_mutex_unlock(&g_bg_lock);
+        while (orphaned != NULL) {
+            BgJob *next = orphaned->next;
+            phone_fail(orphaned->call, "can't attach to the Java VM");
+            free(orphaned);
+            orphaned = next;
+        }
         return NULL;
     }
-    call->work(env, call);
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    (*g_vm)->DetachCurrentThread(g_vm);
-    return NULL;
+
+    for (;;) {
+        pthread_mutex_lock(&g_bg_lock);
+        while (g_bg_first == NULL) pthread_cond_wait(&g_bg_cond, &g_bg_lock);
+        BgJob *job = g_bg_first;
+        g_bg_first = job->next;
+        if (g_bg_first == NULL) g_bg_last = NULL;
+        g_workers_busy += 1u;
+        pthread_mutex_unlock(&g_bg_lock);
+
+        if ((*env)->PushLocalFrame(env, 64) == JNI_OK) {
+            job->work(env, job->call);
+            if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+            (void)(*env)->PopLocalFrame(env, NULL);
+        } else {
+            (*env)->ExceptionClear(env);
+            phone_fail(job->call, "out of memory");
+        }
+        free(job);
+
+        pthread_mutex_lock(&g_bg_lock);
+        g_workers_busy -= 1u;
+        pthread_mutex_unlock(&g_bg_lock);
+    }
 }
 
 void phone_in_background(PhoneCall *call, void (*work)(JNIEnv *env, PhoneCall *call)) {
-    call->work = work;
-    pthread_t thread;
-    if (pthread_create(&thread, NULL, run_work, call) == 0) pthread_detach(thread);
-    else phone_fail(call, "can't start a thread");
+    BgJob *job = malloc(sizeof(*job));
+    if (job == NULL) {
+        phone_fail(call, "out of memory");
+        return;
+    }
+    *job = (BgJob){ .call = call, .work = work };
+
+    pthread_mutex_lock(&g_bg_lock);
+    if (g_bg_last != NULL) g_bg_last->next = job; else g_bg_first = job;
+    g_bg_last = job;
+    bool need_worker = g_workers_started < PHONE_WORKER_COUNT &&
+        (g_workers_started == 0u || g_workers_busy >= g_workers_started);
+    if (need_worker) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, worker_main, NULL) == 0) {
+            pthread_detach(thread);
+            g_workers_started += 1u;
+        }
+    }
+    bool have_workers = g_workers_started > 0u;
+    if (!have_workers) {
+        // Remove the job we just enqueued since no worker thread could be created.
+        for (BgJob **at = &g_bg_first; *at != NULL; at = &(*at)->next) {
+            if (*at == job) {
+                *at = job->next;
+                if (g_bg_last == job) g_bg_last = NULL;
+                break;
+            }
+        }
+    } else {
+        pthread_cond_signal(&g_bg_cond);
+    }
+    pthread_mutex_unlock(&g_bg_lock);
+
+    if (!have_workers) {
+        free(job);
+        phone_fail(call, "can't start a thread");
+    }
 }
 
 void phone_start(uint64_t handle, uint32_t request, const uint8_t *service, size_t service_length,
@@ -297,11 +473,18 @@ void phone_start(uint64_t handle, uint32_t request, const uint8_t *service, size
     }
     call->handle = handle;
     call->request = request;
+    call->refs = 1u;
     unpack_args(call, args, args_length);
     if (body_length > 0u) {
         call->body = (uint8_t *)copy_text(body, body_length);
         call->body_length = call->body != NULL ? body_length : 0u;
     }
+    pthread_mutex_lock(&g_lock);
+    call->id = ++g_next_call_id;
+    call->next = g_active_calls;
+    g_active_calls = call;
+    pthread_mutex_unlock(&g_lock);
+
     PhoneService run = NULL;
     for (Registration *entry = g_services; entry != NULL && run == NULL; entry = entry->next) {
         if (strcmp(entry->name, name) == 0) run = entry->service;

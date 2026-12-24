@@ -56,11 +56,16 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <h1>Use the whole phone from Blood.</h1>
 <p class="lede">An app queues requests on a <code>Phone</code> in its state. Replies come back as messages. Nothing blocks, and tests can make up the replies, so no phone is needed to check what an app does.</p>
 <h2>Ask, then read the reply</h2>
-<pre><code>// In your app's `on`:
-.Refresh =&gt; { s.request = s.phone.http_get("https://example.com/news.json") }
+<pre><code>// In your app state:
+//   phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+//   pending: blood_mobile_host.Pending&lt;Wait&gt; = blood_mobile_host.Pending.new&lt;Wait&gt;()
+
+// In your app's `on`:
+.Refresh =&gt; s.pending.track(s.phone.http_get("https://example.com/news.json"), .News)
 .Reply { reply } =&gt; {
-    if reply.id == s.request {
-        match blood_mobile_host.http_reply(reply) {
+    let .Some(wait) = s.pending.take(reply) else { return }
+    match wait {
+        .News =&gt; match blood_mobile_host.http_reply(reply) {
             .Ok(response) =&gt; { s.news = response.text() }
             .Err(.Unreachable) =&gt; { s.news = "You appear to be offline." }
             .Err(_) =&gt; { s.news = "That didn't work." }

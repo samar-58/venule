@@ -59,7 +59,7 @@ Nothing else holds state, and nothing blocks.
 
 ## Rules
 - Give each sibling view a different key. A view keeps its place, scrolling and focus by its key.
-- Ask the phone for something with a \`Phone\` method. It returns an id; match it against \`Reply.id\`.
+- Ask the phone for something with a \`Phone\` method. It returns an id; track many in-flight requests with \`Pending<Tag>\` (\`s.pending.track(id, .Tag)\` and \`s.pending.take(reply)\`), or match a single one against \`Reply.id\`.
 - \`watch_\` requests reply many times. Stop one with \`s.phone.cancel(id)\`.
 - Ask for a permission before using the camera, microphone, location or notifications.
 - Use \`rows\` for a list that can grow long. Draw each row with a function of its own.

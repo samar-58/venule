@@ -20,6 +20,7 @@ import {
   stageAndroidCdylibPackage,
 } from "./android.ts";
 import { parseAdbDevices, parseSimctlIosDevices, selectAndroidTarget, selectIosSimulator, spawnCommandRunner } from "./capture.ts";
+import { parseBloodPackage } from "./manifest.ts";
 
 export type DevPlatform = "ios" | "android";
 
@@ -175,7 +176,7 @@ export async function runDev(options: DevOptions): Promise<void> {
   let wake: () => void = () => {};
   let changed = false;
   const nativeChanges = new Set<string>();
-  const source = (await Bun.file(join(options.root, "package.blood")).text()).match(/src:\s*"([^"]+)"/)?.[1] ?? "examples";
+  const source = parseBloodPackage(await Bun.file(join(options.root, "package.blood")).text()).src ?? "examples";
   const watchers = [
     watch(join(options.root, source), { recursive: true }, (_event, name) => {
       if (!name?.endsWith(".blood") || name.endsWith("_tests.blood")) return;
