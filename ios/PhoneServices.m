@@ -60,7 +60,9 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
 @implementation PhoneCall {
     __weak id<PhoneSurface> _surface;
     uint32_t _request;
+    BOOL _over; // Answered, cancelled or closed.
 }
+@synthesize onCancel = _onCancel;
 
 - (instancetype)initWithSurface:(id<PhoneSurface>)surface request:(uint32_t)request args:(NSArray<NSString *> *)args body:(NSData *)body {
     if ((self = [super init])) {
@@ -77,13 +79,38 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
     return (_surface == surface || !_surface) && (!request || request == _request);
 }
 
+- (void)setOnCancel:(void (^)(void))stop {
+    @synchronized(self) {
+        if (!_over) { _onCancel = [stop copy]; return; }
+    }
+    // Services that start on a thread of their own can be cancelled before they get here.
+    if (stop) dispatch_async(dispatch_get_main_queue(), stop);
+}
+
+- (void (^)(void))onCancel {
+    @synchronized(self) { return _onCancel; }
+}
+
+/// Lets go of `onCancel`, which often holds what holds this call, and returns it.
+- (void (^)(void))end {
+    @synchronized(self) {
+        void (^stop)(void) = _onCancel;
+        _onCancel = nil;
+        _over = YES;
+        return stop;
+    }
+}
+
 - (NSString *)arg:(NSUInteger)index { return index < _args.count ? _args[index] : @""; }
 
 - (void)answer:(PhoneState)state bytes:(NSData *)bytes {
     // Always hop, even from the main thread: the app may still be inside the event that made the request.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (![openCalls() containsObject:self]) return; // Already finished, cancelled or closed.
-        if (state != PhoneMore) [openCalls() removeObject:self];
+        if (state != PhoneMore) {
+            [openCalls() removeObject:self];
+            [self end];
+        }
         if (self->_request) [self->_surface deliverReply:self->_request state:state bytes:bytes];
     });
 }
@@ -100,8 +127,7 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
 @end
 
 static void stopCall(PhoneCall *call) {
-    void (^stop)(void) = call.onCancel;
-    call.onCancel = nil;
+    void (^stop)(void) = [call end];
     if (stop) stop();
 }
 
