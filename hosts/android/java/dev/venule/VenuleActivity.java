@@ -56,7 +56,9 @@ public final class VenuleActivity extends NativeActivity {
         Window window = getWindow();
         window.requestFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(saved); // Loads the app.
-        if (saved == null) receive(getIntent()); // Now that an app closed just before no longer listens.
+        // Opened from the recent apps, it comes with the link or notification it was first opened by, long since dealt with.
+        boolean again = (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        if (saved == null && !again) receive(getIntent()); // Now that an app closed just before no longer listens.
         // NativeActivity draws on the window itself, where Android then can't show views such as text fields.
         // Blood draws on a view of its own instead, behind all others.
         // The manifest turns off hardwareAccelerated, which is only about those views: it would start a second
