@@ -789,6 +789,7 @@ static void write_state(ANativeActivity *activity, bool for_good) {
     if (g_failed || g_handle == 0u || !state_path(activity, "", path, sizeof(path)) ||
         !state_path(activity, ".partial", partial, sizeof(partial))) return;
     size_t size = (size_t)blood_android_snapshot(g_handle, NULL, 0u);
+    if (blood_last_trap_code() != 0) { check_for_failure(); return; } // The app's `save` failed, which isn't having nothing to keep.
     if (size == 0u) { (void)unlink(path); return; }
     uint8_t *bytes = malloc(size);
     FILE *file = bytes != NULL ? fopen(partial, "wb") : NULL;
@@ -799,6 +800,7 @@ static void write_state(ANativeActivity *activity, bool for_good) {
         if (ok) (void)rename(partial, path); else (void)unlink(partial);
     }
     free(bytes);
+    check_for_failure();
 }
 
 /// Returns the saved bytes, or NULL. The caller frees them.
