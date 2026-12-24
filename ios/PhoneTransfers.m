@@ -156,7 +156,14 @@ static int64_t parseContentRangeTotal(NSString *header) {
     tr.metaURL = [dir URLByAppendingPathComponent:[name stringByAppendingString:@".part.meta"] isDirectory:NO];
     tr.baseRequest = req;
 
-    [_queue addOperationWithBlock:^{ [self startDownloadTask:tr]; }];
+    [_queue addOperationWithBlock:^{
+        for (VenuleTransfer *other in self->_tasks.allValues) {
+            if (other.isUpload || other.cancelled || ![other.fileName isEqualToString:name]) continue;
+            [call failWithReason:@"already running"]; // Both would write the same part.
+            return;
+        }
+        [self startDownloadTask:tr];
+    }];
 }
 
 - (void)upload:(PhoneCall *)call {
@@ -313,7 +320,7 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
         }
         return;
     }
-    if (!tr.writeBody || !tr.fileHandle) return;
+    if (!tr.writeBody || !tr.fileHandle || tr.cancelled) return; // Once cancelled, the part may be another's.
     if (tr.doneBytes + data.length > tr.limit) {
         tr.tooLarge = YES;
         [tr.fileHandle closeAndReturnError:nil];
@@ -379,11 +386,9 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
     }
     if (error) { [tr.call failWithReason:transferReasonFor(error)]; return; }
 
-    NSError *moveErr = nil;
     NSFileManager *fm = NSFileManager.defaultManager;
-    [fm removeItemAtURL:tr.destURL error:nil];
-    if (![fm moveItemAtURL:tr.partURL toURL:tr.destURL error:&moveErr]) {
-        [tr.call failWithReason:moveErr.localizedDescription ?: @"could not finalize download"];
+    if (rename(tr.partURL.fileSystemRepresentation, tr.destURL.fileSystemRepresentation) != 0) { // Keeps the old file if it fails.
+        [tr.call failWithReason:@"could not finalize download"];
         return;
     }
     [fm removeItemAtURL:tr.metaURL error:nil];

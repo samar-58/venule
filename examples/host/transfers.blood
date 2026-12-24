@@ -22,6 +22,7 @@
 ///   -> final   (`more = false`): ["done", status, total_bytes, name]
 ///   Writes to `<app-files>/venule-files/<name>.part` and renames on 2xx completion. A failed or cancelled
 ///   download keeps its `.part` file so a later call resumes with `Range` when the server supports it.
+///   A second download into the same `name` meanwhile fails with "already running".
 /// - `transfers.upload`: args = [method, url, name, timeout_ms, max_body, header_name, header_value, ...], body = []
 ///   -> partial (`more = true`):  ["progress", sent_bytes, total_bytes]
 ///   -> final   (`more = false`): ["done", status, header_name, header_value, ...], body = response body
