@@ -1,0 +1,12 @@
+Lets the app's own fonts through. Applied to the pinned ui package when the build is staged.
+--- a/text_atlas_android.c
++++ b/text_atlas_android.c
+@@ -14,7 +14,7 @@
+ #define UI_RUN_OVERLAY 0x80u
+ #endif
+ 
+-#define BLOOD_ATLAS_FACE_SLOTS    7u
++#define BLOOD_ATLAS_FACE_SLOTS    32u
+ #define BLOOD_ATLAS_HASH_CAP      4096u
+ #define BLOOD_ATLAS_HASH_MASK     (BLOOD_ATLAS_HASH_CAP - 1u)
+ #define BLOOD_ATLAS_MAX_LOAD      2867u

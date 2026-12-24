@@ -8,11 +8,15 @@ pub const EV_REPLY: u32 = 100u32 // a = request id, b = 0 failed, 1 done or 2 mo
 pub const EV_BACK: u32 = 101u32
 pub const EV_FOREGROUND: u32 = 102u32
 pub const EV_BACKGROUND: u32 = 103u32
+pub const EV_APPEARANCE: u32 = 105u32 // a = 1 for dark, b = text size in percent
 
 /// Set in the returned request bits while another frame is needed. `ui.ios.Surface.requests` uses it too.
 pub const REQ_WANTS_FRAME: u32 = 1u32
 /// Set in the returned request bits while the app would handle `Back`.
 pub const REQ_HANDLES_BACK: u32 = 8u32
+
+/// Set in the returned request bits while the app is drawn in light mode.
+pub const REQ_LIGHT: u32 = 16u32
 
 /// Where requests go. `NativeRequests` is the phone; tests provide their own layer.
 pub service Requests {
@@ -39,6 +43,7 @@ pub struct Padded<A> {
     pub insets: ui.Insets
     /// A message may have changed the app since it was last saved.
     pub changed: bool = false
+    pub theme: ui.tokens.Theme = .Dark
     /// Where its long lists are scrolled. See rows.blood.
     pub scrolled: Vec<Scrolled> = []
 }
@@ -46,7 +51,9 @@ pub struct Padded<A> {
 impl<A: ui.App<Msg>, Msg> ui.App<Msg> for Padded<A> {
     fn draw(s: Padded<A>, mut v: ui.View<Msg>) {
         note_offsets(mut v, s.scrolled)
-        v.col("safe-area", ui.Box { h: .Fill, pad: s.insets }, |mut v| { ui.App.draw(s.app, mut v) })
+        let paper: Option<ui.Color> = if s.theme is .Light { .Some(ui.Theme.light().bg) } else { .None } // Dark is black.
+        let page = v.style(ui.Style { bg: paper })
+        v.col("safe-area", ui.Box { h: .Fill, pad: s.insets, style: page }, |mut v| { ui.App.draw(s.app, mut v) })
     }
 
     fn on(mut s: Padded<A>, msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -88,6 +95,7 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     r.surface.frame(r.root, handle)
     let back = if MobileApp.receive(r.root.app, .Back) is .Some(_) { REQ_HANDLES_BACK } else { 0u32 }
     let bits = r.surface.requests(editor_bytes(r.surface.window), r.root.changed) | back
+        | (if r.root.theme is .Light { REQ_LIGHT } else { 0u32 })
         | (if r.touch.moving() { REQ_WANTS_FRAME } else { 0u32 })
     std.hot.box_put<Running<A, Msg>>(handle, move r)
     for request in requests { Requests.start(handle, request) }
@@ -106,6 +114,7 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         EV_BACK => .Back
         EV_FOREGROUND => .Foreground
         EV_BACKGROUND => .Background
+        EV_APPEARANCE => .Appearance { dark: ev.a == 1, text_scale: ev.b.to_f32() / 100.0 }
         _ => {
             if ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_BLUR { r.touch.cancel(mut r.surface.window, mut r.root) }
             route(mut r.surface.window, mut r.root, ev, text)
@@ -114,6 +123,10 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         }
     }
     if MobileApp.receive(r.root.app, event) is .Some(msg) {
+        if event is .Appearance { dark, .. } {
+            r.root.theme = if dark { .Dark } else { .Light }
+            r.surface.shell.core.theme = r.root.theme
+        }
         ui.dispatch(mut r.surface.window, mut r.root, msg)
     }
 }

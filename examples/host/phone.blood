@@ -33,6 +33,10 @@ pub enum PhoneEvent {
     Pulled
     Foreground
     Background
+    /// The phone's look, sent when the app starts and whenever it changes. Turning it into a message
+    /// switches the app to light mode when the phone does; an app that ignores it stays dark.
+    /// `text_scale` is how large the user wants text, 1 being usual.
+    Appearance { dark: bool, text_scale: f32 }
 }
 
 /// The queue an app keeps in its state. Request ids are never reused while the app runs.

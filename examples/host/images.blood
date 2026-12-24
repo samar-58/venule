@@ -1,7 +1,7 @@
 /// Pictures from downloaded or stored bytes. Implemented in ios/PhoneImages.m and hosts/android/phone_images.c.
 ///
 /// Wire format:
-/// - `image.load`: args = [key, max_side], body = the encoded image when `key` is empty -> ok [image, width, height]
+/// - `image.load`: args = [key, max_side, "asset" if `key` names a file in assets/], body = the encoded image when `key` is empty -> ok [image, width, height]
 ///   Failure reasons: "missing" (nothing stored under `key`), "not an image", "too many images", "out of memory"
 /// - `image.free`: args = [image] -> ok []
 ///
@@ -28,6 +28,11 @@ pub fn Phone.load_image(mut p: Phone, move encoded: Vec<u8>, max_side: u32) -> u
 /// Like `load_image`, for bytes already saved with `store_set`.
 pub fn Phone.load_stored_image(mut p: Phone, key: str, max_side: u32) -> u32 {
     p.send("image.load", [key.clone(), "${side(max_side)}"], [])
+}
+
+/// Like `load_image`, for a file in the project's `assets` folder, such as "logo.png".
+pub fn Phone.load_asset_image(mut p: Phone, name: str, max_side: u32) -> u32 {
+    p.send("image.load", [name.clone(), "${side(max_side)}", "asset"], [])
 }
 
 pub fn Phone.free_image(mut p: Phone, picture: Picture) -> u32 { p.send("image.free", ["${picture.image.raw}"], []) }

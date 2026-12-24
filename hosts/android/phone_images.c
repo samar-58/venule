@@ -4,6 +4,7 @@
 #include "phone_storage.h"
 #include "shapes.h"
 
+#include <android/asset_manager.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,11 +47,26 @@ static uint8_t *copy_pixels(JNIEnv *env, jobject bitmap, uint32_t width, uint32_
     return (uint8_t *)argb;
 }
 
+static AAssetManager *g_assets; // Safe to use from any thread.
+
+/// A file from the project's assets folder, or NULL. The caller frees it.
+static uint8_t *asset_read(const char *name, size_t *length) {
+    AAsset *asset = AAssetManager_open(g_assets, name, AASSET_MODE_BUFFER);
+    if (asset == NULL) return NULL;
+    size_t size = (size_t)AAsset_getLength64(asset);
+    uint8_t *bytes = malloc(size + 1u);
+    if (bytes != NULL && AAsset_read(asset, bytes, size) == (int)size) *length = size;
+    else { free(bytes); bytes = NULL; }
+    AAsset_close(asset);
+    return bytes;
+}
+
 static void decode(JNIEnv *env, PhoneCall *call) {
     const char *key = phone_arg(call, 0u);
     size_t length = 0u;
     const uint8_t *sent = phone_body(call, &length);
-    uint8_t *stored = key[0] != '\0' ? storage_read(key, &length) : NULL;
+    uint8_t *stored = key[0] == '\0' ? NULL
+        : phone_arg(call, 2u)[0] != '\0' ? asset_read(key, &length) : storage_read(key, &length);
     if (key[0] != '\0' && stored == NULL) { phone_fail(call, "missing"); return; }
 
     jobject bitmap = jni_decode_bitmap(
@@ -69,7 +85,11 @@ static void decode(JNIEnv *env, PhoneCall *call) {
     phone_on_ui_thread(upload, decoded);
 }
 
-static void image_load(PhoneCall *call) { phone_in_background(call, decode); }
+static void image_load(PhoneCall *call) {
+    if (phone_activity() == NULL) { phone_fail(call, "no activity"); return; }
+    g_assets = phone_activity()->assetManager;
+    phone_in_background(call, decode);
+}
 PHONE_SERVICE("image.load", image_load)
 
 static void image_free(PhoneCall *call) {

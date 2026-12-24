@@ -639,11 +639,13 @@ export async function stageAndroidCdylibPackage(
   for (const file of appHost) {
     await cp(join(root, "hosts/android", file), join(stageDir, "android/host", file), { force: true });
   }
-  // The pinned renderer is private to its file, so our drawing is hooked in with a small patch.
-  const renderer = join(stageDir, "android/host/vulkan_android.c");
-  await chmod(renderer, 0o644); // The package cache is read-only.
-  const patchError = await runTool(["patch", "-s", renderer, join(root, "hosts/android/vulkan_android.patch")]);
-  if (patchError !== null) throw new Error(`hosts/android/vulkan_android.patch does not fit the locked ui package: ${patchError}`);
+  // The pinned renderer is private to its files, so ours is hooked in with a small patch for each.
+  for (const patch of (await readdir(join(root, "hosts/android"))).filter((name) => name.endsWith(".patch"))) {
+    const target = join(stageDir, "android/host", patch.replace(/\.patch$/, ".c"));
+    await chmod(target, 0o644); // The package cache is read-only.
+    const patchError = await runTool(["patch", "-s", target, join(root, "hosts/android", patch)]);
+    if (patchError !== null) throw new Error(`hosts/android/${patch} does not fit the locked ui package: ${patchError}`);
+  }
 
   await cp(join(root, "package.lock"), join(stageDir, "package.lock"), { force: true });
 
@@ -734,6 +736,7 @@ export async function packageAndroidResources(
       sdk.aapt2,
       "link",
       ...(debuggable ? ["--debug-mode"] : []),
+      ...((await pathExists(join(root, "assets"))) ? ["-A", join(root, "assets")] : []),
       "-I",
       sdk.androidJar,
       "--manifest",

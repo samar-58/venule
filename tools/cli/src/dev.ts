@@ -3,7 +3,7 @@
  * new library after every change. See ios/BloodDev.m and hosts/android/dev/loader.c for the shells.
  * A failed build leaves the running app alone.
  */
-import { watch } from "node:fs";
+import { existsSync, watch } from "node:fs";
 import { cp, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -182,6 +182,11 @@ export async function runDev(options: DevOptions): Promise<void> {
       changed = true;
       wake();
     }),
+    ...(existsSync(join(options.root, "assets")) ? [watch(join(options.root, "assets"), { recursive: true }, (_event, name) => {
+      if (!name) return;
+      nativeChanges.add(join("assets", name)); // Assets live in the installed app, so it starts again.
+      wake();
+    })] : []),
     ...session.nativeFolders.map((folder) =>
       watch(join(options.root, folder), { recursive: true }, (_event, name) => {
         if (!name || !/\.(c|h|java|m|sh|xml|plist|json)$/.test(name)) return;

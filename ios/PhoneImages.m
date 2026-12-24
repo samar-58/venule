@@ -57,7 +57,14 @@ static void loadImage(PhoneCall *call) {
             });
         });
     };
-    if (key.length) PhoneStorageRead(key, decode); else decode(call.body);
+    if ([call arg:2].length) {
+        decode([NSData dataWithContentsOfURL:[NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:
+            [@"assets/" stringByAppendingString:key]]]);
+    } else if (key.length) {
+        PhoneStorageRead(key, decode);
+    } else {
+        decode(call.body);
+    }
 }
 
 __attribute__((constructor)) static void registerImages(void) {

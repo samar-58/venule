@@ -71,10 +71,12 @@ pub struct App {
     pub draft_preview: Option<blood_mobile_host.Picture> = .None
     pub draft_place: Option<Place> = .None
     pub notice: str = ""
+    pub theme: ui.tokens.Theme = .Dark
     pub weather: Weather = .None
 }
 
 pub enum Msg {
+    Look { dark: bool }
     Reply { reply: blood_mobile_host.Reply }
     Back
     SelectTab { index: u64 }
@@ -261,6 +263,7 @@ fn read_weather(result: Result<blood_mobile_host.HttpResponse, blood_mobile_host
 
 pub fn on(mut s: App, msg: Msg) {
     match msg {
+        .Look { dark } => { s.theme = if dark { .Dark } else { .Light } }
         .Reply { reply } => s.receive_reply(reply)
         .Back => { let _ = blood_mobile_host.nav_back(mut s.stack, mut s.composer) }
         .SelectTab { index } => {
@@ -293,16 +296,17 @@ pub fn on(mut s: App, msg: Msg) {
 
 /// The app's text and button styles.
 @derive(Copy)
-struct Look { page: ui.StyleId, title: ui.StyleId, body: ui.StyleId, small: ui.StyleId, card: ui.Style, button: ui.StyleId, main: ui.StyleId, danger: ui.StyleId, photo: ui.StyleId }
+struct Look { muted: ui.Color, page: ui.StyleId, title: ui.StyleId, body: ui.StyleId, small: ui.StyleId, card: ui.Style, button: ui.StyleId, main: ui.StyleId, danger: ui.StyleId, photo: ui.StyleId }
 
-fn look(mut v: ui.View<Msg>) -> Look {
-    let t = ui.Theme.dark()
+fn look(mut v: ui.View<Msg>, theme: ui.tokens.Theme) -> Look {
+    let t = match theme { .Dark => ui.Theme.dark(), .Light => ui.Theme.light() }
     let button = ui.Style {
         font: ui.Font.sized(17.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(14.0, 12.0), radius: 10.0
         bg: .Some(t.accent.with_alpha(0.14)), pressed_bg: .Some(t.accent.with_alpha(0.3)), color: .Some(t.accent)
     }
     let red = ui.Color.srgb(255u8, 105u8, 97u8, 1.0)
     Look {
+        muted: t.muted
         page: v.style(ui.Style { bg: .Some(t.bg) })
         title: v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
         body: v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_REGULAR), color: .Some(t.text) })
@@ -338,7 +342,7 @@ fn draw_list(s: App, mut v: ui.View<Msg>, look: Look) {
                         v.text_box("title", entry.title, .Fill, .Fixed(22.0), look.title)
                         if entry.place is .Some(place) { v.text("place", place_text(place), look.small) }
                     }
-                    v.system_symbol("more", "chevron.right", 14.0, 14.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: ui.Theme.dark().muted })
+                    v.system_symbol("more", "chevron.right", 14.0, 14.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: look.muted })
                 }
             }
         }
@@ -392,16 +396,16 @@ fn draw_composer(s: App, mut v: ui.View<Msg>, look: Look) {
 }
 
 fn draw(s: App, mut v: ui.View<Msg>) {
-    let look = look(mut v)
+    let look = look(mut v, s.theme)
     let items = [
         blood_mobile_host.TabItem { icon: "book", label: "Journal" }
         blood_mobile_host.TabItem { icon: "sun.max", label: "Weather" }
     ]
     v.stack("root", ui.Box.fill()) { mut v =>
-        blood_mobile_host.tab_scaffold(mut v, "tabs", s.tabs, items, .Dark, { index => Msg.SelectTab { index } }) { mut v, tab =>
+        blood_mobile_host.tab_scaffold(mut v, "tabs", s.tabs, items, s.theme, { index => Msg.SelectTab { index } }) { mut v, tab =>
             if tab == 0u64 {
                 blood_mobile_host.nav_stack_with_trailing(
-                    mut v, "journal", s.stack, .Back, .Dark,
+                    mut v, "journal", s.stack, .Back, s.theme,
                     { route => match route { .List => "Journal", .Read { .. } => "Entry" } },
                     { mut v, route => if route is .List { v.button_box("new", "New", .Hug, .Hug, look.button, .Compose) } },
                     { mut v, route =>
@@ -412,11 +416,11 @@ fn draw(s: App, mut v: ui.View<Msg>) {
                     },
                 )
             } else {
-                blood_mobile_host.nav_header(mut v, "header", "Weather", .None, .Dark) { mut _v => }
+                blood_mobile_host.nav_header(mut v, "header", "Weather", .None, s.theme) { mut _v => }
                 draw_weather(s, mut v, look)
             }
         }
-        blood_mobile_host.nav_sheet(mut v, "composer", s.composer, .Cancel, .Dark, { _open => "New entry" }) { mut v, _open =>
+        blood_mobile_host.nav_sheet(mut v, "composer", s.composer, .Cancel, s.theme, { _open => "New entry" }) { mut v, _open =>
             draw_composer(s, mut v, look)
         }
     }
@@ -430,6 +434,7 @@ impl blood_mobile_host.MobileApp<Msg> for App {
     fn receive(s: App, event: blood_mobile_host.PhoneEvent) -> Option<Msg> {
         match event {
             .Reply { reply } => .Some(.Reply { reply: reply.clone() })
+            .Appearance { dark, .. } => .Some(.Look { dark })
             // At the first screen the system closes the app, as people expect.
             .Back => if s.composer.is_open() || s.stack.can_pop() { .Some(.Back) } else { .None }
             _ => .None

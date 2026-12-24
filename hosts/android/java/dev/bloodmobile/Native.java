@@ -1,6 +1,9 @@
 package dev.bloodmobile;
 
+import android.content.res.AssetManager;
+import android.graphics.Typeface;
 import android.util.Log;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 
 /** The border between Java and hosts/android/phone_java.c, which registers the native methods. */
@@ -48,6 +51,15 @@ final class Native {
     }
 
     static void cancel(long id) { Call.cancel(id); }
+
+    /** The font in assets/fonts whose name starts with the number {@code face}, or null. */
+    static Typeface font(int face) throws IOException {
+        AssetManager assets = BloodActivity.current().getAssets();
+        for (String name : assets.list("fonts")) {
+            if (name.startsWith(face + "-")) return Typeface.createFromAsset(assets, "fonts/" + name);
+        }
+        return null;
+    }
 
     private static String camel(String name, boolean upper) {
         StringBuilder out = new StringBuilder();

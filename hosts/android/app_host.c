@@ -41,15 +41,17 @@
 #include "android_renderer.h"
 #include "bench_trace.h"
 #include "phone.h"
+#include "phone_jni.h"
 #include "vulkan_android.h"
 
 #define BLOOD_MOBILE_BENCH_PROPERTY "debug.blood_mobile.bench"
 
 // Blood Mobile's own events and request bit, numbered as in examples/host/app.blood.
-enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH };
+enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE };
 enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL };
 #define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
 #define REQ_HANDLES_BACK 8u
+#define REQ_LIGHT 16u
 
 typedef struct Edges { int32_t left, top, right, bottom; } Edges;
 
@@ -69,6 +71,7 @@ static uint64_t g_insets_handle; // Handle that last received g_insets_px; 0 for
 static uint64_t g_frame_start_us;
 static uint64_t g_handle;    // The running app, once it has handled an event.
 static bool g_handles_back;
+static bool g_light; // The app is drawn in light mode.
 static const AInputEvent *g_dispatching; // The key event that passed the keyboard and reached the app.
 static bool g_back_key;      // That event is a Back press the app wants.
 static bool g_editing;       // Blood has a focused text field.
@@ -653,6 +656,29 @@ static bool touch(const AInputEvent *event) {
     }
 }
 
+// ---- Light and dark -----------------------------------------------------------------------------
+
+static AppEvent appearance_event(void) {
+    JNIEnv *env = g_activity->env;
+    jint percent = jni_int(env, g_activity->clazz, "appearance", "()I");
+    if (phone_jni_clear_exception(env) || percent == 0) percent = 100;
+    return (AppEvent){ .kind = EV_APPEARANCE, .a = percent < 0, .b = percent < 0 ? -percent : percent };
+}
+
+static void on_configuration_changed(ANativeActivity *activity) {
+    g_host.onConfigurationChanged(activity);
+    if (activity != g_activity || g_handle == 0u) return;
+    queue_event(appearance_event());
+    flush_events();
+}
+
+static void set_light(bool light) {
+    if (light == g_light || g_activity == NULL) return;
+    g_light = light;
+    jni_void(g_activity->env, g_activity->clazz, "setLight", "(Z)V", (jint)light);
+    (void)phone_jni_clear_exception(g_activity->env);
+}
+
 // ---- Blood events -------------------------------------------------------------------------------
 
 /// The same events the iOS host counts as input (see bloodBenchIsInputEvent).
@@ -693,6 +719,10 @@ uint32_t blood_mobile_android_event(
         (void)blood_android_set_insets(
             handle, fixed16(g_insets_px.left), fixed16(g_insets_px.top),
             fixed16(g_insets_px.right), fixed16(g_insets_px.bottom));
+        if (g_insets_handle != handle) { // The app has just started.
+            AppEvent look = appearance_event();
+            (void)blood_android_event(handle, look.kind, 0u, look.a, look.b, now_ns, reduce_motion, NULL, 0u);
+        }
         g_insets_handle = handle;
     }
     if (g_editing && (kind == BLOOD_ANDROID_EV_DOWN || kind == BLOOD_ANDROID_EV_KEY)) with_session(step_finish);
@@ -725,6 +755,7 @@ uint32_t blood_mobile_android_event(
     }
     g_editing = (requests & BLOOD_ANDROID_REQ_WANTS_KEYBOARD) != 0u;
     g_handles_back = (requests & REQ_HANDLES_BACK) != 0u;
+    set_light((requests & REQ_LIGHT) != 0u);
     if (g_editing) start_polling();
     return requests;
 }
@@ -757,6 +788,17 @@ static uint64_t renderer_present(
     const IconRun *icons, uint32_t ni, const TextRun *runs, uint32_t nr, const uint8_t *bytes,
     uint64_t nb, const StrokeInst *lines, uint32_t nl, const ImageInst *images, uint32_t nm,
     const ClipRect *clips, uint32_t nc, bool offscreen) {
+    // The app stays clear of the system bars, but its page color belongs behind them too.
+    float width = (float)ANativeWindow_getWidth(g_window) / g_scale, height = (float)ANativeWindow_getHeight(g_window) / g_scale;
+    float top = (float)g_insets_px.top / g_scale, bottom = height - (float)g_insets_px.bottom / g_scale;
+    for (uint32_t i = 0u; i < nq && i < 4u; i += 1u) {
+        QuadInst *page = (QuadInst *)&q[i]; // Blood fills this list again before it is next used.
+        if (page->fill[3] >= 1.0f && page->rect[0] < 1.0f && page->rect[2] > width - 1.0f &&
+            fabsf(page->rect[1] - top) < 1.0f && fabsf(page->rect[1] + page->rect[3] - bottom) < 1.0f) {
+            page->rect[1] = page->clip[1] = 0.0f;
+            page->rect[3] = page->clip[3] = height;
+        }
+    }
     uint64_t us = g_ops.present(
         r, q, nq, tri, nt, icons, ni, runs, nr, bytes, nb, lines, nl, images, nm, clips, nc, offscreen);
     // 0 means the frame was dropped or offscreen, so nothing reached the display.
@@ -971,6 +1013,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     g_insets_handle = 0u;
     g_handle = 0u;
     g_handles_back = false;
+    g_light = false;
     g_editing = false;
     g_typed_len = 0u;
     phone_on_replies(activity, on_replies);
@@ -983,6 +1026,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     activity->callbacks->onNativeWindowResized = on_window_resized;
     activity->callbacks->onNativeWindowRedrawNeeded = on_window_redraw_needed;
     activity->callbacks->onNativeWindowDestroyed = on_window_destroyed;
+    activity->callbacks->onConfigurationChanged = on_configuration_changed;
     activity->callbacks->onContentRectChanged = on_content_rect_changed;
     activity->callbacks->onWindowFocusChanged = on_window_focus_changed;
 }

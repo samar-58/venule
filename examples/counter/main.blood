@@ -1,7 +1,7 @@
 namespace blood_mobile.counter
 
 @derive(Eq, Show, Copy)
-pub enum Msg { Increment }
+pub enum Msg { Increment, LookChanged }
 
 @derive(Copy)
 pub struct Counter { count: u64 = 0u64 }
@@ -16,7 +16,10 @@ impl blood_mobile_host.MobileApp<Msg> for Counter {
 
     fn requests(mut _s: Counter) -> Vec<blood_mobile_host.Request> { [] }
 
-    fn receive(_s: Counter, _event: blood_mobile_host.PhoneEvent) -> Option<Msg> { .None }
+    fn receive(_s: Counter, event: blood_mobile_host.PhoneEvent) -> Option<Msg> {
+        // Answering this lets the phone switch the app between light and dark.
+        if event is .Appearance { .. } { .Some(.LookChanged) } else { .None }
+    }
 }
 
 impl ui.App<Msg> for Counter {
@@ -31,6 +34,7 @@ impl ui.App<Msg> for Counter {
     fn on(mut s: Counter, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         match msg {
             Msg.Increment => { s.count += 1u64 }
+            Msg.LookChanged => ()
         }
     }
 }

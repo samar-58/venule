@@ -225,8 +225,10 @@ describe("Android host integration", () => {
       ]) {
         await Bun.write(join(fakeUi, rel), `// stub ${rel}\n`);
       }
-      const patch = await Bun.file(join(root, "hosts/android/vulkan_android.patch")).text();
-      await Bun.write(join(fakeUi, "android/host/vulkan_android.c"), patchTarget(patch));
+      for (const name of ["vulkan_android", "text_android", "text_atlas_android"]) {
+        const patch = await Bun.file(join(root, `hosts/android/${name}.patch`)).text();
+        await Bun.write(join(fakeUi, `android/host/${name}.c`), patchTarget(patch));
+      }
 
       const stageDir = join(temp, "stage");
       const staged = await stageAndroidCdylibPackage(root, stageDir, config, {

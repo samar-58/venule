@@ -224,7 +224,7 @@ abi = ["arm64-v8a"]
             android:name="dev.bloodmobile.BloodActivity"
             android:launchMode="singleTask"
             android:label="@string/app_name"
-            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode"
+            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode|fontScale|keyboard|navigation|layoutDirection|locale"
             android:exported="true">
             <meta-data
                 android:name="android.app.lib_name"

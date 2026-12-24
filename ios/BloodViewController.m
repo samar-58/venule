@@ -16,9 +16,9 @@
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 // Blood Mobile's own events, numbered as in examples/host/app.blood.
-enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch };
+enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256 };
-enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4, HandlesBack = 8 };
+enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4, HandlesBack = 8, Light = 16 };
 
 static uint64_t bloodBenchNowUs(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000uLL;
@@ -113,7 +113,8 @@ static BOOL bloodBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) BloodInput *input;
 @property(nonatomic, copy) NSString *typed; // The part of `input` already sent to Blood.
 @property(nonatomic) BOOL composing, wantsKeyboard;
-@property(nonatomic) BOOL handlesBack;
+@property(nonatomic) BOOL handlesBack, newApp;
+@property(nonatomic) BOOL light; // The app is drawn in light mode.
 @property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies that arrived while suspended.
 @property(nonatomic) BOOL wasSuspended;
 @property(nonatomic) NSUInteger editorBytes;
@@ -203,9 +204,13 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
     bool offscreen = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
     bool sync_tx = ((flags & UI_PRESENT_SYNC_TX) != 0uLL) && [NSThread isMainThread];
     // Extend a solid root behind the safe area, using the same linear sRGB as Metal.
-    if (!offscreen && nq && q[0].fill[3] == 1 && q[0].rect[2] >= s.size.width && q[0].rect[3] >= s.size.height) {
+    const QuadInst *page = NULL;
+    for (uint64_t i = 0; i < nq && i < 4; i++) {
+        if (q[i].fill[3] == 1 && q[i].rect[2] >= s.size.width && q[i].rect[3] >= s.size.height) page = &q[i];
+    }
+    if (!offscreen) {
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB);
-        CGFloat rgba[] = {q[0].fill[0], q[0].fill[1], q[0].fill[2], 1};
+        CGFloat rgba[] = {page ? page->fill[0] : 0, page ? page->fill[1] : 0, page ? page->fill[2] : 0, 1};
         CGColorRef color = CGColorCreate(space, rgba);
         s.superview.backgroundColor = [UIColor colorWithCGColor:color];
         CGColorRelease(color);
@@ -402,6 +407,11 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
             _traceLaunchAtUs = bloodBenchProcessStartUs();
         }
     }
+    [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitPreferredContentSizeCategory.class]
+                      withHandler:^(BloodSurface *surface, UITraitCollection *previous) {
+        (void)previous;
+        [surface sendAppearance];
+    }];
     // Only the system input session lives here. Blood paints the entire field.
     _input = [[BloodInput alloc] initWithFrame:CGRectZero];
     _typed = @"";
@@ -473,21 +483,41 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         NSData *data = [NSData dataWithContentsOfURL:_snapshotURL];
         _handle = blood_ios_open(data.bytes, data.length);
         if (!_handle) { NSLog(@"Cannot open Blood snapshot: %s", blood_last_trap_msg()); return; }
+        _newApp = YES;
     }
     if (!_renderer) {
         _renderer = ui_metal_create((__bridge void *)self.layer, size.width, size.height, scale, false);
         if (!_renderer) { NSLog(@"Cannot initialize Metal"); return; }
+        [self registerFonts];
     } else {
         ui_metal_resize(_renderer, size.width, size.height, scale);
     }
     _size = size;
     _scale = scale;
+    if (_newApp) [self sendAppearance];
+    _newApp = NO;
     [self send:Resize mods:0 a:fixed(size.width) b:fixed(size.height) text:nil];
     if (_wasSuspended) [self send:PhoneForeground mods:0 a:0 b:0 text:nil];
     _wasSuspended = NO;
     NSArray<void (^)(void)> *waiting = [_waiting copy];
     [_waiting removeAllObjects];
     for (void (^reply)(void) in waiting) reply();
+}
+
+/// The app's fonts, from assets/fonts. A name such as 16-Inter.ttf makes it face 16.
+- (void)registerFonts {
+    NSURL *folder = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"assets/fonts"];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder.path error:nil]) {
+        const char *path = [folder URLByAppendingPathComponent:name].path.UTF8String;
+        if (name.intValue > 0 && !ui_metal_register_face(_renderer, (uint32_t)name.intValue, (const uint8_t *)path, strlen(path), 0))
+            NSLog(@"Can't use the font %@. Faces are 16 to 31.", name);
+    }
+}
+
+- (void)sendAppearance {
+    CGFloat percent = [UIFontMetrics.defaultMetrics scaledValueForValue:100 compatibleWithTraitCollection:self.traitCollection];
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    [self send:PhoneAppearance mods:0 a:dark b:(int32_t)lround(percent) text:nil];
 }
 
 - (void)deliverReply:(uint32_t)request state:(PhoneState)state bytes:(NSData *)bytes {
@@ -509,6 +539,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _handle = blood_ios_open(saved.bytes, saved.length);
     if (!_handle) NSLog(@"Cannot reopen the app: %s", blood_last_trap_msg());
     _size = CGSizeZero; // Forces the next layout to send a resize.
+    _newApp = YES;
     [self setNeedsLayout];
 }
 
@@ -552,6 +583,11 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _editorBytes = requests >> 8; // The low byte is flags.
     _handlesBack = (requests & HandlesBack) != 0;
     _wantsKeyboard = (requests & WantsKeyboard) != 0;
+    if (_light != ((requests & Light) != 0)) {
+        _light = !_light;
+        _input.keyboardAppearance = _light ? UIKeyboardAppearanceLight : UIKeyboardAppearanceDark;
+        [self.window.rootViewController setNeedsStatusBarAppearanceUpdate];
+    }
     [self syncKeyboard];
     return YES;
 }
@@ -710,4 +746,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     ]];
 }
 - (void)reopenAppAfter:(void (^)(void))swap { [_surface reopenAppAfter:swap]; }
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return _surface.light ? UIStatusBarStyleDarkContent : UIStatusBarStyleLightContent;
+}
 @end

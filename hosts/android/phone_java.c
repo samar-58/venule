@@ -12,7 +12,7 @@
 #include "../../ui_host_abi.h"
 
 static jclass g_native; // dev.bloodmobile.Native, kept for as long as this library.
-static jmethodID g_start, g_cancel;
+static jmethodID g_start, g_cancel, g_font;
 static PhoneScreen g_screen;
 
 // ---- What is on screen --------------------------------------------------------------------------
@@ -130,6 +130,7 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
     if (native != NULL && (*env)->RegisterNatives(env, native, k_methods, sizeof(k_methods) / sizeof(*k_methods)) == JNI_OK) {
         g_start = (*env)->GetStaticMethodID(env, native, "start", "(JLjava/lang/String;[B[B)V");
         g_cancel = (*env)->GetStaticMethodID(env, native, "cancel", "(J)V");
+        g_font = (*env)->GetStaticMethodID(env, native, "font", "(I)Landroid/graphics/Typeface;");
         jmethodID loaded = (*env)->GetStaticMethodID(env, native, "loaded", "()V");
         if (!(*env)->ExceptionCheck(env)) {
             (*env)->CallStaticVoidMethod(env, native, loaded);
@@ -138,6 +139,12 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
     }
     phone_jni_clear_exception(env);
     (void)(*env)->PopLocalFrame(env, NULL);
+}
+
+/// The app's font for a face from 16 up, or NULL. Called by the pinned text code: see text_android.patch.
+jobject blood_mobile_font(JNIEnv *env, uint32_t slot) {
+    jobject font = g_native != NULL ? (*env)->CallStaticObjectMethod(env, g_native, g_font, (jint)slot) : NULL;
+    return phone_jni_clear_exception(env) ? NULL : font;
 }
 
 static void cancel(PhoneCall *call) {

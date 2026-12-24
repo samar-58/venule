@@ -2,10 +2,13 @@ package dev.bloodmobile;
 
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.SparseArray;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsetsController;
 import android.window.SplashScreenView;
 import java.util.ArrayList;
 import java.util.List;
@@ -63,6 +66,29 @@ public final class BloodActivity extends NativeActivity {
     /** The elements on screen changed. Called from C while a screen reader or test tool is on. */
     void elementsChanged() { if (accessibility != null) accessibility.changed(); }
     void announce(String text) { if (accessibility != null) accessibility.announceForAccessibility(text); }
+
+    // ---- Light, dark and text size. Called from C. ----
+
+    /** The phone's text size in percent, negative when it is in dark mode. */
+    int appearance() {
+        Configuration now = getResources().getConfiguration();
+        int percent = Math.round(now.fontScale * 100);
+        return (now.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? -percent : percent;
+    }
+
+    /** Makes the status bar's icons dark, to be seen on a light app. */
+    void setLight(boolean light) {
+        View window = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            // The window may not be up yet, and forgets what it was told before that.
+            window.post(() -> window.getWindowInsetsController().setSystemBarsAppearance(light ? bars : 0, bars));
+        } else {
+            int bars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int flags = window.getSystemUiVisibility();
+            window.setSystemUiVisibility(light ? flags | bars : flags & ~bars);
+        }
+    }
 
     // ---- Other apps' screens ----
 

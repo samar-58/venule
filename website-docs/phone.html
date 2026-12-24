@@ -94,6 +94,9 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <p>Ask with <code>permission_request</code> before using the camera, location or notifications. On Android, first uncomment the camera, location and microphone lines in <code>hosts/android/AndroidManifest.xml</code>. On iOS, write your own reasons for <code>NSCameraUsageDescription</code> and <code>NSLocationWhenInUseUsageDescription</code> in <code>ios/Info.plist</code>. Both phones refuse plain <code>http://</code> addresses.</p>
 <h2>Moving between screens</h2>
 <p><code>navigation.blood</code> has <code>Stack</code>, <code>Tabs</code> and <code>Sheet</code>, which are plain values in your state. <code>nav_back</code> handles the Android Back button and the iOS edge swipe. Use <code>tappable</code> to turn a row or card into one button with a name screen readers can announce.</p>
+<h2>Light, dark, fonts and pictures</h2>
+<p>Turn <code>PhoneEvent.Appearance</code> into a message in <code>receive</code> and the app follows the phone between light and dark; without it the app stays dark. The event also says how large the user wants text.</p>
+<p>Files in the project's <code>assets</code> folder ship with the app. Show a picture with <code>load_asset_image("logo.png", 400)</code>. A font named <code>assets/fonts/16-Inter.ttf</code> becomes face 16: <code>ui.Font.sized(17.0, 16)</code>. Faces 16 to 31 are yours.</p>
 <h2>Long lists</h2>
 <pre><code>blood_mobile_host.rows(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, s.songs.len(), 64.0, |mut v, i| {
     draw_song(mut v, s.songs[i])

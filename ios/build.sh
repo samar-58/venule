@@ -217,6 +217,7 @@ EOF_STUB
         mkdir -p "$app"
         cp "$tmp/BloodMobile" "$app/BloodMobile"
         cp "$root/ios/Info.plist" "$app/Info.plist"
+        if [ -d "$root/assets" ]; then cp -R "$root/assets" "$app/assets"; fi
         if [ -n "${BLOOD_IOS_BUNDLE_ID:-}" ]; then
             plutil -replace CFBundleIdentifier -string "$BLOOD_IOS_BUNDLE_ID" "$app/Info.plist"
         fi
