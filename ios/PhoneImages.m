@@ -41,6 +41,8 @@ static NSData *copyPixels(CGImageRef image, size_t width, size_t height) {
 static void loadImage(PhoneCall *call) {
     NSString *key = [call arg:0];
     uint32_t maxSide = (uint32_t)[call arg:1].longLongValue;
+    __block BOOL cancelled = NO; // Main thread only.
+    call.onCancel = ^{ cancelled = YES; };
     void (^decode)(NSData *) = ^(NSData *encoded) {
         if (!encoded) { [call failWithReason:@"missing"]; return; }
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -51,6 +53,7 @@ static void loadImage(PhoneCall *call) {
             CGImageRelease(image);
             if (!pixels) { [call failWithReason:@"out of memory"]; return; }
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (cancelled) return; // Nobody would free it.
                 uint32_t uploaded = [call uploadImage:pixels width:(uint32_t)width height:(uint32_t)height];
                 if (!uploaded) { [call failWithReason:@"too many images"]; return; }
                 [call replyWithValues:@[@(uploaded).stringValue, @(width).stringValue, @(height).stringValue] body:nil];
