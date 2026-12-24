@@ -3,13 +3,19 @@ package dev.venule;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.SparseArray;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsetsController;
 import android.window.SplashScreenView;
+import dev.venule.services.Typing;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -40,7 +46,31 @@ public final class VenuleActivity extends NativeActivity {
     protected void onCreate(Bundle saved) {
         current = this;
         if (saved == null) receive(getIntent());
+        Window window = getWindow();
+        window.requestFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(saved); // Loads the app.
+        // NativeActivity draws on the window itself, where Android then can't show views such as text fields.
+        // Blood draws on a view of its own instead, behind all others.
+        // The manifest turns off hardwareAccelerated, which is only about those views: it would start a second
+        // graphics engine beside Blood's for one text field. Web pages, videos and dialogs turn it on for theirs.
+        window.takeSurface(null);
+        window.setFormat(PixelFormat.TRANSLUCENT);
+        window.setNavigationBarColor(0);
+        if (Build.VERSION.SDK_INT >= 29) window.setNavigationBarContrastEnforced(false);
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+        } else {
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        SurfaceView screen = new SurfaceView(this);
+        screen.getHolder().addCallback(this);
+        screen.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.post(Native::insetsChanged); // Not now: Android is in the middle of laying out its views.
+            return insets;
+        });
+        addContentView(screen, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // The first frame is ready long before Android's splash screen has faded out over it.
         if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setOnExitAnimationListener(SplashScreenView::remove);
         accessibility = new Accessibility(this);
@@ -57,7 +87,10 @@ public final class VenuleActivity extends NativeActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (current == this) current = null;
+        if (current == this) {
+            current = null;
+            Typing.forget();
+        }
         if (isFinishing()) dev.venule.services.Database.closeAll();
         for (int i = 0; i < results.size(); i++) results.valueAt(i).done(RESULT_CANCELED, null);
         for (int i = 0; i < permissions.size(); i++) permissions.valueAt(i).done();
@@ -92,6 +125,19 @@ public final class VenuleActivity extends NativeActivity {
 
     /** Does what the Back button does, for a window of ours that has the focus instead. */
     public void goBack() { if (!Native.back()) finish(); }
+
+    // ---- Typing. See services/Typing.java. ----
+
+    /** Where touches go to views instead of the app, in pixels. */
+    public static void setTypingArea(int left, int top, int right, int bottom) { Native.typingArea(left, top, right, bottom); }
+    /** Sends the app everything now in the field, as UTF-8. */
+    public static void typed(byte[] text) { Native.typed(text); }
+    public static void typedReturn() { Native.typedReturn(); }
+
+    /** The app's own font for {@code face}, or null. */
+    public Typeface font(int face) {
+        try { return Native.font(face); } catch (IOException e) { return null; }
+    }
 
     // ---- Other apps' screens ----
 

@@ -122,7 +122,7 @@ function heading(source: string): string {
 const firstSentence = (text: string): string => /^[\s\S]*?[.:](?=\s|$)/.exec(text)?.[0].replace(/\s+/g, " ").replace(/:$/, ".") ?? text;
 
 /** Files that matter to the hosts but not to someone writing an app. */
-const INTERNAL = new Set(["app", "touch", "text_input"]);
+const INTERNAL = new Set(["app", "touch"]);
 
 async function hostFiles(root: string): Promise<Map<string, string>> {
   const folder = join(root, "examples/host");

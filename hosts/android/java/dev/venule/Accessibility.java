@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.view.accessibility.AccessibilityNodeProvider;
+import dev.venule.services.Typing;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -114,6 +115,7 @@ final class Accessibility extends View {
             int at = 4 + i * NODE_BYTES;
             Element e = new Element();
             e.id = in.getLong(at);
+            if (Typing.covers(e.id)) continue;
             float x = in.getFloat(at + 16), y = in.getFloat(at + 20);
             e.bounds.set(Math.round(x * scale), Math.round(y * scale),
                 Math.round((x + in.getFloat(at + 24)) * scale), Math.round((y + in.getFloat(at + 28)) * scale));

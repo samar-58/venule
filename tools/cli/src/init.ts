@@ -244,6 +244,7 @@ abi = ["arm64-v8a"]
         <activity
             android:name="dev.venule.VenuleActivity"
             android:launchMode="singleTask"
+            android:hardwareAccelerated="false"
             android:label="@string/app_name"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode|fontScale|keyboard|navigation|layoutDirection|locale"
             android:exported="true">

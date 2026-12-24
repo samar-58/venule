@@ -27,8 +27,8 @@ describe("iOS host integration", () => {
     const app = await Bun.file(`${root}/../examples/counter/ios.blood`).text();
     expect(app).toContain('@export("blood_ios_open")');
     expect(app).toContain("venule.step_app<Counter, Msg>");
-    const shared = await Bun.file(`${root}/../examples/host/text_input.blood`).text();
-    expect(shared).toContain("ui.ios.route(mut w, mut app, ev)");
+    const shared = await Bun.file(`${root}/../examples/host/app.blood`).text();
+    expect(shared).toContain("ui.ios.route(mut r.surface.window, mut r.root, ev)");
     expect(app).not.toContain("extern service IosNativeHost");
     expect(app).not.toContain('= "blood_ios_open"');
   });

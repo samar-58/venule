@@ -1,0 +1,124 @@
+namespace venule_typing_tests
+
+fn changed(before: str, after: str) -> (u64, u64, u64) {
+    let old = std.bytes.of_str(before)
+    let new = std.bytes.of_str(after)
+    venule.difference(old.view_of(), new.view_of())
+}
+
+test "an edit is the smallest replacement that explains the new text" {
+    assert changed("", "a") == (0u64, 0u64, 1u64)
+    assert changed("helo", "hello") == (3u64, 3u64, 4u64)
+    assert changed("hello world", "world") == (0u64, 6u64, 0u64)
+    assert changed("teh cat", "the cat") == (1u64, 3u64, 3u64)
+    assert changed("same", "same") == (4u64, 4u64, 4u64)
+    // One more of the same letter goes in once, not twice.
+    assert changed("aa", "aaa") == (2u64, 2u64, 3u64)
+}
+
+test "characters are never split" {
+    // Both are three bytes, and share the first.
+    assert changed("你", "佡") == (0u64, 3u64, 3u64)
+    assert changed("a你", "a你好") == (4u64, 4u64, 7u64)
+    // They share their last byte, too.
+    assert changed("é", "ũ") == (0u64, 2u64, 2u64)
+}
+
+pub struct Form { above: f32 = 0.0, name: ui.TextField = ui.TextField {}, secret: ui.TextField = ui.TextField {} }
+
+pub enum Msg { Name { change: ui.FieldChange }, Secret { change: ui.FieldChange } }
+
+fn name_changed(move change: ui.FieldChange) -> Msg { .Name { change: move change } }
+fn secret_changed(move change: ui.FieldChange) -> Msg { .Secret { change: move change } }
+
+impl venule.MobileApp<Msg> for Form {
+    fn save(_s: Form) -> Vec<u8> { [] }
+    fn requests(mut _s: Form) -> Vec<venule.Request> { [] }
+    fn receive(_s: Form, _event: venule.PhoneEvent) -> Option<Msg> { .None }
+}
+
+impl ui.App<Msg> for Form {
+    fn draw(s: Form, mut v: ui.View<Msg>) {
+        v.scroll("form", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("above", .Fill, .Fixed(s.above))
+            venule.text_field(mut v, "name", "Your name", s.name, .Name, ui.FieldSpec {}, name_changed)
+            venule.text_field(mut v, "secret", "Password", s.secret, .Password, ui.FieldSpec {}, secret_changed)
+            v.spacer("more", .Fill, .Fixed(2000.0))
+        }
+    }
+
+    fn on(mut s: Form, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Name { change } => { let _ = s.name.apply_change(change) }
+            .Secret { change } => { let _ = s.secret.apply_change(change) }
+        }
+    }
+}
+
+test "what the phone's field holds becomes the app's text" {
+    let phone = venule.TestPhone.start<Form, Msg>(Form {}, 390.0, 844.0)
+    assert phone.tap("Your name")
+    let typing = venule.Typing { field: venule.typing_field(phone.scene) }
+    for text in ["Ann", "Anna", "Joanna", "你好", ""] {
+        let bytes = std.bytes.of_str(text)
+        typing.edited(mut phone.scene, mut phone.app, bytes.view_of())
+        phone.settle()
+        assert phone.app.name.value == text
+    }
+}
+
+test "a password is drawn as dots, and stays what was typed" {
+    let phone = venule.TestPhone.start<Form, Msg>(Form {}, 390.0, 844.0)
+    assert phone.tap("Password")
+    phone.type_text("s3cret")
+    assert phone.app.secret.value == "s3cret"
+    let drawn = std.text.from_utf8_lossy(phone.scene.slab.v.decl.bytes.view_of())
+    assert drawn.contains("••••••")
+    assert !drawn.contains("s3cret")
+}
+
+test "scrolling doesn't stop the typing, and a tap elsewhere does" {
+    let phone = venule.TestPhone.start<Form, Msg>(Form {}, 390.0, 600.0)
+    assert phone.tap("Your name")
+    let field = venule.typing_field(phone.scene)
+    assert !field.is_none()
+
+    let touch = venule.Touch.new()
+    let at_ns = 1_000_000_000u64
+    for (phase, y) in [(venule.TOUCH_DOWN, 400i32), (venule.TOUCH_MOVE, 370i32), (venule.TOUCH_MOVE, 300i32), (venule.TOUCH_UP, 300i32)] {
+        at_ns += if phase == venule.TOUCH_UP { 100_000_000u64 } else { 16_000_000u64 } // Stops before lifting.
+        let _ = touch.route(mut phone.scene, mut phone.app, ui.engine.HostEvent {
+            kind: venule.EV_TOUCH, mods: phase, a: 100i32 * 16i32, b: y * 16i32, t_ns: at_ns,
+        })
+        phone.settle()
+    }
+    assert venule.typing_field(phone.scene) == field
+
+    for phase in [venule.TOUCH_DOWN, venule.TOUCH_UP] {
+        at_ns += 900_000_000u64
+        let _ = touch.route(mut phone.scene, mut phone.app, ui.engine.HostEvent {
+            kind: venule.EV_TOUCH, mods: phase, a: 100i32 * 16i32, b: 500i32 * 16i32, t_ns: at_ns,
+        })
+        phone.settle()
+    }
+    assert venule.typing_field(phone.scene).is_none()
+}
+
+test "a field that is partly hidden is scrolled into view, once" {
+    let phone = venule.TestPhone.start<Form, Msg>(Form { above: 270.0 }, 390.0, 300.0)
+    assert phone.tap("Your name")
+    let typing = venule.Typing { field: venule.typing_field(phone.scene) }
+    typing.reveal(mut phone.scene)
+    phone.wait(1000u64)
+    let .Some(at) = phone.find("Your name") else { assert false }
+    assert at.y + at.h <= 300.0 - 15.0
+    assert at.y > 200.0
+
+    // Scrolling away afterwards is up to the finger.
+    let .Some(range) = phone.scene.scroll_range(100.0, 100.0) else { assert false }
+    let list = ui.Id { bits: range.key }
+    let _ = phone.scene.eph.scroll_by(list, 200.0, range.most, phone.scene.now_ns)
+    let before = phone.scene.eph.scroll_at(list, phone.scene.now_ns).x
+    typing.reveal(mut phone.scene)
+    assert phone.scene.eph.scroll_at(list, phone.scene.now_ns).x == before
+}

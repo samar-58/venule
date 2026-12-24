@@ -9,6 +9,7 @@ pub const EV_BACK: u32 = 101u32
 pub const EV_FOREGROUND: u32 = 102u32
 pub const EV_BACKGROUND: u32 = 103u32
 pub const EV_APPEARANCE: u32 = 105u32 // a = 1 for dark, b = text size in percent
+pub const EV_EDIT: u32 = 106u32 // text = everything now in the field being typed in. See typing.blood.
 
 /// Set in the returned request bits while another frame is needed. `ui.ios.Surface.requests` uses it too.
 pub const REQ_WANTS_FRAME: u32 = 1u32
@@ -46,14 +47,18 @@ pub struct Padded<A> {
     pub theme: ui.tokens.Theme = .Dark
     /// Where its long lists are scrolled. See rows.blood.
     pub scrolled: Vec<Scrolled> = []
+    /// The field the phone is showing instead of Blood. See typing.blood.
+    pub typing: Typing = Typing {}
 }
 
 impl<A: ui.App<Msg>, Msg> ui.App<Msg> for Padded<A> {
     fn draw(s: Padded<A>, mut v: ui.View<Msg>) {
         note_offsets(mut v, s.scrolled)
+        note_typing(mut v, s.typing.field)
         let paper: Option<ui.Color> = if s.theme is .Light { .Some(ui.Theme.light().bg) } else { .None } // Dark is black.
         let page = v.style(ui.Style { bg: paper })
         v.col("safe-area", ui.Box { h: .Fill, pad: s.insets, style: page }, |mut v| { ui.App.draw(s.app, mut v) })
+        finish_fields(mut v, s.typing.field, s.theme)
     }
 
     fn on(mut s: Padded<A>, msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -94,10 +99,13 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     deliver(mut r, ev, text)
     let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
     follow_scrolling(mut r.surface.window, mut r.root.scrolled)
+    r.root.typing.follow(mut r.surface.window)
     r.surface.frame(r.root, handle)
+    r.root.typing.reveal(mut r.surface.window)
+    place_typing(handle, r.surface.window, mut r.root.typing, r.root.theme)
     place_embeds(handle, r.surface.window.slab.shown.surfaces.view_of(), mut r.placed)
     let back = if MobileApp.receive(r.root.app, .Back) is .Some(_) { REQ_HANDLES_BACK } else { 0u32 }
-    let bits = r.surface.requests(editor_bytes(r.surface.window), r.root.changed) | back
+    let bits = r.surface.requests(if r.root.typing.field.is_none() { 0u32 } else { 1u32 }, r.root.changed) | back
         | (if r.root.theme is .Light { REQ_LIGHT } else { 0u32 })
         | (if r.touch.moving() { REQ_WANTS_FRAME } else { 0u32 })
     std.hot.box_put<Running<A, Msg>>(handle, move r)
@@ -114,13 +122,20 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
             meant
         }
         EV_REPLY => .Reply { reply: unpack_reply(ev.a.to_u32(), ev.b != 0, ev.b == 2, text) }
+        EV_EDIT => {
+            // Taken out while the app, which it is stored beside, handles the change.
+            let typing = std.mem.replace(mut r.root.typing, Typing { field: r.root.typing.field })
+            typing.edited(mut r.surface.window, mut r.root, text)
+            r.root.typing = move typing
+            return
+        }
         EV_BACK => .Back
         EV_FOREGROUND => .Foreground
         EV_BACKGROUND => .Background
         EV_APPEARANCE => .Appearance { dark: ev.a == 1, text_scale: ev.b.to_f32() / 100.0 }
         _ => {
             if ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_BLUR { r.touch.cancel(mut r.surface.window, mut r.root) }
-            route(mut r.surface.window, mut r.root, ev, text)
+            ui.ios.route(mut r.surface.window, mut r.root, ev)
             r.touch.tick(mut r.surface.window)
             return
         }

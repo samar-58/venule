@@ -9,6 +9,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.format.DateFormat;
 import android.text.style.ForegroundColorSpan;
+import android.view.WindowManager;
 import android.widget.Button;
 import dev.venule.VenuleActivity;
 import dev.venule.Call;
@@ -78,7 +79,7 @@ public final class Dialogs {
 
         AlertDialog dialog = builder.create();
         call.onCancel(() -> activity.runOnUiThread(() -> { finished[0] = true; dialog.dismiss(); }));
-        dialog.show();
+        show(dialog);
         for (int i = 0; i < destructiveCount; i++) {
             Button b = dialog.getButton(destructiveSlots[i]);
             if (b != null) b.setTextColor(DESTRUCTIVE_RED);
@@ -137,7 +138,7 @@ public final class Dialogs {
 
         AlertDialog dialog = builder.create();
         call.onCancel(() -> activity.runOnUiThread(() -> { finished[0] = true; dialog.dismiss(); }));
-        dialog.show();
+        show(dialog);
     }
 
     public static void pickDate(Call call) {
@@ -195,7 +196,7 @@ public final class Dialogs {
             call.fail("cancelled");
         });
         active[0] = dateDialog;
-        dateDialog.show();
+        show(dateDialog);
     }
 
     private static void showTimePicker(
@@ -215,7 +216,7 @@ public final class Dialogs {
             call.fail("cancelled");
         });
         active[0] = timeDialog;
-        timeDialog.show();
+        show(timeDialog);
     }
 
     private static void replyDate(Call call, int year, int month, int day, int hour, int minute) {
@@ -254,5 +255,11 @@ public final class Dialogs {
             }
         }
         return items;
+    }
+
+    /** The main window's own views are drawn without the graphics engine. Dialogs scroll and animate, so they get it. */
+    private static void show(Dialog dialog) {
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+        dialog.show();
     }
 }

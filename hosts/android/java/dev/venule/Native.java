@@ -22,6 +22,13 @@ final class Native {
 
     /** Sends the app Back. False when it has nothing to go back from. */
     static native boolean back();
+    /** The keyboard, or a system bar, takes up more or less of the window. */
+    static native void insetsChanged();
+    /** Touches that start in this part of the window, in pixels, are left to Android's views. */
+    static native void typingArea(int left, int top, int right, int bottom);
+    /** Everything in the field being typed in, as UTF-8. */
+    static native void typed(byte[] text);
+    static native void typedReturn();
 
     // ---- Called from C, on the UI thread ----
 
@@ -54,6 +61,9 @@ final class Native {
     }
 
     static void cancel(long id) { Call.cancel(id); }
+
+    static void closeKeyboard() { dev.venule.services.Typing.close(); }
+    static void showKeyboard() { dev.venule.services.Typing.showKeyboard(); }
 
     /** The font in assets/fonts whose name starts with the number {@code face}, or null. */
     static Typeface font(int face) throws IOException {

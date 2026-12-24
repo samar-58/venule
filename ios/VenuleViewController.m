@@ -1,6 +1,7 @@
 #import "VenuleViewController.h"
 #import "VenuleApp.h"
 #import "PhoneServices.h"
+#import "PhoneTyping.h"
 #import "ui_abi.h"
 #import "PhoneEmoji.h"
 #import <QuartzCore/CAMetalLayer.h>
@@ -17,9 +18,9 @@
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 // Venule's own events, numbered as in examples/host/app.blood.
-enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance };
+enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256 };
-enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4, HandlesBack = 8, Light = 16 };
+enum { WantsFrame = 1, Snapshot = 4, HandlesBack = 8, Light = 16 };
 
 static uint64_t venuleBenchNowUs(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000uLL;
@@ -90,36 +91,20 @@ static NSString *venuleBenchDeviceName(void) {
 
 static BOOL venuleBenchIsInputEvent(uint32_t kind) {
     return kind == Down || kind == Up || kind == Scroll || kind == Key ||
-           kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT || kind == UI_EV_A11Y_ACTION || kind == PhoneTouch;
+           kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT || kind == UI_EV_A11Y_ACTION || kind == PhoneTouch || kind == PhoneEdit;
 }
 
-/// The hidden system keyboard session. UITextField reports nothing when Backspace is pressed while
-/// it is empty, but the Blood field may still hold text from before the session started.
-@interface VenuleInput : UITextField
-@property(nonatomic, copy) void (^deleteWhenEmpty)(void);
-@end
-
-@implementation VenuleInput
-- (void)deleteBackward {
-    if (!self.hasText && self.deleteWhenEmpty) self.deleteWhenEmpty();
-    [super deleteBackward];
-}
-@end
-
-@interface VenuleSurface : UIView <UITextFieldDelegate, PhoneSurface>
+@interface VenuleSurface : UIView <PhoneSurface>
 @property(nonatomic) uint64_t handle;
 @property(nonatomic) UiMetal *renderer;
 @property(nonatomic) NSURL *snapshotURL;
 @property(nonatomic) CADisplayLink *link;
-@property(nonatomic) VenuleInput *input;
-@property(nonatomic, copy) NSString *typed; // The part of `input` already sent to Blood.
-@property(nonatomic) BOOL composing, wantsKeyboard;
+@property(nonatomic) PhoneTyping *typing;
 @property(nonatomic) NSArray *drawnElements; // What Blood drew, in reading order.
 @property(nonatomic) BOOL handlesBack, newApp;
 @property(nonatomic) BOOL light; // The app is drawn in light mode.
 @property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies that arrived while suspended.
 @property(nonatomic) BOOL wasSuspended;
-@property(nonatomic) NSUInteger editorBytes;
 @property(nonatomic) NSDictionary<NSNumber *, UIAccessibilityElement *> *elements;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic) BOOL suspended, retry, inFlight;
@@ -281,7 +266,11 @@ uint64_t blood_ui_a11y_update(uint64_t h, const UiA11yNode *nodes, uint64_t coun
     s.drawnElements = ordered;
     // Web pages and videos sit on the surface as views and speak for themselves.
     NSMutableArray *all = [ordered mutableCopy];
-    for (UIView *view in s.subviews) if (view != s.input && !view.hidden) [all addObject:view];
+    UIView *field = s.typing.view;
+    for (NSUInteger i = 0; field && i < all.count; i++) {
+        if (((VenuleElement *)all[i]).node == s.typing.field) all[i] = field; // The system's own field knows more.
+    }
+    for (UIView *view in s.subviews) if (view != field.superview && !view.hidden) [all addObject:view];
     s.accessibilityElements = all;
     if (layoutChanged) {
         UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
@@ -423,21 +412,15 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         (void)previous;
         [surface sendAppearance];
     }];
-    // Only the system input session lives here. Blood paints the entire field.
-    _input = [[VenuleInput alloc] initWithFrame:CGRectZero];
-    _typed = @"";
     __weak VenuleSurface *weakSelf = self;
-    _input.deleteWhenEmpty = ^{ [weakSelf send:Key mods:0 a:UI_KEY_BACKSPACE b:0 text:nil]; };
-    _input.autocorrectionType = UITextAutocorrectionTypeNo;
-    _input.isAccessibilityElement = NO;
-    _input.autocapitalizationType = UITextAutocapitalizationTypeSentences;
-    _input.returnKeyType = UIReturnKeyDone;
-    _input.delegate = self;
-    [self addSubview:_input];
+    _typing = [[PhoneTyping alloc] initOn:self edited:^(NSString *text) {
+        [weakSelf typed:text];
+    } returned:^{
+        [weakSelf send:Key mods:0 a:UI_KEY_ENTER b:0 text:nil];
+    }];
     _waiting = [NSMutableArray array];
     [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-    [nc addObserver:self selector:@selector(edited:) name:UITextFieldTextDidChangeNotification object:_input];
     [nc addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:self selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
     return self;
@@ -592,15 +575,12 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (blood_last_trap_code()) { NSLog(@"Blood frame failed: %s", blood_last_trap_msg()); _link.paused = YES; return NO; }
     _link.paused = !_retry && !(requests & WantsFrame);
     if (requests & Snapshot) [self saveState];
-    _editorBytes = requests >> 8; // The low byte is flags.
     _handlesBack = (requests & HandlesBack) != 0;
-    _wantsKeyboard = (requests & WantsKeyboard) != 0;
     if (_light != ((requests & Light) != 0)) {
         _light = !_light;
-        _input.keyboardAppearance = _light ? UIKeyboardAppearanceLight : UIKeyboardAppearanceDark;
         [self.window.rootViewController setNeedsStatusBarAppearanceUpdate];
     }
-    [self syncKeyboard];
+    [_typing updateWhileHeld:_finger != nil light:_light];
     return YES;
 }
 
@@ -612,18 +592,6 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         if (![data writeToURL:_snapshotURL options:NSDataWritingAtomic error:&error]) NSLog(@"Cannot save app state: %@", error);
     } else {
         [NSFileManager.defaultManager removeItemAtURL:_snapshotURL error:nil];
-    }
-}
-
-/// Closing the keyboard resizes the surface, which cancels a press in progress. Wait for the finger
-/// to lift, so tapping a button while typing still activates it.
-- (void)syncKeyboard {
-    if (_wantsKeyboard) {
-        if (!_input.isFirstResponder) [_input becomeFirstResponder];
-    } else if (!_finger && (_input.isFirstResponder || _input.hasText)) {
-        if (_input.isFirstResponder) [_input resignFirstResponder];
-        _input.text = _typed = @"";
-        _composing = NO;
     }
 }
 
@@ -642,7 +610,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     (void)event;
     if (_finger) return;
     _finger = touches.anyObject;
-    [self finishTyping];
+    [_typing finish];
     [self touch:_handlesBack && [_finger locationInView:self].x < 24 ? TouchDown | TouchEdge : TouchDown];
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
@@ -661,7 +629,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (!_finger || ![touches containsObject:_finger]) return;
     [self touch:phase];
     _finger = nil;
-    [self syncKeyboard];
+    [_typing updateWhileHeld:NO light:_light];
 }
 - (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)direction {
     if (direction != UIAccessibilityScrollDirectionDown && direction != UIAccessibilityScrollDirectionUp) return NO;
@@ -671,57 +639,14 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     UIAccessibilityPostNotification(UIAccessibilityPageScrolledNotification, nil);
     return YES;
 }
-- (void)edited:(NSNotification *)notification {
-    (void)notification;
-    UITextRange *marked = _input.markedTextRange;
-    if (marked) {
-        _composing = YES;
-        [self sendText:[_input textInRange:marked] kind:UI_EV_PREEDIT mods:0];
-        return;
-    }
-    // Send the difference as Backspaces then an insertion. Blood owns the caret and the full text.
-    NSString *now = _input.text ?: @"";
-    NSUInteger same = [now commonPrefixWithString:_typed options:NSLiteralSearch].length;
-    if (same < now.length) same = MIN(same, [now rangeOfComposedCharacterSequenceAtIndex:same].location);
-    if (same < _typed.length) same = MIN(same, [_typed rangeOfComposedCharacterSequenceAtIndex:same].location);
-    __block NSUInteger deleted = 0;
-    [_typed enumerateSubstringsInRange:NSMakeRange(same, _typed.length - same)
-                               options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
-                            usingBlock:^(NSString *s, NSRange r, NSRange e, BOOL *stop) {
-        (void)s; (void)r; (void)e; (void)stop;
-        deleted++;
-    }];
-    NSString *inserted = [now substringFromIndex:same];
-    BOOL composed = _composing;
-    _typed = [now copy];
-    _composing = NO;
-    if (composed && (deleted || !inserted.length)) [self sendText:@"" kind:UI_EV_PREEDIT mods:0];
-    while (deleted--) [self send:Key mods:0 a:UI_KEY_BACKSPACE b:0 text:nil];
-    if (inserted.length) [self sendText:inserted kind:UI_EV_COMMIT mods:composed ? UI_COMMIT_COMPOSED : 0];
+- (void)typed:(NSString *)text {
+    if ([self send:PhoneEdit mods:0 a:0 b:0 text:[text dataUsingEncoding:NSUTF8StringEncoding]] || _suspended) return;
+    __weak VenuleSurface *weakSelf = self; // The app is in the middle of an event. Tell it after that.
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf typed:text]; });
 }
-- (void)sendText:(NSString *)string kind:(uint32_t)kind mods:(uint32_t)mods {
-    NSData *text = [string dataUsingEncoding:NSUTF8StringEncoding];
-    [self send:kind mods:mods a:(int32_t)text.length b:0 text:text];
-}
-/// Ends the current run of typing before the caret or the field's text can change under it.
-- (void)finishTyping {
-    if (_input.markedTextRange) {
-        [_input unmarkText];
-        [self edited:nil];
-    }
-    _input.text = _typed = @"";
-}
-- (BOOL)textField:(UITextField *)field shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)replacement {
-    NSString *value = [field.text stringByReplacingCharactersInRange:range withString:replacement];
-    return [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= _editorBytes &&
-           [value rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location == NSNotFound;
-}
-- (BOOL)textFieldShouldReturn:(UITextField *)field {
-    if (!field.markedTextRange) {
-        [self finishTyping];
-        [self send:Key mods:0 a:UI_KEY_ENTER b:0 text:nil];
-    }
-    return NO;
+- (void)placeTyping:(PhoneCall *)call {
+    [_typing place:call.args body:call.body];
+    if (!_inFlight) [_typing updateWhileHeld:_finger != nil light:_light];
 }
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
     UIKey *key = presses.anyObject.key;
@@ -733,6 +658,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     } else [super pressesBegan:presses withEvent:event];
 }
 @end
+
+__attribute__((constructor)) static void registerTyping(void) {
+    PhoneRegister(@"typing.place", ^(PhoneCall *call) { [(VenuleSurface *)call.canvas placeTyping:call]; });
+}
 
 @implementation VenuleViewController {
     NSURL *_url;

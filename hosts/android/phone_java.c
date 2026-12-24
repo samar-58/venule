@@ -12,7 +12,7 @@
 #include "../../ui_host_abi.h"
 
 static jclass g_native; // dev.venule.Native, kept for as long as this library.
-static jmethodID g_start, g_cancel, g_font;
+static jmethodID g_start, g_cancel, g_font, g_show_keyboard, g_close_keyboard;
 static PhoneScreen g_screen;
 
 // ---- What is on screen --------------------------------------------------------------------------
@@ -114,6 +114,35 @@ static jboolean native_back(JNIEnv *env, jclass type) {
     return g_screen.back();
 }
 
+static void native_insets_changed(JNIEnv *env, jclass type) {
+    (void)env; (void)type;
+    g_screen.insets_changed();
+}
+
+static void native_typing_area(JNIEnv *env, jclass type, jint left, jint top, jint right, jint bottom) {
+    (void)env; (void)type;
+    g_screen.typing_area(left, top, right, bottom);
+}
+
+static void native_typed(JNIEnv *env, jclass type, jbyteArray text) {
+    (void)type;
+    size_t length = 0u;
+    uint8_t *bytes = jni_copy_bytes(env, text, &length);
+    g_screen.typed(bytes, bytes != NULL ? length : 0u);
+}
+
+static void native_typed_return(JNIEnv *env, jclass type) {
+    (void)env; (void)type;
+    g_screen.typed_return();
+}
+
+void phone_keyboard(ANativeActivity *activity, bool open) {
+    JNIEnv *env = activity->env;
+    if (g_native == NULL || (*env)->ExceptionCheck(env)) return;
+    (*env)->CallStaticVoidMethod(env, g_native, open ? g_show_keyboard : g_close_keyboard);
+    (void)phone_jni_clear_exception(env);
+}
+
 // ---- Services -----------------------------------------------------------------------------------
 
 void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
@@ -132,11 +161,17 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
         { "press", "(J)V", (void *)native_press },
         { "scroll", "(FFF)V", (void *)native_scroll },
         { "back", "()Z", (void *)native_back },
+        { "insetsChanged", "()V", (void *)native_insets_changed },
+        { "typingArea", "(IIII)V", (void *)native_typing_area },
+        { "typed", "([B)V", (void *)native_typed },
+        { "typedReturn", "()V", (void *)native_typed_return },
     };
     if (native != NULL && (*env)->RegisterNatives(env, native, k_methods, sizeof(k_methods) / sizeof(*k_methods)) == JNI_OK) {
         g_start = (*env)->GetStaticMethodID(env, native, "start", "(JLjava/lang/String;[B[B)V");
         g_cancel = (*env)->GetStaticMethodID(env, native, "cancel", "(J)V");
         g_font = (*env)->GetStaticMethodID(env, native, "font", "(I)Landroid/graphics/Typeface;");
+        g_show_keyboard = (*env)->GetStaticMethodID(env, native, "showKeyboard", "()V");
+        g_close_keyboard = (*env)->GetStaticMethodID(env, native, "closeKeyboard", "()V");
         jmethodID loaded = (*env)->GetStaticMethodID(env, native, "loaded", "()V");
         if (!(*env)->ExceptionCheck(env)) {
             phone_abandon_java_calls();

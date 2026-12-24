@@ -53,6 +53,15 @@ pub struct Touch {
     priv offset: f32 = 0.0
     priv speed: f32 = 0.0
     priv fling: Option<Fling> = .None
+    /// The field being typed in when the finger came down.
+    priv field: Option<Typed> = .None
+}
+
+@derive(Copy)
+struct Typed {
+    field: ui.Id
+    owner: Option<ui.authority.Owner>
+    caret: Option<ui.engine.Caret>
 }
 
 pub fn Touch.new() -> Touch { Touch {} }
@@ -95,6 +104,8 @@ fn Touch.down<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>
         return
     }
     t.finger = .Pressing
+    let field = typing_field(w)
+    t.field = if field.is_none() { .None } else { .Some(Typed { field, owner: w.eph.focus_owner, caret: w.eph.caret }) }
     w.input(mut app, .Down { x, y })
 }
 
@@ -130,18 +141,32 @@ fn Touch.decide<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Ms
     let sideways = std.f32.abs(dx) > std.f32.abs(dy)
     let list: Option<ui.engine.ScrollRange> = if sideways { .None } else { t.list_at(w, t.start_x, t.start_y, 0.0 - dy) }
     if t.edge && sideways && dx > 0.0 {
-        w.input(mut app, .Cancel)
+        let_go_of_press(mut w, mut app)
         t.finger = .SwipingBack
     } else if list is .Some(range) && (range.most > 0.0 || !w.is_dragging()) {
-        w.input(mut app, .Cancel)
+        let_go_of_press(mut w, mut app)
+        if t.field is .Some(before) {
+            // Pressing moved the focus. Scrolling isn't a reason to stop typing.
+            let _ = w.eph.focus_to(before.field)
+            w.eph.focus_owner = before.owner
+            w.eph.caret = before.caret
+        }
         t.start_scrolling(mut w, range)
         t.y = t.start_y + (if dy > 0.0 { SLOP } else { 0.0 - SLOP }) // Starts smoothly, without a jump.
     } else if w.is_dragging() {
         t.finger = .Dragging
     } else {
-        w.input(mut app, .Cancel)
+        let_go_of_press(mut w, mut app)
         t.finger = .Spent
     }
+}
+
+/// Ends a press that turned into something else. `ui` remembers where the finger was and would keep lighting
+/// what is there, as if under a mouse, so the finger is put outside the screen.
+fn let_go_of_press<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app: A) {
+    w.input(mut app, .Cancel)
+    w.eph.pointer_x = -1.0
+    w.eph.pointer_y = -1.0
 }
 
 fn Touch.start_scrolling<Msg>(mut t: Touch, mut w: ui.Scene<Msg>, range: ui.engine.ScrollRange) {
@@ -177,7 +202,7 @@ pub fn Touch.cancel<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scen
     let was = std.mem.replace(mut t.finger, Finger.Up)
     t.speed = 0.0
     if was is .Scrolling { t.let_go(mut w) }
-    w.input(mut app, .Cancel)
+    let_go_of_press(mut w, mut app)
 }
 
 /// Lets the list fly on, or spring back if it is past an end.

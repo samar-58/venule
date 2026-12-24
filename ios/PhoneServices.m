@@ -127,7 +127,7 @@ void PhoneClose(id<PhoneSurface> surface) {
 
 void PhoneStart(id<PhoneSurface> surface, uint32_t request, NSString *service, NSData *args, NSData *body) {
     PhoneCall *call = [[PhoneCall alloc] initWithSurface:surface request:request args:unpackStrings(args) body:body];
-    [openCalls() addObject:call];
+    if (request) [openCalls() addObject:call]; // Nobody waits for an answer to request 0.
     PhoneService handler = service ? services()[service] : nil;
     if ([service isEqualToString:@"cancel"]) cancelCall(surface, call);
     else if (handler) handler(call);

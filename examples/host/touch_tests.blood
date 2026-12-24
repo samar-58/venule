@@ -106,6 +106,7 @@ test "a tap presses, and a scroll doesn't" {
 
     h.drag(200.0, 400.0, 200.0, 300.0)
     assert h.offset() == 92.0 // All but the 8 pt that told it from a tap.
+    assert h.scene.eph.press.is_none() && h.scene.eph.hover.is_none() // Nothing stays lit.
     h.lift(200.0, 300.0)
     assert h.app.pressed.len() == 1u64
 }

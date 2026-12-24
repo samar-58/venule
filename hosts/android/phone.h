@@ -75,10 +75,17 @@ typedef struct PhoneScreen {
     void (*press)(uint64_t element);
     void (*scroll)(float x, float y, float amount);
     bool (*back)(void); // False when the app has nothing to go back from.
+    void (*insets_changed)(void);
+    void (*typing_area)(int32_t left, int32_t top, int32_t right, int32_t bottom);
+    void (*typed)(uint8_t *text, size_t length); // Takes `text`.
+    void (*typed_return)(void);
 } PhoneScreen;
 
 /// Connects dev.venule.Native to this library. Once per activity.
 void phone_java_attach(ANativeActivity *activity, PhoneScreen screen);
+
+/// Opens or closes the keyboard for the field being typed in.
+void phone_keyboard(ANativeActivity *activity, bool open);
 
 // ---- Between phone.c and phone_java.c -------------------------------------------------------------
 
