@@ -1,12 +1,14 @@
 {
   "name": "Haptics",
   "version": 1,
+  "service": "device",
   "operations": [
     {
-      "name": "impact",
-      "request": "ImpactRequest",
+      "name": "haptic",
+      "args": ["kind"],
+      "request": "Haptic",
       "response": "Unit",
-      "errors": ["Unavailable"]
+      "errors": ["unknown haptic kind"]
     }
   ],
   "platforms": {
