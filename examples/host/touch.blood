@@ -79,7 +79,7 @@ pub struct Touch {
     pub moved: Moved = Moved {}
     /// The row that is pulled aside.
     priv open: ui.Id = ui.Id.none()
-    /// What a finger that stays rests on, since when, and where its message is.
+    /// Since when a finger that stays has rested, and on which element.
     priv held: Option<(u64, u64)> = .None
     /// The element last tapped, and when.
     priv tapped: Option<(u64, u64)> = .None
@@ -221,7 +221,7 @@ fn Touch.down<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>
     t.finger = .Pressing
     let field = typing_field(w)
     t.field = if field.is_none() { .None } else { .Some(Typed { field, owner: w.eph.focus_owner, caret: w.eph.caret }) }
-    if message_at(w, NOTE_HOLD, x, y) is .Some((_, message)) { t.held = .Some((w.now_ns, message)) }
+    if message_at(w, NOTE_HOLD, x, y) is .Some((id, _)) { t.held = .Some((w.now_ns, id)) }
     w.input(mut app, .Down { x, y })
 }
 
@@ -444,9 +444,9 @@ fn Touch.snap<Msg>(mut t: Touch, mut w: ui.Scene<Msg>, from: f32) -> bool {
 
 /// Moves a flung list, and notices a finger that rests. Call after each tick.
 pub fn Touch.tick<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A) {
-    if t.held is .Some((since, message)) && w.now_ns >= since + HOLD {
+    if t.held is .Some((since, id)) && w.now_ns >= since + HOLD {
         t.held = .None
-        t.message = .Some(message)
+        t.message = message_of(w, NOTE_HOLD, id) // The app may have been drawn again since, with other messages.
         let_go_of_press(mut w, mut app)
         t.finger = .Spent
     }

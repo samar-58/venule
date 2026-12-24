@@ -212,6 +212,12 @@ fn message_at<Msg>(w: ui.Scene<Msg>, kind: u64, x: f32, y: f32) -> Option<(u64, 
     found
 }
 
+/// Which message the element `id` left for `kind`, if it is still there.
+fn message_of<Msg>(w: ui.Scene<Msg>, kind: u64, id: u64) -> Option<u64> {
+    for note in w.slab.v.decl.lists { if note.end == kind && note.first == id { return .Some(note.count) } }
+    .None
+}
+
 /// A picture larger than it fits, by its scale and how far its middle is from the middle of its box.
 @derive(Copy)
 struct Zoom {

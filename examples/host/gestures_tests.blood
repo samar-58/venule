@@ -5,6 +5,8 @@ pub struct Deck {
     drawn: u64 = 0u64
     page: u64 = 0u64
     stays: bool = false
+    /// Something new above the pages, as when a message arrives.
+    news: bool = false
     events: Vec<str> = []
     slid: Vec<venule.Scrolled> = []
 }
@@ -41,7 +43,10 @@ fn turned(page: u64) -> DeckMsg { .Turned { page } }
 impl ui.App<DeckMsg> for Deck {
     fn draw(s: Deck, mut v: ui.View<DeckMsg>) {
         venule.note_offsets(mut v, s.slid) // As the host does.
-        venule.pages(mut v, "deck", ui.Box { w: .Fill, h: .Fill }, 3u64, s.page, |mut v, i| draw_page(mut v, i), turned)
+        v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.news { v.button_box("news", "News", .Fixed(1.0), .Fixed(1.0), ui.StyleId.none(), did("news")) }
+            venule.pages(mut v, "deck", ui.Box { w: .Fill, h: .Fill }, 3u64, s.page, |mut v, i| draw_page(mut v, i), turned)
+        }
     }
 
     fn on(mut s: Deck, msg: DeckMsg, mut _cmds: ui.Cmds<DeckMsg>) {
@@ -233,6 +238,17 @@ test "holding, tapping twice and tapping once are told apart" {
     h.frames(60u64)
     h.tap(200.0, 175.0)
     assert h.app.events == ["held 0", "mail 1", "twice 1", "mail 1"]
+}
+
+test "a long press is about what the finger is on, even if the app draws something new meanwhile" {
+    let h = Hand.open(Deck {})
+    h.send(venule.TOUCH_DOWN, 200.0, 225.0)
+    h.frames(5u64)
+    h.app.news = true
+    h.scene.invalidate()
+    h.frames(40u64)
+    h.send(venule.TOUCH_UP, 200.0, 225.0)
+    assert h.app.events == ["held 2"]
 }
 
 /// The picture as it is drawn.
