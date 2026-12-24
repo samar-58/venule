@@ -139,6 +139,8 @@ pub struct Typing {
     /// The field last brought into view, and how tall its list was then.
     seen: ui.Id = ui.Id.none()
     room: f32 = 0.0
+    /// The list on its way there, and where it should end up.
+    glide: Option<Glide> = .None
 }
 
 /// The single-line field with the focus, or none.
@@ -175,14 +177,23 @@ pub fn Typing.edited<A: ui.App<Msg>, Msg: std.Clone>(mut t: Typing, mut w: ui.Sc
     })
 }
 
+@derive(Copy)
+struct Glide { list: ui.Id, to: f32 }
+
 /// Points kept free above and below a field that is brought into view.
 const AROUND: f32 = 16.0
 
 /// Scrolls the list around the field so the keyboard doesn't cover it: when typing starts, and when the
 /// keyboard changes how much of the list is left. Between those it stays where a finger puts it.
-/// Call it after each frame.
-pub fn Typing.reveal<Msg>(mut t: Typing, mut w: ui.Scene<Msg>) {
+/// Call it after each frame, with whether a finger is scrolling.
+pub fn Typing.reveal<Msg>(mut t: Typing, mut w: ui.Scene<Msg>, held: bool) {
+    if t.field.is_none() || held { t.glide = .None }
     if t.field.is_none() { t.seen = ui.Id.none(); return }
+    if t.glide is .Some(going) {
+        // `ui` stops a moving list whenever the app is drawn again, as it is for every letter typed.
+        if w.eph.scroll_of(going.list) != going.to { t.go(mut w, going) }
+        else if !w.eph.scroll_busy(w.now_ns) { t.glide = .None }
+    }
     let node = ui.NO_NODE
     for field in w.slab.v.fields { if field.id == t.field { node = field.node } }
     let around = node
@@ -190,6 +201,8 @@ pub fn Typing.reveal<Msg>(mut t: Typing, mut w: ui.Scene<Msg>) {
     if around == ui.NO_NODE || node.to_u64() >= w.slab.shown.presented.len() { return }
     let list = w.slab.shown.presented[around.to_u64()]
     if t.seen == t.field && t.room == list.h { return }
+    let id = w.slab.v.decl.id[around.to_u64()]
+    let .Some(range) = w.scroll_range_for(id.bits) else { return } // Not on screen yet. Tries again next frame.
     t.seen = t.field
     t.room = list.h
 
@@ -197,11 +210,13 @@ pub fn Typing.reveal<Msg>(mut t: Typing, mut w: ui.Scene<Msg>) {
     let above = at.y - AROUND - list.y
     let below = at.y + at.h + AROUND - (list.y + list.h)
     let by = if below > 0.0 { if below < above { below } else { above } } else if above < 0.0 { above } else { return }
-    let id = w.slab.v.decl.id[around.to_u64()]
-    let .Some(range) = w.scroll_range_for(id.bits) else { return }
-    let from = w.eph.scroll_at(id, w.now_ns).x
-    let to = ui.engine.clamp(from + by, range.most)
-    place(mut w, id, ui.engine.Sprung.from(w.motion.spring(.Scroll), ui.motion.Pose { x: from, v: 0.0 }, to, w.now_ns, 0.1))
+    t.go(mut w, Glide { list: id, to: ui.engine.clamp(w.eph.scroll_at(id, w.now_ns).x + by, range.most) })
+}
+
+fn Typing.go<Msg>(mut t: Typing, mut w: ui.Scene<Msg>, going: Glide) {
+    t.glide = .Some(going)
+    let from = w.eph.scroll_at(going.list, w.now_ns)
+    place(mut w, going.list, ui.engine.Sprung.from(w.motion.spring(.Scroll), from, going.to, w.now_ns, 0.1))
 }
 
 /// Which bytes of `old` to replace, from and to, and where their replacement ends in `new`. It starts where

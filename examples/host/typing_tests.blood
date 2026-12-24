@@ -108,7 +108,7 @@ test "a field that is partly hidden is scrolled into view, once" {
     let phone = venule.TestPhone.start<Form, Msg>(Form { above: 270.0 }, 390.0, 300.0)
     assert phone.tap("Your name")
     let typing = venule.Typing { field: venule.typing_field(phone.scene) }
-    typing.reveal(mut phone.scene)
+    typing.reveal(mut phone.scene, false)
     phone.wait(1000u64)
     let .Some(at) = phone.find("Your name") else { assert false }
     assert at.y + at.h <= 300.0 - 15.0
@@ -119,6 +119,23 @@ test "a field that is partly hidden is scrolled into view, once" {
     let list = ui.Id { bits: range.key }
     let _ = phone.scene.eph.scroll_by(list, 200.0, range.most, phone.scene.now_ns)
     let before = phone.scene.eph.scroll_at(list, phone.scene.now_ns).x
-    typing.reveal(mut phone.scene)
+    typing.reveal(mut phone.scene, false)
     assert phone.scene.eph.scroll_at(list, phone.scene.now_ns).x == before
+}
+
+test "a keyboard that covers the field scrolls it into view" {
+    let phone = venule.TestPhone.start<Form, Msg>(Form { above: 480.0 }, 390.0, 800.0)
+    assert phone.tap("Your name")
+    let typing = venule.Typing { field: venule.typing_field(phone.scene) }
+    typing.reveal(mut phone.scene, false)
+    phone.scene.input(mut phone.app, .Resize { width: 390.0, height: 460.0 })
+    phone.settle()
+    typing.reveal(mut phone.scene, false)
+    // Typing right away has `ui` stop the list, as ui.ios.Surface does when it draws the app again.
+    let .Some(range) = phone.scene.scroll_range(100.0, 100.0) else { assert false }
+    let _ = phone.scene.eph.scroll_by(ui.Id { bits: range.key }, 0.0, range.most, phone.scene.now_ns)
+    typing.reveal(mut phone.scene, false)
+    phone.wait(1000u64)
+    let .Some(at) = phone.find("Your name") else { assert false }
+    assert at.y + at.h <= 460.0 - 15.0
 }

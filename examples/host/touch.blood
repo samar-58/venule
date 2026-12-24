@@ -69,6 +69,9 @@ pub fn Touch.new() -> Touch { Touch {} }
 /// Whether frames are needed even if nothing else asks for them.
 pub fn Touch.moving(t: Touch) -> bool { t.fling is .Some(_) }
 
+/// Whether a finger is moving a list, or let go of one that still moves.
+pub fn Touch.scrolling(t: Touch) -> bool { t.finger is .Scrolling || t.moving() }
+
 /// Handles `EV_TOUCH`. Returns an event for the app when the gesture means more than a tap or scroll.
 pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
     mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, ev: ui.engine.HostEvent,

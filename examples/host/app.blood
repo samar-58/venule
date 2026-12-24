@@ -101,7 +101,7 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     follow_scrolling(mut r.surface.window, mut r.root.scrolled)
     r.root.typing.follow(mut r.surface.window)
     r.surface.frame(r.root, handle)
-    r.root.typing.reveal(mut r.surface.window)
+    r.root.typing.reveal(mut r.surface.window, r.touch.scrolling())
     place_typing(handle, r.surface.window, mut r.root.typing, r.root.theme)
     place_embeds(handle, r.surface.window.slab.shown.surfaces.view_of(), mut r.placed)
     let back = if MobileApp.receive(r.root.app, .Back) is .Some(_) { REQ_HANDLES_BACK } else { 0u32 }
