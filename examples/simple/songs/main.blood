@@ -1,0 +1,91 @@
+/// A list from the network, with pull to refresh and a screen for each song.
+namespace apps.simple.songs
+
+const SONGS: str = "https://example.com/songs.json"
+
+@derive(std.Json)
+pub struct Song { id: u64, title: str, artist: str, year: u64 }
+
+@derive(std.Json)
+pub enum Screen { List, One(Song) }
+
+@derive(std.Json)
+pub struct State {
+    loading: bool = true
+    songs: Vec<Song> = []
+    problem: str = ""
+    screens: venule.Stack<Screen> = venule.Stack.new(.List)
+}
+
+pub enum Msg { Refresh, Loaded(Result<Vec<Song>, str>), Open(u64), Back }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Refresh => s.loading = true
+            .Loaded(result) => {
+                s.loading = false
+                s.problem = ""
+                match move result {
+                    .Ok(songs) => s.songs = songs
+                    .Err(why) => s.problem = why
+                }
+            }
+            .Open(i) => s.screens.push(.One(s.songs[i].clone()))
+            .Back => { let _ = s.screens.pop() }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.loading { v.load_json(SONGS, Msg.Loaded) }
+        v.screens(s.screens, .Back) { v, screen =>
+            match screen {
+                .List => draw_list(s, mut v)
+                .One(song) => draw_song(song, mut v)
+            }
+        }
+    }
+}
+
+fn draw_list(s: State, mut v: venule.View<Msg>) {
+    v.screen("Songs") { v =>
+        v.refresh(s.loading, .Refresh)
+        if !s.problem.is_empty() { v.problem(s.problem) }
+        v.list(s.songs.len(), 64.0) { v, i => v.item(s.songs[i].title, s.songs[i].artist, .Open(i)) }
+    }
+}
+
+fn draw_song(song: Song, mut v: venule.View<Msg>) {
+    v.screen(song.title) { v =>
+        v.page { v =>
+            v.heading(song.artist)
+            v.text("From ${song.year}")
+        }
+    }
+}
+
+test "songs load, open and go back" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.reply_http(200, "[{\"id\":7,\"title\":\"Blue\",\"artist\":\"Joni\",\"year\":1971}]")
+    assert phone.tap("Blue")
+    assert phone.shows("From 1971")
+    assert phone.event(.Back)
+    assert phone.shows("Songs")
+    assert !phone.event(.Back)
+}
+
+test "an open song stays when the list changes under it" {
+    let phone = venule.try_app<State, Msg>(State { songs: [Song { id: 7, title: "Blue", artist: "Joni", year: 1971 }] })
+    assert phone.tap("Blue")
+    assert phone.reply_http(200, "[]")
+    assert phone.shows("From 1971")
+}
+
+test "pulling the list asks again, and says when there is no network" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.reply_http(200, "[]")
+    assert phone.event(.Pulled)
+    assert phone.requests.len() == 2
+    assert phone.fail_http("unreachable")
+    assert phone.shows("You appear to be offline.")
+}

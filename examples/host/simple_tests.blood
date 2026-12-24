@@ -1,0 +1,246 @@
+namespace venule_simple_tests
+
+const PLACES: str = "https://example.com/places.json"
+
+@derive(Eq, std.Json)
+pub struct Place { name: str, stars: u64 = 3 }
+
+/// Draws a request, timers and rows when told to, and asks for the rest in `on`.
+@derive(std.Json)
+pub struct State {
+    loading: bool = false
+    places: Vec<Place> = []
+    problem: str = ""
+    watching: bool = false
+    moved: u64 = 0
+    ticking: bool = false
+    ticks: u64 = 0
+    hint: bool = false
+    photo_of: u64 = 0
+    seen: str = ""
+    woken: bool = false
+    token: str = ""
+}
+
+pub enum Msg {
+    Load
+    Loaded(Result<Vec<Place>, str>)
+    Watch(bool)
+    Moved { by: u64, ok: bool }
+    Tick(bool)
+    Ticked
+    HintOver
+    Photo(u64)
+    PhotoTaken(u64)
+    Locate
+    Located
+    Woke
+    Soon
+}
+
+impl venule.App<Msg> for State {
+    fn start(mut s: State, mut _phone: venule.Cmds<Msg>) { s.token = "fresh" }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Load => s.loading = true
+            .Loaded(result) => {
+                s.loading = false
+                match move result {
+                    .Ok(places) => s.places = places
+                    .Err(why) => s.problem = why
+                }
+            }
+            .Watch(on) => s.watching = on
+            .Moved { by, ok } => { if ok { s.moved += by } }
+            .Tick(on) => { s.ticking = on; s.hint = on }
+            .Ticked => s.ticks += 1
+            .HintOver => s.hint = false
+            .Photo(id) => phone.take_photo(800, .PhotoTaken(id))
+            .PhotoTaken(id) => {
+                s.photo_of = id
+                s.seen = if venule.photo_reply(phone.reply) is .Ok(_) { "a photo" } else { phone.reply.error() }
+            }
+            .Locate => { let _ = phone.ask(phone.raw.watch_location(50), .Located) }
+            .Located => { if venule.location_reply(phone.reply) is .Ok(at) { s.seen = "${at.latitude}" } }
+            .Woke => { s.woken = true; phone.after(500, .Soon) }
+            .Soon => s.seen = "soon"
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.loading { v.load_json(PLACES, Msg.Loaded) }
+        if s.watching {
+            let step = 1 + s.places.len()
+            v.ask("moves", { mut phone => phone.watch_location(10) }) { r => .Moved { by: step, ok: r.ok } }
+        }
+        if s.ticking { v.every("tick", 1000, .Ticked) }
+        if s.hint { v.after("hint", 2500, .HintOver) }
+        v.page { v =>
+            v.text("${s.ticks} ticks, ${s.moved} moves")
+            if s.hint { v.note("A hint") }
+            v.note(if v.dark { "dark" } else { "light" })
+            if !s.problem.is_empty() { v.problem(s.problem) }
+            for place in s.places {
+                v.card { v =>
+                    v.row { v =>
+                        v.text(place.name)
+                        v.col { v => v.quiet_button("Photo of ${place.name}", .Photo(place.stars)) }
+                    }
+                }
+            }
+            v.button("Load", .Load)
+        }
+    }
+
+    fn event(_s: State, event: venule.PhoneEvent) -> Option<Msg> { if event is .Foreground { .Some(.Woke) } else { .None } }
+
+    fn forget(mut s: State) { s.token = "" }
+}
+
+fn open() -> venule.TestPhone<venule.Simple<State, Msg>, Msg> { venule.try_app<State, Msg>(State {}) }
+
+fn count(phone: venule.TestPhone<venule.Simple<State, Msg>, Msg>, service: str) -> u64 {
+    let n: u64 = 0
+    for request in phone.requests { if request.service == service { n += 1 } }
+    n
+}
+
+fn send(mut phone: venule.TestPhone<venule.Simple<State, Msg>, Msg>, move msg: Msg) {
+    ui.dispatch(mut phone.scene, mut phone.app, msg)
+    phone.settle()
+}
+
+test "a request starts once when drawn, and its answer becomes a message" {
+    let phone = open()
+    assert count(phone, "http.fetch") == 0
+    assert phone.tap("Load")
+    phone.wait(100)
+    phone.wait(100)
+    assert count(phone, "http.fetch") == 1
+    assert phone.last_request("http.fetch") is .Some(request) && request.args[1] == PLACES
+    assert phone.reply_http(200, "[{\"name\":\"Pier\"},{\"name\":\"Fort\",\"stars\":5}]")
+    assert phone.shows("Pier") && phone.shows("Fort")
+    assert !phone.app.state.loading
+    assert count(phone, "cancel") == 0
+    // Drawn again, it is a new request.
+    assert phone.tap("Load")
+    assert count(phone, "http.fetch") == 2
+}
+
+test "what goes wrong is said in a sentence" {
+    let phone = open()
+    assert phone.tap("Load") && phone.fail_http("timeout")
+    assert phone.shows("The server took too long.")
+    assert phone.tap("Load") && phone.reply_http(500, "")
+    assert phone.shows("The server answered with status 500.")
+    assert phone.tap("Load") && phone.reply_http(200, "{}")
+    assert phone.shows("The server's answer can't be read.")
+}
+
+test "a request that is no longer drawn is cancelled, and its late answer ignored" {
+    let phone = open()
+    send(mut phone, .Watch(true))
+    let .Some(request) = phone.last_request("location.watch") else { assert false; return }
+    let event = venule.PhoneEvent.Reply { reply: venule.Reply { id: request.id, ok: true, values: ["1", "2", "3", "4"], body: [], more: true } }
+    assert phone.event(event) && phone.event(event)
+    assert phone.app.state.moved == 2
+    assert count(phone, "location.watch") == 1
+    send(mut phone, .Watch(false))
+    assert phone.last_request("cancel") is .Some(cancel) && cancel.args == ["${request.id}"]
+    assert !phone.event(event)
+    assert phone.app.state.moved == 2
+}
+
+test "replies that come together become a message each" {
+    let phone = open()
+    send(mut phone, .Watch(true))
+    let .Some(request) = phone.last_request("location.watch") else { assert false; return }
+    // As the hosts do it: only the last of them draws.
+    for _i in 0u64..3 {
+        let _: venule.Noticed<Msg> = venule.MobileApp.notice(mut phone.app, .Reply {
+            reply: venule.Reply { id: request.id, ok: true, values: ["1", "2", "3", "4"], body: [], more: true }
+        })
+    }
+    phone.scene.invalidate()
+    phone.settle()
+    assert phone.app.state.moved == 3
+}
+
+test "a drawn request that ends isn't started again, nor cancelled" {
+    let phone = open()
+    send(mut phone, .Watch(true))
+    let .Some(request) = phone.last_request("location.watch") else { assert false; return }
+    assert phone.reply(request.id, false, ["unavailable"], [])
+    phone.wait(100)
+    send(mut phone, .Watch(false))
+    assert count(phone, "location.watch") == 1 && count(phone, "cancel") == 0
+}
+
+test "timers run while they are drawn" {
+    let phone = open()
+    send(mut phone, .Tick(true))
+    phone.wait(999)
+    assert phone.app.state.ticks == 0
+    phone.wait(1)
+    assert phone.app.state.ticks == 1
+    phone.wait(1000)
+    assert phone.shows("A hint")
+    phone.wait(1000)
+    assert phone.app.state.ticks == 3 && !phone.shows("A hint")
+    send(mut phone, .Tick(false))
+    phone.wait(5000)
+    assert phone.app.state.ticks == 3
+}
+
+test "a request made in on sends its message, with what it carries" {
+    let phone = open()
+    send(mut phone, .Loaded(.Ok([Place { name: "Pier", stars: 7 }])))
+    assert phone.tap("Photo of Pier")
+    let .Some(request) = phone.last_request("camera.take") else { assert false; return }
+    assert phone.reply(request.id, false, ["cancelled"], [])
+    assert phone.app.state.photo_of == 7 && phone.app.state.seen == "cancelled"
+    assert !phone.reply(request.id, true, ["1", "1"], [1u8])
+}
+
+test "a request that watches sends its message every time" {
+    let phone = open()
+    send(mut phone, .Locate)
+    let .Some(request) = phone.last_request("location.watch") else { assert false; return }
+    for latitude in ["10", "20"] {
+        assert phone.event(.Reply { reply: venule.Reply { id: request.id, ok: true, values: [latitude.clone(), "2", "3", "4"], body: [], more: true } })
+    }
+    assert phone.app.state.seen.starts_with("20")
+}
+
+test "events, a message for later, and the phone's look" {
+    let phone = open()
+    assert phone.event(.Foreground)
+    assert phone.app.state.woken
+    phone.wait(500)
+    assert phone.app.state.seen == "soon"
+    assert phone.shows("dark")
+    assert phone.event(.Appearance { dark: false, text_scale: 1.0 })
+    assert phone.shows("light")
+    assert !phone.event(.Back)
+}
+
+test "state is there after a restart, but for what is forgotten" {
+    let phone = open()
+    assert phone.app.state.token == "fresh"
+    send(mut phone, .Loaded(.Ok([Place { name: "Pier" }])))
+    let saved = std.text.from_utf8_lossy(venule.MobileApp.save(phone.app)[..])
+    assert saved.contains("Pier") && !saved.contains("fresh")
+    phone.restart(State {})
+    assert phone.shows("Pier")
+}
+
+fn restored(saved: str) -> State { venule.restored<State>(std.bytes.of_str(saved)[..], State {}) }
+
+test "state survives a change of its shape" {
+    // Saved by an app with fewer fields, others since removed, and one that was a word and is now a number.
+    let s = restored("{\"places\":[{\"name\":\"Pier\"}],\"old\":{\"a\":[1,\"}\"]},\"ticks\":\"many\",\"seen\":\"yes\"}")
+    assert s.places == [Place { name: "Pier", stars: 3 }]
+    assert s.ticks == 0 && s.seen == "yes"
+    assert restored("").ticks == 0
+}

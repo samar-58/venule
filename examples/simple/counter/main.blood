@@ -1,0 +1,29 @@
+namespace apps.simple.counter
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Add => { s.count += 1; phone.haptic(.ImpactLight) }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.title("${s.count}")
+            v.button("Add", .Add)
+        }
+    }
+}
+
+test "adding counts, and the count is there after a restart" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Add") && phone.tap("Add")
+    assert phone.shows("2")
+    phone.restart(State {})
+    assert phone.shows("2")
+}

@@ -1,0 +1,57 @@
+/// A form that says what is missing, and keeps what was typed.
+namespace apps.simple.profile
+
+@derive(std.Json)
+pub struct State {
+    name: str = ""
+    email: str = ""
+    news: bool = false
+    note: str = ""
+}
+
+pub enum Msg { Name(str), Email(str), News, Save }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Name(text) => s.name = text
+            .Email(text) => s.email = text
+            .News => s.news = !s.news
+            .Save => {
+                if s.name.is_empty() || !s.email.contains("@") { s.note = "Your name and email, please."; return }
+                s.note = "Saved."
+                phone.haptic(.Success)
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("Profile") { v =>
+            v.page { v =>
+                v.card { v =>
+                    v.field_for(.Name, "Name", s.name, Msg.Name)
+                    v.field_for(.Email, "Email", s.email, Msg.Email)
+                    v.switch("Send me news", s.news, .News)
+                }
+                v.button("Save", .Save)
+                if !s.note.is_empty() { v.note(s.note) }
+            }
+        }
+    }
+}
+
+test "what was typed is checked and kept" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Save")
+    assert phone.shows("Your name and email, please.")
+    assert phone.tap("Name")
+    phone.type_text("Ada")
+    assert phone.tap("Email")
+    phone.type_text("ada@example.com")
+    assert phone.tap("Send me news")
+    assert phone.tap("Save")
+    assert phone.shows("Saved.")
+    phone.restart(State {})
+    assert phone.app.state.news
+    assert phone.app.state.name == "Ada" && phone.app.state.email == "ada@example.com"
+}
