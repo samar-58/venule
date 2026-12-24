@@ -7,6 +7,14 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+#if VENULE_WITHOUT_CAMERA
+__attribute__((constructor)) static void refuseLiveCamera(void) {
+    for (NSString *name in @[@"open", @"scan", @"photo", @"torch", @"zoom", @"focus", @"stop", @"record"]) {
+        PhoneRefuse([@"live_camera." stringByAppendingString:name]);
+    }
+}
+#else
+
 static const NSTimeInterval ForgetCodeAfter = 2;
 static const int64_t PhotoTimeout = 15;
 
@@ -561,8 +569,10 @@ static VenuleLiveCamera *g_camera; // The open one.
 
 /// Camera queue.
 - (BOOL)startFilm:(VenuleFilm *)film angle:(CGFloat)angle {
+#if !VENULE_WITHOUT_MICROPHONE
     AVCaptureDevice *microphone = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
     film.microphone = microphone ? [AVCaptureDeviceInput deviceInputWithDevice:microphone error:nil] : nil;
+#endif
     film.output = [[AVCaptureMovieFileOutput alloc] init];
     film.otherAppPlayed = AVAudioSession.sharedInstance.isOtherAudioPlaying;
     if (film.stopped || !film.microphone || !_session.isRunning) return NO;
@@ -685,6 +695,9 @@ __attribute__((constructor)) static void registerLiveCamera(void) {
     PhoneRegister(@"live_camera.zoom", withCamera(^(VenuleLiveCamera *camera, PhoneCall *call) { [camera zoom:call]; }));
     PhoneRegister(@"live_camera.focus", withCamera(^(VenuleLiveCamera *camera, PhoneCall *call) { [camera focus:call]; }));
     PhoneRegister(@"live_camera.stop", withCamera(^(VenuleLiveCamera *camera, PhoneCall *call) { [camera stopFilm:call]; }));
+#if VENULE_WITHOUT_MICROPHONE
+    PhoneRefuse(@"live_camera.record");
+#else
     PhoneRegister(@"live_camera.record", withCamera(^(VenuleLiveCamera *camera, PhoneCall *call) {
         // Asked again after the answer: by then the camera may be closed, or busy.
         (void)camera;
@@ -693,4 +706,6 @@ __attribute__((constructor)) static void registerLiveCamera(void) {
             else [call failWithReason:@"no camera open"];
         });
     }));
+#endif
 }
+#endif
