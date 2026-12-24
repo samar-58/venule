@@ -1,76 +1,124 @@
 package dev.venule.services;
 
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.MediaMetadata;
 import android.media.MediaPlayer;
 import android.media.MediaRecorder;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
-import dev.venule.VenuleActivity;
 import dev.venule.Call;
+import dev.venule.VenuleActivity;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Sound playback and AAC/m4a recording with audio focus handling. Wire formats: examples/host/sound.blood. */
+/** Sound playback (foreground and background with MediaSession foreground service) and AAC/m4a recording. */
 public final class Sound {
+    private static final String MEDIA_CHANNEL = "venule_playback";
+    private static final int MEDIA_NOTIFICATION_ID = 4102;
+    private static final String ACTION_PLAY = "dev.venule.SOUND_PLAY";
+    private static final String ACTION_PAUSE = "dev.venule.SOUND_PAUSE";
+    private static final String ACTION_NEXT = "dev.venule.SOUND_NEXT";
+    private static final String ACTION_PREV = "dev.venule.SOUND_PREV";
+    private static final String ACTION_STOP = "dev.venule.SOUND_STOP";
+    private static final String ACTION_SYNC = "dev.venule.SOUND_SYNC";
+
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final Map<Integer, PlayerSession> players = new HashMap<>();
     private static final Map<Integer, RecorderSession> recorders = new HashMap<>();
+    private static final List<Call> eventWatchers = new ArrayList<>();
     private static int nextId;
+    private static int focusBgId;
 
     private static Context appContext;
     private static AudioManager audioManager;
     private static AudioFocusRequest focusRequest;
     private static boolean noisyRegistered;
     private static boolean lifecycleRegistered;
+    private static boolean duckedActive;
+    private static PlaybackService activeService;
 
     private static final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-                main.post(() -> pauseAllPlayers(false));
+                main.post(() -> {
+                    boolean had = pauseAllPlayers(false, true);
+                    updateMediaService();
+                    if (had || activeBackgroundPlayer() != null) emitEvent("interruption", "unplugged");
+                });
             }
         }
     };
 
     private static final VenuleActivity.Lifecycle backgroundListener = () -> main.post(() -> {
-        pauseAllPlayers(false);
+        pauseAllPlayers(false, false);
         for (RecorderSession r : new ArrayList<>(recorders.values())) r.finishAndDeliver();
     });
 
     private static final AudioManager.OnAudioFocusChangeListener focusListener = change -> main.post(() -> {
         if (change == AudioManager.AUDIOFOCUS_LOSS) {
-            pauseAllPlayers(false);
-            for (RecorderSession r : new ArrayList<>(recorders.values())) r.finishAndDeliver();
+            boolean had = pauseAllPlayers(false, true);
+            for (RecorderSession r : new ArrayList<>(recorders.values())) { had = true; r.finishAndDeliver(); }
             abandonFocus();
+            updateMediaService();
+            if (had || activeBackgroundPlayer() != null) emitEvent("interruption", "call");
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            pauseAllPlayers(true);
-            for (RecorderSession r : new ArrayList<>(recorders.values())) r.finishAndDeliver();
+            boolean had = pauseAllPlayers(true, true);
+            for (RecorderSession r : new ArrayList<>(recorders.values())) { had = true; r.finishAndDeliver(); }
+            updateMediaService();
+            if (had || activeBackgroundPlayer() != null) emitEvent("interruption", "call");
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            duckedActive = true;
             for (PlayerSession p : players.values()) p.setDucked(true);
+            if (!players.isEmpty()) emitEvent("interruption", "ducked");
         } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            boolean wasDucked = duckedActive;
+            duckedActive = false;
+            boolean resumedAny = false;
             for (PlayerSession p : players.values()) {
                 p.setDucked(false);
                 if (p.pausedByFocus) {
                     p.pausedByFocus = false;
                     p.resumeInternal();
+                    resumedAny = true;
                 }
             }
+            updateMediaService();
+            if (wasDucked) emitEvent("interruption", "unducked");
+            if (resumedAny) emitEvent("interruption", "ended-resume");
         }
     });
 
@@ -85,6 +133,62 @@ public final class Sound {
             lifecycleRegistered = true;
             VenuleActivity.addLifecycle(backgroundListener);
         }
+    }
+
+    private static void emitEvent(String... values) {
+        for (Call watcher : new ArrayList<>(eventWatchers)) {
+            watcher.send(values);
+        }
+    }
+
+    private static PlayerSession activeBackgroundPlayer() {
+        PlayerSession focused = focusBgId != 0 ? players.get(focusBgId) : null;
+        if (focused != null && focused.background && !focused.finished) return focused;
+        PlayerSession best = null;
+        for (PlayerSession p : players.values()) {
+            if (!p.background || p.finished) continue;
+            if (best == null || p.id > best.id) best = p;
+        }
+        focusBgId = best != null ? best.id : 0;
+        return best;
+    }
+
+    private static void updateMediaService() {
+        PlayerSession bg = activeBackgroundPlayer();
+        if (bg == null) {
+            PlaybackService svc = activeService;
+            if (svc != null) {
+                svc.shutdown();
+            } else if (appContext != null) {
+                try { appContext.stopService(new Intent(appContext, PlaybackService.class)); } catch (Exception ignored) {}
+            }
+            return;
+        }
+        PlaybackService svc = activeService;
+        if (svc != null) svc.syncFromPlayer(bg);
+    }
+
+    private static String checkBackgroundManifest(Context app) {
+        PackageManager pm = app.getPackageManager();
+        ServiceInfo info;
+        try {
+            info = pm.getServiceInfo(new ComponentName(app, PlaybackService.class), 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            return "manifest missing service dev.venule.services.Sound$PlaybackService";
+        }
+        if (app.checkSelfPermission(Manifest.permission.FOREGROUND_SERVICE) != PackageManager.PERMISSION_GRANTED) {
+            return "manifest missing permission android.permission.FOREGROUND_SERVICE";
+        }
+        if (Build.VERSION.SDK_INT >= 34) {
+            if (app.checkSelfPermission(Manifest.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK)
+                != PackageManager.PERMISSION_GRANTED) {
+                return "manifest missing permission android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK";
+            }
+            if ((info.getForegroundServiceType() & ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) == 0) {
+                return "manifest service dev.venule.services.Sound$PlaybackService missing foregroundServiceType mediaPlayback";
+            }
+        }
+        return null;
     }
 
     private static boolean requestFocus(boolean forRecording) {
@@ -134,9 +238,69 @@ public final class Sound {
         if (players.isEmpty() && recorders.isEmpty()) abandonFocus();
     }
 
-    private static void pauseAllPlayers(boolean byFocus) {
+    private static boolean pauseAllPlayers(boolean byFocus, boolean includeBackground) {
+        boolean pausedAny = false;
         for (PlayerSession p : new ArrayList<>(players.values())) {
-            if (p.isPlaying()) p.pauseInternal(byFocus);
+            if (!includeBackground && p.background) continue;
+            if (p.isPlaying()) {
+                p.pauseInternal(byFocus);
+                pausedAny = true;
+            }
+        }
+        return pausedAny;
+    }
+
+    private static void handleRemotePlay() {
+        PlayerSession p = activeBackgroundPlayer();
+        if (p == null) return;
+        if (!p.isPlaying() && requestFocus(false)) {
+            p.pausedByFocus = false;
+            p.resumeInternal();
+        }
+        updateMediaService();
+        emitEvent("command", "play");
+    }
+
+    private static void handleRemotePause() {
+        PlayerSession p = activeBackgroundPlayer();
+        if (p == null) return;
+        if (p.isPlaying()) p.pauseInternal(false);
+        updateMediaService();
+        emitEvent("command", "pause");
+    }
+
+    private static void handleRemoteStop() {
+        PlayerSession p = activeBackgroundPlayer();
+        if (p == null) return;
+        p.stopFromCommand();
+        emitEvent("command", "stop");
+    }
+
+    private static void handleRemoteNext() {
+        PlayerSession p = activeBackgroundPlayer();
+        if (p == null || !p.canNext) return;
+        emitEvent("command", "next");
+    }
+
+    private static void handleRemotePrevious() {
+        PlayerSession p = activeBackgroundPlayer();
+        if (p == null || !p.canPrevious) return;
+        emitEvent("command", "previous");
+    }
+
+    private static void handleRemoteSeek(long posMs) {
+        PlayerSession p = activeBackgroundPlayer();
+        if (p == null) return;
+        long target = Math.max(0L, Math.min(posMs, p.durationMs()));
+        try { p.player.seekTo((int) target); } catch (IllegalStateException ignored) {}
+        p.call.send("position", String.valueOf(target), String.valueOf(p.durationMs()));
+        updateMediaService();
+        emitEvent("command", "seek", String.valueOf(target));
+    }
+
+    private static void stopAllBackgroundPlayers() {
+        for (PlayerSession p : new ArrayList<>(players.values())) {
+            if (p.background) p.stopFromCommand();
         }
     }
 
@@ -148,6 +312,13 @@ public final class Sound {
         final MediaPlayer player;
         final File tempFile;
         final float volume;
+        final boolean background;
+        String title;
+        String artist;
+        String album;
+        boolean canNext;
+        boolean canPrevious;
+        Bitmap artwork;
         boolean pausedByFocus;
         boolean finished;
         final Runnable ticker = new Runnable() {
@@ -159,12 +330,13 @@ public final class Sound {
             }
         };
 
-        PlayerSession(int id, Call call, MediaPlayer player, File tempFile, float volume) {
+        PlayerSession(int id, Call call, MediaPlayer player, File tempFile, float volume, boolean background) {
             this.id = id;
             this.call = call;
             this.player = player;
             this.tempFile = tempFile;
             this.volume = volume;
+            this.background = background;
         }
 
         boolean isPlaying() {
@@ -191,6 +363,7 @@ public final class Sound {
             main.removeCallbacks(ticker);
             try { if (player.isPlaying()) player.pause(); } catch (IllegalStateException ignored) {}
             call.send("paused", String.valueOf(positionMs()), String.valueOf(durationMs()));
+            if (background) updateMediaService();
         }
 
         void resumeInternal() {
@@ -200,6 +373,7 @@ public final class Sound {
                 main.removeCallbacks(ticker);
                 main.postDelayed(ticker, 250);
                 call.send("resumed", String.valueOf(positionMs()), String.valueOf(durationMs()));
+                if (background) updateMediaService();
             } catch (IllegalStateException ignored) {}
         }
 
@@ -209,6 +383,10 @@ public final class Sound {
             try { player.stop(); } catch (IllegalStateException ignored) {}
             try { player.release(); } catch (Exception ignored) {}
             if (tempFile != null) tempFile.delete();
+            if (background) {
+                if (focusBgId == id) focusBgId = 0;
+                updateMediaService();
+            }
             updateFocusIfIdle();
         }
 
@@ -235,17 +413,12 @@ public final class Sound {
         }
     }
 
-    public static void play(Call call) {
-        VenuleActivity activity = VenuleActivity.current();
-        ensureInit(activity);
-        String name = call.arg(0);
-        boolean loop = "true".equals(call.arg(1));
-        float parsedVol = 1.0f;
-        if (!call.arg(2).isEmpty()) {
-            try { parsedVol = Float.parseFloat(call.arg(2)); } catch (NumberFormatException ignored) {}
-        }
-        final float volume = Math.max(0.0f, Math.min(1.0f, parsedVol));
-        if (name.isEmpty() && call.body.length == 0) { call.fail("missing audio"); return; }
+    private static void startPlay(
+        Call call, String name, byte[] audioBytes, boolean loop, float volume,
+        boolean background, String title, String artist, String album,
+        boolean canNext, boolean canPrevious, byte[] artworkBytes
+    ) {
+        if (name.isEmpty() && audioBytes.length == 0) { call.fail("missing audio"); return; }
         if (!name.isEmpty() && !Files.validName(name)) { call.fail("invalid file name"); return; }
 
         final AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -262,7 +435,7 @@ public final class Sound {
                 dir.mkdirs();
                 temp = new File(dir, "play_" + UUID.randomUUID().toString().replace("-", "") + ".tmp");
                 try (FileOutputStream out = new FileOutputStream(temp)) {
-                    out.write(call.body);
+                    out.write(audioBytes);
                 }
                 source = temp;
             }
@@ -282,6 +455,8 @@ public final class Sound {
                 call.fail("unsupported audio");
                 return;
             }
+            final Bitmap art = (background && artworkBytes != null && artworkBytes.length > 0)
+                ? BitmapFactory.decodeByteArray(artworkBytes, 0, artworkBytes.length) : null;
 
             final File tempFile = temp;
             main.post(() -> {
@@ -297,8 +472,29 @@ public final class Sound {
                     return;
                 }
                 int id = ++nextId;
-                PlayerSession session = new PlayerSession(id, call, mp, tempFile, volume);
+                PlayerSession session = new PlayerSession(id, call, mp, tempFile, volume, background);
+                session.title = title;
+                session.artist = artist;
+                session.album = album;
+                session.canNext = canNext;
+                session.canPrevious = canPrevious;
+                session.artwork = art;
                 players.put(id, session);
+                if (background) {
+                    focusBgId = id;
+                    try {
+                        Intent svc = new Intent(appContext, PlaybackService.class).setAction(ACTION_SYNC);
+                        appContext.startForegroundService(svc);
+                    } catch (SecurityException e) {
+                        session.stopFromCancel();
+                        call.fail("permission denied");
+                        return;
+                    } catch (IllegalStateException e) {
+                        session.stopFromCancel();
+                        call.fail("background start not allowed");
+                        return;
+                    }
+                }
                 mp.setOnCompletionListener(p -> main.post(session::finishCompleted));
                 mp.setOnErrorListener((p, what, extra) -> {
                     main.post(() -> {
@@ -312,10 +508,86 @@ public final class Sound {
                 });
                 call.onCancel(() -> main.post(session::stopFromCancel));
                 mp.start();
+                if (background) updateMediaService();
                 call.send("started", String.valueOf(id), String.valueOf(session.durationMs()));
                 main.postDelayed(session.ticker, 250);
             });
         });
+    }
+
+    public static void play(Call call) {
+        VenuleActivity activity = VenuleActivity.current();
+        ensureInit(activity);
+        String name = call.arg(0);
+        boolean loop = "true".equals(call.arg(1));
+        float parsedVol = 1.0f;
+        if (!call.arg(2).isEmpty()) {
+            try { parsedVol = Float.parseFloat(call.arg(2)); } catch (NumberFormatException ignored) {}
+        }
+        float volume = Math.max(0.0f, Math.min(1.0f, parsedVol));
+        startPlay(call, name, call.body, loop, volume, false, "", "", "", false, false, null);
+    }
+
+    public static void playBackground(Call call) {
+        VenuleActivity activity = VenuleActivity.current();
+        ensureInit(activity);
+        String missing = checkBackgroundManifest(appContext);
+        if (missing != null) { call.fail(missing); return; }
+
+        String name = call.arg(0);
+        boolean loop = "true".equals(call.arg(1));
+        float parsedVol = 1.0f;
+        if (!call.arg(2).isEmpty()) {
+            try { parsedVol = Float.parseFloat(call.arg(2)); } catch (NumberFormatException ignored) {}
+        }
+        float volume = Math.max(0.0f, Math.min(1.0f, parsedVol));
+        String title = call.arg(3);
+        String artist = call.arg(4);
+        String album = call.arg(5);
+        boolean canNext = "true".equals(call.arg(6));
+        boolean canPrev = "true".equals(call.arg(7));
+        long artLen = call.number(8);
+        if (artLen < 0 || artLen > call.body.length) { call.fail("malformed audio payload"); return; }
+
+        int audioLen = call.body.length - (int) artLen;
+        byte[] audioBytes = name.isEmpty() ? Arrays.copyOfRange(call.body, 0, audioLen) : new byte[0];
+        byte[] artBytes = artLen > 0 ? Arrays.copyOfRange(call.body, audioLen, call.body.length) : null;
+        startPlay(call, name, audioBytes, loop, volume, true, title, artist, album, canNext, canPrev, artBytes);
+    }
+
+    public static void nowPlaying(Call call) {
+        PlayerSession s = players.get((int) call.number(0));
+        if (s == null) { call.fail("not found"); return; }
+        if (!s.background) { call.fail("not background sound"); return; }
+        String title = call.arg(1);
+        String artist = call.arg(2);
+        String album = call.arg(3);
+        boolean canNext = "true".equals(call.arg(4));
+        boolean canPrev = "true".equals(call.arg(5));
+        byte[] artBytes = call.body;
+        call.inBackground(() -> {
+            Bitmap art = (artBytes != null && artBytes.length > 0)
+                ? BitmapFactory.decodeByteArray(artBytes, 0, artBytes.length) : null;
+            main.post(() -> {
+                if (s.finished) { call.fail("not found"); return; }
+                s.title = title;
+                s.artist = artist;
+                s.album = album;
+                s.canNext = canNext;
+                s.canPrevious = canPrev;
+                s.artwork = art;
+                focusBgId = s.id;
+                updateMediaService();
+                call.reply();
+            });
+        });
+    }
+
+    public static void watchEvents(Call call) {
+        VenuleActivity activity = VenuleActivity.current();
+        ensureInit(activity);
+        eventWatchers.add(call);
+        call.onCancel(() -> main.post(() -> eventWatchers.remove(call)));
     }
 
     public static void pause(Call call) {
@@ -340,6 +612,7 @@ public final class Sound {
         long target = Math.max(0L, Math.min(call.number(1), s.durationMs()));
         try { s.player.seekTo((int) target); } catch (IllegalStateException e) { call.fail("seek failed"); return; }
         s.call.send("position", String.valueOf(target), String.valueOf(s.durationMs()));
+        if (s.background) updateMediaService();
         call.reply();
     }
 
@@ -348,6 +621,177 @@ public final class Sound {
         if (s == null) { call.fail("not found"); return; }
         s.stopFromCommand();
         call.reply();
+    }
+
+    // ---- Background MediaSession foreground service ---------------------------------------------
+
+    public static final class PlaybackService extends Service {
+        private MediaSession mediaSession;
+
+        @Override
+        public void onCreate() {
+            super.onCreate();
+            activeService = this;
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) {
+                NotificationChannel ch = new NotificationChannel(MEDIA_CHANNEL, "Media playback", NotificationManager.IMPORTANCE_LOW);
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+            mediaSession = new MediaSession(this, "VenulePlayback");
+            mediaSession.setCallback(new MediaSession.Callback() {
+                @Override public void onPlay() { main.post(Sound::handleRemotePlay); }
+                @Override public void onPause() { main.post(Sound::handleRemotePause); }
+                @Override public void onStop() { main.post(Sound::handleRemoteStop); }
+                @Override public void onSkipToNext() { main.post(Sound::handleRemoteNext); }
+                @Override public void onSkipToPrevious() { main.post(Sound::handleRemotePrevious); }
+                @Override public void onSeekTo(long pos) { main.post(() -> handleRemoteSeek(pos)); }
+            }, main);
+            mediaSession.setActive(true);
+        }
+
+        @Override
+        public int onStartCommand(Intent intent, int flags, int startId) {
+            String action = intent != null ? intent.getAction() : null;
+            if (ACTION_PLAY.equals(action)) main.post(Sound::handleRemotePlay);
+            else if (ACTION_PAUSE.equals(action)) main.post(Sound::handleRemotePause);
+            else if (ACTION_NEXT.equals(action)) main.post(Sound::handleRemoteNext);
+            else if (ACTION_PREV.equals(action)) main.post(Sound::handleRemotePrevious);
+            else if (ACTION_STOP.equals(action)) main.post(Sound::handleRemoteStop);
+
+            PlayerSession bg = activeBackgroundPlayer();
+            Notification notif = buildNotification(bg);
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(MEDIA_NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(MEDIA_NOTIFICATION_ID, notif);
+            }
+            if (bg != null) syncMediaSession(bg);
+            else shutdown();
+            return START_NOT_STICKY;
+        }
+
+        void syncFromPlayer(PlayerSession p) {
+            if (p == null || p.finished) { shutdown(); return; }
+            syncMediaSession(p);
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) nm.notify(MEDIA_NOTIFICATION_ID, buildNotification(p));
+        }
+
+        private void syncMediaSession(PlayerSession p) {
+            if (mediaSession == null) return;
+            MediaMetadata.Builder meta = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, p.title != null && !p.title.isEmpty() ? p.title : "Audio")
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, p.durationMs());
+            if (p.artist != null && !p.artist.isEmpty()) meta.putString(MediaMetadata.METADATA_KEY_ARTIST, p.artist);
+            if (p.album != null && !p.album.isEmpty()) meta.putString(MediaMetadata.METADATA_KEY_ALBUM, p.album);
+            if (p.artwork != null) meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, p.artwork);
+            mediaSession.setMetadata(meta.build());
+
+            boolean playing = p.isPlaying();
+            long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SEEK_TO;
+            if (p.canNext) actions |= PlaybackState.ACTION_SKIP_TO_NEXT;
+            if (p.canPrevious) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+            PlaybackState state = new PlaybackState.Builder()
+                .setActions(actions)
+                .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                    p.positionMs(), playing ? 1.0f : 0.0f)
+                .build();
+            mediaSession.setPlaybackState(state);
+        }
+
+        private PendingIntent serviceIntent(String action, int reqCode) {
+            Intent i = new Intent(this, PlaybackService.class).setAction(action);
+            return PendingIntent.getService(this, reqCode, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        }
+
+        private Notification buildNotification(PlayerSession p) {
+            boolean playing = p != null && p.isPlaying();
+            String title = (p != null && p.title != null && !p.title.isEmpty()) ? p.title : "Audio";
+            String artist = (p != null && p.artist != null) ? p.artist : "";
+
+            Intent launch = new Intent(this, VenuleActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent openApp = PendingIntent.getActivity(this, 0, launch,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            int smallIcon = getApplicationInfo().icon != 0 ? getApplicationInfo().icon : android.R.drawable.ic_media_play;
+
+            Notification.Builder b = new Notification.Builder(this, MEDIA_CHANNEL)
+                .setSmallIcon(smallIcon)
+                .setContentTitle(title)
+                .setContentText(artist)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setOngoing(playing)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setContentIntent(openApp)
+                .setDeleteIntent(serviceIntent(ACTION_STOP, 5));
+            if (p != null && p.artwork != null) b.setLargeIcon(p.artwork);
+
+            int actionCount = 0;
+            ArrayList<Integer> compact = new ArrayList<>();
+            if (p != null && p.canPrevious) {
+                b.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_media_previous),
+                    "Previous", serviceIntent(ACTION_PREV, 1)).build());
+                compact.add(actionCount++);
+            }
+            if (playing) {
+                b.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_media_pause),
+                    "Pause", serviceIntent(ACTION_PAUSE, 2)).build());
+            } else {
+                b.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_media_play),
+                    "Play", serviceIntent(ACTION_PLAY, 3)).build());
+            }
+            compact.add(actionCount++);
+            if (p != null && p.canNext) {
+                b.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_media_next),
+                    "Next", serviceIntent(ACTION_NEXT, 4)).build());
+                compact.add(actionCount++);
+            }
+
+            Notification.MediaStyle style = new Notification.MediaStyle();
+            if (mediaSession != null) style.setMediaSession(mediaSession.getSessionToken());
+            int[] compactIdx = new int[compact.size()];
+            for (int i = 0; i < compact.size(); i++) compactIdx[i] = compact.get(i);
+            style.setShowActionsInCompactView(compactIdx);
+            b.setStyle(style);
+            return b.build();
+        }
+
+        void shutdown() {
+            if (mediaSession != null) {
+                try { mediaSession.setActive(false); } catch (Exception ignored) {}
+                try { mediaSession.release(); } catch (Exception ignored) {}
+                mediaSession = null;
+            }
+            try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Exception ignored) {}
+            stopSelf();
+        }
+
+        @Override
+        public void onTaskRemoved(Intent rootIntent) {
+            main.post(Sound::stopAllBackgroundPlayers);
+            super.onTaskRemoved(rootIntent);
+        }
+
+        @Override
+        public void onDestroy() {
+            if (activeService == this) activeService = null;
+            if (mediaSession != null) {
+                try { mediaSession.setActive(false); } catch (Exception ignored) {}
+                try { mediaSession.release(); } catch (Exception ignored) {}
+                mediaSession = null;
+            }
+            super.onDestroy();
+        }
+
+        @Override
+        public IBinder onBind(Intent intent) { return null; }
     }
 
     // ---- Recording ------------------------------------------------------------------------------

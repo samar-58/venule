@@ -69,3 +69,89 @@ test "play_sound_reply and record_sound_reply decode lifecycle events and errors
     let denied = venule.Reply { id: 3u32, ok: false, values: ["permission denied"], body: [] }
     assert venule.record_sound_reply(denied) == .Err("permission denied")
 }
+
+test "background sound wrappers pack audio, artwork, metadata, and event watchers" {
+    let phone = venule.Phone.new()
+    let _ = phone.play_background_sound_bytes(
+        [10u8, 20u8, 30u8],
+        false,
+        0.8,
+        venule.NowPlaying {
+            title: "Track One"
+            artist: "Band"
+            album: "Album"
+            artwork: [0x89u8, 0x50u8]
+            can_next: true
+            can_previous: false
+        },
+    )
+    let _ = phone.play_background_sound_file(
+        "episode.m4a",
+        true,
+        1.0,
+        venule.NowPlaying { title: "Ep 2", artist: "Host", artwork: [1u8, 2u8, 3u8], can_next: false, can_previous: true },
+    )
+    let sid = venule.SoundId { raw: 4u32 }
+    let _ = phone.set_now_playing(
+        sid,
+        venule.NowPlaying { title: "Track Two", artist: "Band", artwork: [9u8], can_next: true, can_previous: true },
+    )
+    let _ = phone.watch_sound_events()
+    let sent = phone.take()
+
+    assert sent[0u64].service == "sound.play_background"
+    assert sent[0u64].args[0u64] == ""
+    assert sent[0u64].args[1u64] == "false"
+    assert sent[0u64].args[3u64] == "Track One"
+    assert sent[0u64].args[4u64] == "Band"
+    assert sent[0u64].args[5u64] == "Album"
+    assert sent[0u64].args[6u64] == "true"
+    assert sent[0u64].args[7u64] == "false"
+    assert sent[0u64].args[8u64] == "2"
+    assert sent[0u64].body == [10u8, 20u8, 30u8, 0x89u8, 0x50u8]
+
+    assert sent[1u64].service == "sound.play_background"
+    assert sent[1u64].args[0u64] == "episode.m4a"
+    assert sent[1u64].args[8u64] == "3"
+    assert sent[1u64].body == [1u8, 2u8, 3u8]
+
+    assert sent[2u64].service == "sound.now_playing"
+    assert sent[2u64].args == ["4", "Track Two", "Band", "", "true", "true"]
+    assert sent[2u64].body == [9u8]
+
+    assert sent[3u64].service == "sound.watch_events"
+    assert sent[3u64].args == []
+}
+
+test "sound_event_reply decodes remote commands, interruptions, and errors" {
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["command", "play"], body: [], more: true })
+        == .Ok(.RemoteCommand { command: .Play })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["command", "pause"], body: [], more: true })
+        == .Ok(.RemoteCommand { command: .Pause })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["command", "toggle"], body: [], more: true })
+        == .Ok(.RemoteCommand { command: .TogglePlayPause })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["command", "next"], body: [], more: true })
+        == .Ok(.RemoteCommand { command: .Next })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["command", "previous"], body: [], more: true })
+        == .Ok(.RemoteCommand { command: .Previous })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["command", "stop"], body: [], more: true })
+        == .Ok(.RemoteCommand { command: .Stop })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["command", "seek", "42000"], body: [], more: true })
+        == .Ok(.RemoteCommand { command: .Seek { position_ms: 42000u64 } })
+
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["interruption", "call"], body: [], more: true })
+        == .Ok(.Interruption { reason: .CallOrOtherAudio })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["interruption", "unplugged"], body: [], more: true })
+        == .Ok(.Interruption { reason: .AudioUnplugged })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["interruption", "ducked"], body: [], more: true })
+        == .Ok(.Interruption { reason: .Ducked })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["interruption", "unducked"], body: [], more: true })
+        == .Ok(.Interruption { reason: .Unducked })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["interruption", "ended-resume"], body: [], more: true })
+        == .Ok(.Interruption { reason: .EndedShouldResume })
+    assert venule.sound_event_reply(venule.Reply { id: 1u32, ok: true, values: ["interruption", "ended"], body: [], more: true })
+        == .Ok(.Interruption { reason: .Ended })
+
+    assert venule.sound_event_reply(venule.Reply { id: 2u32, ok: true, values: ["command", "seek"], body: [] }) is .Err(_)
+    assert venule.sound_event_reply(venule.Reply { id: 2u32, ok: false, values: ["cancelled"], body: [] }) == .Err("cancelled")
+}

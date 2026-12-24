@@ -1,8 +1,10 @@
-// Sound playback (AVAudioPlayer) and AAC/m4a recording (AVAudioRecorder) with AVAudioSession handling.
+// Sound playback (foreground + background with MPNowPlayingInfoCenter and MPRemoteCommandCenter)
+// and AAC/m4a recording (AVAudioRecorder) with AVAudioSession interruption handling.
 // Wire formats: examples/host/sound.blood.
 #import "PhoneFiles.h"
 #import "PhoneServices.h"
 #import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
 #import <math.h>
 #import <stdlib.h>
 
@@ -15,6 +17,13 @@
 @property(nonatomic, strong) dispatch_source_t timer;
 @property(nonatomic) BOOL pausedByInterruption;
 @property(nonatomic) BOOL finished;
+@property(nonatomic) BOOL background;
+@property(nonatomic, copy) NSString *title;
+@property(nonatomic, copy) NSString *artist;
+@property(nonatomic, copy) NSString *album;
+@property(nonatomic, strong) NSData *artworkData;
+@property(nonatomic) BOOL canNext;
+@property(nonatomic) BOOL canPrevious;
 @property(nonatomic, weak) VenuleSoundManager *manager;
 @end
 
@@ -173,22 +182,222 @@
 }
 @end
 
+static BOOL hasAudioBackgroundMode(void) {
+    id modes = [NSBundle.mainBundle objectForInfoDictionaryKey:@"UIBackgroundModes"];
+    return [modes isKindOfClass:[NSArray class]] && [(NSArray *)modes containsObject:@"audio"];
+}
+
 @implementation VenuleSoundManager {
     NSMutableDictionary<NSNumber *, VenuleSoundPlayer *> *_players;
     NSMutableDictionary<NSNumber *, VenuleSoundRecorder *> *_recorders;
+    NSMutableArray<PhoneCall *> *_eventWatchers;
     uint32_t _nextId;
+    uint32_t _focusBgId;
     BOOL _sessionActive;
+    BOOL _remoteRegistered;
+    id _playTarget;
+    id _pauseTarget;
+    id _toggleTarget;
+    id _stopTarget;
+    id _nextTarget;
+    id _prevTarget;
+    id _seekTarget;
 }
 
 - (instancetype)init {
     self = [super init];
     _players = [NSMutableDictionary dictionary];
     _recorders = [NSMutableDictionary dictionary];
+    _eventWatchers = [NSMutableArray array];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(onInterruption:) name:AVAudioSessionInterruptionNotification object:nil];
     [nc addObserver:self selector:@selector(onRouteChange:) name:AVAudioSessionRouteChangeNotification object:nil];
     [nc addObserver:self selector:@selector(onBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
     return self;
+}
+
+- (void)emitEvent:(NSArray<NSString *> *)values {
+    for (PhoneCall *watcher in [_eventWatchers copy]) {
+        [watcher sendValues:values body:nil];
+    }
+}
+
+- (VenuleSoundPlayer *)activeBackgroundPlayer {
+    VenuleSoundPlayer *focused = _focusBgId ? _players[@(_focusBgId)] : nil;
+    if (focused && focused.background && !focused.finished) return focused;
+    VenuleSoundPlayer *fallback = nil;
+    for (VenuleSoundPlayer *p in _players.allValues) {
+        if (!p.background || p.finished) continue;
+        if (!fallback || p.soundId > fallback.soundId) fallback = p;
+    }
+    _focusBgId = fallback ? fallback.soundId : 0;
+    return fallback;
+}
+
+- (void)registerRemoteCommands {
+    if (_remoteRegistered) return;
+    _remoteRegistered = YES;
+    MPRemoteCommandCenter *cc = MPRemoteCommandCenter.sharedCommandCenter;
+    __weak VenuleSoundManager *weakSelf = self;
+
+    _playTarget = [cc.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        (void)event;
+        VenuleSoundManager *s = weakSelf;
+        VenuleSoundPlayer *p = [s activeBackgroundPlayer];
+        if (!p) return MPRemoteCommandHandlerStatusNoSuchContent;
+        [s activateSessionForRecording:NO error:nil];
+        p.pausedByInterruption = NO;
+        if (!p.player.isPlaying) {
+            if ([p.player play]) {
+                [p startTimer];
+                [p.call sendValues:@[@"resumed", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
+            }
+        }
+        [s updateNowPlayingForPlayer:p];
+        [s emitEvent:@[@"command", @"play"]];
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+
+    _pauseTarget = [cc.pauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        (void)event;
+        VenuleSoundManager *s = weakSelf;
+        VenuleSoundPlayer *p = [s activeBackgroundPlayer];
+        if (!p) return MPRemoteCommandHandlerStatusNoSuchContent;
+        p.pausedByInterruption = NO;
+        if (p.player.isPlaying) {
+            [p.player pause];
+            [p stopTimer];
+            [p.call sendValues:@[@"paused", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
+        }
+        [s updateNowPlayingForPlayer:p];
+        [s emitEvent:@[@"command", @"pause"]];
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+
+    _toggleTarget = [cc.togglePlayPauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        (void)event;
+        VenuleSoundManager *s = weakSelf;
+        VenuleSoundPlayer *p = [s activeBackgroundPlayer];
+        if (!p) return MPRemoteCommandHandlerStatusNoSuchContent;
+        p.pausedByInterruption = NO;
+        if (p.player.isPlaying) {
+            [p.player pause];
+            [p stopTimer];
+            [p.call sendValues:@[@"paused", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
+        } else {
+            [s activateSessionForRecording:NO error:nil];
+            if ([p.player play]) {
+                [p startTimer];
+                [p.call sendValues:@[@"resumed", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
+            }
+        }
+        [s updateNowPlayingForPlayer:p];
+        [s emitEvent:@[@"command", @"toggle"]];
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+
+    _stopTarget = [cc.stopCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        (void)event;
+        VenuleSoundManager *s = weakSelf;
+        VenuleSoundPlayer *p = [s activeBackgroundPlayer];
+        if (!p) return MPRemoteCommandHandlerStatusNoSuchContent;
+        [p stopFromCommand];
+        [s emitEvent:@[@"command", @"stop"]];
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+
+    _nextTarget = [cc.nextTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        (void)event;
+        VenuleSoundManager *s = weakSelf;
+        VenuleSoundPlayer *p = [s activeBackgroundPlayer];
+        if (!p || !p.canNext) return MPRemoteCommandHandlerStatusNoSuchContent;
+        [s emitEvent:@[@"command", @"next"]];
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+
+    _prevTarget = [cc.previousTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        (void)event;
+        VenuleSoundManager *s = weakSelf;
+        VenuleSoundPlayer *p = [s activeBackgroundPlayer];
+        if (!p || !p.canPrevious) return MPRemoteCommandHandlerStatusNoSuchContent;
+        [s emitEvent:@[@"command", @"previous"]];
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+
+    _seekTarget = [cc.changePlaybackPositionCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent *event) {
+        VenuleSoundManager *s = weakSelf;
+        VenuleSoundPlayer *p = [s activeBackgroundPlayer];
+        if (!p || ![event isKindOfClass:[MPChangePlaybackPositionCommandEvent class]]) {
+            return MPRemoteCommandHandlerStatusNoSuchContent;
+        }
+        double target = ((MPChangePlaybackPositionCommandEvent *)event).positionTime;
+        if (target < 0.0) target = 0.0;
+        if (target > p.player.duration) target = p.player.duration;
+        p.player.currentTime = target;
+        uint64_t posMs = [p positionMs];
+        [p.call sendValues:@[@"position", @(posMs).stringValue, @([p durationMs]).stringValue] body:nil];
+        [s updateNowPlayingForPlayer:p];
+        [s emitEvent:@[@"command", @"seek", @(posMs).stringValue]];
+        return MPRemoteCommandHandlerStatusSuccess;
+    }];
+}
+
+- (void)teardownRemoteCommands {
+    if (!_remoteRegistered) return;
+    _remoteRegistered = NO;
+    MPRemoteCommandCenter *cc = MPRemoteCommandCenter.sharedCommandCenter;
+    [cc.playCommand removeTarget:_playTarget];
+    [cc.pauseCommand removeTarget:_pauseTarget];
+    [cc.togglePlayPauseCommand removeTarget:_toggleTarget];
+    [cc.stopCommand removeTarget:_stopTarget];
+    [cc.nextTrackCommand removeTarget:_nextTarget];
+    [cc.previousTrackCommand removeTarget:_prevTarget];
+    [cc.changePlaybackPositionCommand removeTarget:_seekTarget];
+    _playTarget = _pauseTarget = _toggleTarget = _stopTarget = _nextTarget = _prevTarget = _seekTarget = nil;
+    cc.playCommand.enabled = NO;
+    cc.pauseCommand.enabled = NO;
+    cc.togglePlayPauseCommand.enabled = NO;
+    cc.stopCommand.enabled = NO;
+    cc.nextTrackCommand.enabled = NO;
+    cc.previousTrackCommand.enabled = NO;
+    cc.changePlaybackPositionCommand.enabled = NO;
+}
+
+- (void)updateNowPlayingForPlayer:(VenuleSoundPlayer *)p {
+    if (!p || p.finished || !p.background) {
+        MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = nil;
+        [self teardownRemoteCommands];
+        return;
+    }
+    [self registerRemoteCommands];
+    MPRemoteCommandCenter *cc = MPRemoteCommandCenter.sharedCommandCenter;
+    cc.playCommand.enabled = YES;
+    cc.pauseCommand.enabled = YES;
+    cc.togglePlayPauseCommand.enabled = YES;
+    cc.stopCommand.enabled = YES;
+    cc.changePlaybackPositionCommand.enabled = YES;
+    cc.nextTrackCommand.enabled = p.canNext;
+    cc.previousTrackCommand.enabled = p.canPrevious;
+
+    NSMutableDictionary<NSString *, id> *info = [NSMutableDictionary dictionary];
+    info[MPMediaItemPropertyTitle] = p.title.length ? p.title : @"Audio";
+    if (p.artist.length) info[MPMediaItemPropertyArtist] = p.artist;
+    if (p.album.length) info[MPMediaItemPropertyAlbumTitle] = p.album;
+    info[MPMediaItemPropertyPlaybackDuration] = @(fmax(0.0, p.player.duration));
+    info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(fmax(0.0, p.player.currentTime));
+    info[MPNowPlayingInfoPropertyPlaybackRate] = @(p.player.isPlaying ? 1.0 : 0.0);
+    if (p.artworkData.length > 0) {
+        UIImage *img = [UIImage imageWithData:p.artworkData];
+        if (img) {
+            info[MPMediaItemPropertyArtwork] =
+                [[MPMediaItemArtwork alloc] initWithBoundsSize:img.size
+                                                requestHandler:^UIImage *(CGSize size) {
+                    (void)size;
+                    return img;
+                }];
+        }
+    }
+    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = info;
 }
 
 - (BOOL)activateSessionForRecording:(BOOL)recording error:(NSError **)error {
@@ -214,6 +423,10 @@
 
 - (void)playerFinished:(VenuleSoundPlayer *)p {
     [_players removeObjectForKey:@(p.soundId)];
+    if (p.background) {
+        if (_focusBgId == p.soundId) _focusBgId = 0;
+        [self updateNowPlayingForPlayer:[self activeBackgroundPlayer]];
+    }
     [self updateAudioSession];
 }
 
@@ -224,53 +437,81 @@
 
 - (void)onInterruption:(NSNotification *)note {
     NSUInteger type = [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
-    if (type == AVAudioSessionInterruptionTypeBegan) {
-        for (VenuleSoundPlayer *p in _players.allValues) {
-            if (p.player.isPlaying) {
-                [p.player pause];
-                [p stopTimer];
-                p.pausedByInterruption = YES;
-                [p.call sendValues:@[@"paused", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
-            }
-        }
-        for (VenuleSoundRecorder *r in [_recorders.allValues copy]) {
-            [r finishAndDeliver];
-        }
-    } else if (type == AVAudioSessionInterruptionTypeEnded) {
-        NSUInteger opts = [note.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
-        if (!(opts & AVAudioSessionInterruptionOptionShouldResume)) return;
-        if (_players.count == 0) return;
-        [AVAudioSession.sharedInstance setActive:YES error:nil];
-        for (VenuleSoundPlayer *p in _players.allValues) {
-            if (p.pausedByInterruption) {
-                p.pausedByInterruption = NO;
-                if ([p.player play]) {
-                    [p startTimer];
-                    [p.call sendValues:@[@"resumed", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (type == AVAudioSessionInterruptionTypeBegan) {
+            BOOL anyAffected = NO;
+            for (VenuleSoundPlayer *p in self->_players.allValues) {
+                if (p.player.isPlaying) {
+                    anyAffected = YES;
+                    [p.player pause];
+                    [p stopTimer];
+                    p.pausedByInterruption = YES;
+                    [p.call sendValues:@[@"paused", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
                 }
             }
+            for (VenuleSoundRecorder *r in [self->_recorders.allValues copy]) {
+                anyAffected = YES;
+                [r finishAndDeliver];
+            }
+            VenuleSoundPlayer *bg = [self activeBackgroundPlayer];
+            if (bg) [self updateNowPlayingForPlayer:bg];
+            if (anyAffected || bg) [self emitEvent:@[@"interruption", @"call"]];
+        } else if (type == AVAudioSessionInterruptionTypeEnded) {
+            NSUInteger opts = [note.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
+            BOOL shouldResume = (opts & AVAudioSessionInterruptionOptionShouldResume) != 0;
+            BOOL hadPaused = NO;
+            if (shouldResume && self->_players.count > 0) {
+                [AVAudioSession.sharedInstance setActive:YES error:nil];
+                for (VenuleSoundPlayer *p in self->_players.allValues) {
+                    if (p.pausedByInterruption) {
+                        hadPaused = YES;
+                        p.pausedByInterruption = NO;
+                        if ([p.player play]) {
+                            [p startTimer];
+                            [p.call sendValues:@[@"resumed", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
+                        }
+                    }
+                }
+            } else {
+                for (VenuleSoundPlayer *p in self->_players.allValues) {
+                    if (p.pausedByInterruption) {
+                        hadPaused = YES;
+                        p.pausedByInterruption = NO;
+                    }
+                }
+            }
+            VenuleSoundPlayer *bg = [self activeBackgroundPlayer];
+            if (bg) [self updateNowPlayingForPlayer:bg];
+            if (hadPaused || bg) {
+                [self emitEvent:@[@"interruption", shouldResume ? @"ended-resume" : @"ended"]];
+            }
         }
-    }
+    });
 }
 
 - (void)onRouteChange:(NSNotification *)note {
     NSUInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
     if (reason != AVAudioSessionRouteChangeReasonOldDeviceUnavailable) return;
     dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL anyPaused = NO;
         for (VenuleSoundPlayer *p in self->_players.allValues) {
             if (p.player.isPlaying) {
+                anyPaused = YES;
                 [p.player pause];
                 [p stopTimer];
                 [p.call sendValues:@[@"paused", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
             }
         }
+        VenuleSoundPlayer *bg = [self activeBackgroundPlayer];
+        if (bg) [self updateNowPlayingForPlayer:bg];
+        if (anyPaused || bg) [self emitEvent:@[@"interruption", @"unplugged"]];
     });
 }
 
 - (void)onBackground:(NSNotification *)note {
     (void)note;
     for (VenuleSoundPlayer *p in _players.allValues) {
-        if (p.player.isPlaying) {
+        if (!p.background && p.player.isPlaying) {
             [p.player pause];
             [p stopTimer];
             [p.call sendValues:@[@"paused", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
@@ -281,15 +522,19 @@
     }
 }
 
-- (void)play:(PhoneCall *)call {
-    NSString *name = [call arg:0];
-    BOOL loop = [[call arg:1] isEqualToString:@"true"];
-    float volume = [call arg:2].length ? [call arg:2].floatValue : 1.0f;
-    if (volume < 0.0f) volume = 0.0f;
-    if (volume > 1.0f) volume = 1.0f;
-    NSData *body = call.body;
-
-    if (!name.length && body.length == 0) { [call failWithReason:@"missing audio"]; return; }
+- (void)startPlay:(PhoneCall *)call
+             name:(NSString *)name
+        audioData:(NSData *)audioData
+             loop:(BOOL)loop
+           volume:(float)volume
+       background:(BOOL)background
+            title:(NSString *)title
+           artist:(NSString *)artist
+            album:(NSString *)album
+          canNext:(BOOL)canNext
+      canPrevious:(BOOL)canPrevious
+      artworkData:(NSData *)artworkData {
+    if (!name.length && audioData.length == 0) { [call failWithReason:@"missing audio"]; return; }
     if (name.length && !PhoneValidFileName(name)) { [call failWithReason:@"invalid file name"]; return; }
 
     __block BOOL cancelled = NO;
@@ -303,7 +548,7 @@
             if (!url) { [call failWithReason:@"missing"]; return; }
             audio = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:&err];
         } else {
-            audio = [[AVAudioPlayer alloc] initWithData:body error:&err];
+            audio = [[AVAudioPlayer alloc] initWithData:audioData error:&err];
         }
         if (!audio) {
             [call failWithReason:err.localizedDescription ?: @"unsupported audio"];
@@ -325,8 +570,16 @@
             p.call = call;
             p.player = audio;
             p.manager = self;
+            p.background = background;
+            p.title = title;
+            p.artist = artist;
+            p.album = album;
+            p.artworkData = artworkData;
+            p.canNext = canNext;
+            p.canPrevious = canPrevious;
             audio.delegate = p;
             self->_players[@(sid)] = p;
+            if (background) self->_focusBgId = sid;
 
             __weak VenuleSoundPlayer *weakP = p;
             call.onCancel = ^{ [weakP stopFromCancel]; };
@@ -335,10 +588,74 @@
                 [call failWithReason:@"playback failed"];
                 return;
             }
+            if (background) [self updateNowPlayingForPlayer:p];
             [call sendValues:@[@"started", @(sid).stringValue, @([p durationMs]).stringValue] body:nil];
             [p startTimer];
         });
     });
+}
+
+- (void)play:(PhoneCall *)call {
+    NSString *name = [call arg:0];
+    BOOL loop = [[call arg:1] isEqualToString:@"true"];
+    float volume = [call arg:2].length ? [call arg:2].floatValue : 1.0f;
+    if (volume < 0.0f) volume = 0.0f;
+    if (volume > 1.0f) volume = 1.0f;
+    [self startPlay:call name:name audioData:call.body loop:loop volume:volume
+         background:NO title:nil artist:nil album:nil canNext:NO canPrevious:NO artworkData:nil];
+}
+
+- (void)playBackground:(PhoneCall *)call {
+    if (!hasAudioBackgroundMode()) {
+        [call failWithReason:@"Info.plist missing UIBackgroundModes entry audio"];
+        return;
+    }
+    NSString *name = [call arg:0];
+    BOOL loop = [[call arg:1] isEqualToString:@"true"];
+    float volume = [call arg:2].length ? [call arg:2].floatValue : 1.0f;
+    if (volume < 0.0f) volume = 0.0f;
+    if (volume > 1.0f) volume = 1.0f;
+    NSString *title = [call arg:3];
+    NSString *artist = [call arg:4];
+    NSString *album = [call arg:5];
+    BOOL canNext = [[call arg:6] isEqualToString:@"true"];
+    BOOL canPrev = [[call arg:7] isEqualToString:@"true"];
+    unsigned long long artLen = strtoull([call arg:8].UTF8String, NULL, 10);
+    if (artLen > call.body.length) {
+        [call failWithReason:@"malformed audio payload"];
+        return;
+    }
+    NSUInteger audioLen = call.body.length - (NSUInteger)artLen;
+    NSData *audioData = name.length ? nil : [call.body subdataWithRange:NSMakeRange(0, audioLen)];
+    NSData *artworkData = artLen > 0 ? [call.body subdataWithRange:NSMakeRange(audioLen, (NSUInteger)artLen)] : nil;
+    [self startPlay:call name:name audioData:audioData loop:loop volume:volume
+         background:YES title:title artist:artist album:album canNext:canNext canPrevious:canPrev artworkData:artworkData];
+}
+
+- (void)nowPlaying:(PhoneCall *)call {
+    VenuleSoundPlayer *p = _players[@((uint32_t)[call arg:0].longLongValue)];
+    if (!p) { [call failWithReason:@"not found"]; return; }
+    if (!p.background) { [call failWithReason:@"not background sound"]; return; }
+    p.title = [call arg:1];
+    p.artist = [call arg:2];
+    p.album = [call arg:3];
+    p.canNext = [[call arg:4] isEqualToString:@"true"];
+    p.canPrevious = [[call arg:5] isEqualToString:@"true"];
+    p.artworkData = call.body.length > 0 ? call.body : nil;
+    _focusBgId = p.soundId;
+    [self updateNowPlayingForPlayer:p];
+    [call replyWithValues:@[] body:nil];
+}
+
+- (void)watchEvents:(PhoneCall *)call {
+    [_eventWatchers addObject:call];
+    __weak VenuleSoundManager *weakSelf = self;
+    __weak PhoneCall *weakCall = call;
+    call.onCancel = ^{
+        VenuleSoundManager *s = weakSelf;
+        PhoneCall *c = weakCall;
+        if (s && c) [s->_eventWatchers removeObject:c];
+    };
 }
 
 - (void)pause:(PhoneCall *)call {
@@ -347,6 +664,7 @@
     p.pausedByInterruption = NO;
     [p.player pause];
     [p stopTimer];
+    if (p.background) [self updateNowPlayingForPlayer:p];
     [p.call sendValues:@[@"paused", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
     [call replyWithValues:@[] body:nil];
 }
@@ -362,6 +680,7 @@
     p.pausedByInterruption = NO;
     if (![p.player play]) { [call failWithReason:@"playback failed"]; return; }
     [p startTimer];
+    if (p.background) [self updateNowPlayingForPlayer:p];
     [p.call sendValues:@[@"resumed", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
     [call replyWithValues:@[] body:nil];
 }
@@ -372,6 +691,7 @@
     double sec = (double)strtoull([call arg:1].UTF8String, NULL, 10) / 1000.0;
     if (sec > p.player.duration) sec = p.player.duration;
     p.player.currentTime = sec;
+    if (p.background) [self updateNowPlayingForPlayer:p];
     [p.call sendValues:@[@"position", @([p positionMs]).stringValue, @([p durationMs]).stringValue] body:nil];
     [call replyWithValues:@[] body:nil];
 }
@@ -467,6 +787,9 @@ static VenuleSoundManager *sharedSound(void) {
 
 __attribute__((constructor)) static void registerSoundServices(void) {
     PhoneRegister(@"sound.play", ^(PhoneCall *call) { [sharedSound() play:call]; });
+    PhoneRegister(@"sound.play_background", ^(PhoneCall *call) { [sharedSound() playBackground:call]; });
+    PhoneRegister(@"sound.now_playing", ^(PhoneCall *call) { [sharedSound() nowPlaying:call]; });
+    PhoneRegister(@"sound.watch_events", ^(PhoneCall *call) { [sharedSound() watchEvents:call]; });
     PhoneRegister(@"sound.pause", ^(PhoneCall *call) { [sharedSound() pause:call]; });
     PhoneRegister(@"sound.resume", ^(PhoneCall *call) { [sharedSound() resume:call]; });
     PhoneRegister(@"sound.seek", ^(PhoneCall *call) { [sharedSound() seek:call]; });

@@ -1,6 +1,21 @@
-/// Sound playback and AAC/m4a microphone recording, with interruption handling.
-/// Implemented in ios/PhoneSound.m (AVAudioPlayer / AVAudioRecorder / AVAudioSession)
-/// and Sound.java (MediaPlayer / MediaRecorder / AudioManager focus).
+/// Sound playback (foreground and background with lock-screen controls) and AAC/m4a recording.
+/// Implemented in ios/PhoneSound.m (AVAudioPlayer / AVAudioRecorder / AVAudioSession /
+/// MPNowPlayingInfoCenter / MPRemoteCommandCenter) and Sound.java (MediaPlayer / MediaRecorder /
+/// AudioManager focus / MediaSession foreground service).
+///
+/// Official platform limits for background audio:
+/// - iOS: Requires `UIBackgroundModes` entry `"audio"`. Audio continues while the session is active;
+///   stopping or finishing clears Now Playing and deactivates the session. Force-quitting stops
+///   playback immediately. Note: Venule queues replies while the UI is suspended, so lock-screen
+///   play/pause/seek/stop act natively at once while `watch_sound_events` delivers button and
+///   interruption notifications to Blood when the app next steps.
+///   https://developer.apple.com/documentation/avfaudio/avaudiosession
+///   https://developer.apple.com/documentation/mediaplayer/mpnowplayinginfocenter
+/// - Android: Runs inside a foreground service (`Sound$PlaybackService`) with a MediaSession
+///   notification and `foregroundServiceType="mediaPlayback"` (plus `FOREGROUND_SERVICE` and, on
+///   API 34+, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`). Starting from the background is blocked on
+///   Android 12+ (API 31+) without an exemption. Force-stopping stops playback immediately.
+///   https://developer.android.com/develop/background-work/services/fgs/service-types#media-playback
 ///
 /// Wire formats:
 /// - `sound.play`: args = [stored_name, loop, volume], body = audio bytes when `stored_name` is empty
@@ -9,6 +24,17 @@
 ///   -> partial (`more = true`):  ["paused", position_ms, duration_ms]
 ///   -> partial (`more = true`):  ["resumed", position_ms, duration_ms]
 ///   -> final   (`more = false`): ["finished", duration_ms] | ["stopped", position_ms]
+/// - `sound.play_background`:
+///   args = [stored_name, loop, volume, title, artist, album, can_next, can_previous, artwork_len],
+///   body = audio bytes (when `stored_name` is empty) followed by `artwork_len` PNG/JPEG artwork bytes
+///   -> same partial and final replies as `sound.play`
+/// - `sound.now_playing`: args = [sound_id, title, artist, album, can_next, can_previous],
+///   body = PNG/JPEG artwork bytes -> ok []
+/// - `sound.watch_events`: args = [], body = []
+///   -> partial (`more = true`):
+///      ["command", "play" | "pause" | "toggle" | "next" | "previous" | "stop"]
+///      ["command", "seek", position_ms]
+///      ["interruption", "call" | "unplugged" | "ducked" | "unducked" | "ended-resume" | "ended"]
 /// - `sound.pause`: args = [sound_id] -> ok []
 /// - `sound.resume`: args = [sound_id] -> ok []
 /// - `sound.seek`: args = [sound_id, position_ms] -> ok []
@@ -185,8 +211,190 @@ pub fn record_sound_reply(reply: Reply) -> Result<RecordEvent, str> {
     }
 }
 
-/// Decodes replies from `pause_sound`, `resume_sound`, `seek_sound`, `stop_sound`, and `stop_recording`.
+/// Decodes replies from `pause_sound`, `resume_sound`, `seek_sound`, `stop_sound`, `stop_recording`,
+/// and `set_now_playing`.
 pub fn sound_ack_reply(reply: Reply) -> Result<(), str> {
     if !reply.ok { return .Err(sound_error(reply)) }
     .Ok(())
+}
+
+// ---- Background playback, lock-screen controls and interruptions -------------------------------
+
+/// Track metadata and lock-screen buttons for background playback.
+@derive(Eq, Show)
+pub struct NowPlaying {
+    pub title: str
+    pub artist: str = ""
+    pub album: str = ""
+    /// Encoded PNG or JPEG cover art shown on the lock screen and media notification.
+    pub artwork: Vec<u8> = []
+    pub can_next: bool = false
+    pub can_previous: bool = false
+}
+
+/// A media button pressed on the lock screen, notification, headphones, or car display.
+@derive(Eq, Show, Copy)
+pub enum SoundCommand {
+    Play
+    Pause
+    TogglePlayPause
+    Next
+    Previous
+    Stop
+    Seek { position_ms: u64 }
+}
+
+/// Why system audio interrupted or changed playback.
+@derive(Eq, Show, Copy)
+pub enum InterruptionReason {
+    /// A phone call, alarm, or another app took audio focus.
+    CallOrOtherAudio
+    /// Wired headphones were unplugged or a Bluetooth output disconnected.
+    AudioUnplugged
+    /// Another app asked for brief audio (such as turn-by-turn directions); volume was lowered.
+    Ducked
+    /// Volume returned to normal after ducking.
+    Unducked
+    /// Interruption ended and the system suggests resuming playback.
+    EndedShouldResume
+    /// Interruption ended without suggesting automatic resume.
+    Ended
+}
+
+/// Lock-screen button and interruption events delivered by `watch_sound_events`.
+@derive(Eq, Show, Copy)
+pub enum SoundEvent {
+    RemoteCommand { command: SoundCommand }
+    Interruption { reason: InterruptionReason }
+}
+
+/// Plays audio that continues in the background with lock-screen metadata and controls.
+/// Replies decode with `play_sound_reply`. Call `watch_sound_events` to hear lock-screen buttons
+/// (including Next/Previous) and interruptions (calls, unplugged headphones).
+/// Fails with a plain error if `UIBackgroundModes: audio` (iOS) or the Android `PlaybackService`
+/// foreground service declarations are missing.
+pub fn Phone.play_background_sound(
+    mut p: Phone,
+    move source: SoundSource,
+    loop_sound: bool,
+    volume: f32,
+    move now_playing: NowPlaying,
+) -> u32 {
+    let clamped = std.f32.clamp(volume, 0.0, 1.0)
+    let loop_flag: str = if loop_sound { "true" } else { "false" }
+    let can_next: str = if now_playing.can_next { "true" } else { "false" }
+    let can_prev: str = if now_playing.can_previous { "true" } else { "false" }
+    let art_len = now_playing.artwork.len()
+    match source {
+        .Bytes { data } => {
+            let body: Vec<u8> = move data
+            body.append_move(move now_playing.artwork)
+            p.send(
+                "sound.play_background",
+                [
+                    "",
+                    loop_flag,
+                    "${clamped}",
+                    now_playing.title.clone(),
+                    now_playing.artist.clone(),
+                    now_playing.album.clone(),
+                    can_next,
+                    can_prev,
+                    "${art_len}",
+                ],
+                move body,
+            )
+        }
+        .File { name } => p.send(
+            "sound.play_background",
+            [
+                move name,
+                loop_flag,
+                "${clamped}",
+                now_playing.title.clone(),
+                now_playing.artist.clone(),
+                now_playing.album.clone(),
+                can_next,
+                can_prev,
+                "${art_len}",
+            ],
+            move now_playing.artwork,
+        )
+    }
+}
+
+pub fn Phone.play_background_sound_bytes(
+    mut p: Phone,
+    move data: Vec<u8>,
+    loop_sound: bool,
+    volume: f32,
+    move now_playing: NowPlaying,
+) -> u32 {
+    p.play_background_sound(.Bytes { data: move data }, loop_sound, volume, move now_playing)
+}
+
+pub fn Phone.play_background_sound_file(
+    mut p: Phone,
+    name: str,
+    loop_sound: bool,
+    volume: f32,
+    move now_playing: NowPlaying,
+) -> u32 {
+    p.play_background_sound(.File { name: name.clone() }, loop_sound, volume, move now_playing)
+}
+
+/// Updates lock-screen title, artist, album, artwork, and next/previous buttons for a background sound.
+pub fn Phone.set_now_playing(mut p: Phone, sound: SoundId, move now_playing: NowPlaying) -> u32 {
+    let can_next: str = if now_playing.can_next { "true" } else { "false" }
+    let can_prev: str = if now_playing.can_previous { "true" } else { "false" }
+    p.send(
+        "sound.now_playing",
+        [
+            "${sound.raw}",
+            now_playing.title.clone(),
+            now_playing.artist.clone(),
+            now_playing.album.clone(),
+            can_next,
+            can_prev,
+        ],
+        move now_playing.artwork,
+    )
+}
+
+/// Watches lock-screen buttons and audio interruptions until `cancel`.
+pub fn Phone.watch_sound_events(mut p: Phone) -> u32 {
+    p.send("sound.watch_events", [], [])
+}
+
+/// Decodes a partial reply from `watch_sound_events`.
+pub fn sound_event_reply(reply: Reply) -> Result<SoundEvent, str> {
+    if !reply.ok { return .Err(sound_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err("malformed sound event reply") }
+    match reply.values[0u64] {
+        "command" => match reply.values[1u64] {
+            "play" => .Ok(.RemoteCommand { command: .Play })
+            "pause" => .Ok(.RemoteCommand { command: .Pause })
+            "toggle" => .Ok(.RemoteCommand { command: .TogglePlayPause })
+            "next" => .Ok(.RemoteCommand { command: .Next })
+            "previous" => .Ok(.RemoteCommand { command: .Previous })
+            "stop" => .Ok(.RemoteCommand { command: .Stop })
+            "seek" => {
+                if reply.values.len() < 3u64 { return .Err("malformed sound event reply") }
+                let pos_opt: Option<u64> = try std.num.parse_u64(reply.values[2u64])
+                let .Some(position_ms) = pos_opt else { return .Err("malformed sound event reply") }
+                .Ok(.RemoteCommand { command: .Seek { position_ms } })
+            }
+            _ => .Err("malformed sound event reply")
+        }
+        "interruption" => match reply.values[1u64] {
+            "call" => .Ok(.Interruption { reason: .CallOrOtherAudio })
+            "unplugged" => .Ok(.Interruption { reason: .AudioUnplugged })
+            "ducked" => .Ok(.Interruption { reason: .Ducked })
+            "unducked" => .Ok(.Interruption { reason: .Unducked })
+            "ended-resume" => .Ok(.Interruption { reason: .EndedShouldResume })
+            "ended" => .Ok(.Interruption { reason: .Ended })
+            _ => .Err("malformed sound event reply")
+        }
+        _ => .Err("malformed sound event reply")
+    }
 }
