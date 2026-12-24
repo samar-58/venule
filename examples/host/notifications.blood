@@ -6,11 +6,9 @@
 /// - iOS allows at most 64 pending local notifications per app (`MAX_PENDING_NOTIFICATIONS_IOS`).
 ///   Scheduling a new id when 64 are already pending fails with "pending notification limit reached (64)".
 ///   Replacing an existing pending id is allowed.
-/// - Android 12+ restricts exact alarms behind a Settings permission; Venule uses
-///   `AlarmManager.setAndAllowWhileIdle` which needs no special permission. When the phone is awake,
-///   delivery is typically within seconds to ~1 minute; in Doze mode Android batches per-app alarms
-///   to at most once every 9 minutes (so delivery can be ~9-15 minutes late, or longer in lower
-///   App Standby buckets).
+/// - Android shows them within ten minutes of their time, or on time in an app that holds the permission
+///   SCHEDULE_EXACT_ALARM or USE_EXACT_ALARM, which Google Play only allows for alarms and calendars. While the
+///   phone lies unused it can hold them back for longer. iPhones show them on time.
 /// - On DST clock-change days: a non-existent spring-forward time is shifted forward by the gap
 ///   duration; an ambiguous fall-back time fires once at the earlier occurrence.
 ///

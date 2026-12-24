@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
 import dev.venule.Call;
 import dev.venule.VenuleActivity;
 import java.time.DateTimeException;
@@ -31,10 +32,8 @@ import org.json.JSONObject;
  * Wire formats are in examples/host/notifications.blood.
  *
  * <p>Scheduled notifications are stored in SharedPreferences until fired or cancelled so they
- * survive phone restarts. Alarms use {@link AlarmManager#setAndAllowWhileIdle}, which requires no
- * exact-alarm permission on Android 12+: delivery is typically within seconds to ~1 minute while
- * awake, and up to ~9-15 minutes late in Doze mode (Android throttles per-app alarms to at most
- * once every 9 minutes while idle).
+ * survive phone restarts. Android shows them within ten minutes, or on time in an app that may set exact
+ * alarms. While the phone lies unused it can hold them back for longer.
  */
 public final class Notifications {
     private static final String CHANNEL = "venule_default";
@@ -376,6 +375,7 @@ public final class Notifications {
                         setAlarm(context, id, nextAt);
                     } else {
                         prefs.edit().remove(id).apply();
+                        cancelAlarms(context, id);
                     }
                     show(context, id, obj);
                 }
@@ -428,19 +428,31 @@ public final class Notifications {
     }
 
     private static void setAlarm(Context context, String id, long at) {
-        // Exact alarms need a permission users must grant in Settings. This one can be a little late.
-        context.getSystemService(AlarmManager.class)
-            .setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(context, id));
+        AlarmManager alarms = context.getSystemService(AlarmManager.class);
+        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
+            alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(context, id, false));
+            return;
+        }
+        // Without that permission, an alarm in a window comes soonest, but waits while the phone is dozing. The
+        // other kind doesn't, and can be an hour late. Whichever is first ends or renews both.
+        alarms.setWindow(AlarmManager.RTC_WAKEUP, at, 10 * 60 * 1000, alarm(context, id, false));
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(context, id, true));
     }
 
     /** The data URI makes each id's alarm distinct. */
-    private static PendingIntent alarm(Context context, String id) {
+    private static PendingIntent alarm(Context context, String id, boolean dozing) {
         Intent intent = new Intent(context, Receiver.class).setData(Uri.fromParts("notification", id, null));
-        return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return PendingIntent.getBroadcast(context, dozing ? 1 : 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static void cancelAlarms(Context context, String id) {
+        for (boolean dozing : new boolean[] {false, true}) {
+            context.getSystemService(AlarmManager.class).cancel(alarm(context, id, dozing));
+        }
     }
 
     private static void remove(Context context, String id) {
-        context.getSystemService(AlarmManager.class).cancel(alarm(context, id));
+        cancelAlarms(context, id);
         scheduled(context).edit().remove(id).apply();
         context.getSystemService(NotificationManager.class).cancel(id, 0);
     }
