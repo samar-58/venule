@@ -295,11 +295,14 @@ describe("venule publish android", () => {
   });
 
   test("never repeats a commit it isn't sure about", async () => {
-    let commits = 0;
-    await startPlay({ onCommit: () => (++commits, "hang up") });
     await writeAab(aab());
-    expect((await publish(toPlay("--yes"))).result).toMatchObject({ ok: false, code: "E_PUBLISH_UNSURE" });
-    expect(commits).toBe(1);
+    for (const answer of ["hang up", googleError(500, "Internal error encountered.")] as const) {
+      let commits = 0;
+      await startPlay({ onCommit: () => (++commits, answer) });
+      expect((await publish(toPlay("--yes"))).result).toMatchObject({ ok: false, code: "E_PUBLISH_UNSURE" });
+      expect(commits).toBe(1);
+      await play!.close();
+    }
   });
 
   test("reads notes for each language and refuses ones that are too long", async () => {

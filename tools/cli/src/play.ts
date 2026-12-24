@@ -169,6 +169,7 @@ export function playRefusal(reply: Reply, doing: string): PublishError {
   const known = REFUSALS.find(({ said }) => said.test(`${message} ${JSON.stringify(error ?? "")}`));
   const words = message || `HTTP ${reply.status}`;
   if (known !== undefined) return new PublishError(known.code, known.means, [`Google said: ${words}`]);
+  if (reply.status >= 500) return new PublishError("E_PUBLISH_BUSY", `Google Play had trouble of its own while ${doing}. Try again later.`, [`Google said: ${words}`]);
   return new PublishError("E_PUBLISH_REFUSED", `Google Play refused while ${doing}.`, [`Google said: ${words}`]);
 }
 
@@ -325,7 +326,7 @@ export function playClient(account: ServiceAccount, endpoints: PlayEndpoints, cl
               await commit("&changesNotSentForReview=true");
               return { needsSending: true };
             }
-            if (error.code === "E_PUBLISH_NETWORK" || error.errors.some((words) => /HTTP 5\d\d/.test(words))) {
+            if (error.code === "E_PUBLISH_NETWORK" || error.code === "E_PUBLISH_BUSY") {
               throw new PublishError("E_PUBLISH_UNSURE", "The connection failed at the very last step, so this release may or may not have gone out. Look at the track in Play Console before trying again.", error.errors);
             }
             throw error;
