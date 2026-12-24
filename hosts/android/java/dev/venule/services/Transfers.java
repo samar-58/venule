@@ -170,7 +170,7 @@ public final class Transfers {
         HttpURLConnection conn = null;
         try {
             long existing = part.isFile() ? part.length() : 0L;
-            if (existing > maxBytes) {
+            if (existing > maxBytes || readSmallText(meta) == null) { // Without a validator it could be of another file.
                 part.delete();
                 meta.delete();
                 existing = 0L;
@@ -182,6 +182,8 @@ public final class Transfers {
             for (int i = 4; i + 1 < call.argCount(); i += 2) {
                 conn.addRequestProperty(call.arg(i), call.arg(i + 1));
             }
+            // Android would unpack a gzip answer, and count the rest of the file from the wrong place.
+            conn.setRequestProperty("Accept-Encoding", "identity");
             if (existing > 0) {
                 conn.setRequestProperty("Range", "bytes=" + existing + "-");
                 String validator = readSmallText(meta);
@@ -222,7 +224,7 @@ public final class Transfers {
 
             String validator = conn.getHeaderField("ETag");
             if (validator == null || validator.isEmpty()) validator = conn.getHeaderField("Last-Modified");
-            if (validator != null && !validator.isEmpty()) writeSmallText(meta, validator);
+            if (validator != null && !validator.isEmpty()) writeSmallText(meta, validator); else meta.delete();
 
             long received = existing;
             long lastProgress = SystemClock.uptimeMillis();
@@ -959,7 +961,7 @@ public final class Transfers {
         HttpURLConnection conn = null;
         try {
             long existing = part.isFile() ? part.length() : 0L;
-            if (existing > maxBytes) { part.delete(); meta.delete(); existing = 0L; }
+            if (existing > maxBytes || readSmallText(meta) == null) { part.delete(); meta.delete(); existing = 0L; }
             conn = openHttp(urlStr, 60_000);
             job.conn.set(conn);
             if (job.cancelled.get()) return !job.userCancelled.get();
@@ -969,6 +971,8 @@ public final class Transfers {
                     conn.addRequestProperty(headers.optString(i), headers.optString(i + 1));
                 }
             }
+            // Android would unpack a gzip answer, and count the rest of the file from the wrong place.
+            conn.setRequestProperty("Accept-Encoding", "identity");
             if (existing > 0) {
                 conn.setRequestProperty("Range", "bytes=" + existing + "-");
                 String validator = readSmallText(meta);
@@ -1015,7 +1019,7 @@ public final class Transfers {
             }
             String validator = conn.getHeaderField("ETag");
             if (validator == null || validator.isEmpty()) validator = conn.getHeaderField("Last-Modified");
-            if (validator != null && !validator.isEmpty()) writeSmallText(meta, validator);
+            if (validator != null && !validator.isEmpty()) writeSmallText(meta, validator); else meta.delete();
 
             long received = existing;
             final long finalTotal = total;
