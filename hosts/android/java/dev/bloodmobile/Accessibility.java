@@ -37,6 +37,10 @@ final class Accessibility extends View {
     }
 
     private final AccessibilityManager manager;
+    private final AccessibilityManager.AccessibilityStateChangeListener onOrOff = on -> {
+        Native.watch(on);
+        if (on) changed(); // Nothing was reported while it was off.
+    };
     private final Map<Long, Integer> numbers = new HashMap<>();
     private final Provider provider = new Provider();
     private List<Element> elements = new ArrayList<>();
@@ -49,6 +53,19 @@ final class Accessibility extends View {
         manager = context.getSystemService(AccessibilityManager.class);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         setWillNotDraw(true);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        Native.watch(manager.isEnabled());
+        manager.addAccessibilityStateChangeListener(onOrOff);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        manager.removeAccessibilityStateChangeListener(onOrOff);
+        super.onDetachedFromWindow();
     }
 
     @Override

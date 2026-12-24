@@ -1,0 +1,221 @@
+namespace blood_mobile_host_tests
+
+/// A bar with a button and a slider above a list of 100 buttons, each 50 pt tall.
+struct Listing {
+    pressed: Vec<str> = []
+    slid: f32 = 0.0
+    refreshed: u32 = 0u32
+    went_back: bool = false
+}
+
+enum ListMsg { Press { name: str }, Slide { x: f32 }, Refresh, GoBack }
+
+impl ui.App<ListMsg> for Listing {
+    fn draw(_s: Listing, mut v: ui.View<ListMsg>) {
+        v.vstack_box(ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.stack("slider", ui.Box { w: .Fill, h: .Fixed(100.0) }) { mut v =>
+                v.rect("track", ui.Box { w: .Fill, h: .Fill })
+                v.on_drag(|ev| { if ev.kind is .Move { .Some(ListMsg.Slide { x: ev.dx }) } else { .None } })
+            }
+            v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                for i in 0u64..100u64 { v.button_box("row${i}", "Row ${i}", .Fill, .Fixed(50.0), ui.StyleId.none(), .Press { name: "row ${i}" }) }
+            }
+        }
+    }
+
+    fn on(mut s: Listing, msg: ListMsg, mut _cmds: ui.Cmds<ListMsg>) {
+        match msg {
+            .Press { name } => s.pressed.push(name.clone())
+            .Slide { x } => { s.slid = x }
+            .Refresh => { s.refreshed += 1u32 }
+            .GoBack => { s.went_back = true }
+        }
+    }
+}
+
+impl blood_mobile_host.MobileApp<ListMsg> for Listing {
+    fn save(_s: Listing) -> Vec<u8> { [] }
+    fn requests(mut _s: Listing) -> Vec<blood_mobile_host.Request> { [] }
+    fn receive(_s: Listing, event: blood_mobile_host.PhoneEvent) -> Option<ListMsg> {
+        match event {
+            .Pulled => .Some(.Refresh)
+            .Back => .Some(.GoBack)
+            _ => .None
+        }
+    }
+}
+
+/// A 400 by 600 screen with one finger on it, drawing 60 frames a second.
+struct Hand {
+    scene: ui.Scene<ListMsg>
+    shell: ui.Window
+    app: Listing = Listing {}
+    touch: blood_mobile_host.Touch = blood_mobile_host.Touch.new()
+    now_ns: u64 = 1_000_000_000u64
+}
+
+fn Hand.open() -> Hand {
+    let h = Hand { scene: ui.Scene.open<ListMsg>(256u64, 400.0, 600.0), shell: ui.Window.headless(.Dark) }
+    h.frames(1u64)
+    h
+}
+
+fn Hand.frames(mut h: Hand, count: u64) {
+    for _i in 0u64..count {
+        h.now_ns += 16_666_667u64
+        h.scene.input(mut h.app, .Tick { now_ns: h.now_ns })
+        h.touch.tick(mut h.scene)
+        let _ = h.scene.step(h.app, mut h.shell, ui.OutlineText {})
+    }
+}
+
+fn Hand.send(mut h: Hand, phase: u32, x: f32, y: f32) {
+    h.now_ns += 16_666_667u64
+    let ev = ui.engine.HostEvent {
+        kind: blood_mobile_host.EV_TOUCH, mods: phase, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: h.now_ns,
+    }
+    if h.touch.route(mut h.scene, mut h.app, ev) is .Some(event) {
+        if blood_mobile_host.MobileApp.receive(h.app, event) is .Some(msg) { ui.dispatch(mut h.scene, mut h.app, msg) }
+    }
+    let _ = h.scene.step(h.app, mut h.shell, ui.OutlineText {})
+}
+
+/// Moves in ten steps, leaving the finger down.
+fn Hand.drag(mut h: Hand, from_x: f32, from_y: f32, to_x: f32, to_y: f32) {
+    h.send(blood_mobile_host.TOUCH_DOWN, from_x, from_y)
+    for i in 1u64..11u64 {
+        let part = i.to_f32() / 10.0
+        h.send(blood_mobile_host.TOUCH_MOVE, from_x + (to_x - from_x) * part, from_y + (to_y - from_y) * part)
+    }
+}
+
+fn Hand.lift(mut h: Hand, x: f32, y: f32) { h.send(blood_mobile_host.TOUCH_UP, x, y) }
+
+/// How far the list has moved.
+fn Hand.offset(h: Hand) -> f32 {
+    let .Some(range) = h.scene.scroll_range(200.0, 300.0) else { return -1.0 }
+    h.scene.eph.scroll_at(ui.Id { bits: range.key }, h.now_ns).x
+}
+
+test "a tap presses, and a scroll doesn't" {
+    let h = Hand.open()
+    h.send(blood_mobile_host.TOUCH_DOWN, 200.0, 325.0)
+    h.send(blood_mobile_host.TOUCH_MOVE, 203.0, 322.0)
+    h.lift(203.0, 322.0)
+    assert h.app.pressed == ["row 4"]
+
+    h.drag(200.0, 400.0, 200.0, 300.0)
+    assert h.offset() == 92.0 // All but the 8 pt that told it from a tap.
+    h.lift(200.0, 300.0)
+    assert h.app.pressed.len() == 1u64
+}
+
+test "a flung list keeps moving, and touching it stops it without pressing" {
+    let h = Hand.open()
+    h.drag(200.0, 500.0, 200.0, 300.0)
+    h.lift(200.0, 300.0)
+    assert h.touch.moving()
+    let lifted = h.offset()
+    h.frames(6u64)
+    let later = h.offset()
+    assert later > lifted + 50.0
+
+    h.send(blood_mobile_host.TOUCH_DOWN, 200.0, 400.0)
+    let caught = h.offset()
+    h.lift(200.0, 400.0)
+    h.frames(10u64)
+    assert h.offset() == caught
+    assert !h.touch.moving()
+    assert h.app.pressed.is_empty()
+}
+
+test "a finger that pauses before lifting leaves the list where it is" {
+    let h = Hand.open()
+    h.drag(200.0, 500.0, 200.0, 300.0)
+    h.frames(8u64)
+    h.lift(200.0, 300.0)
+    assert !h.touch.moving()
+    assert h.offset() == 192.0
+}
+
+test "a list gives past its ends, then springs back" {
+    let h = Hand.open()
+    h.drag(200.0, 200.0, 200.0, 260.0)
+    let given = h.offset()
+    assert given < -10.0 && given > -60.0
+    h.frames(30u64)
+    assert h.offset() == given // It waits for the finger.
+    h.lift(200.0, 260.0)
+    h.frames(120u64)
+    assert h.offset() == 0.0
+    assert h.app.refreshed == 0u32
+
+    for _i in 0u64..40u64 {
+        h.drag(200.0, 590.0, 200.0, 110.0)
+        h.lift(200.0, 110.0)
+    }
+    h.frames(400u64)
+    assert h.offset() == 100.0 * 50.0 - 500.0
+}
+
+test "pulling a list down far enough refreshes it" {
+    let h = Hand.open()
+    h.drag(200.0, 150.0, 200.0, 550.0)
+    assert h.app.refreshed == 0u32
+    h.lift(200.0, 550.0)
+    assert h.app.refreshed == 1u32
+}
+
+test "a slider follows the finger, and an edge swipe goes back" {
+    let h = Hand.open()
+    h.drag(100.0, 50.0, 180.0, 52.0)
+    h.lift(180.0, 52.0)
+    assert h.app.slid == 80.0
+    assert h.offset() == 0.0
+
+    h.send(blood_mobile_host.TOUCH_DOWN | blood_mobile_host.TOUCH_EDGE, 5.0, 300.0)
+    h.send(blood_mobile_host.TOUCH_MOVE, 60.0, 305.0)
+    h.lift(120.0, 310.0)
+    assert h.app.went_back
+    assert h.app.pressed.is_empty()
+}
+
+struct Songs { drawn: u64 = 0u64 }
+
+impl ui.App<ListMsg> for Songs {
+    fn draw(_s: Songs, mut v: ui.View<ListMsg>) {
+        blood_mobile_host.rows_under(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, 90.0, |mut v| { v.label("Songs") }, 10_000u64, 60.0, |mut v, i| {
+            v.text("name", "Song ${i}", ui.StyleId.none())
+        })
+    }
+    fn on(mut _s: Songs, _msg: ListMsg, mut _cmds: ui.Cmds<ListMsg>) {}
+}
+
+test "a long list only draws the rows near the screen, wherever it is scrolled" {
+    let w = ui.Scene.open<ListMsg>(256u64, 400.0, 600.0)
+    let shell = ui.Window.headless(.Dark)
+    let app = blood_mobile_host.Padded<Songs> { app: Songs {}, insets: ui.Insets.zero() }
+    let _ = w.step(app, mut shell, ui.OutlineText {})
+    let .Some(range) = w.scroll_range(200.0, 300.0) else { assert false; return }
+    let list = ui.Id { bits: range.key }
+    assert range.most == 90.0 + 10_000.0 * 60.0 - 600.0
+
+    for y in [0.0f32, 100.0, 5_000.0, 5_100.0, 300_000.0, 599_490.0, 0.0] {
+        let _ = w.eph.scroll_by(list, y - w.eph.scroll_of(list), 599_490.0, w.now_ns)
+        blood_mobile_host.follow_scrolling(mut w, mut app.scrolled)
+        w.invalidate()
+        let _ = w.step(app, mut shell, ui.OutlineText {})
+        assert w.slab.v.node_count() < 90u64
+        // Every row that overlaps the screen is there.
+        for at in [0.0f32, 300.0, 599.0] {
+            if y + at < 90.0 { continue }
+            let i = ((y + at - 90.0) / 60.0).to_u64()
+            let found = false
+            for n in 0u64..w.slab.v.decl.len() {
+                let box = w.slab.shown.presented[n]
+                if box.y <= at && box.bottom() > at && box.h == 60.0 { found = true }
+            }
+            assert found || i >= 10_000u64
+        }
+    }
+}

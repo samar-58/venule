@@ -54,17 +54,6 @@ char *phone_jni_strdup(JNIEnv *env, jstring str) {
     return copy;
 }
 
-jobject phone_jni_system_service(JNIEnv *env, jobject context, const char *service_name) {
-    if (context == NULL || service_name == NULL || (*env)->ExceptionCheck(env)) return NULL;
-    jclass cls = (*env)->GetObjectClass(env, context);
-    jmethodID get = cls != NULL
-        ? (*env)->GetMethodID(env, cls, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;") : NULL;
-    jstring name = get != NULL ? (*env)->NewStringUTF(env, service_name) : NULL;
-    jobject service = name != NULL ? (*env)->CallObjectMethod(env, context, get, name) : NULL;
-    if (name != NULL) (*env)->DeleteLocalRef(env, name);
-    if (cls != NULL) (*env)->DeleteLocalRef(env, cls);
-    return service;
-}
 
 // ---- Compact calls ------------------------------------------------------------------------------
 

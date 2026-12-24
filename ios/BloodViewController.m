@@ -16,7 +16,8 @@
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 // Blood Mobile's own events, numbered as in examples/host/app.blood.
-enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground };
+enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch };
+enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256 };
 enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4, HandlesBack = 8 };
 
 static uint64_t bloodBenchNowUs(void) {
@@ -88,7 +89,7 @@ static NSString *bloodBenchDeviceName(void) {
 
 static BOOL bloodBenchIsInputEvent(uint32_t kind) {
     return kind == Down || kind == Up || kind == Scroll || kind == Key ||
-           kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT || kind == UI_EV_A11Y_ACTION;
+           kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT || kind == UI_EV_A11Y_ACTION || kind == PhoneTouch;
 }
 
 /// The hidden system keyboard session. UITextField reports nothing when Backspace is pressed while
@@ -112,14 +113,13 @@ static BOOL bloodBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) BloodInput *input;
 @property(nonatomic, copy) NSString *typed; // The part of `input` already sent to Blood.
 @property(nonatomic) BOOL composing, wantsKeyboard;
-@property(nonatomic) BOOL handlesBack, backSwipe; // The current touch began at the left edge.
+@property(nonatomic) BOOL handlesBack;
 @property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies that arrived while suspended.
 @property(nonatomic) BOOL wasSuspended;
 @property(nonatomic) NSUInteger editorBytes;
 @property(nonatomic) NSDictionary<NSNumber *, UIAccessibilityElement *> *elements;
 @property(nonatomic, weak) UITouch *finger;
-@property(nonatomic) CGPoint origin, previous;
-@property(nonatomic) BOOL dragging, suspended, retry, inFlight;
+@property(nonatomic) BOOL suspended, retry, inFlight;
 @property(nonatomic) CGSize size;
 @property(nonatomic) CGFloat scale;
 @property(nonatomic) BOOL traceEnabled, traceToLog, traceLaunched, traceResumed;
@@ -446,6 +446,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 - (void)suspend:(NSNotification *)notification {
     (void)notification;
+    if (_finger && !_suspended) [self touch:TouchCancel];
     _finger = nil;
     if (!_suspended && _handle) [self send:PhoneBackground mods:0 a:0 b:0 text:nil];
     _suspended = _wasSuspended = YES;
@@ -584,46 +585,35 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)hover:(UIHoverGestureRecognizer *)recognizer {
     if (!_finger) [self point:Move at:recognizer.state == UIGestureRecognizerStateEnded ? CGPointMake(-1, -1) : [recognizer locationInView:self]];
 }
+// examples/host/touch.blood decides what fingers mean, so they are reported as they are.
+- (void)touch:(uint32_t)phase {
+    CGPoint p = [_finger locationInView:self];
+    [self send:PhoneTouch mods:phase a:fixed(p.x) b:fixed(p.y) text:nil];
+}
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
+    if (_finger) return;
     _finger = touches.anyObject;
-    _origin = _previous = [_finger locationInView:self];
-    _dragging = NO;
-    _backSwipe = _handlesBack && _origin.x < 24;
     [self finishTyping];
-    [self point:Down at:_origin];
-}
-- (void)track:(UITouch *)touch {
-    CGPoint p = [touch locationInView:self];
-    if (!_dragging && hypot(p.x - _origin.x, p.y - _origin.y) > 7) {
-        _dragging = YES;
-        [self point:UI_EV_BLUR at:_origin];
-    }
-    if (_dragging && !_backSwipe) {
-        // EV_SCROLL uses content-motion sign (+b moves content down, matching AppKit scrollingDeltaY).
-        [self send:Scroll mods:0 a:0 b:fixed(p.y - _previous.y) text:nil];
-        _previous = p;
-    }
+    [self touch:_handlesBack && [_finger locationInView:self].x < 24 ? TouchDown | TouchEdge : TouchDown];
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (_finger && [touches containsObject:_finger]) [self track:_finger];
+    if (_finger && [touches containsObject:_finger]) [self touch:TouchMove];
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (!_finger || ![touches containsObject:_finger]) return;
-    [self track:_finger];
-    CGPoint end = [_finger locationInView:self];
-    _finger = nil;
-    if (!_dragging) [self point:Up at:end];
-    else if (_backSwipe && end.x - _origin.x > 60 && end.x - _origin.x > 2 * fabs(end.y - _origin.y))
-        [self send:PhoneBack mods:0 a:0 b:0 text:nil];
-    [self syncKeyboard];
+    [self lift:touches phase:TouchUp];
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)touches; (void)event;
+    (void)event;
+    [self lift:touches phase:TouchCancel];
+}
+- (void)lift:(NSSet<UITouch *> *)touches phase:(uint32_t)phase {
+    if (!_finger || ![touches containsObject:_finger]) return;
+    [self touch:phase];
     _finger = nil;
-    [self point:UI_EV_BLUR at:_origin];
+    [self syncKeyboard];
 }
 - (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)direction {
     if (direction != UIAccessibilityScrollDirectionDown && direction != UIAccessibilityScrollDirectionUp) return NO;

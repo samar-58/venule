@@ -16,9 +16,6 @@ jstring phone_jni_new_string(JNIEnv *env, const char *utf8);
 /// Copies a Java String as NUL-terminated standard UTF-8. Caller frees the result. Returns NULL on error.
 char *phone_jni_strdup(JNIEnv *env, jstring str);
 
-/// Calls `context.getSystemService(service_name)`.
-jobject phone_jni_system_service(JNIEnv *env, jobject context, const char *service_name);
-
 // Compact calls for long chains of Java. Each does nothing and returns NULL or 0 when a Java exception
 // is pending or its target is NULL, so a chain can run to the end and be checked once.
 jobject jni_new(JNIEnv *env, const char *type, const char *signature, ...);

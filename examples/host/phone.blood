@@ -29,6 +29,8 @@ pub enum PhoneEvent {
     Reply { reply: Reply }
     /// The system Back button or gesture.
     Back
+    /// A list was pulled down past its top and let go, to refresh it.
+    Pulled
     Foreground
     Background
 }

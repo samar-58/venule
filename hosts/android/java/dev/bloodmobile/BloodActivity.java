@@ -2,9 +2,11 @@ package dev.bloodmobile;
 
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.SparseArray;
 import android.view.ViewGroup;
+import android.window.SplashScreenView;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -34,6 +36,8 @@ public final class BloodActivity extends NativeActivity {
         current = this;
         if (saved == null) receive(getIntent());
         super.onCreate(saved); // Loads the app.
+        // The first frame is ready long before Android's splash screen has faded out over it.
+        if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setOnExitAnimationListener(SplashScreenView::remove);
         accessibility = new Accessibility(this);
         addContentView(accessibility, new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));

@@ -89,6 +89,11 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <p>Ask with <code>permission_request</code> before using the camera, location or notifications. On Android, first uncomment the camera and location lines in <code>hosts/android/AndroidManifest.xml</code>. On iOS, write your own reasons for <code>NSCameraUsageDescription</code> and <code>NSLocationWhenInUseUsageDescription</code> in <code>ios/Info.plist</code>. Both phones refuse plain <code>http://</code> addresses.</p>
 <h2>Moving between screens</h2>
 <p><code>navigation.blood</code> has <code>Stack</code>, <code>Tabs</code> and <code>Sheet</code>, which are plain values in your state. <code>nav_back</code> handles the Android Back button and the iOS edge swipe. Use <code>tappable</code> to turn a row or card into one button with a name screen readers can announce.</p>
+<h2>Long lists</h2>
+<pre><code>blood_mobile_host.rows(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, s.songs.len(), 64.0, |mut v, i| {
+    draw_song(mut v, s.songs[i])
+})</code></pre>
+<p>Only the rows near the screen exist, so a list of ten thousand scrolls like a list of ten. Every row has the same height. Lists glide when flicked and give at their ends. To refresh one by pulling it down, turn <code>PhoneEvent.Pulled</code> into a message in <code>receive</code>.</p>
 <h2>See changes as you type</h2>
 <pre><code>bm dev --platform ios
 bm dev --platform android</code></pre>

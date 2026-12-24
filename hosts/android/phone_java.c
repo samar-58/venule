@@ -20,6 +20,7 @@ static PhoneScreen g_screen;
 static A11yNode *g_nodes;
 static uint8_t *g_text;
 static size_t g_node_count, g_text_length, g_node_capacity, g_text_capacity;
+static bool g_watched; // An accessibility service is on.
 
 /// Grows `*buffer` to hold `size` bytes. False when out of memory.
 static bool reserve(void **buffer, size_t *capacity, size_t size) {
@@ -29,11 +30,6 @@ static bool reserve(void **buffer, size_t *capacity, size_t size) {
     *buffer = grown;
     *capacity = size * 2u;
     return true;
-}
-
-static bool accessibility_on(JNIEnv *env, jobject activity) {
-    jobject manager = phone_jni_system_service(env, activity, "accessibility");
-    return jni_bool(env, manager, "isEnabled", "()Z");
 }
 
 /// Called after every frame with the visible elements. The pinned host ignores them.
@@ -53,10 +49,8 @@ uint64_t blood_ui_a11y_update(
     g_text_length = (size_t)text_length;
 
     ANativeActivity *activity = phone_activity();
-    if (activity == NULL || (*activity->env)->PushLocalFrame(activity->env, 16) != JNI_OK) return 1u;
-    if (accessibility_on(activity->env, activity->clazz)) {
-        jni_void(activity->env, activity->clazz, "elementsChanged", "()V");
-    }
+    if (!g_watched || activity == NULL || (*activity->env)->PushLocalFrame(activity->env, 16) != JNI_OK) return 1u;
+    jni_void(activity->env, activity->clazz, "elementsChanged", "()V");
     phone_jni_clear_exception(activity->env);
     (void)(*activity->env)->PopLocalFrame(activity->env, NULL);
     return 1u;
@@ -100,6 +94,11 @@ static jbyteArray native_elements(JNIEnv *env, jclass type) {
     return out;
 }
 
+static void native_watch(JNIEnv *env, jclass type, jboolean on) {
+    (void)env; (void)type;
+    g_watched = on;
+}
+
 static void native_press(JNIEnv *env, jclass type, jlong element) {
     (void)env; (void)type;
     g_screen.press((uint64_t)element);
@@ -124,6 +123,7 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
     static const JNINativeMethod k_methods[] = {
         { "reply", "(JI[B)V", (void *)native_reply },
         { "elements", "()[B", (void *)native_elements },
+        { "watch", "(Z)V", (void *)native_watch },
         { "press", "(J)V", (void *)native_press },
         { "scroll", "(FFF)V", (void *)native_scroll },
     };

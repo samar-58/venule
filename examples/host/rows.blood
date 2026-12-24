@@ -1,0 +1,103 @@
+/// Lists of any length. Only the rows near the screen exist, and scrolling redraws them without
+/// calling the app's `draw` until new ones are needed.
+///
+///     blood_mobile_host.rows(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, s.songs.len(), 64.0, |mut v, i| {
+///         draw_song(mut v, s.songs[i])
+///     })
+namespace blood_mobile_host
+
+/// How far past each edge of the screen rows are drawn, in points. More means drawing them less often.
+const AHEAD: f32 = 320.0
+
+/// Notes left in a frame's declaration, whose `lists` nothing else reads unless a node points at them.
+/// The host says where a list is scrolled, and the list says which part of it was drawn.
+const NOTE_OFFSET: u64 = 0xB1000000_0FF5E700u64
+const NOTE_DRAWN: u64 = 0xB1000000_D2A30000u64
+
+/// Where one list was scrolled when it was last drawn.
+@derive(Copy)
+pub struct Scrolled {
+    list: u64
+    y: f32
+}
+
+/// A scrolling list of `count` rows, each `height` points tall. `row` draws the content of one, inside
+/// a box of its own. Give it a function rather than nesting rows and columns in the closure, which Blood
+/// 0.0.19 refuses.
+pub fn rows<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, count: u64, height: f32, row: |mut ui.View<Msg>, u64| -> ()) {
+    rows_under(mut v, key, b, 0.0, |mut _v| {}, count, height, row)
+}
+
+/// Like `rows`, with something `above` points tall that scrolls along before the first row.
+pub fn rows_under<Msg>(
+    mut v: ui.View<Msg>, key: str, b: ui.Box, above: f32, header: |mut ui.View<Msg>| -> (),
+    count: u64, height: f32, row: |mut ui.View<Msg>, u64| -> (),
+) {
+    let list = v.scope_id().child(key).bits
+    let from = noted_offset(v.decl.lists, list) - above - AHEAD
+    let to = from + v.vp().h + AHEAD * 2.0
+    let first = index_at(from, height, count)
+    let end = index_at(to + height, height, count)
+    // Points of the list that are ready to be shown. The parts before the first and after the last row
+    // need nothing drawn, however far a list is pulled past its ends.
+    let ready_from = if first == 0u64 { 0.0 - std.f32.MAX } else { above + first.to_f32() * height }
+    let ready_to = if end == count { std.f32.MAX } else { above + end.to_f32() * height }
+    v.decl.lists.push(ui.ListAt {
+        first: list, end: NOTE_DRAWN, anchor: 0u64, top: ready_from,
+        sticky: .Some(ui.Sticky { row: 0u64, y: ready_to }), count: 0u64,
+    })
+    // Opened and closed by hand, so that `row` may itself contain rows and columns.
+    let scroll = v.open_scroll(key, b)
+    if above > 0.0 {
+        let top = v.open_col("above", ui.Box { w: .Fill, h: .Fixed { pt: above } })
+        header(mut v)
+        v.end(move top)
+    }
+    v.spacer("before", .Fill, .Fixed { pt: first.to_f32() * height })
+    for i in first..end {
+        let line = v.open_row_at("row", i, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center })
+        row(mut v, i)
+        v.end(move line)
+    }
+    v.spacer("after", .Fill, .Fixed { pt: (count - end).to_f32() * height })
+    v.end(move scroll)
+}
+
+fn index_at(y: f32, height: f32, count: u64) -> u64 {
+    if !(y > 0.0) || !(height > 0.0) { return 0u64 }
+    let i = (y / height).to_u64()
+    if i < count { i } else { count }
+}
+
+fn noted_offset(notes: Vec<ui.ListAt>, list: u64) -> f32 {
+    for note in notes { if note.end == NOTE_OFFSET && note.first == list { return note.top } }
+    0.0
+}
+
+/// Tells the lists about to be drawn where they are scrolled.
+pub fn note_offsets<Msg>(mut v: ui.View<Msg>, scrolled: Vec<Scrolled>) {
+    for at in scrolled {
+        v.decl.lists.push(ui.ListAt {
+            first: at.list, end: NOTE_OFFSET, anchor: 0u64, top: at.y, sticky: .None, count: 0u64,
+        })
+    }
+}
+
+/// Finds lists that would show rows that aren't drawn, and asks for a new frame if there are any.
+/// Call it before each frame.
+pub fn follow_scrolling<Msg>(mut w: ui.Scene<Msg>, mut scrolled: Vec<Scrolled>) {
+    let now: Vec<Scrolled> = []
+    let short = false
+    for note in w.slab.v.decl.lists {
+        if note.end != NOTE_DRAWN { continue }
+        let y = w.eph.scroll_at(ui.Id { bits: note.first }, w.now_ns).x
+        now.push(Scrolled { list: note.first, y })
+        let .Some(range) = w.scroll_range_for(note.first) else { continue }
+        let .Some(ready_to) = note.sticky else { continue }
+        if y < note.top || y + range.height > ready_to.y { short = true }
+    }
+    if short {
+        scrolled = move now
+        w.invalidate()
+    }
+}

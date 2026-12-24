@@ -9,6 +9,8 @@ pub const EV_BACK: u32 = 101u32
 pub const EV_FOREGROUND: u32 = 102u32
 pub const EV_BACKGROUND: u32 = 103u32
 
+/// Set in the returned request bits while another frame is needed. `ui.ios.Surface.requests` uses it too.
+pub const REQ_WANTS_FRAME: u32 = 1u32
 /// Set in the returned request bits while the app would handle `Back`.
 pub const REQ_HANDLES_BACK: u32 = 8u32
 
@@ -37,10 +39,13 @@ pub struct Padded<A> {
     pub insets: ui.Insets
     /// A message may have changed the app since it was last saved.
     pub changed: bool = false
+    /// Where its long lists are scrolled. See rows.blood.
+    pub scrolled: Vec<Scrolled> = []
 }
 
 impl<A: ui.App<Msg>, Msg> ui.App<Msg> for Padded<A> {
     fn draw(s: Padded<A>, mut v: ui.View<Msg>) {
+        note_offsets(mut v, s.scrolled)
         v.col("safe-area", ui.Box { h: .Fill, pad: s.insets }, |mut v| { ui.App.draw(s.app, mut v) })
     }
 
@@ -54,6 +59,7 @@ impl<A: ui.App<Msg>, Msg> ui.App<Msg> for Padded<A> {
 pub struct Running<A, Msg> {
     pub surface: ui.ios.Surface<Msg>
     pub root: Padded<A>
+    pub touch: Touch = Touch.new()
 }
 
 /// Puts a new app on a surface and returns its handle, or 0 if it couldn't start.
@@ -78,9 +84,11 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     r.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
     deliver(mut r, ev, text)
     let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
+    follow_scrolling(mut r.surface.window, mut r.root.scrolled)
     r.surface.frame(r.root, handle)
     let back = if MobileApp.receive(r.root.app, .Back) is .Some(_) { REQ_HANDLES_BACK } else { 0u32 }
     let bits = r.surface.requests(editor_bytes(r.surface.window), r.root.changed) | back
+        | (if r.touch.moving() { REQ_WANTS_FRAME } else { 0u32 })
     std.hot.box_put<Running<A, Msg>>(handle, move r)
     for request in requests { Requests.start(handle, request) }
     bits
@@ -90,11 +98,20 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     mut r: Running<A, Msg>, ev: ui.engine.HostEvent, text: [u8],
 ) {
     let event: PhoneEvent = match ev.kind {
+        EV_TOUCH => {
+            let .Some(meant) = r.touch.route(mut r.surface.window, mut r.root, ev) else { return }
+            meant
+        }
         EV_REPLY => .Reply { reply: unpack_reply(ev.a.to_u32(), ev.b != 0, ev.b == 2, text) }
         EV_BACK => .Back
         EV_FOREGROUND => .Foreground
         EV_BACKGROUND => .Background
-        _ => { route(mut r.surface.window, mut r.root, ev, text); return }
+        _ => {
+            if ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_BLUR { r.touch.cancel(mut r.surface.window, mut r.root) }
+            route(mut r.surface.window, mut r.root, ev, text)
+            r.touch.tick(mut r.surface.window)
+            return
+        }
     }
     if MobileApp.receive(r.root.app, event) is .Some(msg) {
         ui.dispatch(mut r.surface.window, mut r.root, msg)

@@ -46,7 +46,9 @@
 #define BLOOD_MOBILE_BENCH_PROPERTY "debug.blood_mobile.bench"
 
 // Blood Mobile's own events and request bit, numbered as in examples/host/app.blood.
-enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND };
+enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH };
+enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL };
+#define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
 #define REQ_HANDLES_BACK 8u
 
 typedef struct Edges { int32_t left, top, right, bottom; } Edges;
@@ -149,7 +151,8 @@ static bool refresh_insets(ANativeActivity *activity) {
     return true;
 }
 
-static int32_t fixed16(int32_t px) { return (int32_t)lroundf((float)px / g_scale * 16.0f); }
+static int32_t fixed16_exact(float px) { return (int32_t)lroundf(px / g_scale * 16.0f); }
+static int32_t fixed16(int32_t px) { return fixed16_exact((float)px); }
 
 // ---- Typed text ---------------------------------------------------------------------------------
 
@@ -182,6 +185,8 @@ static uint32_t typed_character(const AInputEvent *event) {
     return character >= 0x20 && character != 0x7F && character <= 0x10FFFF ? (uint32_t)character : 0u;
 }
 
+static bool touch(const AInputEvent *event);
+
 static size_t encode_utf8(uint32_t c, uint8_t out[4]) {
     if (c < 0x80u) { out[0] = (uint8_t)c; return 1u; }
     if (c < 0x800u) { out[0] = (uint8_t)(0xC0u | c >> 6u); out[1] = (uint8_t)(0x80u | (c & 0x3Fu)); return 2u; }
@@ -199,6 +204,10 @@ static size_t encode_utf8(uint32_t c, uint8_t out[4]) {
 }
 
 int32_t blood_mobile_pre_dispatch(AInputQueue *queue, AInputEvent *event) {
+    if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION && touch(event)) {
+        AInputQueue_finishEvent(queue, event, 1);
+        return 1; // The pinned host leaves the event alone.
+    }
     int32_t consumed = AInputQueue_preDispatchEvent(queue, event);
     g_dispatching = consumed == 0 ? event : NULL;
     return consumed;
@@ -232,6 +241,7 @@ int32_t blood_mobile_key_code(const AInputEvent *event) {
 typedef struct AppEvent {
     uint32_t kind, mods;
     int32_t a, b;
+    uint64_t t_ns; // When it happened, or 0 for when it is sent.
     uint8_t *text; // Owned.
     size_t len;
 } AppEvent;
@@ -287,8 +297,8 @@ static void press_element(uint64_t element) {
 }
 
 static void scroll_screen(float x, float y, float amount) {
-    queue_event((AppEvent){ .kind = BLOOD_ANDROID_EV_MOVE, .a = fixed16(x), .b = fixed16(y) });
-    queue_event((AppEvent){ .kind = BLOOD_ANDROID_EV_SCROLL, .b = fixed16(amount) });
+    queue_event((AppEvent){ .kind = BLOOD_ANDROID_EV_MOVE, .a = fixed16_exact(x), .b = fixed16_exact(y) });
+    queue_event((AppEvent){ .kind = BLOOD_ANDROID_EV_SCROLL, .b = fixed16_exact(amount) });
     flush_events();
 }
 
@@ -313,6 +323,7 @@ static jchar g_preedit[SESSION_MAX];
 static jsize g_preedit_len;
 static bool g_poll_posted;
 static bool g_pointer_down;
+static int32_t g_finger = -1; // The touch being followed, or -1.
 static int g_show_retries;  // Android refuses the keyboard until the window regains focus.
 static bool g_hide_pending; // The keyboard should close once the finger lifts.
 static int g_poll_linger; // Frames to keep watching insets after the keyboard starts closing.
@@ -564,8 +575,82 @@ static void release_editor(ANativeActivity *activity) {
     g_pointer_down = false;
     g_hide_pending = false;
     g_show_retries = 0;
+    g_finger = -1;
     if (g_editor != NULL) (*activity->env)->DeleteGlobalRef(activity->env, g_editor);
     g_editor = NULL;
+}
+
+// ---- Fingers ------------------------------------------------------------------------------------
+//
+// examples/host/touch.blood decides what fingers mean, so they are reported as they are. A finger moves
+// more often than the screen draws; only its last place in each frame is sent.
+
+static float g_down_x, g_down_y;
+static bool g_move_posted;
+
+static void send_move(long frame_time_ns, void *data) {
+    (void)frame_time_ns;
+    (void)data;
+    g_move_posted = false;
+    flush_events();
+}
+
+static void queue_touch(uint32_t phase, const AInputEvent *event, size_t pointer) {
+    AppEvent next = {
+        .kind = EV_TOUCH, .mods = phase, .t_ns = (uint64_t)AMotionEvent_getEventTime(event),
+        .a = fixed16_exact(AMotionEvent_getX(event, pointer)), .b = fixed16_exact(AMotionEvent_getY(event, pointer)),
+    };
+    AppEvent *last = g_events_len > 0u ? &g_events[g_events_len - 1u] : NULL;
+    if (phase == TOUCH_MOVE && last != NULL && last->kind == EV_TOUCH && last->mods == TOUCH_MOVE) *last = next;
+    else queue_event(next);
+    if (phase != TOUCH_MOVE) {
+        flush_events();
+    } else if (!g_move_posted) {
+        g_move_posted = true;
+        AChoreographer_postFrameCallback(AChoreographer_getInstance(), send_move, NULL);
+    }
+}
+
+/// Takes a touch, leaving a mouse and hovering to the pinned host.
+static bool touch(const AInputEvent *event) {
+    if ((AInputEvent_getSource(event) & AINPUT_SOURCE_TOUCHSCREEN) != AINPUT_SOURCE_TOUCHSCREEN || g_handle == 0u) return false;
+    int32_t action = AMotionEvent_getAction(event);
+    size_t at = (size_t)((action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+    switch (action & AMOTION_EVENT_ACTION_MASK) {
+        case AMOTION_EVENT_ACTION_DOWN:
+            g_finger = AMotionEvent_getPointerId(event, 0u);
+            g_down_x = AMotionEvent_getX(event, 0u);
+            g_down_y = AMotionEvent_getY(event, 0u);
+            g_pointer_down = true;
+            if (g_editing) with_session(step_finish);
+            queue_touch(TOUCH_DOWN, event, 0u);
+            return true;
+        case AMOTION_EVENT_ACTION_MOVE:
+            for (size_t i = 0u; i < AMotionEvent_getPointerCount(event); i += 1u) {
+                if (AMotionEvent_getPointerId(event, i) == g_finger) queue_touch(TOUCH_MOVE, event, i);
+            }
+            return true;
+        case AMOTION_EVENT_ACTION_UP:
+        case AMOTION_EVENT_ACTION_POINTER_UP:
+            if (AMotionEvent_getPointerId(event, at) != g_finger) return true;
+            g_finger = -1;
+            g_pointer_down = false;
+            queue_touch((AMotionEvent_getFlags(event) & TOUCH_WAS_CANCELED) != 0 ? TOUCH_CANCEL : TOUCH_UP, event, at);
+            // Android can close the keyboard without telling anyone. A tap while a field is active brings it back.
+            if (g_editing && !g_hide_pending &&
+                hypotf(AMotionEvent_getX(event, at) - g_down_x, AMotionEvent_getY(event, at) - g_down_y) < 8.0f * g_scale) {
+                with_session(step_show);
+            }
+            return true;
+        case AMOTION_EVENT_ACTION_CANCEL:
+            if (g_finger < 0) return true;
+            g_finger = -1;
+            g_pointer_down = false;
+            queue_touch(TOUCH_CANCEL, event, 0u);
+            return true;
+        case AMOTION_EVENT_ACTION_POINTER_DOWN: return true;
+        default: return false;
+    }
 }
 
 // ---- Blood events -------------------------------------------------------------------------------
@@ -574,7 +659,7 @@ static void release_editor(ANativeActivity *activity) {
 static bool is_input(uint32_t kind) {
     return kind == BLOOD_ANDROID_EV_DOWN || kind == BLOOD_ANDROID_EV_UP || kind == BLOOD_ANDROID_EV_SCROLL ||
            kind == BLOOD_ANDROID_EV_KEY || kind == BLOOD_ANDROID_EV_COMMIT || kind == BLOOD_ANDROID_EV_PREEDIT ||
-           kind == BLOOD_ANDROID_EV_A11Y_ACTION;
+           kind == BLOOD_ANDROID_EV_A11Y_ACTION || kind == EV_TOUCH;
 }
 
 /// Sends the queued events. Returns the last request bits; stops at the first trap so the host sees it.
@@ -590,7 +675,8 @@ static uint32_t send_events(uint64_t handle, uint64_t now_ns, bool reduce_motion
         if (!trapped) {
             if (is_input(e->kind)) blood_bench_android_record_input(&g_trace);
             if (g_trace.enabled) g_frame_start_us = blood_bench_android_now_us();
-            requests = blood_android_event(handle, e->kind, e->mods, e->a, e->b, now_ns, reduce_motion, e->text, e->len);
+            requests = blood_android_event(handle, e->kind, e->mods, e->a, e->b,
+                e->t_ns != 0u ? e->t_ns : now_ns, reduce_motion, e->text, e->len);
             trapped = blood_last_trap_code() != 0;
         }
         free(e->text);
