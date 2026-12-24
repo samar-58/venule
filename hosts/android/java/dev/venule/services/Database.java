@@ -291,29 +291,31 @@ public final class Database {
             int stmtCount = in.getInt();
             if (stmtCount < 0) { call.fail("malformed batch"); return; }
 
-            db.beginTransactionNonExclusive();
             try {
                 long totalChanges = 0;
-                for (int s = 0; s < stmtCount; s++) {
-                    if (in.remaining() < 4) throw new IllegalArgumentException("malformed batch");
-                    int sqlLen = in.getInt();
-                    if (sqlLen < 0 || sqlLen > in.remaining()) throw new IllegalArgumentException("malformed batch");
-                    byte[] sqlBytes = new byte[sqlLen];
-                    in.get(sqlBytes);
-                    String sql = new String(sqlBytes, StandardCharsets.UTF_8);
-                    List<Value> values = decodeValues(in);
-                    try (SQLiteStatement stmt = db.compileStatement(sql)) {
-                        bindAll(stmt, values);
-                        stmt.execute();
+                db.beginTransactionNonExclusive();
+                try {
+                    for (int s = 0; s < stmtCount; s++) {
+                        if (in.remaining() < 4) throw new IllegalArgumentException("malformed batch");
+                        int sqlLen = in.getInt();
+                        if (sqlLen < 0 || sqlLen > in.remaining()) throw new IllegalArgumentException("malformed batch");
+                        byte[] sqlBytes = new byte[sqlLen];
+                        in.get(sqlBytes);
+                        String sql = new String(sqlBytes, StandardCharsets.UTF_8);
+                        List<Value> values = decodeValues(in);
+                        try (SQLiteStatement stmt = db.compileStatement(sql)) {
+                            bindAll(stmt, values);
+                            stmt.execute();
+                        }
+                        totalChanges += queryLong(db, "SELECT changes()");
                     }
-                    totalChanges += queryLong(db, "SELECT changes()");
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction(); // Saves it, which can still fail: the phone may be full.
                 }
-                db.setTransactionSuccessful();
                 call.reply(String.valueOf(totalChanges));
             } catch (Exception e) {
                 call.fail(e);
-            } finally {
-                db.endTransaction();
             }
         });
     }
