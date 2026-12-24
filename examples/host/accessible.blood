@@ -17,6 +17,9 @@ const NOTE_SCALE: u64 = 0xB1000000_5CA1E000u64
 /// first = element, top = the most its text may grow.
 const NOTE_LIMIT: u64 = 0xB1000000_11310000u64
 
+/// first = button, top = the part of its larger size at which its label fits.
+const NOTE_FITTED: u64 = 0xB1000000_F1773D00u64
+
 /// How much taller a line of text is than its size in points, on both phones or a little more.
 const LINE: f32 = 1.25
 
@@ -57,6 +60,46 @@ pub fn allowed_scale(wanted: f32, most: f32) -> f32 {
     if most > 0.0 && wanted > most { most } else { wanted }
 }
 
+/// A button whose label is too long for it when text is larger, and the part of that size at which it fits. `ui` never
+/// breaks a label into lines, and would cut it off.
+@derive(Eq, Copy)
+pub struct Fitted { button: u64, part: f32 }
+
+/// Says which labels don't fit, before the app is drawn.
+pub fn note_fitted<Msg>(mut v: ui.View<Msg>, fitted: Vec<Fitted>) {
+    for at in fitted { v.decl.lists.push(ui.ListAt { first: at.button, end: NOTE_FITTED, anchor: 0u64, top: at.part, sticky: .None, count: 0u64 }) }
+}
+
+/// Finds labels that don't fit now that they are larger, and has the app drawn again with those as large as they can
+/// be, but never smaller than usual. Call it after each frame. It does nothing at the usual size.
+pub fn fit_labels<Msg>(mut w: ui.Scene<Msg>, mut fitted: Vec<Fitted>) {
+    let scale = text_scale(w.slab.v)
+    if scale <= 1.0 { fitted.clear(); return }
+    let now: Vec<Fitted> = []
+    let d = w.slab.v.decl
+    for i in 0u64..d.len() {
+        if !(d.kind[i] is .Button) || d.text_len[i] == 0u32 || i >= w.slab.laid.line.len() || w.slab.laid.line[i] == 0.0 || is_field(w.slab.v, i) { continue }
+        let part: f32 = 1.0
+        for at in fitted { if at.button == d.id[i].bits { part = at.part } }
+        let pad = d.pad_of(i)
+        let sides = if pad.specified { pad.left + pad.right } else { ui.engine.BUTTON_PAD_X * 2.0 }
+        let room = w.slab.laid.target[i].w - sides
+        let fits = room * part / w.slab.laid.line[i]
+        if !(room > 0.0) || fits >= part && part == 1.0 { continue }
+        // One that already fits keeps its size: a button as wide as its label says nothing about how much room there is.
+        if fits > part - 0.01 { fits = part }
+        now.push(Fitted { button: d.id[i].bits, part: if fits * scale < 1.0 { 1.0 / scale } else { fits } })
+    }
+    if now == fitted { return }
+    fitted = move now
+    w.invalidate()
+}
+
+priv fn is_field<Msg>(v: ui.View<Msg>, node: u64) -> bool {
+    for field in v.fields { if field.node.to_u64() == node { return true } }
+    false
+}
+
 /// Makes the text the app has drawn as large as noted, and lets the boxes around it grow. Call it after the
 /// app is drawn. It does nothing at the usual size.
 pub fn scale_text<Msg>(mut v: ui.View<Msg>) {
@@ -74,6 +117,12 @@ pub fn scale_text<Msg>(mut v: ui.View<Msg>) {
             for i in node.to_u64()..end { if scales[i] > at.top { scales[i] = at.top } }
         } else {
             for i in node.to_u64() + 1u64..end { if v.decl.parent[i] == node { steady[i] = true } }
+        }
+    }
+    for at in v.decl.lists {
+        if at.end == NOTE_FITTED && v.decl.find(ui.Id { bits: at.first }) is .Some(node) && scales[node.to_u64()] > 1.0 {
+            let fits = scales[node.to_u64()] * at.top
+            scales[node.to_u64()] = if fits > 1.0 { fits } else { 1.0 }
         }
     }
     // Whether there is larger text in a box, and whether something in it scrolls, which needs no more room.
@@ -432,8 +481,8 @@ priv fn add_actions(d: ui.engine.Decl, notes: Vec<About>, node: u64, say: Spoken
                 let len = if note.sticky is .Some(more) { more.row } else { 0u64 }
                 out.push(Action { name: text_in(d, note.anchor.to_u32(), len.to_u32()), does: .Send { at: note.count } })
             }
-            NOTE_HOLD => out.push(Action { name: say.long_press.clone(), held: true, does: .Send { at: note.count } })
-            NOTE_DOUBLE => out.push(Action { name: say.double_tap.clone(), does: .Send { at: note.count } })
+            NOTE_HOLD => out.push(Action { name: if say.long_press == LONG_PRESS { word_in(d, "long_press", LONG_PRESS) } else { say.long_press.clone() }, held: true, does: .Send { at: note.count } })
+            NOTE_DOUBLE => out.push(Action { name: if say.double_tap == DOUBLE_TAP { word_in(d, "double_tap", DOUBLE_TAP) } else { say.double_tap.clone() }, does: .Send { at: note.count } })
             _ => ()
         }
     }

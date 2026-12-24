@@ -271,7 +271,7 @@ pub fn tappable<Msg>(
 }
 
 /// Draws a phone-sized navigation header (52 pt tall, or more with larger text) below the host's safe area:
-/// optional back button (44x44+ target with SF Symbol `"chevron.left"`), 17 pt semibold title,
+/// optional back button (44x44+ target with an SF Symbol that points back), 17 pt semibold title,
 /// optional trailing controls, and a 1 pt bottom divider.
 ///
 /// The title uses `.Hug` height inside a centered row so it stays below `2.2x` font size and
@@ -298,13 +298,16 @@ pub fn nav_header<Msg>(
         pressed_bg: .Some(t.text.with_alpha(0.14))
     }
 
+    let back_word = word(v, "back", "Back")
+    let back_symbol: str = if right_to_left(v) { "chevron.right" } else { "chevron.left" }
+
     v.col(key, ui.Box { w: .Fill, h: .Hug, style: header_st }) { mut v =>
         v.row("bar", ui.Box { w: .Fill, h: .Fixed(HEADER_HEIGHT), gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
             match move on_back {
                 .Some(back_msg) => {
-                    tappable(mut v, "back", "Back", 0u8, ui.Box { w: .Fixed(TOUCH_MIN), h: .Fixed(TOUCH_MIN) }, back_look, move back_msg) { mut v =>
+                    tappable(mut v, "back", back_word, 0u8, ui.Box { w: .Fixed(TOUCH_MIN), h: .Fixed(TOUCH_MIN) }, back_look, move back_msg) { mut v =>
                         v.row("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                            v.system_symbol("icon", "chevron.left", 20.0, 18.0, ui.FACE_SEMIBOLD, ui.IconTint.Color { color: t.accent })
+                            v.system_symbol("icon", back_symbol, 20.0, 18.0, ui.FACE_SEMIBOLD, ui.IconTint.Color { color: t.accent })
                         }
                     }
                 }
@@ -326,7 +329,7 @@ pub fn nav_header<Msg>(
 /// Draws a navigation stack: the top screen under a header with its title, a back button when there is a
 /// screen to go back to, and optional trailing content.
 ///
-/// A pushed screen slides in from the right over the one before it, and a popped one slides back out. On iOS
+/// A pushed screen slides in from the right, or the left where the language is written the other way, over the one before it, and a popped one slides back out. On iOS
 /// a finger can pull the top screen aside from the left edge, showing the one under it. While two screens
 /// are visible both are drawn, so draw each from the route it is given and not from `stack.top()`.
 /// `MotionPref.Reduced` and `.Instant` skip the slide, but the screen still follows a finger.
@@ -580,6 +583,7 @@ pub fn nav_sheet<Route, Msg: std.Clone>(
     })
 
     let title = title_of(route)
+    let close_word = word(v, "close", "Close")
     v.stack(key, ui.Box { w: .Fill, h: .Fill, style: stack_st }) { mut v =>
         v.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
         v.on_click(on_close.clone())
@@ -600,7 +604,7 @@ pub fn nav_sheet<Route, Msg: std.Clone>(
                     v.text_box("title", title, .Fill, .Hug, title_st)
                     text_limit(mut v, TITLE_GROWS)
                     spoken(mut v, Spoken { role: .Some(.Heading) })
-                    v.button_box("close", "Close", .Hug, .Hug, close_st, on_close.clone())
+                    v.button_box("close", close_word, .Hug, .Hug, close_st, on_close.clone())
                     text_limit(mut v, TITLE_GROWS)
                 }
                 ui.kit.divider_h(mut v, "rule", theme)

@@ -1,0 +1,263 @@
+/// An app in Arabic, turned around as a whole, next to the same app in English.
+namespace venule_mirror_tests
+
+pub enum Route { Home, Detail }
+
+pub enum Msg {
+    Did { what: str }
+    Open
+    Back
+    Ask { open: bool }
+    Turned { page: u64 }
+    Slid { x: f32, ratio: f32 }
+    Drew { x: f32 }
+    Said { l: bool }
+}
+
+pub struct Shop {
+    l: venule.Languages
+    stack: venule.Stack<Route> = venule.Stack.new<Route>(.Home)
+    sheet: venule.Sheet<Route> = venule.Sheet.closed<Route>()
+    page: u64 = 0u64
+    did: Vec<str> = []
+    slid: f32 = 0.0
+    ratio: f32 = 0.0
+    drew: f32 = 0.0
+}
+
+fn did(what: str) -> Msg { .Did { what: what.clone() } }
+
+fn draw_button(mut v: ui.View<Msg>, label: str) { v.button_box("button", label, .Fill, .Fill, ui.StyleId.none(), did(label)) }
+
+fn draw_page(mut v: ui.View<Msg>, i: u64) { draw_button(mut v, "page ${i}") }
+
+fn slid(ev: ui.DragEvent) -> Option<Msg> { .Some(.Slid { x: ev.dx, ratio: ev.ratio_x() }) }
+fn drew(ev: ui.DragEvent) -> Option<Msg> { .Some(.Drew { x: ev.ratio_x() }) }
+
+fn draw_home(s: Shop, mut v: ui.View<Msg>) {
+    v.row("line", ui.Box { w: .Fill, h: .Fixed(50.0), pad: ui.Insets { left: 20.0, right: 4.0 } }) { mut v =>
+        v.button_box("first", "first", .Fixed(100.0), .Fill, ui.StyleId.none(), did("first"))
+        v.button_box("second", "second", .Fixed(60.0), .Fill, ui.StyleId.none(), did("second"))
+    }
+    v.row("keys", ui.Box { w: .Fixed(300.0), h: .Fixed(50.0) }) { mut v =>
+        v.button_box("one", "1", .Fixed(100.0), .Fill, ui.StyleId.none(), did("1"))
+        venule.on_long_press(mut v, did("held 1"))
+        v.button_box("two", "2", .Fixed(100.0), .Fill, ui.StyleId.none(), did("2"))
+    }
+    venule.keep_left_to_right(mut v)
+    venule.pages(mut v, "pages", ui.Box { w: .Fill, h: .Fixed(100.0) }, 3u64, s.page, |mut v, i| draw_page(mut v, i), |page| .Turned { page })
+    venule.swipe_row(mut v, "mail", ui.Box { w: .Fill, h: .Fixed(50.0) }, 80.0, |mut v| draw_button(mut v, "delete"), |mut v| draw_button(mut v, "mail"))
+    v.button_box("slider", "slider", .Fixed(200.0), .Fixed(50.0), ui.StyleId.none(), did("slider"))
+    v.on_drag(|ev| slid(ev))
+    v.canvas("drawing", ui.Size { w: 200.0, h: 50.0 }, |mut c, _t| { c.line(ui.canvas.Pt { x: 0.0, y: 10.0 }, ui.canvas.Pt { x: 50.0, y: 10.0 }, ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.srgb(255u8, 0u8, 0u8, 1.0) }) })
+    v.on_drag(|ev| drew(ev))
+}
+
+fn title_of(r: Route) -> str { match r { .Home => "Home", .Detail => "Detail" } }
+
+fn draw_screen(s: Shop, mut v: ui.View<Msg>, r: Route) {
+    if r is .Home { draw_home(s, mut v) } else { draw_button(mut v, "body") }
+}
+
+impl ui.App<Msg> for Shop {
+    fn draw(s: Shop, mut v: ui.View<Msg>) {
+        v.stack("all", ui.Box.fill()) { mut v =>
+            venule.nav_stack(mut v, "stack", s.stack, .Back, .Light, { r => title_of(r) }) { mut v, r => draw_screen(s, mut v, r) }
+            venule.nav_sheet(mut v, "sheet", s.sheet, .Ask { open: false }, .Light, { r => title_of(r) }) { mut v, _r => v.label("in the sheet") }
+        }
+    }
+    fn on(mut s: Shop, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Did { what } => s.did.push(what.clone())
+            .Open => s.stack.push(.Detail)
+            .Back => { let _ = s.stack.back() }
+            .Ask { open } => if open { s.sheet.open(.Home) } else { let _ = s.sheet.close() }
+            .Turned { page } => { s.page = page }
+            .Slid { x, ratio } => { s.slid = x; s.ratio = ratio }
+            .Drew { x } => { s.drew = x }
+            .Said { l } => { s.l.right_to_left = l }
+        }
+    }
+}
+
+impl venule.MobileApp<Msg> for Shop {
+    fn save(_s: Shop) -> Vec<u8> { [] }
+    fn requests(mut _s: Shop) -> Vec<venule.Request> { [] }
+    fn receive(s: Shop, event: venule.PhoneEvent) -> Option<Msg> {
+        if event is .Back && s.stack.can_pop() { .Some(.Back) } else { .None }
+    }
+    fn language(s: Shop) -> Option<view venule.Languages> { .Some(s.l) }
+}
+
+const ARABIC: str = "{\"venule\": {\"close\": \"أغلق\", \"long_press\": \"ضغطة مطولة\"}}"
+
+/// The app after the phone has loaded `language`, on a screen of 400 by 800.
+fn open(language: str) -> venule.TestPhone<Shop, Msg> {
+    let app = Shop { l: venule.Languages.new() }
+    let phone = venule.Phone.new()
+    app.l.start(mut phone, "en")
+    let watch = phone.take()[0u64].id
+    let _ = app.l.receive(mut phone, venule.Reply { id: watch, ok: true, values: ["true", "", "", language.clone(), "ar en"], body: [], more: true })
+    let load = phone.take()[0u64].id
+    let texts: str = if language == "ar" { ARABIC.clone() } else { "{}" }
+    let size: str = if language == "ar" { "${ARABIC.len} 2" } else { "2" }
+    let numbers: Vec<str> = ["0", ".", ",", "-", "1", "#,##0.###", "#,##0%", "%", "¤#,##0.00", ".", ",", "USD", size]
+    let _ = app.l.receive(mut phone, venule.Reply { id: load, ok: true, values: numbers, body: std.bytes.of_str(if language == "ar" { "$texts{}" } else { texts }) })
+    let asked = phone.take()
+    let words: Vec<str> = []
+    for i in 0u64..asked[0u64].args.len() / 2u64 {
+        // The phone knows "back" and nothing else.
+        let own = asked[0u64].args[i * 2u64 + 1u64].clone()
+        words.push(if own.is_empty() && language == "ar" && asked[0u64].args[i * 2u64] == "back" { "رجوع" } else { own })
+    }
+    let _ = app.l.receive(mut phone, venule.Reply { id: asked[0u64].id, ok: true, values: move words, body: [] })
+    venule.TestPhone.start<Shop, Msg>(move app, 400.0, 800.0)
+}
+
+fn left(p: venule.TestPhone<Shop, Msg>, label: str) -> f32 { if p.find(label) is .Some(at) { at.x } else { -1000.0 } }
+
+test "a screen in Arabic is the one in English turned around" {
+    let en = open("en")
+    let ar = open("ar")
+    assert left(en, "first") == 20.0 && left(en, "second") == 120.0
+    assert left(ar, "first") == 280.0 && left(ar, "second") == 220.0
+    // The keys keep their order, on the other side of the screen.
+    assert left(en, "1") == 0.0 && left(en, "2") == 100.0
+    assert left(ar, "1") == 100.0 && left(ar, "2") == 200.0
+}
+
+test "taps reach what is on the screen under them" {
+    let p = open("ar")
+    for label in ["first", "second", "1", "2", "page 0", "mail"] { assert p.tap(label) }
+    assert p.app.did == ["first", "second", "1", "2", "page 0", "mail"]
+}
+
+test "pages turn and rows open the way the language is read" {
+    let en = open("en")
+    assert en.swipe("page 0", -200.0, 0.0)
+    assert en.app.page == 1u64
+    let ar = open("ar")
+    assert ar.swipe("page 0", -200.0, 0.0)
+    assert ar.app.page == 0u64
+    assert ar.swipe("page 0", 200.0, 0.0)
+    assert ar.app.page == 1u64
+    assert ar.swipe("mail", 100.0, 0.0)
+    assert ar.tap("delete")
+    assert ar.app.did == ["delete"]
+    assert left(ar, "delete") == 0.0
+}
+
+test "something dragged goes with the finger, and a canvas is measured from its left" {
+    let en = open("en")
+    assert en.swipe("slider", 60.0, 0.0)
+    assert en.app.slid == 60.0 && std.f32.abs(en.app.ratio - 0.8) < 0.01
+    let ar = open("ar")
+    assert ar.swipe("slider", 60.0, 0.0) // Towards where it begins.
+    assert ar.app.slid == -60.0 && std.f32.abs(ar.app.ratio - 0.2) < 0.01
+}
+
+test "going back is on the right, and says so in Arabic" {
+    let p = open("ar")
+    ui.dispatch(mut p.scene, mut p.app, .Open)
+    p.settle()
+    assert p.says("رجوع") == "رجوع, button"
+    assert left(p, "رجوع") > 340.0
+    assert p.tap("رجوع")
+    assert p.app.stack.depth() == 1u64
+    ui.dispatch(mut p.scene, mut p.app, .Ask { open: true })
+    p.settle()
+    assert p.tap("أغلق") // The app's own word.
+    assert !p.app.sheet.is_open()
+
+    let en = open("en")
+    ui.dispatch(mut en.scene, mut en.app, .Open)
+    en.settle()
+    assert left(en, "Back") < 20.0
+}
+
+test "the actions of a screen reader are named in the app's language" {
+    let p = open("ar")
+    let .Some(key) = p.element("1") else { assert false; return }
+    assert key.actions[0u64].name == "ضغطة مطولة"
+    let en = open("en")
+    let .Some(key) = en.element("1") else { assert false; return }
+    assert key.actions[0u64].name == "Long press"
+}
+
+/// A finger from `x` by `dx` at `y`, as the host reports it.
+fn slide(mut p: venule.TestPhone<Shop, Msg>, mut touch: venule.Touch, mods: u32, x: f32, y: f32, dx: f32) -> Option<venule.PhoneEvent> {
+    let last: Option<venule.PhoneEvent> = .None
+    for i in 0u64..7u64 {
+        let phase = if i == 0u64 { venule.TOUCH_DOWN | mods } else if i == 6u64 { venule.TOUCH_UP } else { venule.TOUCH_MOVE }
+        let at = x + dx * (if i == 6u64 { 1.0 } else { i.to_f32() / 5.0 })
+        let ev = ui.engine.HostEvent { kind: venule.EV_TOUCH, mods: phase, a: (at * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: (i + 1u64) * 16_000_000u64 }
+        last = touch.route(mut p.scene, mut p.app, if venule.right_to_left(p.scene.slab.v) { venule.turned_event(p.scene, ev) } else { ev })
+    }
+    last
+}
+
+test "a finger from the right edge pulls the screen back in Arabic, even over keys that keep their order" {
+    let p = open("ar")
+    ui.dispatch(mut p.scene, mut p.app, .Open)
+    p.settle()
+    let touch = venule.Touch.new()
+    let _ = slide(mut p, mut touch, venule.TOUCH_EDGE, 395.0, 400.0, -300.0)
+    assert touch.pulled(200_000_000u64) is .Some(_)
+    let other = venule.Touch.new()
+    let _ = slide(mut p, mut other, 0u32, 200.0, 400.0, 150.0)
+    assert other.pulled(200_000_000u64) is .None
+}
+
+test "a canvas that handles fingers gets them as it is drawn" {
+    let p = open("ar")
+    // It is 200 wide at the right: a finger a quarter along it from its left.
+    let y = (p.find("slider") ?? ui.Rect.zero()).bottom() + 25.0
+    let touch = venule.Touch.new()
+    let _ = slide(mut p, mut touch, 0u32, 220.0, y, 30.0)
+    assert std.f32.abs(p.app.drew - 0.25) < 0.01
+}
+
+test "turning a frame around moves everything and puts it back exactly" {
+    let p = open("ar")
+    let before = p.scene.slab.shown.presented.clone()
+    let clips = p.scene.slab.shown.clip.clone()
+    let t = venule.Turned.new()
+    t.turn(mut p.scene)
+    let turned = p.scene.slab.shown.presented.clone()
+    let wrong = 0u64
+    for i in 0u64..before.len() { if p.scene.slab.v.decl.kind[i] is .Text && !(p.scene.slab.shown.style[i].text_align is .Some(_)) { wrong += 1u64 } }
+    assert wrong == 0u64 && turned != before
+    // A canvas moves as a whole, and what it drew stays where it is in it.
+    venule.place_canvases(mut p.scene)
+    assert p.scene.slab.shown.lives.len() == 1u64
+    let canvas = p.scene.slab.shown.lives[0u64].node.to_u64()
+    assert turned[canvas].x == 400.0 - before[canvas].x - before[canvas].w
+    t.back(mut p.scene)
+    assert p.scene.slab.shown.presented == before
+    assert p.scene.slab.shown.clip == clips
+}
+
+layer Quiet: venule.Requests { fn start(_handle: u64, _request: venule.Request) {} }
+
+test "the host shows the turned frame and says that it is" {
+    provide { ui.WindowHost, Quiet } {
+        let none: Vec<u8> = []
+        for language in ["en", "ar"] {
+            let phone = open(language)
+            let handle = venule.open_app<Shop, Msg>(Shop { l: std.mem.replace(mut phone.app.l, venule.Languages.new()) })
+            let size = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 400 * 16, b: 800 * 16, t_ns: 1u64 }
+            let bits = venule.step_app<Shop, Msg>(handle, size, true, none.view_of())
+            assert ((bits & venule.REQ_TURNED) != 0u32) == (language == "ar")
+            // What the GPU is told to draw: the text of the first button begins at 20 points, or ends there from the right.
+            let texts = std.hot.try_with_box_mut<venule.Running<Shop, Msg>, u64>(handle, { r => r.surface.shell.core.fb.runs.len() }) ?? 0u64
+            assert texts > 5u64
+            let x: f32 = if language == "ar" { 330.0 } else { 70.0 } // The middle of "first".
+            for mods in [venule.TOUCH_DOWN, venule.TOUCH_UP] {
+                let ev = ui.engine.HostEvent { kind: venule.EV_TOUCH, mods, a: (x * 16.0).to_i32(), b: 80 * 16, t_ns: 20_000_000u64 }
+                let _ = venule.step_app<Shop, Msg>(handle, ev, true, none.view_of())
+            }
+            assert (std.hot.try_with_box_mut<venule.Running<Shop, Msg>, bool>(handle, { r => r.root.app.did == ["first"] }) ?? false)
+            assert venule.close_app<Shop, Msg>(handle)
+        }
+    }
+}

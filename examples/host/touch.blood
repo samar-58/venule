@@ -56,6 +56,8 @@ struct Fling {
 pub struct Touch {
     priv finger: Finger = .Up
     priv edge: bool = false
+    /// Set while the finger is in a box that isn't turned around when the rest of the screen is: see `kept_at`.
+    priv kept: Option<f32> = .None
     priv start_x: f32 = 0.0
     priv start_y: f32 = 0.0
     /// Where it was last, and where a second finger is.
@@ -145,10 +147,12 @@ pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
     mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, ev: ui.engine.HostEvent,
 ) -> Option<PhoneEvent> {
     if !ui.engine.route_event_tick(ev, mut w, mut app) { return .None } // Advances the clock.
-    let x = ev.a.to_f32() / 16.0
+    let across = ev.a.to_f32() / 16.0
     let y = ev.b.to_f32() / 16.0
-    if (ev.mods & TOUCH_BACK) != 0u32 { return t.back_gesture(mut w, mut app, ev.mods & 3u32, x) }
-    if (ev.mods & TOUCH_SECOND) != 0u32 { t.second_finger(mut w, mut app, ev.mods & 3u32, x, y); return .None }
+    if (ev.mods & TOUCH_BACK) != 0u32 { return t.back_gesture(mut w, mut app, ev.mods & 3u32, across) }
+    if (ev.mods & TOUCH_SECOND) != 0u32 { t.second_finger(mut w, mut app, ev.mods & 3u32, t.inside(across), y); return .None }
+    if (ev.mods & 3u32) == TOUCH_DOWN { t.kept = kept_at(w, across, y) }
+    let x = t.inside(across)
     match ev.mods & 3u32 {
         TOUCH_DOWN => {
             if t.going_back {
@@ -160,11 +164,11 @@ pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
             }
             t.down(mut w, mut app, x, y, (ev.mods & TOUCH_EDGE) != 0u32)
         }
-        TOUCH_MOVE => t.move_to(mut w, mut app, x, y, ev.t_ns)
+        TOUCH_MOVE => t.move_to(mut w, mut app, across, y, ev.t_ns)
         TOUCH_UP => {
             // Lifting usually repeats the last place, which says nothing about the finger's speed.
-            if x != t.x || y != t.y || !(t.finger is .Scrolling | .Panning { .. }) { t.move_to(mut w, mut app, x, y, ev.t_ns) }
-            return t.lift(mut w, mut app, x, y, ev.t_ns)
+            if x != t.x || y != t.y || !(t.finger is .Scrolling | .Panning { .. }) { t.move_to(mut w, mut app, across, y, ev.t_ns) }
+            return t.lift(mut w, mut app, t.inside(across), y, ev.t_ns)
         }
         _ => t.cancel(mut w, mut app)
     }
@@ -207,6 +211,9 @@ fn Touch.let_go_of_screen<Msg>(mut t: Touch, w: ui.Scene<Msg>, from: f32, back: 
     let spring: Option<ui.motion.Spring> = if w.motion.spring(.Scroll) is .Some(_) { .Some(SLIDE.enter) } else { .None }
     t.pull = .Some(ui.engine.Sprung.from(spring, ui.motion.Pose { x: from, v: t.speed }, to, w.now_ns, 0.5))
 }
+
+/// A place across the screen, as it is in the box the finger went down in.
+fn Touch.inside(t: Touch, across: f32) -> f32 { if t.kept is .Some(edges) { edges - across } else { across } }
 
 /// A second finger only means something on a picture that can be made larger.
 fn Touch.second_finger<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, phase: u32, x: f32, y: f32) {
@@ -277,8 +284,9 @@ fn Touch.close_row<Msg>(mut t: Touch, mut w: ui.Scene<Msg>) {
     place(mut w, row, ui.engine.Sprung.from(w.motion.spring(.Scroll), w.eph.scroll_at(row, w.now_ns), 0.0, w.now_ns, 0.1))
 }
 
-fn Touch.move_to<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, x: f32, y: f32, now_ns: u64) {
-    if t.finger is .Pressing | .Closing { t.decide(mut w, mut app, x, y) }
+fn Touch.move_to<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, across: f32, y: f32, now_ns: u64) {
+    if t.finger is .Pressing | .Closing { t.decide(mut w, mut app, across, y) }
+    let x = t.inside(across)
     let (dx, dy) = (x - t.x, y - t.y)
     t.x = x
     if !(t.finger is .Scrolling) { t.y = y }
@@ -323,12 +331,20 @@ fn Touch.move_to<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<M
 }
 
 /// Settles what a finger is doing once it has moved too far for a tap.
-fn Touch.decide<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, x: f32, y: f32) {
+fn Touch.decide<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, across: f32, y: f32) {
+    let x = t.inside(across)
     let dx = x - t.start_x
     let dy = y - t.start_y
     if dx * dx + dy * dy < SLOP * SLOP { return }
     t.held = .None
     let sideways = std.f32.abs(dx) > std.f32.abs(dy)
+    if t.kept is .Some(edges) && sideways && ((t.edge && dx < 0.0) || t.moves_around(w, 0.0 - dx)) {
+        // It is the box itself that moves, with the screen around it.
+        t.kept = .None
+        t.start_x = edges - t.start_x
+        x = across
+        dx = 0.0 - dx
+    }
     let list: Option<ui.engine.ScrollRange> = if !sideways { t.list_at(w, t.start_x, t.start_y, 0.0 - dy) }
         else if w.is_dragging() { .None } else { range_at(w, t.start_x, t.start_y, 0.0 - dx) }
     let zoom = t.moved.zoom_at(w, t.start_x, t.start_y)
@@ -361,6 +377,12 @@ fn Touch.decide<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Ms
         let_go_of_press(mut w, mut app)
         t.finger = .Spent
     }
+}
+
+/// Whether what a finger moves sideways is around the box it is in, rather than in it.
+fn Touch.moves_around<Msg>(mut t: Touch, w: ui.Scene<Msg>, dx: f32) -> bool {
+    if w.is_dragging() || (strip_at(w, t.start_x, t.start_y, dx) is .Some(strip) && is_kept(w, strip.id)) { return false }
+    !(t.moved.zoom_at(w, t.start_x, t.start_y) is .Some(at) && t.moved.scale(at, w.now_ns) > 1.0)
 }
 
 /// Ends a press that turned into something else. `ui` remembers where the finger was and would keep lighting

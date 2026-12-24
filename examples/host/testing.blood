@@ -20,6 +20,7 @@ pub struct TestPhone<A, Msg> {
     text_scale: f32 = 1.0
     /// The app isn't on the screen. See `hide`.
     hidden: bool = false
+    fitted: Vec<Fitted> = []
 }
 
 /// Opens `app` on a screen `width` by `height` points and draws it once. Motion is reduced, so
@@ -88,20 +89,28 @@ pub fn TestPhone.set_time<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.
 
 /// Draws a frame if one is needed, like `Padded` does on a phone.
 fn TestPhone.draw<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
-    if allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) == 1.0 {
+    if t.draws_plainly() {
         let _ = t.scene.step(t.app, mut t.shell, ui.OutlineText {})
         return
     }
-    // Taken out while the rest of the phone is lent to `draw_larger`.
+    // Taken out while the rest of the phone is lent to `draw_changed`.
     let scene = std.mem.replace(mut t.scene, ui.Scene.open<Msg>(1u64, 1.0, 1.0))
     let shell = std.mem.replace(mut t.shell, ui.Window.headless(.Dark))
-    let _ = scene.step_with(t, mut shell, ui.OutlineText {}, draw_larger)
+    let _ = scene.step_with(t, mut shell, ui.OutlineText {}, draw_changed)
     t.scene = move scene
     t.shell = move shell
+    fit_labels(mut t.scene, mut t.fitted)
 }
 
-fn draw_larger<A: ui.App<Msg> + MobileApp<Msg>, Msg>(t: TestPhone<A, Msg>, mut v: ui.View<Msg>) {
+/// Whether the phone leaves what the app draws as it is.
+fn TestPhone.draws_plainly<A: ui.App<Msg> + MobileApp<Msg>, Msg>(t: TestPhone<A, Msg>) -> bool {
+    allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) == 1.0 && MobileApp.language(t.app) is .None
+}
+
+fn draw_changed<A: ui.App<Msg> + MobileApp<Msg>, Msg>(t: TestPhone<A, Msg>, mut v: ui.View<Msg>) {
     note_text_scale(mut v, allowed_scale(t.text_scale, MobileApp.largest_text(t.app)))
+    note_fitted(mut v, t.fitted)
+    if MobileApp.language(t.app) is .Some(l) { note_language(mut v, l) }
     ui.App.draw(t.app, mut v)
     scale_text(mut v)
 }
@@ -121,7 +130,7 @@ pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.St
         return
     }
     // After a message `ui` has drawn the app by itself, at the usual size.
-    if allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) != 1.0 { t.scene.invalidate() }
+    if !t.draws_plainly() { t.scene.invalidate() }
     let moved: Vec<Scrolled> = []
     for _i in 0u64..8u64 {
         t.touch.place(mut t.scene)
@@ -145,7 +154,7 @@ pub fn TestPhone.wait<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Stor
     t.settle()
 }
 
-/// The visible rectangle of the first element labelled `label`, a button before plain text.
+/// Where the first element labelled `label` is on the screen, a button before plain text, as far as it is visible.
 pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> Option<ui.Rect> {
     let nodes: Vec<ui.engine.A11yNode> = []
     ui.ios.visible(t.scene, mut nodes)
@@ -154,7 +163,8 @@ pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) ->
     for node in nodes {
         let from = node.label_at.to_u64()
         if std.text.from_utf8_lossy(names[from..from + node.label_len.to_u64()]) != label { continue }
-        let rect = ui.Rect.new(node.x, node.y, node.w, node.h)
+        let drawn = t.scene.slab.v.decl.find(ui.Id { bits: node.id })
+        let rect = on_screen(t.scene, if drawn is .Some(at) { at.to_u64() } else { 0u64 }, ui.Rect.new(node.x, node.y, node.w, node.h))
         if t.scene.control(ui.Id { bits: node.id }) is .Some(_) { return .Some(rect) }
         if found is .None { found = .Some(rect) }
     }
@@ -212,8 +222,12 @@ pub fn TestPhone.shows<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -
 pub fn TestPhone.tap<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, label: str) -> bool {
     if t.hidden { return false }
     let .Some(at) = t.find(label) else { return false }
-    let x = at.x + at.w * 0.5
     let y = at.y + at.h * 0.5
+    let x = at.x + at.w * 0.5
+    if right_to_left(t.scene.slab.v) {
+        x = t.scene.slab.v.vw - x
+        if kept_at(t.scene, x, y) is .Some(edges) { x = edges - x }
+    }
     t.scene.input(mut t.app, .Down { x, y })
     t.settle()
     t.scene.input(mut t.app, .Up { x, y })
@@ -231,10 +245,11 @@ pub fn TestPhone.swipe<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Sto
         let phase = if i == 0u64 { TOUCH_DOWN } else if i == 11u64 { TOUCH_UP } else { TOUCH_MOVE }
         let part = if i == 11u64 { 1.0 } else { i.to_f32() / 10.0 }
         t.now_ns += 16_000_000u64
-        let event = t.touch.route(mut t.scene, mut t.app, ui.engine.HostEvent {
+        let finger = ui.engine.HostEvent {
             kind: EV_TOUCH, mods: phase, t_ns: t.now_ns
             a: ((at.x + at.w * 0.5 + dx * part) * 16.0).to_i32(), b: ((at.y + at.h * 0.5 + dy * part) * 16.0).to_i32()
-        })
+        }
+        let event = t.touch.route(mut t.scene, mut t.app, if right_to_left(t.scene.slab.v) { turned_event(t.scene, finger) } else { finger })
         if t.touch.take_message(t.scene) is .Some(msg) { ui.dispatch(mut t.scene, mut t.app, msg) }
         if event is .Some(meant) { let _ = t.event(meant) }
         t.settle()

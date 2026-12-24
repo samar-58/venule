@@ -192,6 +192,12 @@ impl ui.App<ListMsg> for Songs {
     fn on(mut _s: Songs, _msg: ListMsg, mut _cmds: ui.Cmds<ListMsg>) {}
 }
 
+impl venule.MobileApp<ListMsg> for Songs {
+    fn save(_s: Songs) -> Vec<u8> { [] }
+    fn requests(mut _s: Songs) -> Vec<venule.Request> { [] }
+    fn receive(_s: Songs, _event: venule.PhoneEvent) -> Option<ListMsg> { .None }
+}
+
 test "a long list only draws the rows near the screen, wherever it is scrolled" {
     let w = ui.Scene.open<ListMsg>(256u64, 400.0, 600.0)
     let shell = ui.Window.headless(.Dark)

@@ -18,6 +18,21 @@
 ///     s.languages.translate_count("inbox.unread", s.unread, [])
 ///     s.languages.money(1234.5, "EUR")
 ///
+/// With one more line, in the app's MobileApp, screens are turned around for languages written from right to left
+/// (mirror.blood), and what the framework says by itself is in the app's language too:
+///
+///     fn language(s: App) -> Option<view venule.Languages> { .Some(s.languages) }
+///
+/// The phone has words of its own for some of that, such as "Back" and "Close". A file can have others, and the ones
+/// phones don't have, under "venule". What is missing is in English:
+///
+///     "venule": { "try_again": "Tentar de novo", "place": "{position} de {count}" }
+///
+///     back  close  play  pause  next  previous          Have the phone's own words, those last two on Android only.
+///     something_wrong  try_again                        When the app has failed.
+///     page  place  tab  link  on  off  expanded  collapsed  long_press  double_tap    Spoken by screen readers.
+///     position  audio                                   Of a video, and of sound without a title.
+///
 /// Native services (implemented in ios/PhoneLanguages.m and services/Languages.java):
 /// - `languages.watch`: args = [], body = []
 ///   -> partial replies [developing, chosen, region, preferred, files, name of each file's language...],
@@ -36,6 +51,8 @@
 ///   zero: the digit 0; least: "2" if a single digit before the first group is left ungrouped, otherwise "1"
 ///   number, percent, money: Unicode number patterns, "positive;negative"; sizes: of the files, separated by spaces
 ///   Currencies that are written as their code with two decimals are left out.
+/// - `languages.words`: args = [name, text or "", name, text or ""...], body = [] -> ok [text or "" for each name]
+///   What the app calls the things above. The phone fills in its own words, and uses all of them itself from then on.
 /// - `languages.letters`: args = ["upper" | "lower", text...], body = [] -> ok [text...]
 /// - `languages.sort`: args = [text...], body = [] -> ok [the index of the first one, of the second...]
 /// - `languages.search`: args = [query, text...], body = [] -> ok [index, start, end, index, start, end...]
@@ -89,6 +106,9 @@ pub struct Languages {
     priv watching: u32 = 0u32
     priv choosing: u32 = 0u32
     priv loading: u32 = 0u32
+    /// What the framework says, by name, where there is a word for it in the app's language.
+    priv words: Vec<(str, str)> = []
+    priv asking: u32 = 0u32
     /// What `loading` will bring.
     priv next: str = ""
     priv next_files: Vec<str> = []
@@ -116,10 +136,58 @@ pub fn Languages.receive(mut l: Languages, mut p: Phone, reply: Reply) -> bool {
         if reply.ok && reply.values.len() >= 5u64 { l.look(mut p, reply.values) } else { l.give_up(reply) }
         return true
     }
+    if reply.id == l.asking {
+        l.asking = 0u32
+        if reply.ok && reply.values.len() == WORDS.len() { for i in 0u64..WORDS.len() { l.words[i] = (WORDS[i].clone(), reply.values[i].clone()) } }
+        return true
+    }
     if reply.id != l.loading { return false }
     l.loading = 0u32
-    if reply.ok && reply.values.len() >= 13u64 { l.take_texts(reply) } else { l.give_up(reply) }
+    if !reply.ok || reply.values.len() < 13u64 { l.give_up(reply); return true }
+    l.take_texts(reply)
+    l.words = l.own_words()
+    let args: Vec<str> = []
+    for (name, text) in l.words { args.push(name.clone()); args.push(text.clone()) }
+    l.asking = p.send("languages.words", move args, [])
     true
+}
+
+/// What the framework says by itself.
+const WORDS: [str; 20] = [
+    "back", "close", "play", "pause", "next", "previous", "something_wrong", "try_again", "page", "place", "tab", "link", "on", "off"
+    "expanded", "collapsed", "long_press", "double_tap", "position", "audio"
+]
+
+priv fn is_word(name: str) -> bool { for word in WORDS { if word == name { return true } }; false }
+
+priv fn Languages.own_words(l: Languages) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for name in WORDS { out.push((name.clone(), if l.find_text("venule.$name") is .Some(text) { text.to_owned() } else { "" })) }
+    out
+}
+
+/// first = which of `WORDS`, anchor = where the word is in `bytes`, count = how long it is.
+const NOTE_WORD: u64 = 0xB1000000_3064D000u64
+
+/// Leaves the words that are needed while drawing.
+fn note_words<Msg>(mut v: ui.View<Msg>, l: Languages) {
+    for i in 0u64..l.words.len() {
+        let (name, text) = l.words[i]
+        if text.is_empty() || !(name == "back" || name == "close" || name == "long_press" || name == "double_tap") { continue }
+        v.decl.lists.push(ui.ListAt { first: i, end: NOTE_WORD, anchor: v.decl.bytes.len(), top: 0.0, sticky: .None, count: text.len() })
+        let bytes = std.bytes.of_str(text)
+        v.decl.bytes.push_bytes(bytes.view_of())
+    }
+}
+
+/// What the framework says for `name` in the app's language, or else in English.
+fn word<Msg>(v: ui.View<Msg>, name: str, english: str) -> str { word_in(v.decl, name, english) }
+
+fn word_in(d: ui.engine.Decl, name: str, english: str) -> str {
+    for note in d.lists {
+        if note.end == NOTE_WORD && WORDS[note.first] == name { return std.text.from_utf8_lossy(d.bytes.view_of()[note.anchor..note.anchor + note.count]) }
+    }
+    english.clone()
 }
 
 /// Shows what there is rather than nothing.
@@ -953,22 +1021,24 @@ pub fn found_reply(reply: Reply) -> Result<Vec<Found>, str> {
 
 // ---- Right to left --------------------------------------------------------------------------------
 //
-// Letters of Arabic, Hebrew and the like are joined and ordered by the phone wherever they are drawn. Where
-// things are on the screen is up to the app: `ui` always counts from the left. These turn a screen around.
-
-/// The side a single line of text starts at, for a font: `ui.Font.aligned(17.0, 0u8, l.text_side())` in a box that
-/// is wider than the text. Leave a paragraph that wraps at `.Left`: both phones start Arabic and Hebrew ones on the
-/// right by themselves, and the iOS renderer moves one that isn't `.Left` out of its box.
-pub fn Languages.text_side(l: Languages) -> ui.TextAlign { if l.right_to_left { .Right } else { .Left } }
-
-/// The side the things in a column start at, for `ui.Box.align`.
-pub fn Languages.start_side(l: Languages) -> ui.Align { if l.right_to_left { .End } else { .Start } }
+// Letters of Arabic, Hebrew and the like are joined and ordered by the phone wherever they are drawn. Whole screens
+// are turned around by mirror.blood, for an app that has `language` in its MobileApp. Such an app needs only the two
+// symbols here, because symbols aren't turned over.
 
 /// The symbol that points back to where the reader came from, for `system_symbol`.
 pub fn Languages.back_symbol(l: Languages) -> str { if l.right_to_left { "chevron.right" } else { "chevron.left" } }
 
 /// The symbol that points on to what comes next, such as at the end of a row that opens something.
 pub fn Languages.forward_symbol(l: Languages) -> str { if l.right_to_left { "chevron.left" } else { "chevron.right" } }
+
+// The rest is for an app without `language`, which turns only parts of a screen. Together they would turn those back.
+
+/// The side a line of text starts at, for a font: `ui.Font.aligned(17.0, 0u8, l.text_side())` in a box that is wider
+/// than the text.
+pub fn Languages.text_side(l: Languages) -> ui.TextAlign { if l.right_to_left { .Right } else { .Left } }
+
+/// The side the things in a column start at, for `ui.Box.align`.
+pub fn Languages.start_side(l: Languages) -> ui.Align { if l.right_to_left { .End } else { .Start } }
 
 /// A box with its left and right exchanged in a language written from right to left.
 pub fn Languages.turned(l: Languages, b: ui.Box) -> ui.Box {
@@ -1007,6 +1077,7 @@ pub fn read_languages(folder: str, language: str, main: str) -> Languages needs 
             .Err(problem) => { out.problem = problem.clone() }
         }
     }
+    out.words = out.own_words()
     out
 }
 
@@ -1044,10 +1115,15 @@ pub fn check_languages(folder: str, main: str, source: str) -> Vec<str> needs { 
         // A regional file falls back to a wider one, which has to have everything.
         if files_for(texts.tag, files, texts.tag).len() == 1u64 {
             for (key, plural) in main_keys {
-                if !keys.contains((key.clone(), plural)) { problems.push("${texts.tag}.json has no \"$key\"") }
+                if !key.starts_with("venule.") && !keys.contains((key.clone(), plural)) { problems.push("${texts.tag}.json has no \"$key\"") }
             }
         }
         for (key, plural) in keys {
+            if key.starts_with("venule.") {
+                // The framework uses these, and not every language has to have them.
+                if !is_word(cut(key, 7u64, key.len())) { problems.push("${texts.tag}.json has \"$key\", which the framework doesn't say") }
+                continue
+            }
             if !main_keys.contains((key.clone(), plural)) { problems.push("${texts.tag}.json has \"$key\", which $main.json doesn't"); continue }
             let of_main = value_names(main_texts[0u64], key, plural)
             let own = value_names(texts, key, plural)
@@ -1073,7 +1149,7 @@ pub fn check_languages(folder: str, main: str, source: str) -> Vec<str> needs { 
         for (other, _plural) in main_keys { if other == key { known = true } }
         if !known { problems.push("the app uses \"$key\", which $main.json doesn't have") }
     }
-    for (key, _plural) in main_keys { if !is_used(key, used, code) { problems.push("$main.json has \"$key\", which the app doesn't use") } }
+    for (key, _plural) in main_keys { if !key.starts_with("venule.") && !is_used(key, used, code) { problems.push("$main.json has \"$key\", which the app doesn't use") } }
     problems
 }
 

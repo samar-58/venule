@@ -52,9 +52,11 @@ priv fn clip<Msg>(mut v: ui.View<Msg>) {
     v.decl.style[node] = v.decl.intern_style(ui.engine.NO_SLOT, ui.Style { clip_children: true, ..style })
 }
 
-/// A list of `count` items side by side, each `width` points wide. Only those near the screen exist.
+/// A list of `count` items side by side, each `width` points wide, and wider when the phone's text is larger. Only
+/// those near the screen exist.
 pub fn columns<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, count: u64, width: f32, item: |mut ui.View<Msg>, u64| -> ()) {
     let strip = v.scope_id().child(key).bits
+    let width = width * growth(v)
     let from = noted_offset(v.decl.lists, strip) - AHEAD
     let first = index_at(from, width, count)
     let end = index_at(from + v.vp().w + AHEAD * 2.0 + width, width, count)
@@ -104,13 +106,15 @@ pub fn pages<Msg>(
     v.end(move outer)
 }
 
-/// A row that a finger can pull aside, showing what `behind` draws in the last `width` points under it.
+/// A row that a finger can pull aside, showing what `behind` draws in the last `width` points under it, or more
+/// when the phone's text is larger.
 /// `front` should fill the row and have a background. Only one row is open at a time, and touching
 /// anything else closes it.
 pub fn swipe_row<Msg>(
     mut v: ui.View<Msg>, key: str, b: ui.Box, width: f32, behind: |mut ui.View<Msg>| -> (), front: |mut ui.View<Msg>| -> (),
 ) {
     let strip = v.scope_id().child(key).bits
+    let width = width * growth(v)
     leave(mut v, NOTE_STRIP, strip, 0u64, width, ROW, 0u64)
     let outer = v.open_stack(key, b)
     clip(mut v)

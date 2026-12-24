@@ -1,0 +1,227 @@
+/// Whole screens turned around for Arabic, Hebrew and the other languages written from right to left. An app that
+/// follows the person's language (languages.blood) needs one line in its MobileApp:
+///
+///     fn language(s: App) -> Option<view venule.Languages> { .Some(s.languages) }
+///
+/// It goes on drawing from the left as always: read "left" as where a line begins. Only when a frame is done is all
+/// of it turned around, and fingers are turned back before anything else sees them. So rows, grids, lists, pages,
+/// swipes, the slide of a new screen and everything the app measures are right without a thought.
+///
+/// Pictures, video, symbols and what a canvas draws change places, but are not turned over themselves. A symbol that
+/// points on or back is one of two: `s.languages.forward_symbol()` and `back_symbol()`. What reads the same
+/// everywhere, such as the keys for a phone number or the buttons of a player, keeps its order with
+///
+///     v.row("keys", ...) { ... }
+///     venule.keep_left_to_right(mut v) // After the box.
+namespace venule
+
+/// Notes left in a frame's declaration, like the ones in rows.blood.
+const NOTE_TURNED: u64 = 0xB1000000_7EA2ED00u64
+/// first = a box in which left stays left.
+const NOTE_KEPT: u64 = 0xB1000000_4E970000u64
+
+/// Whether the app is drawn for a language written from right to left, for the little that has to know.
+pub fn right_to_left<Msg>(v: ui.View<Msg>) -> bool {
+    for at in v.decl.lists { if at.end == NOTE_TURNED { return true } }
+    false
+}
+
+/// Keeps what is in the box drawn last in its order from left to right.
+pub fn keep_left_to_right<Msg>(mut v: ui.View<Msg>) {
+    if !right_to_left(v) { return }
+    let box = drawn_last(v)
+    v.decl.lists.push(ui.ListAt { first: box.bits, end: NOTE_KEPT, anchor: 0u64, top: 0.0, sticky: .None, count: 0u64 })
+}
+
+/// Tells what is about to be drawn which language the app is in.
+pub fn note_language<Msg>(mut v: ui.View<Msg>, l: Languages) {
+    if l.right_to_left { v.decl.lists.push(ui.ListAt { first: 0u64, end: NOTE_TURNED, anchor: 0u64, top: 0.0, sticky: .None, count: 0u64 }) }
+    note_words(mut v, l)
+}
+
+/// The same edges for an app that draws from the left.
+fn turned_insets(p: ui.Insets) -> ui.Insets { ui.Insets { left: p.right, right: p.left, ..p } }
+
+/// A rectangle's place on a screen `width` points wide that is turned around. No clip stays none.
+priv fn turned_rect(at: ui.Rect, width: f32) -> ui.Rect {
+    if at == ui.Rect.zero() { at } else { ui.Rect { x: width - at.x - at.w, ..at } }
+}
+
+/// What a pointer did, as the app that draws from the left sees it.
+pub fn turned_event<Msg>(w: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> ui.engine.HostEvent {
+    if ev.kind == ui.engine.EV_SCROLL { return ui.engine.HostEvent { a: 0 - ev.a, ..ev } }
+    // Android's Back gesture says how far it has gone, which is as far on this side.
+    let placed = (ev.kind == EV_TOUCH && (ev.mods & TOUCH_BACK) == 0u32) || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
+        || (ev.kind == ui.engine.EV_MOVE && (ev.a >= 0 || ev.b >= 0)) // One that has left is at -1, -1.
+    if placed { ui.engine.HostEvent { a: (w.slab.v.vw * 16.0).to_i32() - ev.a, ..ev } } else { ev }
+}
+
+/// The box around a node in which left stays left, if there is one.
+priv fn kept_around<Msg>(w: ui.Scene<Msg>, node: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    for note in w.slab.v.decl.lists {
+        if note.end != NOTE_KEPT { continue }
+        let .Some(box) = w.slab.v.decl.find(ui.Id { bits: note.first }) else { continue }
+        // Of two in each other, the outer one has turned the inner one back already.
+        if box.to_u64() < node && node < w.slab.v.decl.end[box.to_u64()].to_u64() && (found is .None || (found ?? 0u64) > box.to_u64()) { found = .Some(box.to_u64()) }
+    }
+    found
+}
+
+/// Where something that belongs to `node` is on the screen.
+pub fn on_screen<Msg>(w: ui.Scene<Msg>, node: u64, at: ui.Rect) -> ui.Rect {
+    if !right_to_left(w.slab.v) { return at }
+    let width = w.slab.v.vw
+    let .Some(box) = kept_around(w, node) else { return turned_rect(at, width) }
+    let around = w.slab.shown.presented[box]
+    ui.Rect { x: at.x + turned_rect(around, width).x - around.x, ..at }
+}
+
+/// If a point is in a box where left stays left, what `x` has to be taken from to be right in there: the box's two
+/// edges together. A canvas that handles fingers itself is such a box, because its drawing isn't turned over.
+fn kept_at<Msg>(w: ui.Scene<Msg>, x: f32, y: f32) -> Option<f32> {
+    let d = w.slab.v.decl
+    if !right_to_left(w.slab.v) { return .None }
+    for note in d.lists { if note.end == NOTE_KEPT && is_at(w, note.first, x, y) { return edges(w, note.first) } }
+    for canvas in d.canvases {
+        let i = canvas.node.to_u64()
+        if (d.msg[i] is .Some(_) || ui.engine.is_draggable_node(d, i) || ui.engine.is_input_handler_node(d, i)) && is_at(w, d.id[i].bits, x, y) { return edges(w, d.id[i].bits) }
+    }
+    .None
+}
+
+priv fn edges<Msg>(w: ui.Scene<Msg>, id: u64) -> Option<f32> {
+    if rect_of(w, id) is .Some(at) { .Some(at.x * 2.0 + at.w) } else { .None }
+}
+
+/// Whether an element is in a box where left stays left.
+fn is_kept<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    if w.slab.v.decl.find(id) is .Some(node) { kept_around(w, node.to_u64()) is .Some(_) } else { false }
+}
+
+/// The last frame while it is turned around, and where everything was before.
+pub struct Turned {
+    priv presented: Vec<ui.Rect> = []
+    priv clip: Vec<ui.Rect> = []
+    /// The boxes in which left stays left: their node, and the end of what is in them.
+    priv kept: Vec<(u64, u64)> = []
+}
+
+pub fn Turned.new() -> Turned { Turned {} }
+
+/// Turns what the last frame shows around, until `back`. In between `ui` must not be asked for anything.
+pub fn Turned.turn<Msg>(mut t: Turned, mut w: ui.Scene<Msg>) {
+    let width = w.slab.v.vw
+    let n = w.slab.shown.presented.len()
+    t.presented.clear()
+    t.clip.clear()
+    t.kept.clear()
+    for note in w.slab.v.decl.lists {
+        if note.end == NOTE_KEPT && w.slab.v.decl.find(ui.Id { bits: note.first }) is .Some(box) { t.kept.push((box.to_u64(), w.slab.v.decl.end[box.to_u64()].to_u64())) }
+    }
+    let kept = 0u64
+    let kept_end = 0u64
+    for i in 0u64..n {
+        let at = w.slab.shown.presented[i]
+        let clip = w.slab.shown.clip[i]
+        if i >= kept_end {
+            t.presented.push(turned_rect(at, width))
+            t.clip.push(turned_rect(clip, width))
+            for (box, end) in t.kept { if box == i { kept = i; kept_end = end } }
+            continue
+        }
+        let by = t.presented[kept].x - w.slab.shown.presented[kept].x
+        t.presented.push(ui.Rect { x: at.x + by, ..at })
+        // It is cut off by what is around the box, by something in it, or both.
+        t.clip.push(if clip == w.slab.shown.clip[kept] { t.clip[kept] } else { ui.engine.clip_to(t.clip[kept], ui.Rect { x: clip.x + by, ..clip }) })
+    }
+    t.turn_looks(mut w)
+    std.mem.swap(mut w.slab.shown.presented, mut t.presented)
+    std.mem.swap(mut w.slab.shown.clip, mut t.clip)
+}
+
+/// Puts back what `turn` has turned.
+pub fn Turned.back<Msg>(mut t: Turned, mut w: ui.Scene<Msg>) {
+    std.mem.swap(mut w.slab.shown.presented, mut t.presented)
+    std.mem.swap(mut w.slab.shown.clip, mut t.clip)
+    t.turn_looks(mut w)
+}
+
+/// Exchanges left and right in how everything looks. Doing it twice changes nothing.
+priv fn Turned.turn_looks<Msg>(t: Turned, mut w: ui.Scene<Msg>) {
+    let live = w.slab.v.decl.len()
+    let kept_end = 0u64
+    for i in 0u64..w.slab.shown.style.len() {
+        if i < kept_end { continue }
+        for (box, end) in t.kept { if box == i { kept_end = end } }
+        let st = w.slab.shown.style[i]
+        if w.slab.shown.kind[i] is .Text | .Button {
+            // What has left the screen and fades out still has the side it was given while it was there.
+            let side = st.text_align ?? (if i < live { w.slab.v.decl.font[i].align } else { .Center })
+            w.slab.shown.style[i].text_align = .Some(match side { .Left => .Right, .Center => .Center, .Right => .Left })
+            if st.pad.left != st.pad.right { w.slab.shown.style[i].pad = turned_insets(st.pad) }
+        }
+        if st.radii is .Some(r) { w.slab.shown.style[i].radii = .Some(ui.CornerRadii { tl: r.tr, tr: r.tl, br: r.bl, bl: r.br }) }
+        if st.gradient is .Some(g) && !g.vertical { w.slab.shown.style[i].gradient = .Some(ui.Gradient { from: g.to, to: g.from, ..g }) }
+        if i < w.slab.shown.clip_radii.len() {
+            let r = w.slab.shown.clip_radii[i]
+            if r[0u64] != r[1u64] || r[2u64] != r[3u64] { w.slab.shown.clip_radii[i] = [r[1u64], r[0u64], r[3u64], r[2u64]] }
+        }
+    }
+}
+
+/// What `ui.ios.Surface.frame` does, for a screen that is turned around: everything up to the finished frame as
+/// usual, and then this turns it before it is made into what the GPU draws.
+pub fn show_turned<A: ui.App<Msg>, Msg>(mut s: ui.ios.Surface<Msg>, app: A, handle: u64, mut t: Turned) needs { ui.WindowHost } {
+    let text = ui.engine.HostText { handle }
+    let _ = s.shell.swap_defer_encode(true)
+    let kind = s.window.step_host_text(app, mut s.shell, text)
+    if !(kind is .Idle | .Paint) && shorten_scrolls(mut s.window) {
+        s.window.pending = .Paint
+        let _ = s.window.step_host_text(app, mut s.shell, text)
+    }
+    let _ = s.shell.swap_defer_encode(false)
+    if kind is .Idle { return }
+
+    t.turn(mut s.window)
+    place_canvases(mut s.window)
+    s.shell.core.encode(s.window.slab.v.decl, s.window.slab.shown, kind)
+    t.back(mut s.window)
+
+    // The phones take this as news that there is something new to read, and ask for it: see accessible.blood.
+    let _ = ui.WindowHost.a11y_update(handle, [], [], [], s.window.eph.focus.bits, 0u64)
+    s.shell.core.sync_moving_run_loose(s.window.wants_frame_now())
+    let fb = s.shell.core.fb
+    let bytes: [u8] = if fb.text.len() > 0u64 { fb.text.view_of() } else { s.window.slab.v.decl.bytes.view_of() }
+    let _ = ui.WindowHost.present_frame(handle, fb.quads.view_of(), fb.tris.view_of(), fb.icons.view_of(), fb.runs.view_of(), bytes,
+        fb.strokes.view_of(), fb.images.view_of(), fb.clips.view_of(), 0u64, 0u64)
+    s.shell.core.restore_auto_loose()
+}
+
+/// Works out again what canvases, web pages and videos show, now that they are elsewhere. What a canvas drew past
+/// the edge of a list depends on which edge that is.
+fn place_canvases<Msg>(mut w: ui.Scene<Msg>) {
+    w.slab.shown.live.clear()
+    w.slab.shown.lives.clear()
+    w.slab.shown.clips.clear()
+    w.slab.shown.clip_slot_radii.clear()
+    w.slab.shown.tris.clear()
+    w.slab.shown.tri_nodes.clear()
+    w.slab.shown.surfaces.clear()
+    ui.engine.paint_live(w.slab.v.decl, w.now_ns, mut w.slab.shown)
+    ui.engine.collect_surfaces(w.slab.v.decl, mut w.slab.shown)
+    ui.engine.resolve_tris(w.slab.v.decl, mut w.slab.shown)
+}
+
+/// Brings lists back that are scrolled further than they still go, as after the phone was turned.
+priv fn shorten_scrolls<Msg>(mut w: ui.Scene<Msg>) -> bool {
+    let moved = false
+    for hit in w.slab.out.hits {
+        if !(hit.kind is .Scroll) || !(w.eph.scroll_of(hit.id) > 0.0) { continue }
+        let i = hit.node.to_u64()
+        let height = ui.engine.scroll_viewport_h(w.slab.v.decl, i, w.slab.laid.target[i])
+        let most = if height > 0.0 { ui.nonneg_f32(ui.engine.content_h_laid(w.slab.v.decl, i, w.slab.laid.target) - height) } else { 0.0 }
+        if w.eph.scroll_by(hit.id, 0.0, most, w.now_ns) { moved = true }
+    }
+    moved
+}

@@ -363,7 +363,8 @@ pub fn place_typing<Msg>(handle: u64, w: ui.Scene<Msg>, mut t: Typing, theme: ui
         let at = w.slab.shown.presented[node]
         let clip = w.slab.shown.clip[node]
         let part = if clip == ui.Rect.zero() { at } else { ui.engine.clip_to(clip, at) }
-        let pad = style.pad
+        let seen = w.slab.shown.style[node] // Turned around where the language is: see mirror.blood.
+        let pad = seen.pad
         let left = if pad.specified { pad.left } else { ui.engine.BUTTON_PAD_X }
         let right = if pad.specified { pad.right } else { ui.engine.BUTTON_PAD_X }
         let area = noted(decl.lists, field.id.bits, NOTE_AREA) is .Some(_)
@@ -379,7 +380,7 @@ pub fn place_typing<Msg>(handle: u64, w: ui.Scene<Msg>, mut t: Typing, theme: ui
             ink.r, ink.g, ink.b, ink.a, caret.r, caret.g, caret.b, caret.a, hint_alpha(ink),
         ] { out.push_u32_le(std.f32.to_bits(n)) }
         out.push_u32_le(font.face.to_u32())
-        out.push_u32_le(match style.text_align ?? font.align { .Left => 0u32, .Center => 1u32, .Right => 2u32 })
+        out.push_u32_le(match seen.text_align ?? font.align { .Left => 0u32, .Center => 1u32, .Right => 2u32 })
         out.push_u32_le(kind.to_u32())
         out.push_u32_le(if area { 1u32 } else { 0u32 })
         let placed = std.bytes.Bytes.into_vec(move out)
