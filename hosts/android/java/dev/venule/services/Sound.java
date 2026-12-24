@@ -156,12 +156,8 @@ public final class Sound {
     private static void updateMediaService() {
         PlayerSession bg = activeBackgroundPlayer();
         if (bg == null) {
-            PlaybackService svc = activeService;
-            if (svc != null) {
-                svc.shutdown();
-            } else if (appContext != null) {
-                try { appContext.stopService(new Intent(appContext, PlaybackService.class)); } catch (Exception ignored) {}
-            }
+            // Android ends an app that stops a service before it showed its notification. One still starting stops itself then.
+            if (activeService != null) activeService.shutdown();
             return;
         }
         PlaybackService svc = activeService;
@@ -631,7 +627,6 @@ public final class Sound {
         @Override
         public void onCreate() {
             super.onCreate();
-            activeService = this;
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) {
                 NotificationChannel ch = new NotificationChannel(MEDIA_CHANNEL, "Media playback", NotificationManager.IMPORTANCE_LOW);
@@ -666,6 +661,7 @@ public final class Sound {
             } else {
                 startForeground(MEDIA_NOTIFICATION_ID, notif);
             }
+            activeService = this;
             if (bg != null) syncMediaSession(bg);
             else shutdown();
             return START_NOT_STICKY;

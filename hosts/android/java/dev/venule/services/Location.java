@@ -35,7 +35,6 @@ public final class Location {
 
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final List<BackgroundWatcher> bgWatchers = new ArrayList<>();
-    private static Context bgAppContext;
     private static String bgTitle = "Location active";
     private static String bgText = "Tracking location in the background";
     private static TrackingService activeService;
@@ -94,7 +93,6 @@ public final class Location {
 
         LocationListener listener = new Listener(fix -> call.send(describe(fix)));
         BackgroundWatcher watcher = new BackgroundWatcher(manager, listener);
-        bgAppContext = app;
         bgTitle = title;
         bgText = text;
         bgWatchers.add(watcher);
@@ -133,12 +131,8 @@ public final class Location {
     }
 
     private static void stopTrackingService() {
-        TrackingService svc = activeService;
-        if (svc != null) {
-            svc.stopTracking();
-        } else if (bgAppContext != null) {
-            try { bgAppContext.stopService(new Intent(bgAppContext, TrackingService.class)); } catch (Exception ignored) {}
-        }
+        // Android ends an app that stops a service before it showed its notification. One still starting stops itself then.
+        if (activeService != null) activeService.stopTracking();
     }
 
     private static String checkBackgroundManifest(Context app) {
@@ -175,12 +169,6 @@ public final class Location {
     /** Foreground service keeping GPS updates active in the background with a visible indicator. */
     public static final class TrackingService extends Service {
         @Override
-        public void onCreate() {
-            super.onCreate();
-            activeService = this;
-        }
-
-        @Override
         public int onStartCommand(Intent intent, int flags, int startId) {
             String title = intent != null && intent.getStringExtra(EXTRA_TITLE) != null
                 ? intent.getStringExtra(EXTRA_TITLE) : bgTitle;
@@ -192,6 +180,7 @@ public final class Location {
             } else {
                 startForeground(BG_NOTIFICATION_ID, notification);
             }
+            activeService = this;
             if (bgWatchers.isEmpty()) stopTracking();
             return START_NOT_STICKY;
         }
