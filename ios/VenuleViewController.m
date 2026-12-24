@@ -107,7 +107,7 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) PhoneTyping *typing;
 @property(nonatomic) BOOL handlesBack, newApp;
 @property(nonatomic) BOOL light; // The app is drawn in light mode.
-@property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies that arrived while suspended.
+@property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies and typed text that arrived while paused.
 @property(nonatomic) BOOL wasSuspended;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic, weak) UITouch *secondFinger; // For making pictures larger.
@@ -526,9 +526,18 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [self send:Resize mods:0 a:fixed(size.width) b:fixed(size.height) text:nil];
     if (_wasSuspended) [self send:PhoneForeground mods:0 a:0 b:0 text:nil];
     _wasSuspended = NO;
+    [self deliverWaiting];
+}
+
+/// Whether the app can't be told anything yet: `layoutSubviews` first has to tell it that it is back.
+- (BOOL)paused { return _suspended || _wasSuspended || !_renderer; }
+
+/// Tells the app everything that arrived while it was paused, in the order it came.
+- (void)deliverWaiting {
+    if (self.paused) return;
     NSArray<void (^)(void)> *waiting = [_waiting copy];
     [_waiting removeAllObjects];
-    for (void (^reply)(void) in waiting) reply();
+    for (void (^tell)(void) in waiting) tell();
 }
 
 /// The app's fonts, from assets/fonts. A name such as 16-Inter.ttf makes it face 16.
@@ -548,7 +557,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 
 - (void)deliverReply:(uint32_t)request state:(PhoneState)state bytes:(NSData *)bytes {
-    if (_suspended || !_renderer) {
+    if (self.paused) {
         __weak VenuleSurface *weakSelf = self;
         [_waiting addObject:^{ [weakSelf deliverReply:request state:state bytes:bytes]; }];
         return;
