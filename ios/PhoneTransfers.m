@@ -494,6 +494,13 @@ static const uint64_t kMaxPersistedUploadResponse = 65536ull;
     if (data) [data writeToURL:[self indexURL] atomically:YES];
 }
 
+/// The record of a task, or nil once its id has been used again for another transfer.
+- (NSMutableDictionary<NSString *, id> *)recordOf:(NSURLSessionTask *)task {
+    NSMutableDictionary<NSString *, id> *rec = task.taskDescription.length ? _records[task.taskDescription] : nil;
+    NSNumber *own = rec[@"task"]; // Missing in one an earlier version of the app started.
+    return !own || own.unsignedIntegerValue == task.taskIdentifier ? rec : nil;
+}
+
 - (NSURLSession *)ensureSessionLocked {
     if (_session) return _session;
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration backgroundSessionConfigurationWithIdentifier:[self sessionIdentifier]];
@@ -576,7 +583,7 @@ static const uint64_t kMaxPersistedUploadResponse = 65536ull;
         [self->_queue addOperationWithBlock:^{
             NSMutableSet<NSString *> *live = [NSMutableSet set];
             for (NSURLSessionTask *t in tasks) {
-                if (t.taskDescription.length) [live addObject:t.taskDescription];
+                if ([self recordOf:t]) [live addObject:t.taskDescription];
             }
             NSTimeInterval now = NSDate.date.timeIntervalSince1970;
             BOOL changed = NO;
@@ -639,12 +646,12 @@ static const uint64_t kMaxPersistedUploadResponse = 65536ull;
             @"totalBytes": @(-1),
             @"createdAt": @(NSDate.date.timeIntervalSince1970),
         } mutableCopy];
-        self->_records[tid] = rec;
-        [self saveIndexLocked];
-
         NSURLSession *session = [self ensureSessionLocked];
         NSURLSessionDownloadTask *task = [session downloadTaskWithRequest:req];
         task.taskDescription = tid;
+        rec[@"task"] = @(task.taskIdentifier);
+        self->_records[tid] = rec;
+        [self saveIndexLocked];
         [task resume];
 
         [self notifyWatchersLocked:rec];
@@ -708,13 +715,13 @@ static const uint64_t kMaxPersistedUploadResponse = 65536ull;
             @"totalBytes": @((long long)fileSize),
             @"createdAt": @(NSDate.date.timeIntervalSince1970),
         } mutableCopy];
-        self->_records[tid] = rec;
-        self->_uploadBuffers[tid] = [NSMutableData data];
-        [self saveIndexLocked];
-
         NSURLSession *session = [self ensureSessionLocked];
         NSURLSessionUploadTask *task = [session uploadTaskWithRequest:req fromFile:staged];
         task.taskDescription = tid;
+        rec[@"task"] = @(task.taskIdentifier);
+        self->_records[tid] = rec;
+        self->_uploadBuffers[tid] = [NSMutableData data];
+        [self saveIndexLocked];
         [task resume];
 
         [self notifyWatchersLocked:rec];
@@ -785,6 +792,7 @@ static const uint64_t kMaxPersistedUploadResponse = 65536ull;
             return;
         }
         rec[@"state"] = @"cancelled";
+        NSNumber *own = rec[@"task"]; // The app may start another with this id before the tasks are listed.
         [self->_uploadBuffers removeObjectForKey:tid];
         [NSFileManager.defaultManager removeItemAtURL:[self stagedUploadURLForId:tid] error:nil];
         [self saveIndexLocked];
@@ -792,7 +800,7 @@ static const uint64_t kMaxPersistedUploadResponse = 65536ull;
         if (self->_session) {
             [self->_session getAllTasksWithCompletionHandler:^(NSArray<__kindof NSURLSessionTask *> *tasks) {
                 for (NSURLSessionTask *t in tasks) {
-                    if ([t.taskDescription isEqualToString:tid]) [t cancel];
+                    if ([t.taskDescription isEqualToString:tid] && (!own || own.unsignedIntegerValue == t.taskIdentifier)) [t cancel];
                 }
             }];
         }
@@ -839,8 +847,7 @@ static const uint64_t kMaxPersistedUploadResponse = 65536ull;
 totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite {
     (void)session; (void)bytesWritten;
     NSString *tid = downloadTask.taskDescription;
-    if (!tid.length) return;
-    NSMutableDictionary *rec = _records[tid];
+    NSMutableDictionary *rec = [self recordOf:downloadTask];
     if (!rec || [rec[@"state"] isEqualToString:@"cancelled"]) return;
     uint64_t maxBytes = [rec[@"maxBytes"] unsignedLongLongValue];
     if (maxBytes > 0 && ((totalBytesExpectedToWrite > 0 && (uint64_t)totalBytesExpectedToWrite > maxBytes) ||
@@ -866,9 +873,7 @@ totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite {
       downloadTask:(NSURLSessionDownloadTask *)downloadTask
 didFinishDownloadingToURL:(NSURL *)location {
     (void)session;
-    NSString *tid = downloadTask.taskDescription;
-    if (!tid.length) return;
-    NSMutableDictionary *rec = _records[tid];
+    NSMutableDictionary *rec = [self recordOf:downloadTask];
     if (!rec || [rec[@"state"] isEqualToString:@"cancelled"] || [rec[@"state"] isEqualToString:@"failed"]) return;
 
     NSHTTPURLResponse *http = (NSHTTPURLResponse *)downloadTask.response;
@@ -923,8 +928,7 @@ didFinishDownloadingToURL:(NSURL *)location {
 totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
     (void)session; (void)bytesSent;
     NSString *tid = task.taskDescription;
-    if (!tid.length) return;
-    NSMutableDictionary *rec = _records[tid];
+    NSMutableDictionary *rec = [self recordOf:task];
     if (!rec || ![rec[@"kind"] isEqualToString:@"upload"] || [rec[@"state"] isEqualToString:@"cancelled"]) return;
     rec[@"state"] = @"running";
     rec[@"doneBytes"] = @(totalBytesSent);
@@ -940,8 +944,7 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
     (void)session;
     NSString *tid = dataTask.taskDescription;
-    if (!tid.length) return;
-    NSMutableDictionary *rec = _records[tid];
+    NSMutableDictionary *rec = [self recordOf:dataTask];
     if (!rec || ![rec[@"kind"] isEqualToString:@"upload"]) return;
     uint64_t limit = [rec[@"maxBody"] unsignedLongLongValue];
     if (limit == 0 || limit > kMaxPersistedUploadResponse) limit = kMaxPersistedUploadResponse;
@@ -959,13 +962,12 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     (void)session;
     NSString *tid = task.taskDescription;
-    if (!tid.length) return;
-    NSMutableDictionary *rec = _records[tid];
+    NSMutableDictionary *rec = [self recordOf:task];
+    if (!rec) return;
     NSData *respBody = _uploadBuffers[tid];
     [_uploadBuffers removeObjectForKey:tid];
     [_lastProgressAt removeObjectForKey:tid];
     [NSFileManager.defaultManager removeItemAtURL:[self stagedUploadURLForId:tid] error:nil];
-    if (!rec) return;
 
     NSString *curState = rec[@"state"];
     if ([curState isEqualToString:@"cancelled"]) {
