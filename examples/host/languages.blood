@@ -1,0 +1,1152 @@
+/// An app in the person's own language: texts from one file per language, numbers and money the way they are
+/// written there, and letters, order and search that follow the language. Dates and times are in clock.blood.
+///
+/// Put a file for each language in `assets/languages`, such as en.json, pt.json and pt-BR.json. A regional file
+/// only needs what is different there. Give the ones a count changes as the plural forms the language has:
+///
+///     { "greeting": "Hello {name}", "inbox": { "title": "Inbox", "unread": { "one": "{count} message", "other": "{count} messages" } } }
+///
+/// Keep a `Languages` in the app's state, start it when the app opens and pass it every reply:
+///
+///     s.languages.start(mut s.phone, "en")                                  // The language to fall back to.
+///     .Replied { reply } => { if s.languages.receive(mut s.phone, reply) { return } ... }
+///
+/// Everything else is a plain function to call while drawing:
+///
+///     s.languages.translate("inbox.title")
+///     s.languages.translate_with("greeting", [("name", s.name)])
+///     s.languages.translate_count("inbox.unread", s.unread, [])
+///     s.languages.money(1234.5, "EUR")
+///
+/// Native services (implemented in ios/PhoneLanguages.m and services/Languages.java):
+/// - `languages.watch`: args = [], body = []
+///   -> partial replies [developing, chosen, region, preferred, files, name of each file's language...],
+///      again whenever the person changes one of them
+///   developing: "true" in an app that isn't built for release
+///   chosen: the language chosen for this app, here or in the phone's settings, or ""
+///   region: where the person says they are, such as "BR", or ""
+///   preferred: the person's languages, best first; files: the names in assets/languages without ".json";
+///   both separated by spaces. The names are in the language itself, such as "Português".
+/// - `languages.choose`: args = [tag, or "" for the phone's own], body = [] -> ok []
+///   Saves it as the phone's settings do. `languages.watch` replies again.
+/// - `languages.load`: args = [tag, file...], body = []
+///   -> ok [zero, decimal, group, minus, least, number, percent, percent_sign, money, money_decimal, money_group,
+///      currency, sizes, then for each currency its code, sign and number of decimals], body = the files in turn
+///   Dates, numbers and the services below then follow `tag`.
+///   zero: the digit 0; least: "2" if a single digit before the first group is left ungrouped, otherwise "1"
+///   number, percent, money: Unicode number patterns, "positive;negative"; sizes: of the files, separated by spaces
+///   Currencies that are written as their code with two decimals are left out.
+/// - `languages.letters`: args = ["upper" | "lower", text...], body = [] -> ok [text...]
+/// - `languages.sort`: args = [text...], body = [] -> ok [the index of the first one, of the second...]
+/// - `languages.search`: args = [query, text...], body = [] -> ok [index, start, end, index, start, end...]
+///   for the texts that contain the query, whatever its accents and capitals; start and end count bytes
+namespace venule
+
+/// The six kinds of count that languages tell apart. English only has `One` and `Other`.
+@derive(Eq, Show, Copy)
+pub enum Plural {
+    Zero
+    One
+    Two
+    Few
+    Many
+    Other
+}
+
+/// A language the app has a file for.
+@derive(Eq, Show)
+pub struct Language {
+    /// The file's name, such as "pt-BR".
+    pub tag: str
+    /// Its name in the language itself, such as "Português (Brasil)", for a list to choose from.
+    pub name: str
+}
+
+/// The texts of one file. A key inside others is joined with dots, plural forms too.
+priv struct Texts {
+    tag: str
+    words: Map<str, str>
+}
+
+pub struct Languages {
+    /// The language the app is in: the name of one of its files, or without files the person's first language.
+    pub language: str = ""
+    /// Whether that language is written from right to left.
+    pub right_to_left: bool = false
+    /// Whether the texts are here. Until then, for a frame or two after a start, every text is empty.
+    pub ready: bool = false
+    /// What the person chose for this app, or "" while it follows the phone.
+    pub chosen: str = ""
+    /// Every language the app has a file for.
+    pub available: Vec<Language> = []
+    /// What is wrong with the files, if anything, such as "pt.json isn't valid JSON at byte 120".
+    pub problem: str = ""
+    priv main: str = ""
+    priv developing: bool = true
+    /// The language's own texts first, the main language's last.
+    priv texts: Vec<Texts> = []
+    priv style: NumberStyle = NumberStyle.english()
+    priv watching: u32 = 0u32
+    priv choosing: u32 = 0u32
+    priv loading: u32 = 0u32
+    /// What `loading` will bring.
+    priv next: str = ""
+    priv next_files: Vec<str> = []
+}
+
+pub fn Languages.new() -> Languages { Languages {} }
+
+/// Finds out the person's languages and loads the best of the app's. `main` is the file that has every text.
+pub fn Languages.start(mut l: Languages, mut p: Phone, main: str) {
+    l.main = main.clone()
+    l.watching = p.send("languages.watch", [], [])
+}
+
+/// Changes the app's language to that of one of its files, or with "" back to the phone's. The phone remembers it.
+/// The texts change a moment later, all at once.
+pub fn Languages.choose(mut l: Languages, mut p: Phone, tag: str) {
+    l.choosing = p.send("languages.choose", [tag.clone()], [])
+}
+
+/// Takes in a reply. False if it belongs to something else in the app.
+pub fn Languages.receive(mut l: Languages, mut p: Phone, reply: Reply) -> bool {
+    if reply.id == 0u32 { return false }
+    if reply.id == l.choosing { l.choosing = 0u32; return true }
+    if reply.id == l.watching {
+        if reply.ok && reply.values.len() >= 5u64 { l.look(mut p, reply.values) } else { l.give_up(reply) }
+        return true
+    }
+    if reply.id != l.loading { return false }
+    l.loading = 0u32
+    if reply.ok && reply.values.len() >= 13u64 { l.take_texts(reply) } else { l.give_up(reply) }
+    true
+}
+
+/// Shows what there is rather than nothing.
+priv fn Languages.give_up(mut l: Languages, reply: Reply) {
+    if !reply.ok { l.problem = reply.error() }
+    l.ready = true
+}
+
+priv fn Languages.look(mut l: Languages, mut p: Phone, values: Vec<str>) {
+    l.developing = values[0u64] == "true"
+    l.chosen = values[1u64].clone()
+    let files = words_of(values[4u64])
+    l.available = []
+    for i in 0u64..files.len() {
+        l.available.push(Language { tag: files[i].clone(), name: if 5u64 + i < values.len() { values[5u64 + i].clone() } else { files[i].clone() } })
+    }
+    let wanted: Vec<str> = []
+    if !l.chosen.is_empty() { wanted.push(l.chosen.clone()) }
+    wanted.append_move(words_of(values[3u64]))
+    let language = if files.is_empty() && !wanted.is_empty() { wanted[0u64].clone() } else { match_language(wanted, files, l.main) }
+
+    l.next_files = files_for(language, files, l.main)
+    let args: Vec<str> = [writing_tag(language, l.chosen, values[2u64])]
+    for file in l.next_files { args.push(file.clone()) }
+    l.next = move language
+    l.loading = p.send("languages.load", move args, [])
+}
+
+priv fn Languages.take_texts(mut l: Languages, reply: Reply) {
+    l.problem = ""
+    let sizes = words_of(reply.values[12u64])
+    let texts: Vec<Texts> = []
+    let at = 0u64
+    for i in 0u64..l.next_files.len() {
+        let size = if i < sizes.len() { std.num.parse_u64(sizes[i]) ?? 0u64 } else { 0u64 }
+        let end = std.num.min(at + size, reply.body.len())
+        match read_texts(l.next_files[i], reply.body.view_of()[at..end]) {
+            .Ok(file) => texts.push(file.clone())
+            .Err(problem) => { l.problem = problem.clone() }
+        }
+        at = end
+    }
+    l.texts = move texts
+    l.style = NumberStyle.from_reply(reply.values)
+    l.right_to_left = is_right_to_left(l.next)
+    l.language = l.next.clone()
+    l.ready = true
+}
+
+/// The bytes of `text` from `from` to `to`, as a text of its own.
+priv fn cut(text: str, from: u64, to: u64) -> str {
+    let out: str = ""
+    out.push(text[from..to])
+    out
+}
+
+priv fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in text.split(" ") { if !word.is_empty() { out.push(word.clone()) } }
+    out
+}
+
+// ---- Choosing a language --------------------------------------------------------------------------
+
+/// The parts of a language tag, such as "zh-Hant-TW".
+@derive(Eq, Show)
+priv struct Tag { language: str, script: str = "", country: str = "" }
+
+priv fn Tag.read(text: str) -> Tag {
+    let tag = Tag { language: "" }
+    for part in text.replace("_", "-").split("-") {
+        let size = part.len()
+        if tag.language.is_empty() {
+            let lower = change_ascii(part, false)
+            tag.language = match lower {
+                "iw" => "he"
+                "in" => "id"
+                "ji" => "yi"
+                "no" => "nb"
+                "tl" => "fil"
+                _ => lower.clone()
+            }
+        } else if size == 4u64 && tag.script.is_empty() && tag.country.is_empty() {
+            tag.script = "${change_ascii(part[0u64..1u64], true)}${change_ascii(part[1u64..], false)}"
+        } else if (size == 2u64 || size == 3u64) && tag.country.is_empty() {
+            tag.country = change_ascii(part, true)
+        } else {
+            break // Extensions, which say nothing about the texts.
+        }
+    }
+    tag
+}
+
+priv fn change_ascii(text: str, upper: bool) -> str {
+    let out: str = ""
+    for i in 0u64..text.len() {
+        let b = text.byte(i)
+        if b >= 128u8 { continue }
+        let from: u8 = if upper { 'a' } else { 'A' }
+        out.push_byte(if b >= from && b < from + 26u8 { b ^ 32u8 } else { b })
+    }
+    out
+}
+
+/// The script a language is written in where it has more than one and the tag doesn't say.
+priv fn Tag.full_script(t: Tag) -> str {
+    if !t.script.is_empty() { return t.script.clone() }
+    match t.language {
+        "zh" => if t.country == "TW" || t.country == "HK" || t.country == "MO" { "Hant" } else { "Hans" }
+        "yue" => if t.country == "CN" { "Hans" } else { "Hant" }
+        "sr" => if t.country == "ME" { "Latn" } else { "Cyrl" }
+        "pa" => if t.country == "PK" { "Arab" } else { "Guru" }
+        "uz" => if t.country == "AF" { "Arab" } else { "Latn" }
+        "az" => if t.country == "IR" { "Arab" } else { "Latn" }
+        "ku" => if t.country == "IQ" || t.country == "IR" { "Arab" } else { "Latn" }
+        _ => ""
+    }
+}
+
+/// How well a file suits a person who wants `t`: 0 not at all, 5 exactly.
+priv fn Tag.suits(t: Tag, file: Tag) -> u32 {
+    if t.language != file.language || t.full_script() != file.full_script() { return 0u32 }
+    if t.country == file.country { return 5u32 }
+    if file.country == region_group(t) { return 4u32 }
+    if file.country.is_empty() { return 3u32 }
+    // Another region's file is better than another language. Of those, the largest one.
+    let largest = match t.language {
+        "en" => "US"
+        "pt" => "BR"
+        "es" => "ES"
+        "fr" => "FR"
+        "de" => "DE"
+        _ => ""
+    }
+    if file.country == largest { 2u32 } else { 1u32 }
+}
+
+/// The region whose way of writing a region shares, if not the language's usual one.
+priv fn region_group(t: Tag) -> str {
+    match t.language {
+        "es" => match t.country {
+            "" | "ES" | "GQ" | "PH" | "EA" | "IC" => "-"
+            _ => "419"
+        }
+        "pt" => if t.country.is_empty() || t.country == "BR" { "-" } else { "PT" }
+        "en" => if t.country.is_empty() || t.country == "US" || t.country == "PH" { "-" } else { "GB" }
+        _ => "-"
+    }
+}
+
+/// The one of `files` for a person who wants `wanted`, best first, or `main` if none of them suits.
+pub fn match_language(wanted: Vec<str>, files: Vec<str>, main: str) -> str {
+    for want in wanted {
+        let tag = Tag.read(want)
+        let best = 0u32
+        let found: str = ""
+        for file in files {
+            let suits = tag.suits(Tag.read(file))
+            if suits > best {
+                best = suits
+                found = file.clone()
+            }
+        }
+        if best > 0u32 { return found }
+    }
+    main.clone()
+}
+
+/// The files to look a text up in, in turn: the language's own, those it falls back to, and the main one's.
+priv fn files_for(language: str, files: Vec<str>, main: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for start in [language.clone(), main.clone()] {
+        let tag = Tag.read(start)
+        for step in 0u64..4u64 {
+            let wider = match step {
+                0u64 => tag.clone()
+                1u64 => Tag { country: region_group(tag), ..tag.clone() }
+                2u64 => Tag { country: "", ..tag.clone() }
+                _ => Tag { language: tag.language.clone() }
+            }
+            for file in files {
+                let of = Tag.read(file)
+                if of.language == wider.language && of.country == wider.country && of.full_script() == tag.full_script() && !out.contains(file) {
+                    out.push(file.clone())
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What dates and numbers follow: the app's language as it is written where the person is. Somebody in Germany
+/// who reads an English app still expects German dates and amounts, unless they chose the English of a country.
+priv fn writing_tag(language: str, chosen: str, country: str) -> str {
+    let tag = Tag.read(language)
+    let choice = Tag.read(chosen)
+    let place: str = if choice.language == tag.language && !choice.country.is_empty() { choice.country.clone() }
+        else if !country.is_empty() { country.clone() } else { tag.country.clone() }
+    let out = tag.language.clone()
+    if !tag.script.is_empty() { out.push("-${tag.script}") }
+    if !place.is_empty() { out.push("-$place") }
+    out
+}
+
+/// Whether a language, such as "ar" or "he-IL", is written from right to left.
+pub fn is_right_to_left(language: str) -> bool {
+    let tag = Tag.read(language)
+    match tag.full_script() {
+        "Arab" | "Hebr" | "Thaa" | "Syrc" | "Nkoo" | "Adlm" | "Rohg" => true
+        "" => match tag.language {
+            "ar" | "arc" | "ars" | "arz" | "ary" | "bal" | "ckb" | "dv" | "fa" | "glk" | "he" | "ks" | "lrc" | "mzn" | "nqo" | "ps" | "rhg" | "sd"
+                | "syr" | "ug" | "ur" | "yi" => true
+            _ => false
+        }
+        _ => false
+    }
+}
+
+// ---- Texts ----------------------------------------------------------------------------------------
+
+priv fn read_texts(tag: str, bytes: [u8]) -> Result<Texts, str> {
+    let read = try std.json.Value.parse_bytes(bytes)
+    let value = match read {
+        .Ok(value) => value.clone()
+        .Err(bad) => { return .Err("${tag}.json isn't valid JSON at byte ${bad.at}") }
+    }
+    let texts = Texts { tag: tag.clone(), words: Map.new() }
+    if add_texts(mut texts.words, "", value) is .Some(key) { return .Err("${tag}.json: \"${key}\" has to be a text or a group of texts") }
+    .Ok(move texts)
+}
+
+/// Adds everything in `value` under `prefix`. Returns the key of something that isn't a text.
+priv fn add_texts(mut words: Map<str, str>, prefix: str, value: std.json.Value) -> Option<str> {
+    match value {
+        .Str { value: text } => { words.insert(prefix.clone(), text.clone()); .None }
+        .Object { keys, values } => {
+            for i in 0u64..keys.len() {
+                let key = if prefix.is_empty() { keys.get(i).clone() } else { "${prefix}.${keys.get(i)}" }
+                if add_texts(mut words, key, values.get(i)) is .Some(bad) { return .Some(bad.clone()) }
+            }
+            .None
+        }
+        _ => .Some(prefix.clone())
+    }
+}
+
+priv fn Languages.find_text(l: Languages, key: str) -> Option<view str> {
+    for texts in l.texts { if texts.words.get_view_str(key) is .Some(text) { return .Some(text) } }
+    .None
+}
+
+/// What to show for a key that no file has: something that stands out while developing, and never a crash.
+priv fn Languages.missing(l: Languages, key: str) -> str {
+    if !l.ready { "" } else if l.developing { "[${key}]" } else { key.clone() }
+}
+
+/// The text for `key`, in the app's language or else in the main one.
+pub fn Languages.translate(l: Languages, key: str) -> str {
+    if l.find_text(key) is .Some(text) { return text.to_owned() }
+    l.missing(key)
+}
+
+/// The text for `key`, with each "{name}" in it replaced by its value.
+pub fn Languages.translate_with(l: Languages, key: str, values: [(str, str)]) -> str {
+    if l.find_text(key) is .Some(text) { return fill(text, values, "") }
+    l.missing(key)
+}
+
+/// The form of `key` that goes with a count. "{count}" in it is the count as the language writes it.
+pub fn Languages.translate_count(l: Languages, key: str, count: i64, values: [(str, str)]) -> str {
+    l.translate_amount_of(key, whole_decimal(count), 0u64, values)
+}
+
+/// Like `translate_count` for an amount with `places` decimals, such as "1.5 hours".
+pub fn Languages.translate_amount(l: Languages, key: str, amount: f64, places: u64, values: [(str, str)]) -> str {
+    l.translate_amount_of(key, Decimal.from_float(amount).round(places), places, values)
+}
+
+priv fn Languages.translate_amount_of(l: Languages, key: str, amount: Decimal, places: u64, values: [(str, str)]) -> str {
+    // Each file is asked by the rules of its own language.
+    for texts in l.texts {
+        for form in [plural_of(texts.tag, amount, places), .Other] {
+            if texts.words.get_view_str("${key}.${form.name()}") is .Some(text) {
+                return fill(text, values, l.style.write(l.style.number, amount, places, l.style.decimal, l.style.group, ""))
+            }
+        }
+    }
+    l.missing(key)
+}
+
+/// Whether the app's language or its main one has a text for `key`.
+pub fn Languages.has_text(l: Languages, key: str) -> bool { l.find_text(key) is .Some(_) }
+
+priv fn fill(text: str, values: [(str, str)], count: str) -> str {
+    let out: str = ""
+    let at = 0u64
+    while at < text.len() {
+        let open = text.find_from("{", at) ?? text.len()
+        out.push(text[at..open])
+        if open == text.len() { break }
+        let close = text.find_from("}", open) ?? text.len()
+        let name: view str = text[open + 1u64..std.num.max(open + 1u64, close)]
+        let found = false
+        for (key, value) in values { if key == name && !found { out.push(value); found = true } }
+        if !found && name == "count" && !count.is_empty() { out.push(count); found = true }
+        if found { at = close + 1u64 } else { out.push("{"); at = open + 1u64 }
+    }
+    out
+}
+
+// ---- Plural forms ---------------------------------------------------------------------------------
+
+pub fn Plural.name(p: Plural) -> str {
+    match p {
+        .Zero => "zero"
+        .One => "one"
+        .Two => "two"
+        .Few => "few"
+        .Many => "many"
+        .Other => "other"
+    }
+}
+
+/// Which plural form `language` uses for a whole count.
+pub fn plural_for(language: str, count: i64) -> Plural { plural_of(language, whole_decimal(count), 0u64) }
+
+/// Which plural form `language` uses for an amount shown with `places` decimals.
+pub fn plural_for_amount(language: str, amount: f64, places: u64) -> Plural {
+    plural_of(language, Decimal.from_float(amount).round(places), places)
+}
+
+/// The rules for whole and decimal amounts of Unicode's CLDR, version 47. The names are theirs: `i` is the whole
+/// part, `v` how many decimals are shown, `f` those decimals as a number, and `t` the same without zeros at the end.
+priv fn plural_of(language: str, amount: Decimal, places: u64) -> Plural {
+    let tag = Tag.read(language)
+    let i = last_digits(amount.whole)
+    let v = places
+    let t = last_digits(amount.part)
+    let f = t
+    for _k in amount.part.len()..places { f = f * 10u64 % 1_000_000_000u64 }
+    let whole = t == 0u64 && amount.part.is_empty() // `n`, the amount itself, is `i`.
+    let ten = i % 10u64
+    let hundred = i % 100u64
+    let f_ten = f % 10u64
+    let f_hundred = f % 100u64
+    let million = i != 0u64 && i % 1_000_000u64 == 0u64 && v == 0u64
+    let one = whole && i == 1u64
+    match tag.language {
+        "bm" | "bo" | "dz" | "hnj" | "id" | "ig" | "ii" | "ja" | "jbo" | "jv" | "jw" | "kde" | "kea" | "km" | "ko" | "lkt" | "lo" | "ms" | "my"
+            | "nqo" | "osa" | "sah" | "ses" | "sg" | "su" | "th" | "to" | "tpi" | "vi" | "wo" | "yo" | "yue" | "zh" => .Other
+        "am" | "as" | "bn" | "doi" | "fa" | "gu" | "hi" | "kn" | "pcm" | "zu" => if i == 0u64 || one { .One } else { .Other }
+        "ff" | "hy" | "kab" => if i <= 1u64 { .One } else { .Other }
+        "ast" | "de" | "en" | "et" | "fi" | "fy" | "gl" | "ia" | "ie" | "io" | "lij" | "nl" | "sc" | "sv" | "sw" | "ur" | "yi" =>
+            if i == 1u64 && v == 0u64 { .One } else { .Other }
+        "si" => if (whole && i <= 1u64) || (i == 0u64 && f == 1u64) { .One } else { .Other }
+        "ak" | "bho" | "csw" | "guw" | "ln" | "mg" | "nso" | "pa" | "ti" | "wa" => if whole && i <= 1u64 { .One } else { .Other }
+        "tzm" => if whole && (i <= 1u64 || (i >= 11u64 && i <= 99u64)) { .One } else { .Other }
+        "da" => if one || (t != 0u64 && i <= 1u64) { .One } else { .Other }
+        "is" => {
+            let t_ten = t % 10u64
+            if (whole && ten == 1u64 && hundred != 11u64) || (t_ten == 1u64 && t % 100u64 != 11u64) { .One } else { .Other }
+        }
+        "mk" => if (v == 0u64 && ten == 1u64 && hundred != 11u64) || (f_ten == 1u64 && f_hundred != 11u64) { .One } else { .Other }
+        "ceb" | "fil" => {
+            let last = if v == 0u64 { ten } else { f_ten }
+            if (v == 0u64 && i >= 1u64 && i <= 3u64) || (last != 4u64 && last != 6u64 && last != 9u64) { .One } else { .Other }
+        }
+        "lv" | "prg" => {
+            let f_teen = v == 2u64 && f_hundred >= 11u64 && f_hundred <= 19u64
+            if (whole && (ten == 0u64 || (hundred >= 11u64 && hundred <= 19u64))) || f_teen { .Zero }
+            else if (whole && ten == 1u64 && hundred != 11u64) || (f_ten == 1u64 && (v != 2u64 || f_hundred != 11u64)) { .One }
+            else { .Other }
+        }
+        "lag" => if whole && i == 0u64 { .Zero } else if i <= 1u64 { .One } else { .Other }
+        "blo" | "ksh" => if whole && i == 0u64 { .Zero } else if one { .One } else { .Other }
+        "he" => if (i == 1u64 && v == 0u64) || (i == 0u64 && v != 0u64) { .One } else if i == 2u64 && v == 0u64 { .Two } else { .Other }
+        "iu" | "naq" | "sat" | "se" | "sma" | "smi" | "smj" | "smn" | "sms" => if one { .One } else if whole && i == 2u64 { .Two } else { .Other }
+        "shi" => if i == 0u64 || one { .One } else if whole && i <= 10u64 { .Few } else { .Other }
+        "ro" | "mo" => if i == 1u64 && v == 0u64 { .One }
+            else if v != 0u64 || i == 0u64 || (hundred >= 1u64 && hundred <= 19u64) { .Few } else { .Other }
+        "bs" | "hr" | "sh" | "sr" => {
+            let last = if v == 0u64 { hundred } else { f_hundred }
+            if last % 10u64 == 1u64 && last != 11u64 { .One } else if few_of(last) { .Few } else { .Other }
+        }
+        "fr" => if i <= 1u64 { .One } else if million { .Many } else { .Other }
+        "pt" => if (if tag.country == "PT" { i == 1u64 && v == 0u64 } else { i <= 1u64 }) { .One } else if million { .Many } else { .Other }
+        "ca" | "it" | "lld" | "scn" | "vec" => if i == 1u64 && v == 0u64 { .One } else if million { .Many } else { .Other }
+        "es" => if one { .One } else if million { .Many } else { .Other }
+        "gd" => {
+            if !whole { return .Other }
+            if i == 1u64 || i == 11u64 { .One } else if i == 2u64 || i == 12u64 { .Two } else if i >= 3u64 && i <= 19u64 { .Few } else { .Other }
+        }
+        "sl" => if v != 0u64 { .Few } else { in_hundred(hundred) }
+        "dsb" | "hsb" => in_hundred(if v == 0u64 { hundred } else { f_hundred })
+        "cs" | "sk" => if v != 0u64 { .Many } else if i == 1u64 { .One } else if i >= 2u64 && i <= 4u64 { .Few } else { .Other }
+        "pl" => if v != 0u64 { .Other } else if i == 1u64 { .One } else if few_of(hundred) { .Few } else { .Many }
+        "ru" | "uk" => if v != 0u64 { .Other } else if ten == 1u64 && hundred != 11u64 { .One } else if few_of(hundred) { .Few } else { .Many }
+        "be" => if !whole { .Other } else if ten == 1u64 && hundred != 11u64 { .One } else if few_of(hundred) { .Few } else { .Many }
+        "lt" => {
+            let teens = hundred >= 11u64 && hundred <= 19u64
+            if f != 0u64 { .Many } else if ten == 1u64 && !teens { .One } else if ten >= 2u64 && !teens { .Few } else { .Other }
+        }
+        "br" => {
+            let odd = hundred / 10u64 == 1u64 || hundred / 10u64 == 7u64 || hundred / 10u64 == 9u64
+            if !whole { .Other } else if ten == 1u64 && !odd { .One } else if ten == 2u64 && !odd { .Two }
+            else if (ten == 3u64 || ten == 4u64 || ten == 9u64) && !odd { .Few } else if i != 0u64 && i % 1_000_000u64 == 0u64 { .Many } else { .Other }
+        }
+        "mt" => if !whole { .Other } else if i == 1u64 { .One } else if i == 2u64 { .Two }
+            else if i == 0u64 || (hundred >= 3u64 && hundred <= 10u64) { .Few } else if hundred >= 11u64 && hundred <= 19u64 { .Many } else { .Other }
+        "ga" => if !whole { .Other } else if i == 1u64 { .One } else if i == 2u64 { .Two }
+            else if i >= 3u64 && i <= 6u64 { .Few } else if i >= 7u64 && i <= 10u64 { .Many } else { .Other }
+        "gv" => if v != 0u64 { .Many } else if ten == 1u64 { .One } else if ten == 2u64 { .Two } else if hundred % 20u64 == 0u64 { .Few } else { .Other }
+        "kw" => {
+            if !whole { return .Other }
+            let thousands = i % 100_000u64
+            let twenty = hundred % 20u64
+            if i == 0u64 { .Zero } else if i == 1u64 { .One }
+            else if twenty == 2u64 || i % 1_000_000u64 == 100_000u64 || (i % 1_000u64 == 0u64 && ((thousands >= 1_000u64 && thousands <= 20_000u64)
+                || thousands == 40_000u64 || thousands == 60_000u64 || thousands == 80_000u64)) { .Two }
+            else if twenty == 3u64 { .Few } else if twenty == 1u64 { .Many } else { .Other }
+        }
+        "ar" | "ars" => if !whole { .Other } else if i == 0u64 { .Zero } else if i == 1u64 { .One } else if i == 2u64 { .Two }
+            else if hundred >= 3u64 && hundred <= 10u64 { .Few } else if hundred >= 11u64 { .Many } else { .Other }
+        "cy" => if !whole { .Other } else { match i {
+            0u64 => .Zero
+            1u64 => .One
+            2u64 => .Two
+            3u64 => .Few
+            6u64 => .Many
+            _ => .Other
+        } }
+        _ => if one { .One } else { .Other }
+    }
+}
+
+/// 2 to 4, and the same in every later ten but the teens.
+priv fn few_of(hundred: u64) -> bool {
+    let ten = hundred % 10u64
+    ten >= 2u64 && ten <= 4u64 && hundred / 10u64 != 1u64
+}
+
+priv fn in_hundred(hundred: u64) -> Plural {
+    match hundred {
+        1u64 => .One
+        2u64 => .Two
+        3u64 | 4u64 => .Few
+        _ => .Other
+    }
+}
+
+/// A number that ends in the same digits and is as large, as far as the rules above can tell.
+priv fn last_digits(digits: str) -> u64 {
+    let value = 0u64
+    for i in 0u64..digits.len() {
+        value = value * 10u64 + (digits.byte(i) - '0').to_u64()
+        if value >= 1_000_000_000_000u64 { value = value % 1_000_000u64 + 1_000_000_000u64 }
+    }
+    value
+}
+
+// ---- Numbers --------------------------------------------------------------------------------------
+
+/// A number as its decimal digits, so that 1.005 stays what it says. `whole` has no zeros in front and `part` none
+/// at the end.
+@derive(Eq, Show)
+priv struct Decimal { negative: bool = false, whole: str = "0", part: str = "" }
+
+priv fn whole_decimal(n: i64) -> Decimal {
+    let text = "$n"
+    if text.starts_with("-") { Decimal { negative: true, whole: cut(text, 1u64, text.len()) } } else { Decimal { whole: move text } }
+}
+
+priv fn Decimal.from_float(x: f64) -> Decimal {
+    let text = "$x"
+    let at = if text.starts_with("-") { 1u64 } else { 0u64 }
+    let digits: str = ""
+    let point = 0u64
+    let seen = false
+    while at < text.len() && (text.byte(at) == '.' || (text.byte(at) >= '0' && text.byte(at) <= '9')) {
+        if text.byte(at) == '.' { seen = true } else { digits.push(text[at..at + 1u64]); if !seen { point += 1u64 } }
+        at += 1u64
+    }
+    if digits.is_empty() { return Decimal {} }
+    let shift = 0i64
+    if at < text.len() && (text.byte(at) == 'e' || text.byte(at) == 'E') { shift = std.num.parse_i64(cut(text, at + 1u64, text.len()).replace("+", "")) ?? 0i64 }
+    let place = point.to_i64() + shift
+    for _k in place..1i64 { digits = "0$digits"; place += 1i64 }
+    for _k in digits.len().to_i64()..place { digits.push("0") }
+    let out = Decimal { negative: x < 0.0, whole: cut(digits, 0u64, place.to_u64()), part: cut(digits, place.to_u64(), digits.len()) }
+    out.tidy()
+    out
+}
+
+priv fn Decimal.tidy(mut d: Decimal) {
+    let start = 0u64
+    while start + 1u64 < d.whole.len() && d.whole.byte(start) == '0' { start += 1u64 }
+    d.whole = cut(d.whole, start, d.whole.len())
+    let end = d.part.len()
+    while end > 0u64 && d.part.byte(end - 1u64) == '0' { end -= 1u64 }
+    d.part = cut(d.part, 0u64, end)
+}
+
+/// Rounds to `places` decimals. Exactly half goes to the even digit, as both phones do it.
+priv fn Decimal.round(d: Decimal, places: u64) -> Decimal {
+    if d.part.len() <= places { return d.clone() }
+    let kept: Vec<u8> = std.bytes.of_str("${d.whole}${d.part[0u64..places]}")
+    let next = d.part.byte(places)
+    let odd = (kept[kept.len() - 1u64] - '0') % 2u8 == 1u8
+    if next > '5' || (next == '5' && (d.part.len() > places + 1u64 || odd)) {
+        let at = kept.len()
+        while at > 0u64 && kept[at - 1u64] == '9' {
+            at -= 1u64
+            kept[at] = '0'
+        }
+        if at > 0u64 { kept[at - 1u64] += 1u8 } else { kept.insert(0u64, '1') ?? () }
+    }
+    let text = std.text.from_utf8_lossy(kept)
+    let out = Decimal { negative: d.negative, whole: cut(text, 0u64, text.len() - places), part: cut(text, text.len() - places, text.len()) }
+    out.tidy()
+    out
+}
+
+/// One Unicode number pattern, such as "#,##0.00 ¤;-#,##0.00 ¤".
+@derive(Eq, Show)
+priv struct Pattern {
+    before: str = ""
+    after: str = ""
+    /// Around a negative number. Without a pattern for those it is a minus and the positive one.
+    minus_before: str = "-"
+    minus_after: str = ""
+    /// How many digits the last group has and those before it, or 0 for no groups.
+    last_group: u64 = 3u64
+    group: u64 = 3u64
+}
+
+priv fn is_digit_place(b: u8) -> bool { b == '#' || b == '0' || b == ',' || b == '.' }
+
+/// Splits a pattern into what is before its digits, the digits, and what is after them.
+priv fn split_pattern(text: str) -> (str, str, str) {
+    let from = 0u64
+    while from < text.len() && !is_digit_place(text.byte(from)) { from += 1u64 }
+    let to = from
+    while to < text.len() && is_digit_place(text.byte(to)) { to += 1u64 }
+    (cut(text, 0u64, from).replace("'", ""), cut(text, from, to), cut(text, to, text.len()).replace("'", ""))
+}
+
+priv fn Pattern.read(text: str) -> Pattern {
+    let halves = text.split(";")
+    let (before, digits, after) = split_pattern(halves[0u64])
+    let whole = digits.split(".")[0u64].split(",")
+    let out = Pattern { minus_before: "-$before", minus_after: after.clone(), before: move before, after: move after }
+    if whole.len() < 2u64 { out.last_group = 0u64 } else { out.last_group = whole[whole.len() - 1u64].len() }
+    out.group = if whole.len() > 2u64 { whole[whole.len() - 2u64].len() } else { out.last_group }
+    if halves.len() > 1u64 && halves[1u64].contains("-") {
+        let (minus_before, _digits, minus_after) = split_pattern(halves[1u64])
+        out.minus_before = move minus_before
+        out.minus_after = move minus_after
+    }
+    out
+}
+
+@derive(Eq, Show)
+priv struct CurrencySign { sign: str, places: u64 }
+
+/// How a language writes numbers.
+priv struct NumberStyle {
+    zero: u32 = '0'
+    decimal: str = "."
+    group: str = ","
+    minus: str = "-"
+    /// How many digits have to come before the first separator.
+    least: u64 = 1u64
+    number: Pattern
+    percent: Pattern
+    percent_sign: str = "%"
+    money: Pattern
+    money_decimal: str = "."
+    money_group: str = ","
+    currency: str = "USD"
+    signs: Map<str, CurrencySign>
+}
+
+priv fn NumberStyle.english() -> NumberStyle {
+    let signs: Map<str, CurrencySign> = Map.new()
+    signs.insert("USD", CurrencySign { sign: "$", places: 2u64 })
+    signs.insert("EUR", CurrencySign { sign: "€", places: 2u64 })
+    signs.insert("GBP", CurrencySign { sign: "£", places: 2u64 })
+    signs.insert("INR", CurrencySign { sign: "₹", places: 2u64 })
+    signs.insert("JPY", CurrencySign { sign: "¥", places: 0u64 })
+    NumberStyle { number: Pattern.read("#,##0.###"), percent: Pattern.read("#,##0%"), money: Pattern.read("¤#,##0.00"), signs: move signs }
+}
+
+priv fn NumberStyle.from_reply(v: Vec<str>) -> NumberStyle {
+    let signs: Map<str, CurrencySign> = Map.new()
+    let at = 13u64
+    while at + 3u64 <= v.len() {
+        signs.insert(v[at].clone(), CurrencySign { sign: v[at + 1u64].clone(), places: std.num.parse_u64(v[at + 2u64]) ?? 2u64 })
+        at += 3u64
+    }
+    NumberStyle {
+        zero: first_scalar(v[0u64]), decimal: v[1u64].clone(), group: v[2u64].clone(), minus: v[3u64].clone()
+        least: if v[4u64] == "2" { 2u64 } else { 1u64 }
+        number: Pattern.read(v[5u64]), percent: Pattern.read(v[6u64]), percent_sign: v[7u64].clone(), money: Pattern.read(v[8u64])
+        money_decimal: v[9u64].clone(), money_group: v[10u64].clone(), currency: v[11u64].clone(), signs: move signs
+    }
+}
+
+priv fn NumberStyle.write(s: NumberStyle, p: Pattern, d: Decimal, least_places: u64, decimal: str, group: str, sign: str) -> str {
+    let zero = d.part.is_empty() && d.whole == "0"
+    let negative = d.negative && !zero
+    let out: str = ""
+    let before: view str = if negative { p.minus_before } else { p.before }
+    let after: view str = if negative { p.minus_after } else { p.after }
+    s.push_affix(mut out, before, sign)
+    // A sign that ends in a letter, such as "CHF", doesn't touch the digits.
+    if before.ends_with("¤") && !is_money_sign(last_scalar(sign)) { out.push("\u{A0}") }
+
+    let size = d.whole.len()
+    let grouped = p.last_group > 0u64 && size >= p.last_group + s.least
+    for i in 0u64..size {
+        let left = size - i
+        if grouped && i > 0u64 && left >= p.last_group && (left - p.last_group) % p.group == 0u64 { out.push(group) }
+        std.text.push_scalar(mut out, s.zero + (d.whole.byte(i) - '0').to_u32())
+    }
+    if !d.part.is_empty() || least_places > 0u64 { out.push(decimal) }
+    for i in 0u64..std.num.max(d.part.len(), least_places) {
+        let digit = if i < d.part.len() { (d.part.byte(i) - '0').to_u32() } else { 0u32 }
+        std.text.push_scalar(mut out, s.zero + digit)
+    }
+
+    if after.starts_with("¤") && !sign.is_empty() && !is_money_sign(first_scalar(sign)) { out.push("\u{A0}") }
+    s.push_affix(mut out, after, sign)
+    out
+}
+
+/// Writes what is before or after the digits, with the language's own signs.
+priv fn NumberStyle.push_affix(s: NumberStyle, mut out: str, affix: str, sign: str) {
+    if affix.is_empty() { return }
+    out.push(affix.replace("-", s.minus).replace("%", s.percent_sign).replace("¤", sign))
+}
+
+priv fn last_scalar(s: str) -> u32 {
+    let at = s.len()
+    while at > 0u64 && (at == s.len() || !s.is_char_boundary(at)) { at -= 1u64 }
+    first_scalar(cut(s, at, s.len()))
+}
+
+/// Whether `c` is a currency sign rather than a letter.
+priv fn is_money_sign(c: u32) -> bool {
+    c == '$' || (c >= 0xA2u32 && c <= 0xA5u32) || (c >= 0x20A0u32 && c <= 0x20CFu32) || c == 0x058Fu32 || c == 0x060Bu32
+        || c == 0x09F2u32 || c == 0x09F3u32 || c == 0x0AF1u32 || c == 0x0BF9u32 || c == 0x0E3Fu32 || c == 0x17DBu32 || c == 0xFDFCu32
+}
+
+/// A number with up to three decimals, such as "1,234.5" or "1.234,5".
+pub fn Languages.number(l: Languages, x: f64) -> str { l.number_with(x, 0u64, 3u64) }
+
+/// A number with at least `least` and at most `most` decimals.
+pub fn Languages.number_with(l: Languages, x: f64, least: u64, most: u64) -> str {
+    if !std.f64.is_finite(x) { return "–" }
+    l.style.write(l.style.number, Decimal.from_float(x).round(most), std.num.min(least, most), l.style.decimal, l.style.group, "")
+}
+
+/// A whole number, such as "12,34,567" in India.
+pub fn Languages.whole(l: Languages, n: i64) -> str {
+    l.style.write(l.style.number, whole_decimal(n), 0u64, l.style.decimal, l.style.group, "")
+}
+
+/// A share of one as a percentage: 0.256 with one decimal is "25.6%".
+pub fn Languages.percent(l: Languages, share: f64, places: u64) -> str {
+    if !std.f64.is_finite(share) { return "–" }
+    // Moved by two digits rather than multiplied, which would make 0.57 a little more than 57.
+    let d = Decimal.from_float(share)
+    let part = "${d.part}00"
+    let moved = Decimal { negative: d.negative, whole: "${d.whole}${part[0u64..2u64]}", part: cut(part, 2u64, part.len()) }
+    moved.tidy()
+    l.style.write(l.style.percent, moved.round(places), places, l.style.decimal, l.style.group, "")
+}
+
+/// An amount of a currency, such as "EUR", with the decimals it has: "€1,234.50" or "1.234,50 €".
+pub fn Languages.money(l: Languages, amount: f64, currency: str) -> str {
+    if !std.f64.is_finite(amount) { return "–" }
+    l.write_money(Decimal.from_float(amount), currency)
+}
+
+/// An amount counted in the currency's smallest unit, as payment services do: 1999 of "USD" is "$19.99".
+pub fn Languages.money_minor(l: Languages, amount: i64, currency: str) -> str {
+    let d = whole_decimal(amount)
+    let places = l.places_of(currency)
+    while d.whole.len() <= places { d.whole = "0${d.whole}" }
+    let split = d.whole.len() - places
+    let moved = Decimal { negative: d.negative, whole: cut(d.whole, 0u64, split), part: cut(d.whole, split, d.whole.len()) }
+    moved.tidy()
+    l.write_money(moved, currency)
+}
+
+priv fn Languages.write_money(l: Languages, amount: Decimal, currency: str) -> str {
+    let places = l.places_of(currency)
+    let sign: str = if l.style.signs.get_view_str(currency) is .Some(known) { known.sign.clone() } else { currency.clone() }
+    l.style.write(l.style.money, amount.round(places), places, l.style.money_decimal, l.style.money_group, sign)
+}
+
+priv fn Languages.places_of(l: Languages, currency: str) -> u64 {
+    if l.style.signs.get_view_str(currency) is .Some(known) { known.places } else { 2u64 }
+}
+
+/// The currency of where the person is, such as "EUR", or "" if the phone doesn't say.
+pub fn Languages.local_currency(l: Languages) -> str { l.style.currency.clone() }
+
+/// Reads a number that a person typed, in the language's digits or ours. `.None` if it isn't one.
+///
+/// A lone point or comma is read as the language has it: "1.500" is fifteen hundred in German and one and a half in
+/// English. Where that makes no sense, as in "1.5" in German, it separates the decimals.
+pub fn Languages.read_number(l: Languages, text: str) -> Option<f64> {
+    // First everything in plain digits, with '.', ',' and '_' for any other separator between thousands.
+    let plain: str = ""
+    let negative = false
+    for c in text.trim().chars() {
+        let digit = digit_of(c, l.style.zero)
+        if digit < 10u32 { plain.push_byte('0' + digit.to_u8()); continue }
+        match c {
+            0x200Eu32 | 0x200Fu32 | 0x061Cu32 => ()
+            0x2Du32 | 0x2212u32 => {
+                if negative || !plain.is_empty() { return .None }
+                negative = true
+            }
+            0x2Eu32 | 0x066Bu32 => plain.push(".")
+            0x2Cu32 => plain.push(if l.style.zero != '0' && l.style.decimal != "," { "_" } else { "," })
+            0x20u32 | 0xA0u32 | 0x202Fu32 | 0x2009u32 | 0x27u32 | 0x2019u32 | 0x066Cu32 => if !plain.is_empty() || !negative { plain.push("_") }
+            _ => { return .None }
+        }
+    }
+    let ours: str = if l.style.decimal == "," { "," } else { "." }
+    let other: str = if ours == "," { "." } else { "," }
+    let decimal: str = ours.clone()
+    let has_ours = plain.contains(ours)
+    let has_other = plain.contains(other)
+    if has_ours && has_other {
+        // Whichever comes last.
+        if (plain.rfind(other) ?? 0u64) > (plain.rfind(ours) ?? 0u64) { decimal = other.clone() }
+    } else if has_ours && std.text.count(plain, ours) > 1u64 {
+        decimal = other.clone()
+    } else if has_other && std.text.count(plain, other) == 1u64 && !(l.style.group == other && are_groups(plain.split(other))) {
+        decimal = other.clone()
+    }
+    let halves = plain.split(decimal)
+    if halves.len() > 2u64 { return .None }
+    let part: str = if halves.len() == 2u64 { halves[1u64].clone() } else { "" }
+    let whole = halves[0u64].replace(if decimal == "," { "." } else { "," }, "_")
+    let groups = whole.split("_")
+    if groups.len() > 1u64 && !are_groups(groups) { return .None }
+    let digits = whole.replace("_", "")
+    if (digits.is_empty() && part.is_empty()) || part.contains("_") || part.contains(".") || part.contains(",") { return .None }
+    let value = std.num.parse_f64("0$digits.${part}0") ?? { return .None }
+    .Some(if negative { 0.0 - value } else { value })
+}
+
+/// Whether digits split like this are groups of thousands: 1,234,567 or 12,34,567.
+priv fn are_groups(parts: Vec<str>) -> bool {
+    for i in 0u64..parts.len() {
+        let size = parts[i].len()
+        if i == 0u64 { if size == 0u64 || size > 3u64 || parts[i] == "0" { return false } }
+        else if i + 1u64 == parts.len() { if size != 3u64 { return false } }
+        else if size != 2u64 && size != 3u64 { return false }
+    }
+    true
+}
+
+/// The value of a digit of ours, of the language, or of a keyboard for Arabic, Persian, Hindi or Japanese, or 10.
+priv fn digit_of(c: u32, zero: u32) -> u32 {
+    for first in [0x30u32, zero, 0x0660u32, 0x06F0u32, 0x0966u32, 0xFF10u32] { if c >= first && c < first + 10u32 { return c - first } }
+    10u32
+}
+
+// ---- Letters, order and search --------------------------------------------------------------------
+
+/// Asks for texts in capitals as the app's language writes them: "i" is "İ" in Turkish. `texts_reply` has them.
+pub fn Phone.upper_case(mut p: Phone, texts: Vec<str>) -> u32 { p.send("languages.letters", with_first("upper", texts), []) }
+
+/// Asks for texts in small letters. `texts_reply` has them.
+pub fn Phone.lower_case(mut p: Phone, texts: Vec<str>) -> u32 { p.send("languages.letters", with_first("lower", texts), []) }
+
+/// Asks for the order of `texts` in a list: "Å" comes last in Swedish, and "item 2" before "item 10". `order_reply` has it.
+pub fn Phone.sort_texts(mut p: Phone, texts: Vec<str>) -> u32 { p.send("languages.sort", texts.clone(), []) }
+
+/// Asks which of `texts` contain `query`, whatever its accents and capitals: "strasse" finds "Straße". `found_reply` has them.
+pub fn Phone.search_texts(mut p: Phone, query: str, texts: Vec<str>) -> u32 { p.send("languages.search", with_first(query, texts), []) }
+
+priv fn with_first(first: str, texts: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = [first.clone()]
+    for text in texts { out.push(text.clone()) }
+    out
+}
+
+/// Decodes a reply from `upper_case` or `lower_case`.
+pub fn texts_reply(reply: Reply) -> Result<Vec<str>, str> {
+    if !reply.ok { .Err(reply.error()) } else { .Ok(reply.values.clone()) }
+}
+
+/// Decodes a reply from `sort_texts`: the index of the text that comes first, then of the second, and so on.
+pub fn order_reply(reply: Reply) -> Result<Vec<u64>, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    let out: Vec<u64> = []
+    for value in reply.values {
+        let index = std.num.parse_u64(value) ?? reply.values.len()
+        if index >= reply.values.len() { return .Err("malformed order reply") }
+        out.push(index)
+    }
+    .Ok(move out)
+}
+
+/// A text that contains what was searched for, at the bytes from `start` to `end`.
+@derive(Eq, Show, Copy)
+pub struct Found {
+    pub index: u64
+    pub start: u64
+    pub end: u64
+}
+
+/// Decodes a reply from `search_texts`, in the order of the texts.
+pub fn found_reply(reply: Reply) -> Result<Vec<Found>, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() % 3u64 != 0u64 { return .Err("malformed search reply") }
+    let numbers: Vec<u64> = []
+    for value in reply.values { numbers.push(std.num.parse_u64(value) ?? { return .Err("malformed search reply") }) }
+    let out: Vec<Found> = []
+    for i in 0u64..numbers.len() / 3u64 {
+        out.push(Found { index: numbers[i * 3u64], start: numbers[i * 3u64 + 1u64], end: numbers[i * 3u64 + 2u64] })
+    }
+    .Ok(move out)
+}
+
+// ---- Right to left --------------------------------------------------------------------------------
+//
+// Letters of Arabic, Hebrew and the like are joined and ordered by the phone wherever they are drawn. Where
+// things are on the screen is up to the app: `ui` always counts from the left. These turn a screen around.
+
+/// The side a single line of text starts at, for a font: `ui.Font.aligned(17.0, 0u8, l.text_side())` in a box that
+/// is wider than the text. Leave a paragraph that wraps at `.Left`: both phones start Arabic and Hebrew ones on the
+/// right by themselves, and the iOS renderer moves one that isn't `.Left` out of its box.
+pub fn Languages.text_side(l: Languages) -> ui.TextAlign { if l.right_to_left { .Right } else { .Left } }
+
+/// The side the things in a column start at, for `ui.Box.align`.
+pub fn Languages.start_side(l: Languages) -> ui.Align { if l.right_to_left { .End } else { .Start } }
+
+/// The symbol that points back to where the reader came from, for `system_symbol`.
+pub fn Languages.back_symbol(l: Languages) -> str { if l.right_to_left { "chevron.right" } else { "chevron.left" } }
+
+/// The symbol that points on to what comes next, such as at the end of a row that opens something.
+pub fn Languages.forward_symbol(l: Languages) -> str { if l.right_to_left { "chevron.left" } else { "chevron.right" } }
+
+/// A box with its left and right exchanged in a language written from right to left.
+pub fn Languages.turned(l: Languages, b: ui.Box) -> ui.Box {
+    if !l.right_to_left { return b }
+    let justify: ui.Justify = match b.justify {
+        .Start => .End
+        .End => .Start
+        _ => b.justify
+    }
+    ui.Box { justify, pad: ui.Insets { left: b.pad.right, right: b.pad.left, ..b.pad }, ..b }
+}
+
+/// A row of `count` parts that starts on the side the language does. `part` draws the one at an index, 0 being
+/// the first to read. Give it a function rather than nesting rows and columns in the closure.
+///
+///     s.languages.row(mut v, "bar", ui.Box { gap: 8.0 }, 3u64, |mut v, i| { draw_part(mut v, s, i) })
+pub fn Languages.row<Msg>(l: Languages, mut v: ui.View<Msg>, key: str, b: ui.Box, count: u64, part: |mut ui.View<Msg>, u64| -> ()) {
+    let outer = v.open_row(key, l.turned(b))
+    for i in 0u64..count { part(mut v, if l.right_to_left { count - 1u64 - i } else { i }) }
+    v.end(move outer)
+}
+
+// ---- For tests ------------------------------------------------------------------------------------
+
+/// The app's texts in `language`, read from its files, for a test to start the app with. Numbers are in English.
+///
+///     let app = MyApp { languages: venule.read_languages("assets/languages", "pt-BR", "en")? }
+pub fn read_languages(folder: str, language: str, main: str) -> Languages needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files = language_files(folder)?
+    let out = Languages { ready: true, main: main.clone(), language: match_language([language.clone()], files, main) }
+    out.right_to_left = is_right_to_left(out.language)
+    for file in files { out.available.push(Language { tag: file.clone(), name: file.clone() }) }
+    for file in files_for(out.language, files, main) {
+        match read_texts(file, std.sys.Fs.read(std.path.join(folder, "$file.json"))?) {
+            .Ok(texts) => out.texts.push(texts.clone())
+            .Err(problem) => { out.problem = problem.clone() }
+        }
+    }
+    out
+}
+
+priv fn language_files(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        if entry.name.ends_with(".json") { out.push(cut(entry.name, 0u64, entry.name.len() - 5u64)) }
+    }
+    out.sort()
+    out
+}
+
+/// Everything that is wrong with the language files in `folder`, one line each: keys that a language lacks or that
+/// `main` doesn't have, plural forms and "{values}" that are missing, and keys that the Blood files under `source`
+/// use without there being one, or never use. A test keeps an app complete with
+///
+///     provide { std.sys.Host } { assert venule.check_languages("assets/languages", "en", "examples/my_app")? == [] }
+pub fn check_languages(folder: str, main: str, source: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let problems: Vec<str> = []
+    let files = language_files(folder)?
+    if !files.contains(main) { return ["there is no $main.json in $folder"] }
+    let all: Vec<Texts> = []
+    for file in files {
+        match read_texts(file, std.sys.Fs.read(std.path.join(folder, "$file.json"))?) {
+            .Ok(texts) => all.push(texts.clone())
+            .Err(problem) => problems.push(problem.clone())
+        }
+    }
+    if !problems.is_empty() { return problems }
+    let main_texts: Vec<Texts> = [for_tag(all, main)]
+    let main_keys = keys_of(main_texts)
+
+    for texts in all {
+        let keys = keys_of([texts.clone()])
+        // A regional file falls back to a wider one, which has to have everything.
+        if files_for(texts.tag, files, texts.tag).len() == 1u64 {
+            for (key, plural) in main_keys {
+                if !keys.contains((key.clone(), plural)) { problems.push("${texts.tag}.json has no \"$key\"") }
+            }
+        }
+        for (key, plural) in keys {
+            if !main_keys.contains((key.clone(), plural)) { problems.push("${texts.tag}.json has \"$key\", which $main.json doesn't"); continue }
+            let of_main = value_names(main_texts[0u64], key, plural)
+            let own = value_names(texts, key, plural)
+            for name in of_main { if name != "count" && !own.contains(name) { problems.push("${texts.tag}.json: \"$key\" leaves out {$name}") } }
+            for name in own { if name != "count" && !of_main.contains(name) { problems.push("${texts.tag}.json: \"$key\" has {$name}, which $main.json doesn't") } }
+            if !plural { continue }
+            for form in [Plural.Zero, .One, .Two, .Few, .Many] {
+                if uses_form(texts.tag, form) && !texts.words.contains_str("$key.${form.name()}") {
+                    problems.push("${texts.tag}.json: \"$key\" has no \"${form.name()}\"")
+                }
+            }
+        }
+    }
+
+    let code: Vec<str> = []
+    read_code(source, mut code)?
+    let used: Vec<str> = []
+    for text in code { for key in keys_used(text) { if !used.contains(key) { used.push(key.clone()) } } }
+    for key in used {
+        // "status.${s}" may be any key that starts like that.
+        if key.contains("$") { continue }
+        let known = false
+        for (other, _plural) in main_keys { if other == key { known = true } }
+        if !known { problems.push("the app uses \"$key\", which $main.json doesn't have") }
+    }
+    for (key, _plural) in main_keys { if !is_used(key, used, code) { problems.push("$main.json has \"$key\", which the app doesn't use") } }
+    problems
+}
+
+priv fn for_tag(all: Vec<Texts>, tag: str) -> Texts {
+    for texts in all { if texts.tag == tag { return texts.clone() } }
+    Texts { tag: tag.clone(), words: Map.new() }
+}
+
+/// Every key of some files, once, and whether it has plural forms.
+priv fn keys_of(files: Vec<Texts>) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    for texts in files {
+        for key in texts.words.keys_view() {
+            let dot = key.rfind(".") ?? 0u64
+            let group = cut(key, 0u64, dot)
+            let form: str = if dot > 0u64 { cut(key, dot + 1u64, key.len()) } else { "" }
+            let named = false
+            for p in [Plural.Zero, .One, .Two, .Few, .Many, .Other] { if p.name() == form { named = true } }
+            let plural = named && texts.words.contains_str("$group.other")
+            let found: (str, bool) = (if plural { move group } else { key.clone() }, plural)
+            if !out.contains(found) { out.push(move found) }
+        }
+    }
+    out
+}
+
+/// The names between braces in the text for `key`, or in its general form.
+priv fn value_names(texts: Texts, key: str, plural: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let full = if plural { "$key.other" } else { key.clone() }
+    let .Some(text) = texts.words.get_view_str(full) else { return out }
+    let pieces = text.to_owned().split("{")
+    for i in 1u64..pieces.len() {
+        let name = cut(pieces[i], 0u64, pieces[i].find("}") ?? 0u64)
+        if !name.is_empty() && !out.contains(name) { out.push(move name) }
+    }
+    out
+}
+
+/// Whether a language uses a form for whole counts that people meet.
+priv fn uses_form(language: str, form: Plural) -> bool {
+    for n in 0i64..201i64 { if plural_for(language, n) == form { return true } }
+    false
+}
+
+/// The text of every Blood file under `path`, but not of tests.
+priv fn read_code(path: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for entry in std.sys.Fs.list(path)? {
+        let full = std.path.join(path, entry.name)
+        if entry.kind is .Dir { read_code(full, mut out)? }
+        else if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") { out.push(std.sys.Fs.read_text(full)?) }
+    }
+}
+
+/// The keys written directly in calls of `translate` and its relatives.
+priv fn keys_used(code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for call in ["translate(\"", "translate_with(\"", "translate_count(\"", "translate_amount(\""] {
+        let pieces = code.split(call)
+        for i in 1u64..pieces.len() {
+            let end = pieces[i].find("\"") ?? 0u64
+            if end > 0u64 { out.push(cut(pieces[i], 0u64, end)) }
+        }
+    }
+    out
+}
+
+/// Whether `key` is written anywhere in the code, or could be put together there.
+priv fn is_used(key: str, used: Vec<str>, code: Vec<str>) -> bool {
+    for call in used {
+        let dollar = call.find("$") ?? call.len()
+        if dollar < call.len() && dollar > 0u64 && key.starts_with(call[0u64..dollar]) { return true }
+    }
+    for text in code { if text.contains("\"$key\"") { return true } }
+    false
+}
