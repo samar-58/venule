@@ -268,16 +268,29 @@ static void flush_events(void) {
 static void on_replies(void) {
     AppEvent event = { .kind = EV_REPLY };
     uint32_t request = 0u;
-    bool ok = false;
-    while (phone_take_reply(g_handle, &request, &ok, &event.text, &event.len)) {
+    PhoneState state = PHONE_FAILED;
+    while (phone_take_reply(g_handle, &request, &state, &event.text, &event.len)) {
         event.a = (int32_t)request;
-        event.b = ok;
+        event.b = (int32_t)state;
         queue_event(event);
     }
     flush_events();
 }
 
 ANativeActivity *phone_activity(void) { return g_activity; }
+
+static void press_element(uint64_t element) {
+    queue_event((AppEvent){
+        .kind = BLOOD_ANDROID_EV_A11Y_ACTION, .mods = UI_A11Y_ACT_PRESS, .a = (int32_t)element, .b = (int32_t)(element >> 32),
+    });
+    flush_events();
+}
+
+static void scroll_screen(float x, float y, float amount) {
+    queue_event((AppEvent){ .kind = BLOOD_ANDROID_EV_MOVE, .a = fixed16(x), .b = fixed16(y) });
+    queue_event((AppEvent){ .kind = BLOOD_ANDROID_EV_SCROLL, .b = fixed16(amount) });
+    flush_events();
+}
 
 void blood_mobile_request(uint64_t handle, uint32_t request, const uint8_t *service, size_t service_length,
     const uint8_t *args, size_t args_length, const uint8_t *body, size_t body_length) {
@@ -287,7 +300,7 @@ void blood_mobile_request(uint64_t handle, uint32_t request, const uint8_t *serv
 // ---- Keyboard session ---------------------------------------------------------------------------
 //
 // The system keyboard types into a hidden 1x1 EditText. NativeActivity owns the window's surface, so
-// the view never draws. With no Java code there is nothing to receive its callbacks, so while a field
+// the view never draws. Rather than follow its callbacks through Java, while a field
 // is focused the text is read once per frame and the difference is sent as Backspaces and insertions.
 // Blood owns the real text and caret; `g_sent` is only the part of the EditText already forwarded.
 
@@ -788,7 +801,6 @@ static void *read_state(ANativeActivity *activity, size_t *size) {
 static void on_resume(ANativeActivity *activity) {
     blood_bench_android_record_resume(&g_trace);
     g_host.onResume(activity);
-    phone_notify_resume();
     if (g_handle != 0u) queue_event((AppEvent){ .kind = EV_FOREGROUND });
     flush_events();
 }
@@ -841,6 +853,7 @@ static void on_window_focus_changed(ANativeActivity *activity, int focused) {
 
 static void on_destroy(ANativeActivity *activity) {
     if (activity == g_activity) {
+        phone_close(g_handle);
         release_editor(activity);
         g_activity = NULL;
         g_window = NULL;
@@ -875,6 +888,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     g_editing = false;
     g_typed_len = 0u;
     phone_on_replies(activity, on_replies);
+    phone_java_attach(activity, (PhoneScreen){ .press = press_element, .scroll = scroll_screen });
     g_host = *activity->callbacks;
     activity->callbacks->onResume = on_resume;
     activity->callbacks->onPause = on_pause;

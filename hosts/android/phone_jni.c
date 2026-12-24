@@ -11,35 +11,6 @@ bool phone_jni_clear_exception(JNIEnv *env) {
     return true;
 }
 
-bool phone_jni_take_exception(JNIEnv *env, char *out, size_t out_size) {
-    if (!(*env)->ExceptionCheck(env)) return false;
-    jthrowable exc = (*env)->ExceptionOccurred(env);
-    (*env)->ExceptionClear(env);
-    if (out != NULL && out_size > 0u) {
-        snprintf(out, out_size, "java exception");
-        if (exc != NULL && (*env)->PushLocalFrame(env, 8) == JNI_OK) {
-            jclass cls = (*env)->GetObjectClass(env, exc);
-            jmethodID get_msg = cls != NULL
-                ? (*env)->GetMethodID(env, cls, "getMessage", "()Ljava/lang/String;") : NULL;
-            jstring msg = get_msg != NULL ? (jstring)(*env)->CallObjectMethod(env, exc, get_msg) : NULL;
-            if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); msg = NULL; }
-            if (msg == NULL && cls != NULL) {
-                jclass cls_cls = (*env)->GetObjectClass(env, cls);
-                jmethodID get_name = cls_cls != NULL
-                    ? (*env)->GetMethodID(env, cls_cls, "getName", "()Ljava/lang/String;") : NULL;
-                msg = get_name != NULL ? (jstring)(*env)->CallObjectMethod(env, cls, get_name) : NULL;
-                if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); msg = NULL; }
-            }
-            char *text = msg != NULL ? phone_jni_strdup(env, msg) : NULL;
-            if (text != NULL && text[0] != '\0') snprintf(out, out_size, "%s", text);
-            free(text);
-            (void)(*env)->PopLocalFrame(env, NULL);
-        }
-    }
-    if (exc != NULL) (*env)->DeleteLocalRef(env, exc);
-    return true;
-}
-
 jstring phone_jni_new_string(JNIEnv *env, const char *utf8) {
     if (utf8 == NULL) utf8 = "";
     if ((*env)->ExceptionCheck(env)) return NULL;
@@ -83,15 +54,6 @@ char *phone_jni_strdup(JNIEnv *env, jstring str) {
     return copy;
 }
 
-jobject phone_jni_call_object(JNIEnv *env, jobject target, const char *name, const char *sig) {
-    if (target == NULL || (*env)->ExceptionCheck(env)) return NULL;
-    jclass cls = (*env)->GetObjectClass(env, target);
-    if (cls == NULL) return NULL;
-    jmethodID method = (*env)->GetMethodID(env, cls, name, sig);
-    (*env)->DeleteLocalRef(env, cls);
-    return method != NULL ? (*env)->CallObjectMethod(env, target, method) : NULL;
-}
-
 jobject phone_jni_system_service(JNIEnv *env, jobject context, const char *service_name) {
     if (context == NULL || service_name == NULL || (*env)->ExceptionCheck(env)) return NULL;
     jclass cls = (*env)->GetObjectClass(env, context);
@@ -102,71 +64,6 @@ jobject phone_jni_system_service(JNIEnv *env, jobject context, const char *servi
     if (name != NULL) (*env)->DeleteLocalRef(env, name);
     if (cls != NULL) (*env)->DeleteLocalRef(env, cls);
     return service;
-}
-
-bool phone_jni_has_permission(JNIEnv *env, jobject context, const char *permission) {
-    if (context == NULL || permission == NULL || (*env)->ExceptionCheck(env)) return false;
-    if ((*env)->PushLocalFrame(env, 8) != JNI_OK) return false;
-    jclass cls = (*env)->GetObjectClass(env, context);
-    jmethodID check = cls != NULL
-        ? (*env)->GetMethodID(env, cls, "checkSelfPermission", "(Ljava/lang/String;)I") : NULL;
-    jstring perm = check != NULL ? (*env)->NewStringUTF(env, permission) : NULL;
-    jint result = perm != NULL ? (*env)->CallIntMethod(env, context, check, perm) : -1;
-    if (phone_jni_clear_exception(env)) result = -1;
-    (void)(*env)->PopLocalFrame(env, NULL);
-    return result == 0;
-}
-
-bool phone_jni_activity_gone(JNIEnv *env, jobject activity) {
-    if (activity == NULL || (*env)->ExceptionCheck(env)) return true;
-    if ((*env)->PushLocalFrame(env, 8) != JNI_OK) return true;
-    jclass cls = (*env)->GetObjectClass(env, activity);
-    jmethodID is_destroyed = cls != NULL ? (*env)->GetMethodID(env, cls, "isDestroyed", "()Z") : NULL;
-    jmethodID is_finishing = cls != NULL ? (*env)->GetMethodID(env, cls, "isFinishing", "()Z") : NULL;
-    bool gone = false;
-    if (is_destroyed != NULL && (*env)->CallBooleanMethod(env, activity, is_destroyed)) gone = true;
-    if (!phone_jni_clear_exception(env) && !gone && is_finishing != NULL &&
-        (*env)->CallBooleanMethod(env, activity, is_finishing)) {
-        gone = true;
-    }
-    phone_jni_clear_exception(env);
-    (void)(*env)->PopLocalFrame(env, NULL);
-    return gone;
-}
-
-bool phone_jni_has_window_focus(JNIEnv *env, jobject activity) {
-    if (activity == NULL || (*env)->ExceptionCheck(env)) return false;
-    if ((*env)->PushLocalFrame(env, 8) != JNI_OK) return false;
-    jclass cls = (*env)->GetObjectClass(env, activity);
-    jmethodID focus = cls != NULL ? (*env)->GetMethodID(env, cls, "hasWindowFocus", "()Z") : NULL;
-    bool focused = focus != NULL && (*env)->CallBooleanMethod(env, activity, focus);
-    if (phone_jni_clear_exception(env)) focused = false;
-    (void)(*env)->PopLocalFrame(env, NULL);
-    return focused;
-}
-
-bool phone_jni_start_activity(JNIEnv *env, jobject activity, jobject intent, char *err, size_t err_size) {
-    if (activity == NULL || intent == NULL) {
-        if (err != NULL && err_size > 0u) snprintf(err, err_size, "no activity");
-        return false;
-    }
-    if ((*env)->PushLocalFrame(env, 8) != JNI_OK) {
-        if (err != NULL && err_size > 0u) snprintf(err, err_size, "out of memory");
-        return false;
-    }
-    jclass cls = (*env)->GetObjectClass(env, activity);
-    jmethodID start = cls != NULL
-        ? (*env)->GetMethodID(env, cls, "startActivity", "(Landroid/content/Intent;)V") : NULL;
-    bool ok = false;
-    if (start != NULL) {
-        (*env)->CallVoidMethod(env, activity, start, intent);
-        ok = !phone_jni_take_exception(env, err, err_size);
-    } else if (err != NULL && err_size > 0u) {
-        snprintf(err, err_size, "missing startActivity");
-        phone_jni_clear_exception(env);
-    }
-    (void)(*env)->PopLocalFrame(env, NULL);
-    return ok;
 }
 
 // ---- Compact calls ------------------------------------------------------------------------------

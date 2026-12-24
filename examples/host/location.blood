@@ -1,13 +1,15 @@
-/// Single-fix device location with a timeout.
-/// Implemented in ios/PhoneLocation.m (CLLocationManager) and hosts/android/phone_location.c (LocationManager).
+/// Where the phone is, once or as it moves.
+/// Implemented in ios/PhoneLocation.m (CLLocationManager) and Location.java (LocationManager).
 ///
-/// Wire format:
+/// Wire formats:
 /// - `location.current`: args = [timeout_ms], body = [] -> ok [latitude, longitude, accuracy, timestamp_ms]
 ///   timeout_ms: decimal u64 milliseconds ("0" uses the platform default of 10000 ms)
 ///   latitude: f64 degrees [-90, 90]
 ///   longitude: f64 degrees [-180, 180]
 ///   accuracy: f64 horizontal accuracy in meters (>= 0)
 ///   timestamp_ms: i64 Unix epoch milliseconds
+/// - `location.watch`: args = [meters], body = [] -> the same values for every fix, until cancelled
+///   meters: decimal u32, how far the phone must move before the next reply ("0" for every fix)
 namespace blood_mobile_host
 
 @derive(Eq, Show, Copy)
@@ -23,7 +25,12 @@ pub fn Phone.current_location(mut p: Phone, timeout_ms: u64) -> u32 {
     p.send("location.current", ["${timeout_ms}"], [])
 }
 
-/// Decodes a reply from `current_location`.
+/// Follows the phone, replying each time it has moved `meters` or more. Stop with `cancel`.
+pub fn Phone.watch_location(mut p: Phone, meters: u32) -> u32 {
+    p.send("location.watch", ["${meters}"], [])
+}
+
+/// Decodes a reply from `current_location` or `watch_location`.
 pub fn location_reply(reply: Reply) -> Result<Location, str> {
     if !reply.ok {
         let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {

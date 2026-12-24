@@ -69,7 +69,7 @@ else
     clang_mode=
 fi
 case "$mode" in dev|dev-code) blood_mode=--dev ;; esac
-clang_args="$clang_mode -std=c23 -fobjc-arc -Wall -Wextra -Werror -target $target"
+clang_args="$clang_mode -std=c23 -fobjc-arc -fmodules -Wall -Wextra -Werror -target $target"
 frameworks="-framework UIKit -framework Foundation -framework CoreFoundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface -framework AVFoundation -framework CoreLocation -framework PhotosUI -framework Security -framework UserNotifications"
 
 # Hide a command's output unless it fails, so compiler errors reach the caller.

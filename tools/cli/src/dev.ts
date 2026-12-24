@@ -11,6 +11,7 @@ import {
   copyAndroidAppSources,
   ensureDebugKey,
   loadAndroidHostConfig,
+  compileAndroidJava,
   packageAndroidResources,
   packApk,
   probeAndroidToolchain,
@@ -148,9 +149,10 @@ async function androidSession(options: DevOptions): Promise<DevSession> {
       ]);
       const resources = await packageAndroidResources(root, sdk, out, config.libName, true);
       if (!resources.ok) throw new Error(resources.stderr ?? "aapt2 failed");
+      await compileAndroidJava(root, sdk, config.minSdk, join(out, "apk"));
       const unsigned = join(out, "dev-unsigned.apk");
       const apk = join(out, "dev.apk");
-      await packApk(sdk, resources.apkPath!, join(out, "apk"), [loader], unsigned);
+      await packApk(sdk, resources.apkPath!, join(out, "apk"), ["classes.dex", loader], unsigned);
       await signApk(apksigner, await ensureDebugKey(), unsigned, apk);
       await onDevice("install", "-r", apk);
       await onDevice("shell", "am", "force-stop", config.applicationId);
@@ -182,7 +184,7 @@ export async function runDev(options: DevOptions): Promise<void> {
     }),
     ...session.nativeFolders.map((folder) =>
       watch(join(options.root, folder), { recursive: true }, (_event, name) => {
-        if (!name || !/\.(c|h|m|sh|xml|plist|json)$/.test(name)) return;
+        if (!name || !/\.(c|h|java|m|sh|xml|plist|json)$/.test(name)) return;
         nativeChanges.add(join(folder, name));
         wake();
       }),

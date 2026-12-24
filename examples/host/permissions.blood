@@ -1,5 +1,5 @@
 /// Unified runtime permissions for camera, location and notifications, plus opening app settings.
-/// Implemented in ios/PhoneDevice.m and hosts/android/phone_device.c.
+/// Implemented in ios/PhoneDevice.m and Permissions.java.
 ///
 /// Wire formats:
 /// - `permissions.status`: args = [permission], body = [] -> ok [status]

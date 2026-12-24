@@ -289,12 +289,32 @@ static void handleOpenSettings(PhoneCall *call) {
     }];
 }
 
+// ---- Links that open the app ----
+
+static NSMutableArray<PhoneCall *> *g_linkCalls;
+static NSURL *g_unreadLink; // Opened the app before it asked for links.
+
+void PhoneLinkOpened(NSURL *url) {
+    if (!g_linkCalls.count) g_unreadLink = url;
+    for (PhoneCall *call in g_linkCalls) [call sendValues:@[url.absoluteString] body:nil];
+}
+
+static void handleWatchLinks(PhoneCall *call) {
+    if (!g_linkCalls) g_linkCalls = [NSMutableArray array];
+    [g_linkCalls addObject:call];
+    __weak PhoneCall *weakCall = call;
+    call.onCancel = ^{ if (weakCall) [g_linkCalls removeObject:weakCall]; };
+    if (g_unreadLink) [call sendValues:@[g_unreadLink.absoluteString] body:nil];
+    g_unreadLink = nil;
+}
+
 __attribute__((constructor)) static void registerDeviceAndPermissionServices(void) {
     PhoneRegister(@"device.haptic", ^(PhoneCall *call) { handleHaptic(call); });
     PhoneRegister(@"device.clipboard_get", ^(PhoneCall *call) { handleClipboardGet(call); });
     PhoneRegister(@"device.clipboard_set", ^(PhoneCall *call) { handleClipboardSet(call); });
     PhoneRegister(@"device.open_url", ^(PhoneCall *call) { handleOpenUrl(call); });
     PhoneRegister(@"device.share", ^(PhoneCall *call) { handleShare(call); });
+    PhoneRegister(@"device.watch_links", ^(PhoneCall *call) { handleWatchLinks(call); });
     PhoneRegister(@"device.info", ^(PhoneCall *call) { handleDeviceInfo(call); });
     PhoneRegister(@"device.keep_awake", ^(PhoneCall *call) { handleKeepAwake(call); });
     PhoneRegister(@"permissions.status", ^(PhoneCall *call) { handlePermissionStatus(call); });

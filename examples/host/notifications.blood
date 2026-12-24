@@ -1,11 +1,11 @@
 /// Local notifications: permission request, scheduling, cancellation.
-/// Implemented in ios/PhoneNotifications.m and hosts/android/phone_notifications.c.
+/// Implemented in ios/PhoneNotifications.m and Notifications.java.
 ///
 /// Wire formats:
 /// - Permission: uses `permissions.request` with args = ["notifications"] (see permissions.blood)
 /// - `notifications.schedule`: args = [id, title, body, delay_seconds], body = [] -> ok []
-///   delay_seconds: decimal u64 seconds ("0" posts immediately; delayed scheduling requires a
-///   BroadcastReceiver on Android and fails with "unavailable on Android" without Java)
+///   delay_seconds: decimal u64 seconds ("0" posts immediately). Android may show it a little late to
+///   save battery. Both platforms keep it across a restart of the phone.
 /// - `notifications.cancel`: args = [id], body = [] -> ok []
 /// - `notifications.cancel_all`: args = [], body = [] -> ok []
 namespace blood_mobile_host

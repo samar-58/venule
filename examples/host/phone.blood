@@ -3,8 +3,9 @@
 /// queue and make up replies, so no phone is needed to check an app's behavior.
 namespace blood_mobile_host
 
-/// Work for the native side. `service` names a handler registered in ios/Phone*.m and
-/// hosts/android/phone_*.c, which also define what its `args` and `body` mean.
+/// Work for the native side. `service` names a handler: `camera.take` is registered in ios/PhoneCamera.m
+/// and is the method `take` of hosts/android/java/dev/bloodmobile/services/Camera.java. They also
+/// define what `args` and `body` mean.
 @derive(Eq, Show)
 pub struct Request {
     pub id: u32
@@ -13,13 +14,15 @@ pub struct Request {
     pub body: Vec<u8>
 }
 
-/// The answer to the request with the same `id`. When `ok` is false, `values[0]` says why.
+/// The answer to the request with the same `id`. When `ok` is false, `values[0]` says why. A request
+/// that watches something gets a reply for each change, with `more` set until the last one.
 @derive(Eq, Show)
 pub struct Reply {
     pub id: u32
     pub ok: bool
     pub values: Vec<str>
     pub body: Vec<u8>
+    pub more: bool = false
 }
 
 pub enum PhoneEvent {
@@ -43,6 +46,11 @@ pub fn Phone.send(mut p: Phone, service: str, move args: Vec<str>, move body: Ve
     p.last_id += 1u32
     p.queue.push(Request { id: p.last_id, service: service.clone(), args: move args, body: move body })
     p.last_id
+}
+
+/// Stops a request that is still running, such as a `watch_` one. It then fails with "cancelled".
+pub fn Phone.cancel(mut p: Phone, id: u32) {
+    let _ = p.send("cancel", ["${id}"], [])
 }
 
 /// Takes everything queued so far, oldest first.
@@ -96,11 +104,11 @@ priv fn read_u32(bytes: [u8], mut at: u64) -> Option<u32> {
     .Some(value)
 }
 
-/// Decodes a reply event: `id` and `ok` from the event, then the values and the rest as the body.
-pub fn unpack_reply(id: u32, ok: bool, bytes: [u8]) -> Reply {
+/// Decodes a reply event: `id`, `ok` and `more` from the event, then the values and the rest as the body.
+pub fn unpack_reply(id: u32, ok: bool, more: bool, bytes: [u8]) -> Reply {
     let at = 0u64
     let values = unpack_strings(bytes, mut at) ?? []
     let body: Vec<u8> = []
     for b in bytes[at..] { body.push(b) }
-    Reply { id, ok, values: move values, body: move body }
+    Reply { id, ok, values: move values, body: move body, more }
 }

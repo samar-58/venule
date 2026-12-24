@@ -25,21 +25,18 @@ struct PhoneCall {
     uint8_t *body;
     size_t body_length;
     void (*work)(JNIEnv *env, PhoneCall *call);
+    void (*cancel)(PhoneCall *call);
+    PhoneCall *next; // In g_cancellable, once `cancel` is set.
 };
 
 typedef struct Finished {
     uint64_t handle;
     uint32_t request;
-    bool ok;
+    PhoneState state;
     uint8_t *bytes;
     size_t length;
     struct Finished *next;
 } Finished;
-
-typedef struct ResumeListener {
-    void (*callback)(void);
-    struct ResumeListener *next;
-} ResumeListener;
 
 typedef struct UiWork {
     void (*work)(void *data);
@@ -48,10 +45,10 @@ typedef struct UiWork {
 } UiWork;
 
 static Registration *g_services;
-static ResumeListener *g_resume_listeners;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static Finished *g_first, *g_last; // Guarded by g_lock, as are g_work_first, g_work_last and g_wake.
 static UiWork *g_work_first, *g_work_last;
+static PhoneCall *g_cancellable; // Guarded by g_lock.
 static char g_files_folder[512];
 static int g_wake = -1;
 static void (*g_ready)(void);
@@ -62,20 +59,6 @@ void phone_register(const char *name, PhoneService service) {
     if (entry == NULL) return;
     *entry = (Registration){ .name = name, .service = service, .next = g_services };
     g_services = entry;
-}
-
-void phone_on_resume(void (*callback)(void)) {
-    if (callback == NULL) return;
-    ResumeListener *entry = malloc(sizeof(*entry));
-    if (entry == NULL) return;
-    *entry = (ResumeListener){ .callback = callback, .next = g_resume_listeners };
-    g_resume_listeners = entry;
-}
-
-void phone_notify_resume(void) {
-    for (ResumeListener *entry = g_resume_listeners; entry != NULL; entry = entry->next) {
-        entry->callback();
-    }
 }
 
 static uint32_t read_u32(const uint8_t *bytes) {
@@ -145,45 +128,84 @@ void phone_on_ui_thread(void (*work)(void *data), void *data) {
 
 const char *phone_files_folder(void) { return g_files_folder; }
 
-static void finish(PhoneCall *call, bool ok, const char *const *values, size_t count, const uint8_t *body, size_t body_length) {
-    size_t length = 4u + body_length;
-    for (size_t i = 0u; i < count; i += 1u) length += 4u + strlen(values[i]);
-    Finished *done = malloc(sizeof(*done));
-    uint8_t *bytes = malloc(length);
-    if (done == NULL || bytes == NULL) {
-        PHONE_LOG("out of memory finishing request %u", call->request);
-        free(done);
-        free(bytes);
-        free_call(call);
-        return;
-    }
-    uint8_t *out = write_u32(bytes, count);
-    for (size_t i = 0u; i < count; i += 1u) {
-        size_t size = strlen(values[i]);
-        out = write_u32(out, size);
-        memcpy(out, values[i], size);
-        out += size;
-    }
-    if (body_length > 0u) memcpy(out, body, body_length);
-    *done = (Finished){ .handle = call->handle, .request = call->request, .ok = ok, .bytes = bytes, .length = length };
-    free_call(call);
-
+void phone_on_cancel(PhoneCall *call, void (*cancel)(PhoneCall *call)) {
     pthread_mutex_lock(&g_lock);
-    if (g_last != NULL) g_last->next = done; else g_first = done;
-    g_last = done;
-    wake_ui_thread();
+    call->cancel = cancel;
+    call->next = g_cancellable;
+    g_cancellable = call;
     pthread_mutex_unlock(&g_lock);
 }
 
+/// Cancels the calls of `handle`, or just one of them when `request` isn't 0.
+static void cancel_calls(uint64_t handle, uint32_t request) {
+    for (;;) {
+        pthread_mutex_lock(&g_lock);
+        PhoneCall *call = g_cancellable;
+        while (call != NULL && (call->cancel == NULL || call->handle != handle || (request != 0u && call->request != request))) {
+            call = call->next;
+        }
+        void (*cancel)(PhoneCall *) = call != NULL ? call->cancel : NULL;
+        if (call != NULL) call->cancel = NULL; // Only once.
+        pthread_mutex_unlock(&g_lock);
+        if (cancel == NULL) return;
+        cancel(call);
+    }
+}
+
+void phone_close(uint64_t handle) { cancel_calls(handle, 0u); }
+
+void phone_reply_packed(PhoneCall *call, PhoneState state, uint8_t *bytes, size_t length) {
+    Finished *done = malloc(sizeof(*done));
+    if (done == NULL || bytes == NULL) PHONE_LOG("out of memory answering request %u", call->request);
+    else *done = (Finished){ .handle = call->handle, .request = call->request, .state = state, .bytes = bytes, .length = length };
+
+    pthread_mutex_lock(&g_lock);
+    if (done != NULL && bytes != NULL) {
+        if (g_last != NULL) g_last->next = done; else g_first = done;
+        g_last = done;
+        wake_ui_thread();
+    }
+    if (state != PHONE_MORE) {
+        for (PhoneCall **at = &g_cancellable; *at != NULL; at = &(*at)->next) {
+            if (*at == call) { *at = call->next; break; }
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (done == NULL || bytes == NULL) { free(done); free(bytes); }
+    if (state != PHONE_MORE) free_call(call);
+}
+
+static void answer(
+    PhoneCall *call, PhoneState state, const char *const *values, size_t count, const uint8_t *body, size_t body_length) {
+    size_t length = 4u + body_length;
+    for (size_t i = 0u; i < count; i += 1u) length += 4u + strlen(values[i]);
+    uint8_t *bytes = malloc(length);
+    if (bytes != NULL) {
+        uint8_t *out = write_u32(bytes, count);
+        for (size_t i = 0u; i < count; i += 1u) {
+            size_t size = strlen(values[i]);
+            out = write_u32(out, size);
+            memcpy(out, values[i], size);
+            out += size;
+        }
+        if (body_length > 0u) memcpy(out, body, body_length);
+    }
+    phone_reply_packed(call, state, bytes, length);
+}
+
 void phone_reply(PhoneCall *call, const char *const *values, size_t count, const uint8_t *body, size_t body_length) {
-    finish(call, true, values, count, body, body_length);
+    answer(call, PHONE_DONE, values, count, body, body_length);
+}
+
+void phone_send(PhoneCall *call, const char *const *values, size_t count, const uint8_t *body, size_t body_length) {
+    answer(call, PHONE_MORE, values, count, body, body_length);
 }
 
 void phone_fail(PhoneCall *call, const char *reason) {
-    finish(call, false, (const char *const[]){ reason != NULL ? reason : "failed" }, 1u, NULL, 0u);
+    answer(call, PHONE_FAILED, (const char *const[]){ reason != NULL ? reason : "failed" }, 1u, NULL, 0u);
 }
 
-bool phone_take_reply(uint64_t handle, uint32_t *request, bool *ok, uint8_t **bytes, size_t *length) {
+bool phone_take_reply(uint64_t handle, uint32_t *request, PhoneState *state, uint8_t **bytes, size_t *length) {
     for (;;) {
         pthread_mutex_lock(&g_lock);
         Finished *done = g_first;
@@ -196,7 +218,7 @@ bool phone_take_reply(uint64_t handle, uint32_t *request, bool *ok, uint8_t **by
         bool current = done->handle == handle;
         if (current) {
             *request = done->request;
-            *ok = done->ok;
+            *state = done->state;
             *bytes = done->bytes;
             *length = done->length;
         } else {
@@ -283,12 +305,13 @@ void phone_start(uint64_t handle, uint32_t request, const uint8_t *service, size
     for (Registration *entry = g_services; entry != NULL && run == NULL; entry = entry->next) {
         if (strcmp(entry->name, name) == 0) run = entry->service;
     }
-    if (run != NULL) {
+    if (strcmp(name, "cancel") == 0) {
+        cancel_calls(handle, (uint32_t)strtoul(phone_arg(call, 0u), NULL, 10));
+        phone_reply(call, NULL, 0u, NULL, 0u);
+    } else if (run != NULL) {
         run(call);
     } else {
-        char reason[128] = "unknown service: ";
-        strncat(reason, name, sizeof(reason) - strlen(reason) - 1u);
-        phone_fail(call, reason);
+        phone_java_start(call, name, args, args_length);
     }
     free(name);
 }

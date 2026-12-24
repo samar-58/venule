@@ -489,18 +489,20 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     for (void (^reply)(void) in waiting) reply();
 }
 
-- (void)deliverReply:(uint32_t)request ok:(BOOL)ok bytes:(NSData *)bytes {
+- (void)deliverReply:(uint32_t)request state:(PhoneState)state bytes:(NSData *)bytes {
     if (_suspended || !_renderer) {
         __weak BloodSurface *weakSelf = self;
-        [_waiting addObject:^{ [weakSelf deliverReply:request ok:ok bytes:bytes]; }];
+        [_waiting addObject:^{ [weakSelf deliverReply:request state:state bytes:bytes]; }];
         return;
     }
-    [self send:PhoneReply mods:0 a:(int32_t)request b:ok text:bytes];
+    [self send:PhoneReply mods:0 a:(int32_t)request b:(int32_t)state text:bytes];
 }
 
 - (void)reopenAppAfter:(void (^)(void))swap {
     NSMutableData *saved = [NSMutableData dataWithLength:_handle ? blood_ios_snapshot(_handle, NULL, 0) : 0];
     if (saved.length) blood_ios_snapshot(_handle, saved.mutableBytes, saved.length);
+    PhoneClose(self);
+    [_waiting removeAllObjects];
     if (_handle) blood_ios_close(_handle);
     swap();
     _handle = blood_ios_open(saved.bytes, saved.length);

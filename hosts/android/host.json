@@ -5,8 +5,8 @@
   "targetSdk": 35,
   "abis": ["arm64-v8a"],
   "bloodTarget": "android-arm64",
-  "hasCode": false,
-  "activityClass": "android.app.NativeActivity",
+  "hasCode": true,
+  "activityClass": "dev.bloodmobile.BloodActivity",
   "renderer": "blood.pkg.ui.android.vulkan",
   "abiHeader": "android/AndroidApp.h",
   "exports": [

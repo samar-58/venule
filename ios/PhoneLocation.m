@@ -8,6 +8,7 @@
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic, strong) dispatch_source_t timer;
 @property(nonatomic) BOOL finished;
+@property(nonatomic) BOOL watching; // Report every fix instead of finishing with the first.
 @property(nonatomic, copy) void (^onFinish)(BloodLocationSession *session);
 @end
 
@@ -26,19 +27,26 @@
     if (done) done(self);
 }
 
+/// Stops without an answer. The app has cancelled the call.
+- (void)stop {
+    _finished = YES;
+    [self cleanup];
+}
+
 - (void)finishWithLocation:(CLLocation *)loc {
     if (_finished) return;
-    _finished = YES;
     PhoneCall *call = _call;
-    [self cleanup];
+    if (!_watching) [self stop];
     long long tsMs = (long long)llround(loc.timestamp.timeIntervalSince1970 * 1000.0);
     double acc = loc.horizontalAccuracy >= 0.0 ? loc.horizontalAccuracy : 0.0;
-    [call replyWithValues:@[
+    NSArray<NSString *> *values = @[
         [NSString stringWithFormat:@"%.8f", loc.coordinate.latitude],
         [NSString stringWithFormat:@"%.8f", loc.coordinate.longitude],
         [NSString stringWithFormat:@"%.2f", acc],
         [NSString stringWithFormat:@"%lld", tsMs],
-    ] body:nil];
+    ];
+    if (_watching) [call sendValues:values body:nil];
+    else [call replyWithValues:values body:nil];
 }
 
 - (void)finishWithError:(NSString *)reason {
@@ -60,7 +68,7 @@
     (void)manager;
     if (error.code == kCLErrorDenied) {
         [self finishWithError:@"permission denied"];
-    } else {
+    } else if (!_watching || error.code != kCLErrorLocationUnknown) { // "Unknown" may still resolve itself.
         [self finishWithError:error.localizedDescription ?: @"location failed"];
     }
 }
@@ -82,21 +90,18 @@ static NSMutableSet<BloodLocationSession *> *activeLocationSessions(void) {
     return sessions;
 }
 
-static void handleCurrentLocation(PhoneCall *call) {
-    unsigned long long timeoutMs = strtoull([call arg:0].UTF8String, NULL, 10);
-    if (timeoutMs == 0) timeoutMs = 10000;
-
+/// Starts a session, or fails the call and returns nil when location can't be used.
+static BloodLocationSession *startSession(PhoneCall *call) {
     CLLocationManager *manager = [[CLLocationManager alloc] init];
     CLAuthorizationStatus status = manager.authorizationStatus;
     if (status == kCLAuthorizationStatusRestricted) {
         [call failWithReason:@"permission restricted"];
-        return;
+        return nil;
     }
     if (status != kCLAuthorizationStatusAuthorizedWhenInUse && status != kCLAuthorizationStatusAuthorizedAlways) {
         [call failWithReason:@"permission denied"];
-        return;
+        return nil;
     }
-
     BloodLocationSession *session = [[BloodLocationSession alloc] init];
     session.manager = manager;
     session.call = call;
@@ -104,6 +109,18 @@ static void handleCurrentLocation(PhoneCall *call) {
         [activeLocationSessions() removeObject:done];
     };
     [activeLocationSessions() addObject:session];
+    __weak BloodLocationSession *weakSession = session;
+    call.onCancel = ^{ [weakSession stop]; };
+    manager.desiredAccuracy = kCLLocationAccuracyBest;
+    manager.delegate = session;
+    return session;
+}
+
+static void handleCurrentLocation(PhoneCall *call) {
+    unsigned long long timeoutMs = strtoull([call arg:0].UTF8String, NULL, 10);
+    if (timeoutMs == 0) timeoutMs = 10000;
+    BloodLocationSession *session = startSession(call);
+    if (!session) return;
 
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     uint64_t delayNs = timeoutMs > (UINT64_MAX / NSEC_PER_MSEC) ? (60ull * NSEC_PER_SEC) : (timeoutMs * NSEC_PER_MSEC);
@@ -114,12 +131,19 @@ static void handleCurrentLocation(PhoneCall *call) {
     });
     session.timer = timer;
     dispatch_resume(timer);
+    [session.manager requestLocation];
+}
 
-    manager.desiredAccuracy = kCLLocationAccuracyBest;
-    manager.delegate = session;
-    [manager requestLocation];
+static void handleWatchLocation(PhoneCall *call) {
+    BloodLocationSession *session = startSession(call);
+    if (!session) return;
+    session.watching = YES;
+    double meters = [call arg:0].doubleValue;
+    session.manager.distanceFilter = meters > 0 ? meters : kCLDistanceFilterNone;
+    [session.manager startUpdatingLocation];
 }
 
 __attribute__((constructor)) static void registerLocationService(void) {
     PhoneRegister(@"location.current", ^(PhoneCall *call) { handleCurrentLocation(call); });
+    PhoneRegister(@"location.watch", ^(PhoneCall *call) { handleWatchLocation(call); });
 }

@@ -4,7 +4,7 @@ namespace blood_mobile_host
 
 /// Host events beyond the ones `ui` defines. ios/BloodViewController.m and hosts/android/app_host.c
 /// send them with the same numbers.
-pub const EV_REPLY: u32 = 100u32 // a = request id, b = 1 for success, text = packed values then body
+pub const EV_REPLY: u32 = 100u32 // a = request id, b = 0 failed, 1 done or 2 more to come, text = packed values then body
 pub const EV_BACK: u32 = 101u32
 pub const EV_FOREGROUND: u32 = 102u32
 pub const EV_BACKGROUND: u32 = 103u32
@@ -90,7 +90,7 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     mut r: Running<A, Msg>, ev: ui.engine.HostEvent, text: [u8],
 ) {
     let event: PhoneEvent = match ev.kind {
-        EV_REPLY => .Reply { reply: unpack_reply(ev.a.to_u32(), ev.b == 1, text) }
+        EV_REPLY => .Reply { reply: unpack_reply(ev.a.to_u32(), ev.b != 0, ev.b == 2, text) }
         EV_BACK => .Back
         EV_FOREGROUND => .Foreground
         EV_BACKGROUND => .Background

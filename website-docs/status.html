@@ -85,7 +85,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
   <li>Android draws its own versions of 59 common SF Symbols. Other symbol names draw nothing there.</li>
   <li>iPhone device builds compile and can be signed with your own profile, but have not been run on a physical iPhone. There is no provisioning workflow or App Store packaging.</li>
   <li>Android output is a single-ABI (arm64) APK, tested on an emulator and not yet on a physical phone. Play Store packaging and release distribution are absent.</li>
-  <li>Screen readers see nothing in Android apps, and choosing photos and delayed notifications are missing there. All three need Java, which Android apps here do not contain.</li>
+  <li>Android screen reader support has been checked through the accessibility tree, not yet with TalkBack itself.</li>
   <li>There are no push notifications, background work, video, audio, maps, databases or in-app purchases, and no promise that the API will stay the same.</li>
   <li>Benchmark fixtures are synthetic. They validate the harness and cannot establish real-device performance, thermal behavior, or GPU compatibility.</li>
   <li>Native host integration depends on the locked Blood <code>ui</code> package and local Apple/Android toolchains. A green metadata check does not guarantee every machine can build.</li>

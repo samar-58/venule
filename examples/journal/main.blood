@@ -27,7 +27,6 @@ pub enum Route { List, Read { id: u64 } }
 pub enum Wait {
     Entries
     Saved
-    Device
     /// Permission to use the camera, then a photo being taken or chosen for the new entry.
     MayTakePhoto
     NewPhoto
@@ -71,7 +70,6 @@ pub struct App {
     pub draft_photo: Vec<u8> = []
     pub draft_preview: Option<blood_mobile_host.Picture> = .None
     pub draft_place: Option<Place> = .None
-    pub can_pick: bool = false
     pub notice: str = ""
     pub weather: Weather = .None
 }
@@ -102,7 +100,6 @@ pub fn App.open(saved: [u8]) -> App {
     let s = App {}
     if saved.len() > 0u64 { s.draft.value = std.text.from_utf8_lossy(saved) }
     s.expect(s.phone.store_get("entries"), .Entries)
-    s.expect(s.phone.device_info(), .Device)
     s
 }
 
@@ -188,10 +185,6 @@ fn App.receive_reply(mut s: App, reply: blood_mobile_host.Reply) {
             for entry in s.entries {
                 if entry.has_photo { s.expect(s.phone.load_stored_image(photo_key(entry.id), 1200u32), .EntryPhoto { id: entry.id }) }
             }
-        }
-        .Device => {
-            // Android has no photo picker that works without Java.
-            if blood_mobile_host.device_info_reply(reply) is .Ok(info) { s.can_pick = info.platform == "ios" }
         }
         .NewPhoto => {
             match blood_mobile_host.photo_reply(reply) {
@@ -388,7 +381,7 @@ fn draw_composer(s: App, mut v: ui.View<Msg>, look: Look) {
     if s.draft_preview is .Some(picture) { draw_photo(mut v, look, picture, v.vp().w - 32.0, 200.0) }
     v.row("add", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
         v.button_box("take", "Take photo", .Hug, .Hug, look.button, .TakePhoto)
-        if s.can_pick { v.button_box("pick", "Choose photo", .Hug, .Hug, look.button, .PickPhoto) }
+        v.button_box("pick", "Choose photo", .Hug, .Hug, look.button, .PickPhoto)
     }
     match s.draft_place {
         .Some(place) => v.text("place", "At ${place_text(place)}", look.small)

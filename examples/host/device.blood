@@ -1,5 +1,5 @@
 /// Device services: haptics, clipboard, opening URLs, share sheet, device info and keep-screen-awake.
-/// Implemented in ios/PhoneDevice.m and hosts/android/phone_device.c.
+/// Implemented in ios/PhoneDevice.m and Device.java.
 ///
 /// Wire formats:
 /// - `device.haptic`: args = [kind], body = [] -> ok []
@@ -10,6 +10,7 @@
 /// - `device.share`: args = [text, url], body = [] -> ok []
 /// - `device.info`: args = [], body = [] -> ok [platform, os_version, model, locale, time_zone, dark_mode]
 ///   dark_mode: "true" | "false"
+/// - `device.watch_links`: args = [], body = [] -> [url] for every link that opens the app, until cancelled
 /// - `device.keep_awake`: args = ["true" | "false"], body = [] -> ok []
 namespace blood_mobile_host
 
@@ -81,6 +82,16 @@ pub fn Phone.device_info(mut p: Phone) -> u32 {
 pub fn Phone.keep_screen_awake(mut p: Phone, enabled: bool) -> u32 {
     let flag: str = if enabled { "true" } else { "false" }
     p.send("device.keep_awake", [flag], [])
+}
+
+/// Replies with each link that opens the app, starting with the one that launched it. Say which links
+/// the app opens in ios/Info.plist and hosts/android/AndroidManifest.xml.
+pub fn Phone.watch_links(mut p: Phone) -> u32 { p.send("device.watch_links", [], []) }
+
+/// Decodes a reply from `watch_links`.
+pub fn link_reply(reply: Reply) -> Result<str, str> {
+    if !reply.ok || reply.values.len() < 1u64 { return .Err(reply_error(reply)) }
+    .Ok(reply.values[0u64].clone())
 }
 
 /// Decodes replies from `haptic`, `clipboard_set`, `open_url`, `share`, and `keep_screen_awake`.

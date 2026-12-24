@@ -1,5 +1,5 @@
 /// Camera capture and photo library picker.
-/// Implemented in ios/PhoneCamera.m and hosts/android/phone_camera.c.
+/// Implemented in ios/PhoneCamera.m and Camera.java.
 ///
 /// Wire formats:
 /// - `camera.take`: args = [max_side], body = [] -> ok [width, height], body = JPEG bytes
@@ -8,7 +8,7 @@
 ///   EXIF orientation is baked into upright pixels before JPEG encoding.
 ///   Common failure reasons:
 ///   - "cancelled" when the user cancels the camera or picker
-///   - "unavailable" / "unavailable on Android" when the platform cannot perform the operation
+///   - "unavailable" when the phone has no camera or no app to choose photos with
 ///   - "permission denied" / "permission restricted" when camera permission is missing
 namespace blood_mobile_host
 
@@ -32,7 +32,7 @@ pub fn Phone.take_photo(mut p: Phone, max_side: u32) -> u32 {
     p.send("camera.take", ["${max_side}"], [])
 }
 
-/// Opens the photo library, which needs no permission. iOS only: on Android this needs Java.
+/// Opens the photo library, which needs no permission.
 pub fn Phone.pick_photo(mut p: Phone, max_side: u32) -> u32 {
     p.send("camera.pick", ["${max_side}"], [])
 }

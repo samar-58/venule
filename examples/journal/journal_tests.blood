@@ -6,7 +6,6 @@ fn open(saved: str, entries: str) -> blood_mobile_host.TestPhone<blood_mobile.jo
     )
     let found: str = if entries.is_empty() { "missing" } else { "found" }
     phone.reply(phone.requests[0u64].id, true, [found], std.bytes.of_str(entries))
-    phone.reply(phone.requests[1u64].id, true, ["ios", "26.3", "iPhone", "en-US", "UTC", "true"], [])
     phone
 }
 

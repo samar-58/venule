@@ -1,7 +1,11 @@
 #import <UIKit/UIKit.h>
 
+/// How a reply leaves its call. The app sees these numbers: see EV_REPLY in examples/host/app.blood.
+typedef NS_ENUM(uint32_t, PhoneState) { PhoneFailed = 0, PhoneDone = 1, PhoneMore = 2 };
+
 /// One request from the app. `args` and `body` mean whatever the service says they do. Finish each
-/// call exactly once, from any thread; the reply reaches the app on the main thread.
+/// call exactly once, from any thread; the reply reaches the app on the main thread. Before that it
+/// may send any number of partial replies, for example one for every location fix.
 @interface PhoneCall : NSObject
 @property(nonatomic, readonly) NSArray<NSString *> *args;
 @property(nonatomic, readonly) NSData *body;
@@ -9,6 +13,10 @@
 - (NSString *)arg:(NSUInteger)index;
 - (void)replyWithValues:(NSArray<NSString *> *)values body:(NSData *)body;
 - (void)failWithReason:(NSString *)reason;
+/// Sends a partial reply and keeps the call open.
+- (void)sendValues:(NSArray<NSString *> *)values body:(NSData *)body;
+/// What to stop when the app cancels the call or closes. The call has already been answered by then.
+@property(nonatomic, copy) void (^onCancel)(void);
 /// For services that show system UI. Main thread only.
 - (UIViewController *)presenter;
 /// Hands pixels (RGBA, 8 bits a channel, straight alpha) to the renderer and returns the image's id,
@@ -31,10 +39,16 @@ void PhoneRegister(NSString *name, PhoneService service);
 
 /// What a surface does for calls made by its app.
 @protocol PhoneSurface <NSObject>
-- (void)deliverReply:(uint32_t)request ok:(BOOL)ok bytes:(NSData *)bytes;
+- (void)deliverReply:(uint32_t)request state:(PhoneState)state bytes:(NSData *)bytes;
 - (UIViewController *)presenter;
 - (uint32_t)setImage:(uint32_t)image rgba:(NSData *)rgba width:(uint32_t)width height:(uint32_t)height;
 @end
 
 /// Starts one request for `surface`. `args` is packed as in examples/host/phone.blood.
 void PhoneStart(id<PhoneSurface> surface, uint32_t request, NSString *service, NSData *args, NSData *body);
+
+/// Drops every call `surface` made, stopping their work. Its app has closed.
+void PhoneClose(id<PhoneSurface> surface);
+
+/// Tells the app a link opened it. Implemented in PhoneDevice.m.
+void PhoneLinkOpened(NSURL *url);

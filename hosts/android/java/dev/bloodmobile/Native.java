@@ -1,0 +1,56 @@
+package dev.bloodmobile;
+
+import android.util.Log;
+import java.lang.reflect.InvocationTargetException;
+
+/** The border between Java and hosts/android/phone_java.c, which registers the native methods. */
+final class Native {
+    private Native() {}
+
+    /** Hands a reply to the app. {@code state} is 0 for failed, 1 for done and 2 for more to come. */
+    static native void reply(long call, int state, byte[] packed);
+    /** The visible elements: 64 bytes each in ui's A11yNode layout, after a u32 count, then their text. */
+    static native byte[] elements();
+    static native void press(long element);
+    /** Moves the content under the point down by {@code amount}, all in pixels. */
+    static native void scroll(float x, float y, float amount);
+
+    // ---- Called from C, on the UI thread ----
+
+    /** The library was loaded, perhaps in place of an older build. */
+    static void loaded() { Call.abandonAll(); }
+
+    /**
+     * Runs the service {@code camera.take_photo} as {@code services.Camera.takePhoto(call)}, so adding a
+     * class is enough to add a service.
+     */
+    static void start(long id, String service, byte[] args, byte[] body) {
+        Call call = Call.start(id, args, body);
+        if (BloodActivity.current() == null) { call.fail("no activity"); return; }
+        try {
+            int dot = service.indexOf('.');
+            Class<?> type = Class.forName("dev.bloodmobile.services." + camel(service.substring(0, dot), true));
+            type.getMethod(camel(service.substring(dot + 1), false), Call.class).invoke(null, call);
+        } catch (ClassNotFoundException | NoSuchMethodException | StringIndexOutOfBoundsException e) {
+            call.fail("unknown service: " + service);
+        } catch (InvocationTargetException e) {
+            Log.e("BloodPhone", service, e.getCause());
+            if (e.getCause() instanceof SecurityException) call.fail("permission denied");
+            else call.fail(String.valueOf(e.getCause().getMessage()));
+        } catch (IllegalAccessException e) {
+            call.fail(e);
+        }
+    }
+
+    static void cancel(long id) { Call.cancel(id); }
+
+    private static String camel(String name, boolean upper) {
+        StringBuilder out = new StringBuilder();
+        for (char c : name.toCharArray()) {
+            if (c == '_') { upper = true; continue; }
+            out.append(upper ? Character.toUpperCase(c) : c);
+            upper = false;
+        }
+        return out.toString();
+    }
+}

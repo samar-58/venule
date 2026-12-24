@@ -1,0 +1,170 @@
+// Runs the services written in Java (hosts/android/java) and describes the screen to accessibility
+// services. The other side of each function here is dev.bloodmobile.Native.
+#undef blood_ui_a11y_update
+#undef blood_ui_a11y_announce
+
+#include "phone.h"
+#include "phone_jni.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../ui_host_abi.h"
+
+static jclass g_native; // dev.bloodmobile.Native, kept for as long as this library.
+static jmethodID g_start, g_cancel;
+static PhoneScreen g_screen;
+
+// ---- What is on screen --------------------------------------------------------------------------
+
+static A11yNode *g_nodes;
+static uint8_t *g_text;
+static size_t g_node_count, g_text_length, g_node_capacity, g_text_capacity;
+
+/// Grows `*buffer` to hold `size` bytes. False when out of memory.
+static bool reserve(void **buffer, size_t *capacity, size_t size) {
+    if (size <= *capacity) return true;
+    void *grown = realloc(*buffer, size * 2u);
+    if (grown == NULL) return false;
+    *buffer = grown;
+    *capacity = size * 2u;
+    return true;
+}
+
+static bool accessibility_on(JNIEnv *env, jobject activity) {
+    jobject manager = phone_jni_system_service(env, activity, "accessibility");
+    return jni_bool(env, manager, "isEnabled", "()Z");
+}
+
+/// Called after every frame with the visible elements. The pinned host ignores them.
+uint64_t blood_ui_a11y_update(
+    uint64_t host, const A11yNode *nodes, uint64_t node_count, const uint64_t *removed, uint64_t removed_count,
+    const uint8_t *text, uint64_t text_length, uint64_t focus, uint64_t focus_changed) {
+    (void)host; (void)removed; (void)removed_count; (void)focus; (void)focus_changed;
+    size_t node_bytes = (size_t)node_count * sizeof(A11yNode);
+    if (node_count == g_node_count && text_length == g_text_length &&
+        (node_bytes == 0u || memcmp(nodes, g_nodes, node_bytes) == 0) &&
+        (text_length == 0u || memcmp(text, g_text, (size_t)text_length) == 0)) return 1u;
+    if (!reserve((void **)&g_nodes, &g_node_capacity, node_bytes) ||
+        !reserve((void **)&g_text, &g_text_capacity, (size_t)text_length)) return 0u;
+    if (node_bytes > 0u) memcpy(g_nodes, nodes, node_bytes);
+    if (text_length > 0u) memcpy(g_text, text, (size_t)text_length);
+    g_node_count = (size_t)node_count;
+    g_text_length = (size_t)text_length;
+
+    ANativeActivity *activity = phone_activity();
+    if (activity == NULL || (*activity->env)->PushLocalFrame(activity->env, 16) != JNI_OK) return 1u;
+    if (accessibility_on(activity->env, activity->clazz)) {
+        jni_void(activity->env, activity->clazz, "elementsChanged", "()V");
+    }
+    phone_jni_clear_exception(activity->env);
+    (void)(*activity->env)->PopLocalFrame(activity->env, NULL);
+    return 1u;
+}
+
+uint64_t blood_ui_a11y_announce(uint64_t host, const uint8_t *text, uint64_t length, uint64_t polite) {
+    (void)host; (void)polite;
+    ANativeActivity *activity = phone_activity();
+    char *message = activity != NULL ? malloc((size_t)length + 1u) : NULL;
+    if (message == NULL) return 0u;
+    memcpy(message, text, (size_t)length);
+    message[length] = '\0';
+    if ((*activity->env)->PushLocalFrame(activity->env, 16) == JNI_OK) {
+        jni_void(activity->env, activity->clazz, "announce", "(Ljava/lang/String;)V", phone_jni_new_string(activity->env, message));
+        phone_jni_clear_exception(activity->env);
+        (void)(*activity->env)->PopLocalFrame(activity->env, NULL);
+    }
+    free(message);
+    return 1u;
+}
+
+// ---- Native methods -----------------------------------------------------------------------------
+
+static void native_reply(JNIEnv *env, jclass type, jlong call, jint state, jbyteArray packed) {
+    (void)type;
+    size_t length = 0u;
+    uint8_t *bytes = jni_copy_bytes(env, packed, &length);
+    phone_reply_packed((PhoneCall *)(intptr_t)call, (PhoneState)state, bytes, bytes != NULL ? length : 0u);
+}
+
+/// A u32 count, the elements, then the text their labels and values are offsets into.
+static jbyteArray native_elements(JNIEnv *env, jclass type) {
+    (void)type;
+    uint32_t count = (uint32_t)g_node_count;
+    jsize node_bytes = (jsize)(g_node_count * sizeof(A11yNode));
+    jbyteArray out = (*env)->NewByteArray(env, 4 + node_bytes + (jsize)g_text_length);
+    if (out == NULL) return NULL;
+    (*env)->SetByteArrayRegion(env, out, 0, 4, (const jbyte *)&count);
+    if (node_bytes > 0) (*env)->SetByteArrayRegion(env, out, 4, node_bytes, (const jbyte *)g_nodes);
+    if (g_text_length > 0u) (*env)->SetByteArrayRegion(env, out, 4 + node_bytes, (jsize)g_text_length, (const jbyte *)g_text);
+    return out;
+}
+
+static void native_press(JNIEnv *env, jclass type, jlong element) {
+    (void)env; (void)type;
+    g_screen.press((uint64_t)element);
+}
+
+static void native_scroll(JNIEnv *env, jclass type, jfloat x, jfloat y, jfloat amount) {
+    (void)env; (void)type;
+    g_screen.scroll(x, y, amount);
+}
+
+// ---- Services -----------------------------------------------------------------------------------
+
+void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
+    g_screen = screen;
+    JNIEnv *env = activity->env;
+    if (g_native != NULL || (*env)->PushLocalFrame(env, 16) != JNI_OK) return;
+    // FindClass can't see the app's classes from here, but the activity's own loader can.
+    jobject type = jni_object(env, activity->clazz, "getClass", "()Ljava/lang/Class;");
+    jobject loader = jni_object(env, type, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jclass native = (jclass)jni_object(env, loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;",
+        (*env)->NewStringUTF(env, "dev.bloodmobile.Native"));
+    static const JNINativeMethod k_methods[] = {
+        { "reply", "(JI[B)V", (void *)native_reply },
+        { "elements", "()[B", (void *)native_elements },
+        { "press", "(J)V", (void *)native_press },
+        { "scroll", "(FFF)V", (void *)native_scroll },
+    };
+    if (native != NULL && (*env)->RegisterNatives(env, native, k_methods, sizeof(k_methods) / sizeof(*k_methods)) == JNI_OK) {
+        g_start = (*env)->GetStaticMethodID(env, native, "start", "(JLjava/lang/String;[B[B)V");
+        g_cancel = (*env)->GetStaticMethodID(env, native, "cancel", "(J)V");
+        jmethodID loaded = (*env)->GetStaticMethodID(env, native, "loaded", "()V");
+        if (!(*env)->ExceptionCheck(env)) {
+            (*env)->CallStaticVoidMethod(env, native, loaded);
+            g_native = (*env)->NewGlobalRef(env, native);
+        }
+    }
+    phone_jni_clear_exception(env);
+    (void)(*env)->PopLocalFrame(env, NULL);
+}
+
+static void cancel(PhoneCall *call) {
+    ANativeActivity *activity = phone_activity();
+    if (activity == NULL) return;
+    (*activity->env)->CallStaticVoidMethod(activity->env, g_native, g_cancel, (jlong)(intptr_t)call);
+    phone_jni_clear_exception(activity->env);
+}
+
+void phone_java_start(PhoneCall *call, const char *service, const uint8_t *args, size_t args_length) {
+    ANativeActivity *activity = phone_activity();
+    if (g_native == NULL || activity == NULL) { phone_fail(call, "no activity"); return; }
+    JNIEnv *env = activity->env;
+    if ((*env)->PushLocalFrame(env, 8) != JNI_OK) { phone_fail(call, "out of memory"); return; }
+    size_t body_length = 0u;
+    const uint8_t *body = phone_body(call, &body_length);
+    jstring name = phone_jni_new_string(env, service);
+    jbyteArray java_args = jni_bytes(env, args, args_length);
+    jbyteArray java_body = jni_bytes(env, body, body_length);
+    if (java_body == NULL || java_args == NULL || name == NULL) {
+        phone_jni_clear_exception(env);
+        phone_fail(call, "out of memory");
+    } else {
+        // Java now owns the call and may finish it before this returns.
+        phone_on_cancel(call, cancel);
+        (*env)->CallStaticVoidMethod(env, g_native, g_start, (jlong)(intptr_t)call, name, java_args, java_body);
+        phone_jni_clear_exception(env);
+    }
+    (void)(*env)->PopLocalFrame(env, NULL);
+}

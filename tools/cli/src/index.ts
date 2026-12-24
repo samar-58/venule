@@ -33,6 +33,7 @@ import {
   ensureDebugKey,
   KEYSTORE_PASSWORD_ENV,
   packApk,
+  compileAndroidJava,
   packageAndroidResources,
   probeAndroidToolchain,
   signApk,
@@ -476,7 +477,8 @@ async function buildAndroid(args: readonly string[], json: boolean): Promise<num
 
   let finalApk = join(outDir, `${config.libName}-${toolchain.sdk.zipalign ? "aligned" : "unsigned"}.apk`);
   try {
-    await packApk(toolchain.sdk, resources.apkPath!, join(outDir, "apk-stage"), [`lib/${abi}/lib${config.libName}.so`], finalApk);
+    await compileAndroidJava(root, toolchain.sdk, config.minSdk, join(outDir, "apk-stage"));
+    await packApk(toolchain.sdk, resources.apkPath!, join(outDir, "apk-stage"), ["classes.dex", `lib/${abi}/lib${config.libName}.so`], finalApk);
   } catch (error) {
     output(
       {

@@ -8,8 +8,12 @@
 #include <stdint.h>
 
 /// One request from the app. Its arguments and body mean whatever the service says they do. Finish
-/// each call exactly once with `phone_reply` or `phone_fail`, which also frees it.
+/// each call exactly once with `phone_reply` or `phone_fail`, which also frees it. Before that,
+/// `phone_send` may send any number of partial replies.
 typedef struct PhoneCall PhoneCall;
+
+/// How a reply leaves its call. The app sees these numbers: see EV_REPLY in examples/host/app.blood.
+typedef enum PhoneState { PHONE_FAILED = 0, PHONE_DONE = 1, PHONE_MORE = 2 } PhoneState;
 
 /// The argument at `index` as NUL-terminated UTF-8, or "". Valid until the call is finished.
 const char *phone_arg(const PhoneCall *call, size_t index);
@@ -18,7 +22,12 @@ const uint8_t *phone_body(const PhoneCall *call, size_t *length);
 
 /// Finishes the call from any thread; the reply reaches the app on the UI thread. Copies its input.
 void phone_reply(PhoneCall *call, const char *const *values, size_t count, const uint8_t *body, size_t body_length);
+void phone_send(PhoneCall *call, const char *const *values, size_t count, const uint8_t *body, size_t body_length);
 void phone_fail(PhoneCall *call, const char *reason);
+
+/// `cancel` runs on the UI thread when the app no longer wants the call, or closes. It must lead to the
+/// call being finished, now or later. Set it before anything else can finish the call.
+void phone_on_cancel(PhoneCall *call, void (*cancel)(PhoneCall *call));
 
 /// Runs `work` on a new thread with JNI attached. Any Java exception it leaves is cleared.
 /// Fails the call if no thread can start.
@@ -33,10 +42,8 @@ const char *phone_files_folder(void);
 /// The current activity, or NULL while there is none. UI thread only.
 ANativeActivity *phone_activity(void);
 
-/// Registers a callback invoked on the UI thread whenever the activity resumes.
-void phone_on_resume(void (*callback)(void));
-
-/// Handlers run on the UI thread and must not block it.
+/// Handlers run on the UI thread and must not block it. A service no C file registers is looked for in
+/// Java instead, which suits most of Android's own features: see dev.bloodmobile.Native.
 typedef void (*PhoneService)(PhoneCall *call);
 void phone_register(const char *name, PhoneService service);
 
@@ -55,10 +62,27 @@ void phone_start(uint64_t handle, uint32_t request, const uint8_t *service, size
 
 /// Takes the oldest finished reply for `handle`, dropping any for apps that have since closed.
 /// Returns false when there are none. The caller frees `*bytes`.
-bool phone_take_reply(uint64_t handle, uint32_t *request, bool *ok, uint8_t **bytes, size_t *length);
+bool phone_take_reply(uint64_t handle, uint32_t *request, PhoneState *state, uint8_t **bytes, size_t *length);
+
+/// Cancels everything the app behind `handle` is still waiting for.
+void phone_close(uint64_t handle);
 
 /// Called on the UI thread, from the looper, whenever replies are waiting.
 void phone_on_replies(ANativeActivity *activity, void (*ready)(void));
 
-/// Called by app_host.c on the UI thread from on_resume.
-void phone_notify_resume(void);
+/// What an accessibility service can do to the app. Elements are ui node ids; distances are pixels.
+typedef struct PhoneScreen {
+    void (*press)(uint64_t element);
+    void (*scroll)(float x, float y, float amount);
+} PhoneScreen;
+
+/// Connects dev.bloodmobile.Native to this library. Once per activity.
+void phone_java_attach(ANativeActivity *activity, PhoneScreen screen);
+
+// ---- Between phone.c and phone_java.c -------------------------------------------------------------
+
+/// Starts a service written in Java. `args` is still packed.
+void phone_java_start(PhoneCall *call, const char *service, const uint8_t *args, size_t args_length);
+
+/// Like `phone_reply` and friends for a reply that is already packed. Takes `bytes`.
+void phone_reply_packed(PhoneCall *call, PhoneState state, uint8_t *bytes, size_t length);

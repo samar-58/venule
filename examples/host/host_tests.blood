@@ -117,3 +117,21 @@ test "the C-facing host sends requests, takes replies, reports Back, saves and i
         assert !blood_mobile_host.close_app<Echo, Msg>(handle)
     }
 }
+
+test "a request that watches something gets many replies and can be cancelled" {
+    let phone = blood_mobile_host.Phone.new()
+    let watching = phone.watch_location(50u32)
+    phone.cancel(watching)
+    let queued = phone.take()
+    assert queued[0u64].service == "location.watch"
+    assert queued[1u64].service == "cancel"
+    assert queued[1u64].args == ["${watching}"]
+
+    let wire = std.bytes.Bytes.new()
+    let values: Vec<str> = ["28.5", "77.2", "5", "1000"]
+    blood_mobile_host.pack_strings(values.view_of(), mut wire)
+    let first = blood_mobile_host.unpack_reply(watching, true, true, wire.view_of())
+    assert first.more
+    assert blood_mobile_host.location_reply(first) is .Ok(_)
+    assert !blood_mobile_host.unpack_reply(watching, true, false, wire.view_of()).more
+}

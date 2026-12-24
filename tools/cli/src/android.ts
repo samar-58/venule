@@ -33,6 +33,7 @@ export interface AndroidSdkProbe {
   readonly androidJar: string | null;
   readonly buildToolsVersion: string | null;
   readonly aapt2: string | null;
+  readonly d8: string | null;
   readonly zipalign: string | null;
   readonly apksigner: string | null;
   readonly adb: string | null;
@@ -306,6 +307,7 @@ export async function probeAndroidToolchain(
   let androidJar: string | null = null;
   let buildToolsVersion: string | null = null;
   let aapt2: string | null = null;
+  let d8: string | null = null;
   let zipalign: string | null = null;
   let apksigner: string | null = null;
   let adb: string | null = null;
@@ -342,8 +344,10 @@ export async function probeAndroidToolchain(
         if (await pathExists(candidateAapt2)) {
           buildToolsVersion = version;
           aapt2 = candidateAapt2;
+          const candidateD8 = join(dir, "d8");
           const candidateZipalign = join(dir, "zipalign");
           const candidateApksigner = join(dir, "apksigner");
+          d8 = (await pathExists(candidateD8)) ? candidateD8 : null;
           zipalign = (await pathExists(candidateZipalign)) ? candidateZipalign : null;
           apksigner = (await pathExists(candidateApksigner)) ? candidateApksigner : null;
           break;
@@ -362,6 +366,7 @@ export async function probeAndroidToolchain(
     androidJar,
     buildToolsVersion,
     aapt2,
+    d8,
     zipalign,
     apksigner,
     adb,
@@ -547,18 +552,41 @@ export async function copyAndroidAppSources(
   return { entry, toolchain: /toolchain:\s*"([^"]+)"/.exec(manifest)?.[1] ?? "0.0.19" };
 }
 
-/** Adds native libraries (paths inside `stageDir`) to a resource APK and aligns it when zipalign exists. */
+/** Compiles everything in hosts/android/java into `outDir`/classes.dex. */
+export async function compileAndroidJava(root: string, sdk: AndroidSdkProbe, minSdk: number, outDir: string): Promise<void> {
+  if (!sdk.androidJar || !sdk.d8) throw new Error("Compiling hosts/android/java needs an Android platform and d8 from build-tools.");
+  const source = join(root, "hosts/android/java");
+  const files = (await readdir(source, { recursive: true })).filter((name) => name.endsWith(".java")).sort();
+  const classes = join(outDir, "java");
+  await rm(classes, { recursive: true, force: true });
+  await mkdir(classes, { recursive: true });
+  const javaHome = Bun.env.JAVA_HOME;
+  const javac = javaHome && (await pathExists(join(javaHome, "bin/javac"))) ? join(javaHome, "bin/javac") : Bun.which("javac");
+  if (javac === null) throw new Error("Android apps need a JDK (17 or newer) to compile hosts/android/java. Install one or set JAVA_HOME.");
+  const error =
+    (await runTool([
+      javac, "-nowarn", "--release", "11", "-encoding", "UTF-8", "-cp", sdk.androidJar, "-d", classes,
+      ...files.map((file) => join(source, file)),
+    ])) ??
+    (await runTool([
+      sdk.d8, "--release", "--min-api", String(minSdk), "--lib", sdk.androidJar, "--output", outDir,
+      ...(await readdir(classes, { recursive: true })).filter((name) => name.endsWith(".class")).map((name) => join(classes, name)),
+    ]));
+  if (error !== null) throw new Error(error);
+}
+
+/** Adds `files` (paths inside `stageDir`) to a resource APK and aligns it when zipalign exists. */
 export async function packApk(
   sdk: AndroidSdkProbe,
   resourcesApk: string,
   stageDir: string,
-  libraries: readonly string[],
+  files: readonly string[],
   output: string,
 ): Promise<void> {
   const unaligned = sdk.zipalign ? `${output}.unaligned` : output;
   await cp(resourcesApk, unaligned, { force: true });
   const error =
-    (await runTool(["zip", "-q", "-0", "-u", unaligned, ...libraries], Bun.env, stageDir)) ??
+    (await runTool(["zip", "-q", "-0", "-u", unaligned, ...files], Bun.env, stageDir)) ??
     (sdk.zipalign ? await runTool([sdk.zipalign, "-f", "-p", "4", unaligned, output]) : null);
   if (sdk.zipalign) await rm(unaligned, { force: true });
   if (error !== null) throw new Error(error);
@@ -645,7 +673,7 @@ export async function stageAndroidCdylibPackage(
     sourcesList,
     "                ]",
     `                include_dirs: ["android"]`,
-    `                c_flags: ["-std=c23", ${release ? '"-O2", "-DNDEBUG", ' : ""}"-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DAInputQueue_preDispatchEvent=blood_mobile_pre_dispatch", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard"]`,
+    `                c_flags: ["-std=c23", ${release ? '"-O2", "-DNDEBUG", ' : ""}"-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DAInputQueue_preDispatchEvent=blood_mobile_pre_dispatch", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard", "-Dblood_ui_a11y_update=blood_mobile_ui_a11y_update", "-Dblood_ui_a11y_announce=blood_mobile_ui_a11y_announce"]`,
     `                libs: [${libsList}]`,
     "            }",
     "        }",

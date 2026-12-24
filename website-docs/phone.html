@@ -75,14 +75,16 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <tr><td>Secrets</td><td><code>secret_set</code>, <code>secret_get</code>, <code>secret_delete</code></td><td>Keychain</td><td>Keystore</td></tr>
 <tr><td>Pictures</td><td><code>load_image</code>, <code>load_stored_image</code>, <code>free_image</code></td><td>Yes</td><td>Yes</td></tr>
 <tr><td>Take a photo</td><td><code>take_photo</code></td><td>Yes</td><td>Yes</td></tr>
-<tr><td>Choose a photo</td><td><code>pick_photo</code></td><td>Yes</td><td>No: needs Java</td></tr>
-<tr><td>Location, once</td><td><code>current_location</code></td><td>Yes</td><td>Yes</td></tr>
-<tr><td>Notification now</td><td><code>schedule_notification</code></td><td>Yes</td><td>Yes</td></tr>
-<tr><td>Notification later</td><td><code>schedule_notification</code></td><td>Yes</td><td>No: needs Java</td></tr>
+<tr><td>Choose a photo</td><td><code>pick_photo</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Location, once or as it changes</td><td><code>current_location</code>, <code>watch_location</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Notification, now or later</td><td><code>schedule_notification</code></td><td>Yes</td><td>Yes, sometimes a little late</td></tr>
+<tr><td>Links that open the app</td><td><code>watch_links</code></td><td>Yes</td><td>Yes</td></tr>
 <tr><td>Haptics, clipboard, links, sharing, keep awake, device details</td><td>See <code>device.blood</code></td><td>Yes</td><td>Yes</td></tr>
-<tr><td>Screen readers</td><td>Automatic</td><td>VoiceOver</td><td>No: needs Java</td></tr>
+<tr><td>Screen readers</td><td>Automatic</td><td>VoiceOver</td><td>TalkBack</td></tr>
 </tbody></table>
-<p>Android apps here contain no Java, which is why three rows say no. Calls that can't work there fail with <code>unavailable on Android</code>, so an app can hide them.</p>
+<p>A <code>watch_</code> request gets one reply for every change until you call <code>cancel</code> with its id.</p>
+<h2>Add your own native code</h2>
+<p>A request names a service, such as <code>camera.take</code>. On iOS, register it with <code>PhoneRegister</code> in any <code>ios/Phone*.m</code> file. On Android, write the method <code>take(Call call)</code> in a class <code>dev.bloodmobile.services.Camera</code> under <code>hosts/android/java</code>, or register it from C. Adding the file is enough on both.</p>
 <h2>Permissions</h2>
 <p>Ask with <code>permission_request</code> before using the camera, location or notifications. On Android, first uncomment the camera and location lines in <code>hosts/android/AndroidManifest.xml</code>. On iOS, write your own reasons for <code>NSCameraUsageDescription</code> and <code>NSLocationWhenInUseUsageDescription</code> in <code>ios/Info.plist</code>. Both phones refuse plain <code>http://</code> addresses.</p>
 <h2>Moving between screens</h2>

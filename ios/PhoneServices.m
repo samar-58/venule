@@ -49,10 +49,17 @@ static NSData *packReply(NSArray<NSString *> *values, NSData *body) {
     return out;
 }
 
+/// Calls that aren't finished. Main thread only.
+static NSMutableArray<PhoneCall *> *openCalls(void) {
+    static NSMutableArray<PhoneCall *> *calls;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ calls = [NSMutableArray array]; });
+    return calls;
+}
+
 @implementation PhoneCall {
     __weak id<PhoneSurface> _surface;
     uint32_t _request;
-    BOOL _finished;
 }
 
 - (instancetype)initWithSurface:(id<PhoneSurface>)surface request:(uint32_t)request args:(NSArray<NSString *> *)args body:(NSData *)body {
@@ -65,19 +72,25 @@ static NSData *packReply(NSArray<NSString *> *values, NSData *body) {
     return self;
 }
 
+/// Whether `surface` made this call, or is gone. A `request` of 0 means any.
+- (BOOL)isRequest:(uint32_t)request of:(id<PhoneSurface>)surface {
+    return (_surface == surface || !_surface) && (!request || request == _request);
+}
+
 - (NSString *)arg:(NSUInteger)index { return index < _args.count ? _args[index] : @""; }
 
-- (void)finish:(BOOL)ok bytes:(NSData *)bytes {
+- (void)answer:(PhoneState)state bytes:(NSData *)bytes {
     // Always hop, even from the main thread: the app may still be inside the event that made the request.
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_finished) { NSLog(@"Blood iOS: request %u finished twice", self->_request); return; }
-        self->_finished = YES;
-        [self->_surface deliverReply:self->_request ok:ok bytes:bytes];
+        if (![openCalls() containsObject:self]) return; // Already finished, cancelled or closed.
+        if (state != PhoneMore) [openCalls() removeObject:self];
+        [self->_surface deliverReply:self->_request state:state bytes:bytes];
     });
 }
 
-- (void)replyWithValues:(NSArray<NSString *> *)values body:(NSData *)body { [self finish:YES bytes:packReply(values, body)]; }
-- (void)failWithReason:(NSString *)reason { [self finish:NO bytes:packReply(@[reason ?: @"failed"], nil)]; }
+- (void)replyWithValues:(NSArray<NSString *> *)values body:(NSData *)body { [self answer:PhoneDone bytes:packReply(values, body)]; }
+- (void)sendValues:(NSArray<NSString *> *)values body:(NSData *)body { [self answer:PhoneMore bytes:packReply(values, body)]; }
+- (void)failWithReason:(NSString *)reason { [self answer:PhoneFailed bytes:packReply(@[reason ?: @"failed"], nil)]; }
 - (UIViewController *)presenter { return [_surface presenter]; }
 - (uint32_t)uploadImage:(NSData *)rgba width:(uint32_t)width height:(uint32_t)height {
     return [_surface setImage:0 rgba:rgba width:width height:height];
@@ -85,9 +98,37 @@ static NSData *packReply(NSArray<NSString *> *values, NSData *body) {
 - (void)freeImage:(uint32_t)image { if (image) [_surface setImage:image rgba:nil width:0 height:0]; }
 @end
 
+static void stopCall(PhoneCall *call) {
+    void (^stop)(void) = call.onCancel;
+    call.onCancel = nil;
+    if (stop) stop();
+}
+
+/// The first argument is the id of the request to cancel.
+static void cancelCall(id<PhoneSurface> surface, PhoneCall *cancel) {
+    uint32_t request = (uint32_t)[cancel arg:0].longLongValue;
+    for (PhoneCall *call in [openCalls() copy]) {
+        if (call != cancel && [call isRequest:request of:surface]) {
+            [call failWithReason:@"cancelled"];
+            stopCall(call);
+        }
+    }
+    [cancel replyWithValues:@[] body:nil];
+}
+
+void PhoneClose(id<PhoneSurface> surface) {
+    for (PhoneCall *call in [openCalls() copy]) {
+        if (![call isRequest:0 of:surface]) continue;
+        [openCalls() removeObject:call];
+        stopCall(call);
+    }
+}
+
 void PhoneStart(id<PhoneSurface> surface, uint32_t request, NSString *service, NSData *args, NSData *body) {
     PhoneCall *call = [[PhoneCall alloc] initWithSurface:surface request:request args:unpackStrings(args) body:body];
+    [openCalls() addObject:call];
     PhoneService handler = service ? services()[service] : nil;
-    if (handler) handler(call);
+    if ([service isEqualToString:@"cancel"]) cancelCall(surface, call);
+    else if (handler) handler(call);
     else [call failWithReason:[@"unknown service: " stringByAppendingString:service ?: @"?"]];
 }

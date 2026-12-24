@@ -112,8 +112,8 @@ describe("Android host integration", () => {
     expect(validation.config.applicationId).toBe("dev.bloodmobile.counter");
     expect(validation.config.libName).toBe("blood_counter");
     expect(validation.config.minSdk).toBe(28);
-    expect(validation.config.hasCode).toBe(false);
-    expect(validation.config.activityClass).toBe("android.app.NativeActivity");
+    expect(validation.config.hasCode).toBe(true);
+    expect(validation.config.activityClass).toBe("dev.bloodmobile.BloodActivity");
     expect(validation.config.renderer).toBe("blood.pkg.ui.android.vulkan");
     expect(validation.config.exports).toEqual([
       "blood_android_open",
@@ -248,7 +248,7 @@ describe("Android host integration", () => {
       expect(stagedManifest).toContain('"android/host/vulkan_android.c"');
       expect(stagedManifest).toContain('"android/host/bootstrap_android.c"');
       expect(stagedManifest).toContain(
-        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DAInputQueue_preDispatchEvent=blood_mobile_pre_dispatch", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard"]',
+        'c_flags: ["-std=c23", "-DANativeActivity_onCreate=blood_mobile_ui_android_on_create", "-Dblood_android_event=blood_mobile_android_event", "-DAKeyEvent_getKeyCode=blood_mobile_key_code", "-DAInputQueue_preDispatchEvent=blood_mobile_pre_dispatch", "-DANativeActivity_showSoftInput=blood_mobile_show_keyboard", "-DANativeActivity_hideSoftInput=blood_mobile_hide_keyboard", "-Dblood_ui_a11y_update=blood_mobile_ui_a11y_update", "-Dblood_ui_a11y_announce=blood_mobile_ui_a11y_announce"]',
       );
       expect(stagedManifest).toContain('libs: ["android", "log", "m", "dl"]');
       expect(await Bun.file(join(stageDir, "src/counter/android.blood")).exists()).toBe(true);
@@ -294,6 +294,6 @@ describe("Android host integration", () => {
     expect(payload.hosts.android.applicationId).toBe("dev.bloodmobile.counter");
     expect(payload.hosts.android.libName).toBe("blood_counter");
     expect(payload.hosts.android.renderer).toBe("blood.pkg.ui.android.vulkan");
-    expect(payload.hosts.android.activityClass).toBe("android.app.NativeActivity");
+    expect(payload.hosts.android.activityClass).toBe("dev.bloodmobile.BloodActivity");
   });
 });

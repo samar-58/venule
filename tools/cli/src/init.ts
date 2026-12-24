@@ -148,8 +148,8 @@ abi = ["arm64-v8a"]
   "targetSdk": 35,
   "abis": ["arm64-v8a"],
   "bloodTarget": "android-arm64",
-  "hasCode": false,
-  "activityClass": "android.app.NativeActivity",
+  "hasCode": true,
+  "activityClass": "dev.bloodmobile.BloodActivity",
   "renderer": "blood.pkg.ui.android.vulkan",
   "abiHeader": "android/AndroidApp.h",
   "exports": [
@@ -187,6 +187,7 @@ abi = ["arm64-v8a"]
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Uncomment what the app uses. Without these, requests for the camera or location are denied.
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -216,10 +217,10 @@ abi = ["arm64-v8a"]
 
     <application
         android:label="@string/app_name"
-        android:hasCode="false"
+        android:hasCode="true"
         android:enableOnBackInvokedCallback="false">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="dev.bloodmobile.BloodActivity"
             android:launchMode="singleTask"
             android:label="@string/app_name"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode"
@@ -232,6 +233,14 @@ abi = ["arm64-v8a"]
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <receiver
+            android:name="dev.bloodmobile.services.Notifications$Receiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
 `;
@@ -256,6 +265,8 @@ abi = ["arm64-v8a"]
       ...(await listFiles(root, "examples/host", /(?<!_tests)\.blood$/)),
       ...(await listFiles(root, "hosts/android", /\.(c|h|sh|vert|frag|patch)$/)),
       ...(await listFiles(root, "hosts/android/dev", /\.c$/)),
+      ...(await listFiles(root, "hosts/android/java/dev/bloodmobile", /\.java$/)),
+      ...(await listFiles(root, "hosts/android/java/dev/bloodmobile/services", /\.java$/)),
       ...(await listFiles(root, "ios", /\.(m|h|sh|xcconfig)$/)),
     ].map(async (path) => ({ path, content: await template(root, path) })),
   );
