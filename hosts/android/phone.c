@@ -10,7 +10,8 @@
 #include <unistd.h>
 
 #define PHONE_LOG(...) __android_log_print(ANDROID_LOG_ERROR, "BloodPhone", __VA_ARGS__)
-#define PHONE_WORKER_COUNT 4u
+// Slow downloads can hold a worker for a minute each, so there have to be enough for storage and pictures too.
+#define PHONE_WORKER_COUNT 32u
 
 typedef struct Registration {
     const char *name;
@@ -71,6 +72,7 @@ static pthread_cond_t g_bg_cond = PTHREAD_COND_INITIALIZER;
 static BgJob *g_bg_first, *g_bg_last;
 static size_t g_workers_started;
 static size_t g_workers_busy;
+static size_t g_jobs_waiting; // In the queue, not yet taken by a worker.
 
 void phone_register(const char *name, PhoneService service) {
     Registration *entry = malloc(sizeof(*entry));
@@ -384,6 +386,7 @@ static void *worker_main(void *unused) {
         if (g_workers_started == 0u) {
             orphaned = g_bg_first;
             g_bg_first = g_bg_last = NULL;
+            g_jobs_waiting = 0u;
         }
         pthread_mutex_unlock(&g_bg_lock);
         while (orphaned != NULL) {
@@ -401,6 +404,7 @@ static void *worker_main(void *unused) {
         BgJob *job = g_bg_first;
         g_bg_first = job->next;
         if (g_bg_first == NULL) g_bg_last = NULL;
+        g_jobs_waiting -= 1u;
         g_workers_busy += 1u;
         pthread_mutex_unlock(&g_bg_lock);
 
@@ -431,8 +435,9 @@ void phone_in_background(PhoneCall *call, void (*work)(JNIEnv *env, PhoneCall *c
     pthread_mutex_lock(&g_bg_lock);
     if (g_bg_last != NULL) g_bg_last->next = job; else g_bg_first = job;
     g_bg_last = job;
-    bool need_worker = g_workers_started < PHONE_WORKER_COUNT &&
-        (g_workers_started == 0u || g_workers_busy >= g_workers_started);
+    g_jobs_waiting += 1u;
+    // Several jobs can arrive before any worker wakes up to take the first.
+    bool need_worker = g_workers_started < PHONE_WORKER_COUNT && g_workers_busy + g_jobs_waiting > g_workers_started;
     if (need_worker) {
         pthread_t thread;
         if (pthread_create(&thread, NULL, worker_main, NULL) == 0) {
@@ -447,6 +452,7 @@ void phone_in_background(PhoneCall *call, void (*work)(JNIEnv *env, PhoneCall *c
             if (*at == job) {
                 *at = job->next;
                 if (g_bg_last == job) g_bg_last = NULL;
+                g_jobs_waiting -= 1u;
                 break;
             }
         }
