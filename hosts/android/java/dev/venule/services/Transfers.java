@@ -651,6 +651,18 @@ public final class Transfers {
         call.inBackground(() -> {
             File src = Files.storedFile(app, name);
             if (src == null) { call.fail("missing"); return; }
+            // Before taking the lock: a video takes seconds to copy, and starting another transfer waits for it on the main thread.
+            File copy = File.createTempFile("upload", null, app.getCacheDir());
+            try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(copy)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+                out.getFD().sync();
+            } catch (Exception e) {
+                copy.delete();
+                call.fail("could not stage upload");
+                return;
+            }
             synchronized (bgLock) {
                 JSONObject root = loadBgIndexLocked(app);
                 reconcileMissingJobsLocked(app, root);
@@ -659,18 +671,14 @@ public final class Transfers {
                 if (existing != null) {
                     String st = existing.optString("state");
                     if ("queued".equals(st) || "running".equals(st)) {
+                        copy.delete();
                         call.fail("already running");
                         return;
                     }
                 }
                 File staged = bgStagedUpload(app, tid);
-                try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(staged)) {
-                    byte[] buf = new byte[65536];
-                    int n;
-                    while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
-                    out.getFD().sync();
-                } catch (Exception e) {
-                    staged.delete();
+                if (!copy.renameTo(staged)) {
+                    copy.delete();
                     call.fail("could not stage upload");
                     return;
                 }
