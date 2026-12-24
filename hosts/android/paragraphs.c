@@ -1,6 +1,11 @@
 #include "paragraphs.h"
+#if __has_include("../../ui_host_abi.h")
 #include "../../ui_host_abi.h"
 #include "../../ui_clips.h"
+#else // Built for iOS, by ios/PhoneEmoji.m.
+#include "ui_host_abi.h"
+#include "ui_clips.h"
+#endif
 
 #include <math.h>
 #include <stdlib.h>
@@ -371,6 +376,7 @@ static void split(const ParagraphSource *source, const TextRun *run, const uint8
     // The iOS renderer's rule for telling a paragraph from a label.
     Shape shape = scrolled ? SCROLLED : (run->align & UI_RUN_TRIM_CAP) == 0u && height > size * 2.2f ? PARAGRAPH : LABEL;
     TextRun plain = *run;
+    if (source->emoji_only && next_emoji(text + run->byte_off, 0u, run->byte_len) == run->byte_len) { add_run(run); return; }
     if (scrolled) plain.rect[2] = width - run->shift[0]; // Its box moved with it; reach back to the clip's edge.
     // No glyph is wider than this for its bytes, so most labels need no measuring.
     bool surely_fits = shape == LABEL && (float)run->byte_len * size * 1.3f < width &&
@@ -403,6 +409,10 @@ static void split(const ParagraphSource *source, const TextRun *run, const uint8
 
 void paragraphs_split(const ParagraphSource *source, ParagraphFrame *f) {
     if (f->runs == NULL || f->text == NULL || f->run_count == 0u || !(source->scale > 0.0f)) return;
+    if (source->emoji_only && f->text_length <= UINT32_MAX) {
+        uint32_t length = (uint32_t)f->text_length;
+        if (next_emoji(f->text, 0u, length) == length) return; // As on most screens.
+    }
     g_frame += 1u;
     g_run_count = g_icon_count = 0u;
     g_text_length = 0u;

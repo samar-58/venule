@@ -2,6 +2,7 @@
 #import "BloodApp.h"
 #import "PhoneServices.h"
 #import "ui_abi.h"
+#import "PhoneEmoji.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <TargetConditionals.h>
 #import <mach/mach.h>
@@ -218,9 +219,14 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
         CGColorSpaceRelease(space);
     }
     bool record_trace = s.traceEnabled && s.traceResumed && !offscreen;
+    ParagraphFrame words = {
+        .runs = runs, .run_count = (uint32_t)nr, .icons = icons, .icon_count = (uint32_t)ni,
+        .text = bytes, .text_length = nb, .clips = clips, .clip_count = (uint32_t)nc,
+    };
+    PhoneColorEmoji(s.renderer, (float)s.scale, &words);
     uint64_t dropped = ui_metal_dropped_frames(s.renderer);
-    uint64_t us = ui_metal_render_frame(s.renderer, q, (uint32_t)nq, tri, (uint32_t)nt, icons, (uint32_t)ni,
-        runs, (uint32_t)nr, bytes, nb, lines, (uint32_t)nl, images, (uint32_t)nm, clips, (uint32_t)nc,
+    uint64_t us = ui_metal_render_frame(s.renderer, q, (uint32_t)nq, tri, (uint32_t)nt, words.icons, words.icon_count,
+        words.runs, words.run_count, words.text, words.text_length, lines, (uint32_t)nl, images, (uint32_t)nm, clips, (uint32_t)nc,
         0, (sync_tx ? UI_METAL_FRAME_SYNC : 0u) | (offscreen ? UI_METAL_FRAME_OFFSCREEN : 0u));
     if (sync_tx) ui_metal_trace_sync_tx(s.renderer, 8u, false, 0uLL);
     s.retry = ui_metal_dropped_frames(s.renderer) != dropped;
@@ -499,7 +505,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     }
     _size = size;
     _scale = scale;
-    if (_newApp) [self sendAppearance];
+    // The phone may have switched between light and dark while the app was paused and couldn't be told.
+    if (_newApp || _wasSuspended) [self sendAppearance];
     _newApp = NO;
     [self send:Resize mods:0 a:fixed(size.width) b:fixed(size.height) text:nil];
     if (_wasSuspended) [self send:PhoneForeground mods:0 a:0 b:0 text:nil];

@@ -1,6 +1,10 @@
 #pragma once
 
+#if __has_include("../../mac/ui_types.h")
 #include "../../mac/ui_types.h"
+#else // Built for iOS, by ios/PhoneEmoji.m.
+#include "ui_types.h"
+#endif
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -15,6 +19,7 @@ typedef struct ParagraphSource {
     ParagraphMeasure measure;
     ParagraphMetrics metrics;
     float scale;
+    bool emoji_only; // Leave text without emoji alone. The iOS renderer already wraps and shortens it.
 } ParagraphSource;
 
 /// What a frame says, in dp. `text` holds the letters of both lists.
@@ -25,7 +30,7 @@ typedef struct ParagraphFrame {
     const ClipRect *clips; uint32_t clip_count;
 } ParagraphFrame;
 
-/// The pinned text renderer draws every run as one line in one color, cut off at its box. This turns each
+/// The pinned Android renderer draws every run as one line in one color, cut off at its box. This turns each
 /// wrapped paragraph into a run per line, ends labels that don't fit with "…", as the iOS renderer does, and
 /// turns emoji into icons, which are drawn in color. The new lists last until the next call. Render thread only.
 void paragraphs_split(const ParagraphSource *source, ParagraphFrame *frame);
