@@ -63,6 +63,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
   <li>Run <code>bun run check</code>. This combines TypeScript typechecking with the hygiene doctor.</li>
   <li>Run <code>bun run release:check</code> to validate metadata, host contracts, codegen, and reproducible file scans.</li>
   <li>Run <code>bun run bench:check</code> for the checked-in synthetic benchmark gate. Treat it as a tooling gate, not device evidence.</li>
+  <li>Run <code>bun run pack</code> to put the npm package together in <code>build/npm</code>. Try it with <code>node build/npm/venule.js init /tmp/my-app</code>. It doesn't publish anything.</li>
   <li>When platform files change, run <code>bun run ios:check</code> and/or <code>bun run android:check</code> on a machine with the corresponding SDK.</li>
 </ol>
 <h2>Commit subject format</h2>

@@ -55,10 +55,11 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
   <div class="eyebrow">Command line</div>
 
 <h1>The <code>venule</code> command surface.</h1>
-<p class="lede">The CLI is implemented in <code>tools/cli/src/index.ts</code>. Run <code>bun run venule &lt;command&gt; --help</code> for the generated command help. Add <code>--json</code> to emit one machine-readable document.</p>
+<p class="lede">The CLI is implemented in <code>tools/cli/src/index.ts</code> and runs on Node 22.18 or newer. Run <code>bun run venule &lt;command&gt; --help</code> for the generated command help. Add <code>--json</code> to emit one machine-readable document.</p>
 <table><thead><tr><th>Command</th><th>Implemented behavior</th><th>Useful invocation</th></tr></thead><tbody>
-<tr><td><code>doctor</code></td><td>Checks manifest, Blood package/lock, toolchain revision, module schemas, codegen, Android host, optional SDK/NDK, compiler presence, and repository hygiene.</td><td><code>bun run doctor -- --json</code></td></tr>
-<tr><td><code>init</code></td><td>Creates the minimal project scaffold. Supports <code>--out</code> and <code>--name</code>.</td><td><code>bun run venule init --out ../app</code></td></tr>
+<tr><td><code>doctor</code></td><td>Checks the project, then this machine: the Blood compiler and its version, Xcode, the Android SDK and NDK, and Java. For anything missing it says what to install. Outside a project it checks only the machine.</td><td><code>bun run doctor -- --json</code></td></tr>
+<tr><td><code>init</code></td><td>Creates an app, with its own copy of both phone hosts. Supports <code>--out</code> and <code>--name</code>.</td><td><code>venule init my-app</code></td></tr>
+<tr><td><code>upgrade</code></td><td>Moves an app to this version of the framework. It replaces framework files you haven't edited and never touches your app's code. If you edited a file that the framework changed too, yours stays, and the new one goes in <code>build/upgrade/</code> to merge by hand. <code>framework.lock</code> is how it knows, so commit that file. <code>--dry-run</code> only shows what would change.</td><td><code>venule upgrade --dry-run</code></td></tr>
 <tr><td><code>guide</code></td><td>Explains how to write an app, for people and coding agents. Each topic comes from the installed code, so it matches your version.</td><td><code>venule guide location</code></td></tr>
 <tr><td><code>inspect</code></td><td>Reports protocol, renderer, typed C ABI boundary, Android host metadata, and native module operations.</td><td><code>bun run inspect</code></td></tr>
 <tr><td><code>codegen</code></td><td>Validates a module schema and returns generated Blood, C header, Swift, Kotlin, and fake Blood artifacts. <code>--out</code> writes them.</td><td><code>bun run codegen -- --module modules/haptics/module.json --out build/generated</code></td></tr>
