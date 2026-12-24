@@ -178,6 +178,12 @@ test "a request that watches something gets many replies and can be cancelled" {
     assert !venule.unpack_reply(watching, true, false, wire.view_of()).more
 }
 
+test "cancelling a request that was never made leaves the others alone" {
+    let phone = venule.Phone.new()
+    phone.cancel(0u32)
+    assert phone.take().is_empty()
+}
+
 @derive(Eq, Show, Copy)
 enum Tag { Load, Stream { channel: u64 } }
 
