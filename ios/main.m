@@ -39,6 +39,7 @@
     (void)application;
     (void)options;
     PhoneNotificationsPrepare();
+    PhoneBackgroundPrepare();
     return YES;
 }
 - (UISceneConfiguration *)application:(UIApplication *)application
@@ -48,6 +49,12 @@
     UISceneConfiguration *scene = [[UISceneConfiguration alloc] initWithName:nil sessionRole:session.role];
     scene.delegateClass = VenuleScene.class;
     return scene;
+}
+- (void)application:(UIApplication *)application
+    handleEventsForBackgroundURLSession:(NSString *)identifier
+                      completionHandler:(void (^)(void))completionHandler {
+    (void)application;
+    PhoneTransfersHandleBackgroundSession(identifier, completionHandler);
 }
 @end
 

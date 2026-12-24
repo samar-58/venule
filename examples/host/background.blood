@@ -1,0 +1,241 @@
+/// Periodic background refresh using BGAppRefreshTask (iOS) and JobScheduler (Android).
+/// Implemented in ios/PhoneBackground.m and hosts/android/java/dev/venule/services/Background.java.
+///
+/// What is possible today without a screen:
+/// Venule cannot run Blood app code without a screen yet. Every Blood step calls `step_app`, which
+/// unconditionally lays out and submits a GPU frame (Metal on iOS, Vulkan on Android). iOS terminates
+/// apps that submit Metal work in the background, and Android only loads the app's native `.so` when
+/// `NativeActivity` opens a window. Running Blood code during background refresh would need a
+/// headless Blood entrypoint (no `ui.WindowHost`), a headless host pump on both platforms, and
+/// Application-context service dispatch on Android.
+///
+/// Instead, this module runs periodic native HTTP fetches in the background and saves the latest
+/// response (status, timestamp, body or error, with ETag/If-None-Match support) on disk for the app
+/// to read on its next start.
+///
+/// Official platform limits:
+/// - iOS (`BGAppRefreshTask`): `earliestBeginDate` is only a minimum delay; iOS decides when or
+///   whether to launch based on battery, power, network, and app-usage habits. Each run gets roughly
+///   30 seconds before `expirationHandler` fires. Force-quitting in the app switcher cancels pending
+///   requests and blocks background launches until the user opens the app again. `BGTaskScheduler`
+///   cannot be scheduled on the iOS Simulator (fails with `"unavailable"`).
+///   https://developer.apple.com/documentation/backgroundtasks/bgapprefreshtask
+///   https://developer.apple.com/documentation/backgroundtasks/bgtaskscheduler
+/// - Android (`JobScheduler`): Minimum periodic interval is 15 minutes (`JobInfo.getMinPeriodMillis()`).
+///   Standard jobs time out after roughly 10 minutes (`STOP_REASON_TIMEOUT`). Doze defers jobs to
+///   maintenance windows, and App Standby Buckets cap battery job quotas (Active: 20 min/hr;
+///   Working Set: 10 min/4 hr; Frequent: 10 min/12 hr; Rare: 10 min/24 hr; Restricted: heavily
+///   deferred). Force-stopping cancels all scheduled jobs until the user opens the app again.
+///   https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long)
+///   https://developer.android.com/topic/performance/appstandby
+///   https://developer.android.com/training/monitoring-device-state/doze-standby
+///
+/// Wire formats:
+/// - `background.status`: args = [] -> ok ["available" | "denied" | "restricted" | "unavailable"]
+/// - `background.schedule_refresh`:
+///   args = [id, url, method, interval_minutes, wifi_only, requires_charging, max_bytes, header_name, header_value, ...]
+///   -> ok [id, effective_interval_minutes]
+/// - `background.cancel_refresh`: args = [id] ("" cancels all) -> ok []
+/// - `background.list_refreshes`: args = [] -> ok [id, url, interval_minutes, ...]
+/// - `background.refresh_result`: args = [id]
+///   -> ok ["none"]
+///   -> ok ["ok", status, fetched_at_ms, "true"|"false"], body = response bytes
+///   -> ok ["error", reason, fetched_at_ms]
+/// - `background.clear_refresh_result`: args = [id] ("" clears all) -> ok []
+namespace venule
+
+/// Shortest repeat interval Android's `JobScheduler` permits for periodic jobs.
+pub const MIN_REFRESH_MINUTES: u32 = 15u32
+
+/// Default cap on a stored background refresh response body (1 MiB).
+pub const DEFAULT_MAX_REFRESH_BYTES: u32 = 1_048_576u32
+
+/// Whether the operating system currently allows periodic background refresh for this app.
+@derive(Eq, Show, Copy)
+pub enum BackgroundStatus {
+    Available
+    Denied
+    Restricted
+    Unavailable
+}
+
+/// A periodic HTTP refresh to run in the background while the app is closed or suspended.
+@derive(Eq, Show)
+pub struct RefreshTask {
+    /// Stable identifier (safe file-like name, <= 120 UTF-8 bytes).
+    pub id: str
+    /// `https://` (or `http://`) URL to fetch when the system grants a refresh window.
+    pub url: str
+    /// HTTP method (default `"GET"`).
+    pub method: str = "GET"
+    pub headers: Vec<Header> = []
+    /// Minimum minutes between runs. Values below 15 are clamped to 15 (Android's minimum).
+    /// Both iOS and Android may run much less often depending on battery, Doze, and usage.
+    pub interval_minutes: u32 = 60u32
+    /// Wait for an unmetered (Wi-Fi) network before fetching.
+    pub wifi_only: bool = false
+    /// Only run while charging.
+    pub requires_charging: bool = false
+    /// Maximum response body size kept on disk (default 1 MiB, hard cap 4 MiB).
+    pub max_bytes: u32 = DEFAULT_MAX_REFRESH_BYTES
+}
+
+/// Summary of one scheduled periodic refresh returned by `list_refreshes`.
+@derive(Eq, Show)
+pub struct ScheduledRefresh {
+    pub id: str
+    pub url: str
+    pub interval_minutes: u32
+}
+
+/// The most recent outcome stored by a periodic background refresh.
+@derive(Eq, Show)
+pub enum RefreshOutcome {
+    Fetched { status: u32, fetched_at_ms: i64, not_modified: bool, body: Vec<u8> }
+    Failed { reason: str, fetched_at_ms: i64 }
+}
+
+/// UTF-8 text of a fetched refresh body, or empty for a failed outcome.
+pub fn RefreshOutcome.text(o: RefreshOutcome) -> str {
+    match o {
+        .Fetched { body, .. } => std.text.from_utf8_lossy(body.view_of())
+        .Failed { .. } => ""
+    }
+}
+
+/// Checks whether background refresh is declared and enabled on this phone.
+pub fn Phone.background_status(mut p: Phone) -> u32 {
+    p.send("background.status", [], [])
+}
+
+/// Schedules (or replaces) a periodic background HTTP fetch and persists its config on disk.
+/// Fails with a plain error if the required Info.plist keys (`UIBackgroundModes: fetch` and
+/// `BGTaskSchedulerPermittedIdentifiers: <bundleId>.venule.refresh`) or Android manifest service
+/// (`dev.venule.services.Background$RefreshJobService` with `BIND_JOB_SERVICE`) are missing.
+pub fn Phone.schedule_refresh(mut p: Phone, task: RefreshTask) -> u32 {
+    let mins: u32 = if task.interval_minutes < MIN_REFRESH_MINUTES { MIN_REFRESH_MINUTES } else { task.interval_minutes }
+    let wifi: str = if task.wifi_only { "true" } else { "false" }
+    let charging: str = if task.requires_charging { "true" } else { "false" }
+    let args: Vec<str> = [
+        task.id.clone(),
+        task.url.clone(),
+        task.method.clone(),
+        "${mins}",
+        wifi,
+        charging,
+        "${task.max_bytes}",
+    ]
+    for h in task.headers {
+        args.push(h.name.clone())
+        args.push(h.value.clone())
+    }
+    p.send("background.schedule_refresh", move args, [])
+}
+
+/// Cancels one scheduled refresh by `id`. Stops the OS schedule when no refreshes remain.
+pub fn Phone.cancel_refresh(mut p: Phone, id: str) -> u32 {
+    p.send("background.cancel_refresh", [id.clone()], [])
+}
+
+/// Cancels every scheduled background refresh and unschedules the OS job.
+pub fn Phone.cancel_all_refreshes(mut p: Phone) -> u32 {
+    p.send("background.cancel_refresh", [""], [])
+}
+
+/// Lists every currently scheduled background refresh.
+pub fn Phone.list_refreshes(mut p: Phone) -> u32 {
+    p.send("background.list_refreshes", [], [])
+}
+
+/// Reads the latest stored outcome for refresh `id`, or `.Ok(.None)` if it has not run yet.
+pub fn Phone.refresh_result(mut p: Phone, id: str) -> u32 {
+    p.send("background.refresh_result", [id.clone()], [])
+}
+
+/// Removes the stored outcome for refresh `id` (or all outcomes when `id` is empty).
+pub fn Phone.clear_refresh_result(mut p: Phone, id: str) -> u32 {
+    p.send("background.clear_refresh_result", [id.clone()], [])
+}
+
+priv fn bg_error(reply: Reply) -> str {
+    if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+        reply.values[0u64].clone()
+    } else {
+        "failed"
+    }
+}
+
+/// Decodes a reply from `background_status`.
+pub fn background_status_reply(reply: Reply) -> Result<BackgroundStatus, str> {
+    if !reply.ok { return .Err(bg_error(reply)) }
+    if reply.values.len() < 1u64 { return .Err("malformed background status reply") }
+    match reply.values[0u64] {
+        "available" => .Ok(.Available)
+        "denied" => .Ok(.Denied)
+        "restricted" => .Ok(.Restricted)
+        "unavailable" => .Ok(.Unavailable)
+        _ => .Err("malformed background status reply")
+    }
+}
+
+/// Decodes a reply from `schedule_refresh`, returning the effective interval in minutes.
+pub fn schedule_refresh_reply(reply: Reply) -> Result<u32, str> {
+    if !reply.ok { return .Err(bg_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err("malformed schedule refresh reply") }
+    let mins_opt: Option<u32> = try std.num.parse_u32(reply.values[1u64])
+    let .Some(mins) = mins_opt else { return .Err("malformed schedule refresh reply") }
+    .Ok(mins)
+}
+
+/// Decodes a reply from `list_refreshes`.
+pub fn list_refreshes_reply(reply: Reply) -> Result<Vec<ScheduledRefresh>, str> {
+    if !reply.ok { return .Err(bg_error(reply)) }
+    if reply.values.len() % 3u64 != 0u64 { return .Err("malformed refresh list reply") }
+    let items: Vec<ScheduledRefresh> = []
+    let i = 0u64
+    while i + 2u64 < reply.values.len() {
+        let mins_opt: Option<u32> = try std.num.parse_u32(reply.values[i + 2u64])
+        let .Some(interval_minutes) = mins_opt else { return .Err("malformed refresh list reply") }
+        items.push(ScheduledRefresh {
+            id: reply.values[i].clone()
+            url: reply.values[i + 1u64].clone()
+            interval_minutes
+        })
+        i += 3u64
+    }
+    .Ok(move items)
+}
+
+/// Decodes a reply from `refresh_result`.
+pub fn refresh_result_reply(reply: Reply) -> Result<Option<RefreshOutcome>, str> {
+    if !reply.ok { return .Err(bg_error(reply)) }
+    if reply.values.len() < 1u64 { return .Err("malformed refresh result reply") }
+    match reply.values[0u64] {
+        "none" => .Ok(.None)
+        "ok" => {
+            if reply.values.len() < 4u64 { return .Err("malformed refresh result reply") }
+            let status_opt: Option<u32> = try std.num.parse_u32(reply.values[1u64])
+            let ts_opt: Option<i64> = try std.num.parse_i64(reply.values[2u64])
+            match (status_opt, ts_opt) {
+                (.Some(status), .Some(fetched_at_ms)) => {
+                    let not_modified = reply.values[3u64] == "true"
+                    .Ok(.Some(.Fetched { status, fetched_at_ms, not_modified, body: reply.body.clone() }))
+                }
+                _ => .Err("malformed refresh result reply")
+            }
+        }
+        "error" => {
+            if reply.values.len() < 3u64 { return .Err("malformed refresh result reply") }
+            let ts_opt: Option<i64> = try std.num.parse_i64(reply.values[2u64])
+            let .Some(fetched_at_ms) = ts_opt else { return .Err("malformed refresh result reply") }
+            .Ok(.Some(.Failed { reason: reply.values[1u64].clone(), fetched_at_ms }))
+        }
+        _ => .Err("malformed refresh result reply")
+    }
+}
+
+/// Decodes replies from `cancel_refresh`, `cancel_all_refreshes`, and `clear_refresh_result`.
+pub fn background_ack_reply(reply: Reply) -> Result<(), str> {
+    if !reply.ok { return .Err(bg_error(reply)) }
+    .Ok(())
+}

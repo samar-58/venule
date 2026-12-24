@@ -1,0 +1,88 @@
+namespace venule_tests
+
+test "background refresh wrappers clamp intervals and format requests" {
+    let phone = venule.Phone.new()
+    let _ = phone.background_status()
+    let _ = phone.schedule_refresh(venule.RefreshTask {
+        id: "feed"
+        url: "https://example.com/feed.json"
+        method: "GET"
+        headers: [venule.Header { name: "Accept", value: "application/json" }]
+        interval_minutes: 5u32
+        wifi_only: true
+        requires_charging: false
+        max_bytes: 65_536u32
+    })
+    let _ = phone.list_refreshes()
+    let _ = phone.refresh_result("feed")
+    let _ = phone.clear_refresh_result("feed")
+    let _ = phone.cancel_refresh("feed")
+    let _ = phone.cancel_all_refreshes()
+    let sent = phone.take()
+
+    assert sent[0u64].service == "background.status"
+    assert sent[0u64].args == []
+
+    assert sent[1u64].service == "background.schedule_refresh"
+    assert sent[1u64].args == [
+        "feed", "https://example.com/feed.json", "GET", "15", "true", "false", "65536", "Accept", "application/json",
+    ]
+
+    assert sent[2u64].service == "background.list_refreshes"
+    assert sent[3u64].service == "background.refresh_result"
+    assert sent[3u64].args == ["feed"]
+    assert sent[4u64].service == "background.clear_refresh_result"
+    assert sent[4u64].args == ["feed"]
+    assert sent[5u64].service == "background.cancel_refresh"
+    assert sent[5u64].args == ["feed"]
+    assert sent[6u64].service == "background.cancel_refresh"
+    assert sent[6u64].args == [""]
+}
+
+test "background refresh decoders parse status, schedule, list, outcomes, and errors" {
+    assert venule.background_status_reply(venule.Reply { id: 1u32, ok: true, values: ["available"], body: [] })
+        == .Ok(.Available)
+    assert venule.background_status_reply(venule.Reply { id: 1u32, ok: true, values: ["denied"], body: [] })
+        == .Ok(.Denied)
+    assert venule.background_status_reply(venule.Reply { id: 1u32, ok: true, values: ["restricted"], body: [] })
+        == .Ok(.Restricted)
+    assert venule.background_status_reply(venule.Reply { id: 1u32, ok: true, values: ["unavailable"], body: [] })
+        == .Ok(.Unavailable)
+    assert venule.background_status_reply(venule.Reply { id: 1u32, ok: true, values: ["bogus"], body: [] }) is .Err(_)
+
+    assert venule.schedule_refresh_reply(venule.Reply { id: 2u32, ok: true, values: ["feed", "30"], body: [] })
+        == .Ok(30u32)
+    assert venule.schedule_refresh_reply(
+        venule.Reply { id: 2u32, ok: false, values: ["Info.plist missing UIBackgroundModes entry fetch"], body: [] }
+    ) == .Err("Info.plist missing UIBackgroundModes entry fetch")
+
+    let list_r = venule.Reply {
+        id: 3u32, ok: true, values: ["feed", "https://example.com/feed.json", "30", "prices", "https://example.com/p", "60"], body: [],
+    }
+    let .Ok(scheduled) = venule.list_refreshes_reply(list_r) else { assert false; return }
+    assert scheduled.len() == 2u64
+    assert scheduled[0u64].id == "feed"
+    assert scheduled[0u64].interval_minutes == 30u32
+    assert scheduled[1u64].id == "prices"
+    assert scheduled[1u64].interval_minutes == 60u32
+
+    assert venule.refresh_result_reply(venule.Reply { id: 4u32, ok: true, values: ["none"], body: [] }) == .Ok(.None)
+
+    let ok_res = venule.Reply {
+        id: 4u32, ok: true, values: ["ok", "200", "1700000000000", "false"], body: std.bytes.of_str("hello"),
+    }
+    let .Ok(.Some(outcome)) = venule.refresh_result_reply(ok_res) else { assert false; return }
+    assert outcome.text() == "hello"
+    assert outcome == .Fetched {
+        status: 200u32, fetched_at_ms: 1700000000000i64, not_modified: false, body: std.bytes.of_str("hello"),
+    }
+
+    let err_res = venule.Reply { id: 4u32, ok: true, values: ["error", "timeout", "1700000005000"], body: [] }
+    assert venule.refresh_result_reply(err_res) == .Ok(.Some(.Failed {
+        reason: "timeout", fetched_at_ms: 1700000005000i64,
+    }))
+
+    assert venule.background_ack_reply(venule.Reply { id: 5u32, ok: true, values: [], body: [] }) is .Ok(_)
+    assert venule.background_ack_reply(venule.Reply { id: 5u32, ok: false, values: ["not found"], body: [] }).err()
+        == .Some("not found")
+}

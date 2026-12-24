@@ -60,3 +60,9 @@ void PhoneNotificationsPrepare(void);
 
 /// Keeps a report of a failure in the app's own code. Implemented in PhoneCrashes.m.
 void PhoneRecordCrash(NSString *message);
+
+/// Registers background refresh handlers and reconnects pending background transfers at launch.
+/// Implemented in PhoneBackground.m and PhoneTransfers.m.
+void PhoneBackgroundPrepare(void);
+void PhoneTransfersPrepare(void);
+void PhoneTransfersHandleBackgroundSession(NSString *identifier, void (^completionHandler)(void));
