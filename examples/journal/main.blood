@@ -39,11 +39,7 @@ pub enum Wait {
     MayFindWeatherPlace
     WeatherPlace
     Weather
-    Other
 }
-
-@derive(Eq, Show, Copy)
-pub struct Sent { id: u32, wait: Wait }
 
 @derive(Eq, Show, Copy)
 pub struct Loaded { id: u64, picture: blood_mobile_host.Picture }
@@ -58,7 +54,7 @@ pub enum Weather {
 
 pub struct App {
     pub phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
-    pub sent: Vec<Sent> = []
+    pub pending: blood_mobile_host.Pending<Wait> = blood_mobile_host.Pending.new<Wait>()
     pub tabs: blood_mobile_host.Tabs = blood_mobile_host.Tabs.new(2u64)
     pub stack: blood_mobile_host.Stack<Route> = blood_mobile_host.Stack.new<Route>(.List)
     pub composer: blood_mobile_host.Sheet<bool> = blood_mobile_host.Sheet.closed<bool>()
@@ -101,11 +97,9 @@ fn draft_changed(move change: ui.FieldChange) -> Msg { .Draft { change: move cha
 pub fn App.open(saved: [u8]) -> App {
     let s = App {}
     if saved.len() > 0u64 { s.draft.value = std.text.from_utf8_lossy(saved) }
-    s.expect(s.phone.store_get("entries"), .Entries)
+    s.pending.track(s.phone.store_get("entries"), .Entries)
     s
 }
-
-fn App.expect(mut s: App, id: u32, wait: Wait) { s.sent.push(Sent { id, wait }) }
 
 fn App.find(s: App, id: u64) -> Option<u64> {
     for i in 0u64..s.entries.len() { if s.entries[i].id == id { return .Some(i) } }
@@ -120,11 +114,11 @@ fn App.picture(s: App, id: u64) -> Option<blood_mobile_host.Picture> {
 fn photo_key(id: u64) -> str { "photo/${id}" }
 
 fn App.store_entries(mut s: App) {
-    s.expect(s.phone.store_set("entries", std.bytes.of_str(std.json.encode(s.entries))), .Saved)
+    s.pending.track(s.phone.store_set("entries", std.bytes.of_str(std.json.encode(s.entries))), .Saved)
 }
 
 fn App.clear_draft(mut s: App) {
-    if s.draft_preview is .Some(picture) { s.expect(s.phone.free_image(picture), .Other) }
+    if s.draft_preview is .Some(picture) { let _ = s.phone.free_image(picture) }
     s.draft = ui.TextField {}
     s.draft_photo = []
     s.draft_preview = .None
@@ -138,10 +132,10 @@ fn App.save_draft(mut s: App) {
     for entry in s.entries { if entry.id >= id { id = entry.id + 1u64 } }
     let title: str = if s.draft.value.is_empty() { "Untitled" } else { s.draft.value.clone() }
     let has_photo = s.draft_photo.len() > 0u64
-    if has_photo { s.expect(s.phone.store_set(photo_key(id), s.draft_photo.clone()), .Saved) }
+    if has_photo { s.pending.track(s.phone.store_set(photo_key(id), s.draft_photo.clone()), .Saved) }
     s.entries.push(Entry { id, title, place: s.draft_place, has_photo })
     s.store_entries()
-    s.expect(s.phone.haptic(.Success), .Other)
+    let _ = s.phone.haptic(.Success)
     if s.draft_preview is .Some(picture) {
         // The entry takes over the preview, which needn't be decoded again.
         s.pictures.push(Loaded { id, picture })
@@ -153,13 +147,13 @@ fn App.save_draft(mut s: App) {
 
 fn App.delete(mut s: App, id: u64) {
     let .Some(i) = s.find(id) else { return }
-    if s.entries[i].has_photo { s.expect(s.phone.store_delete(photo_key(id)), .Other) }
+    if s.entries[i].has_photo { let _ = s.phone.store_delete(photo_key(id)) }
     let others: Vec<Entry> = []
     for entry in s.entries { if entry.id != id { others.push(entry.clone()) } }
     s.entries = others
     let kept: Vec<Loaded> = []
     for loaded in s.pictures {
-        if loaded.id == id { s.expect(s.phone.free_image(loaded.picture), .Other) } else { kept.push(loaded) }
+        if loaded.id == id { let _ = s.phone.free_image(loaded.picture) } else { kept.push(loaded) }
     }
     s.pictures = kept
     s.store_entries()
@@ -167,12 +161,8 @@ fn App.delete(mut s: App, id: u64) {
 }
 
 fn App.receive_reply(mut s: App, reply: blood_mobile_host.Reply) {
-    let wait: Wait = .Other
-    let kept: Vec<Sent> = []
-    for sent in s.sent { if sent.id == reply.id { wait = sent.wait } else { kept.push(sent) } }
-    s.sent = kept
+    let .Some(wait) = s.pending.take(reply) else { return }
     match wait {
-        .Other => ()
         .Saved => if !reply.ok { s.notice = "Couldn't save. Is the phone out of space?" }
         .Entries => {
             s.loaded = true
@@ -185,7 +175,7 @@ fn App.receive_reply(mut s: App, reply: blood_mobile_host.Reply) {
                 .Err(_) => { s.notice = "The saved journal can't be read." }
             }
             for entry in s.entries {
-                if entry.has_photo { s.expect(s.phone.load_stored_image(photo_key(entry.id), 1200u32), .EntryPhoto { id: entry.id }) }
+                if entry.has_photo { s.pending.track(s.phone.load_stored_image(photo_key(entry.id), 1200u32), .EntryPhoto { id: entry.id }) }
             }
         }
         .NewPhoto => {
@@ -193,7 +183,7 @@ fn App.receive_reply(mut s: App, reply: blood_mobile_host.Reply) {
                 .Ok(photo) => {
                     s.notice = ""
                     s.draft_photo = photo.jpeg.clone()
-                    s.expect(s.phone.load_image(photo.jpeg.clone(), 1200u32), .Preview)
+                    s.pending.track(s.phone.load_image(photo.jpeg.clone(), 1200u32), .Preview)
                 }
                 .Err(.Cancelled) => ()
                 .Err(.PermissionDenied { .. }) => { s.notice = "Allow the camera in Settings to add photos." }
@@ -203,7 +193,7 @@ fn App.receive_reply(mut s: App, reply: blood_mobile_host.Reply) {
         }
         .Preview => {
             if blood_mobile_host.picture_reply(reply) is .Ok(picture) {
-                if s.draft_preview is .Some(old) { s.expect(s.phone.free_image(old), .Other) }
+                if s.draft_preview is .Some(old) { let _ = s.phone.free_image(old) }
                 s.draft_preview = .Some(picture)
             }
         }
@@ -211,9 +201,9 @@ fn App.receive_reply(mut s: App, reply: blood_mobile_host.Reply) {
             if blood_mobile_host.picture_reply(reply) is .Ok(picture) { s.pictures.push(Loaded { id, picture }) }
         }
         // Using the camera or location without permission fails, so a refusal is reported there.
-        .MayTakePhoto => s.expect(s.phone.take_photo(1600u32), .NewPhoto)
-        .MayFindPlace => s.expect(s.phone.current_location(15_000u64), .NewPlace)
-        .MayFindWeatherPlace => s.expect(s.phone.current_location(15_000u64), .WeatherPlace)
+        .MayTakePhoto => s.pending.track(s.phone.take_photo(1600u32), .NewPhoto)
+        .MayFindPlace => s.pending.track(s.phone.current_location(15_000u64), .NewPlace)
+        .MayFindWeatherPlace => s.pending.track(s.phone.current_location(15_000u64), .WeatherPlace)
         .NewPlace => {
             match blood_mobile_host.location_reply(reply) {
                 .Ok(at) => { s.notice = ""; s.draft_place = .Some(Place { latitude: at.latitude, longitude: at.longitude }) }
@@ -239,7 +229,7 @@ fn rough(degrees: f64) -> f64 { (degrees * 100.0).round() / 100.0 }
 
 fn App.fetch_weather(mut s: App, place: Place) {
     let url = "https://api.open-meteo.com/v1/forecast?latitude=${rough(place.latitude)}&longitude=${rough(place.longitude)}&current=temperature_2m,wind_speed_10m"
-    s.expect(s.phone.http_get(url), .Weather)
+    s.pending.track(s.phone.http_get(url), .Weather)
 }
 
 @derive(std.Json)
@@ -273,21 +263,21 @@ pub fn on(mut s: App, msg: Msg) {
         .Compose => { s.notice = ""; s.composer.open(true) }
         .Cancel => { let _ = s.composer.close(); s.clear_draft() }
         .Draft { change } => { let _ = s.draft.apply_change(change) }
-        .TakePhoto => s.expect(s.phone.permission_request(.Camera), .MayTakePhoto)
-        .PickPhoto => s.expect(s.phone.pick_photo(1600u32), .NewPhoto)
+        .TakePhoto => s.pending.track(s.phone.permission_request(.Camera), .MayTakePhoto)
+        .PickPhoto => s.pending.track(s.phone.pick_photo(1600u32), .NewPhoto)
         .AddPlace => {
             s.notice = "Finding where you are…"
-            s.expect(s.phone.permission_request(.Location), .MayFindPlace)
+            s.pending.track(s.phone.permission_request(.Location), .MayFindPlace)
         }
         .Save => s.save_draft()
         .Open { id } => s.stack.push(.Read { id })
         .Share { id } => {
-            if s.find(id) is .Some(i) { s.expect(s.phone.share(s.entries[i].title, ""), .Other) }
+            if s.find(id) is .Some(i) { let _ = s.phone.share(s.entries[i].title, "") }
         }
         .Delete { id } => s.delete(id)
         .CheckWeather => {
             s.weather = .Loading
-            s.expect(s.phone.permission_request(.Location), .MayFindWeatherPlace)
+            s.pending.track(s.phone.permission_request(.Location), .MayFindWeatherPlace)
         }
     }
 }

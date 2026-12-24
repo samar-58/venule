@@ -135,3 +135,37 @@ test "a request that watches something gets many replies and can be cancelled" {
     assert blood_mobile_host.location_reply(first) is .Ok(_)
     assert !blood_mobile_host.unpack_reply(watching, true, false, wire.view_of()).more
 }
+
+@derive(Eq, Show, Copy)
+enum Tag { Load, Stream { channel: u64 } }
+
+test "Pending routes one-shot and streaming replies and supports forget" {
+    let pending = blood_mobile_host.Pending.new<Tag>()
+    assert pending.is_empty()
+    pending.track(1u32, .Load)
+    let stream_id = pending.track_id(2u32, .Stream { channel: 7u64 })
+    assert stream_id == 2u32
+    assert pending.len() == 2u64
+
+    // Streaming reply (`more: true`) resolves the tag without removing the entry.
+    let tick = blood_mobile_host.Reply { id: stream_id, ok: true, values: ["v1"], body: [], more: true }
+    assert pending.take(tick) == .Some(.Stream { channel: 7u64 })
+    assert pending.len() == 2u64
+
+    // Final reply (`more: false`) resolves and removes the entry.
+    let done = blood_mobile_host.Reply { id: 1u32, ok: true, values: [], body: [], more: false }
+    assert pending.take(done) == .Some(.Load)
+    assert pending.len() == 1u64
+    assert pending.take(done) is .None
+
+    // Forgetting drops an active watch cleanly.
+    assert pending.forget(stream_id)
+    assert !pending.forget(stream_id)
+    assert pending.is_empty()
+
+    // Reply.error surfaces the first value or falls back to "failed".
+    let err = blood_mobile_host.Reply { id: 3u32, ok: false, values: ["denied"], body: [] }
+    let empty_err = blood_mobile_host.Reply { id: 4u32, ok: false, values: [], body: [] }
+    assert err.error() == "denied"
+    assert empty_err.error() == "failed"
+}
