@@ -1,7 +1,8 @@
-import { mkdir, readdir, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parseMobileManifest, parseXcconfig } from "./manifest.ts";
+import { isFile, readText, writeText } from "./sys.ts";
 
 export interface ReleaseFile {
   readonly path: string;
@@ -62,14 +63,14 @@ async function collectFiles(root: string, directory: string, files: string[]): P
 
 async function sha256File(path: string): Promise<string> {
   const digest = createHash("sha256");
-  digest.update(new Uint8Array(await Bun.file(path).arrayBuffer()));
+  digest.update(await readFile(path));
   return digest.digest("hex");
 }
 
 async function existingFiles(root: string, excluded: ReadonlySet<string>): Promise<string[]> {
   const files: string[] = [];
   for (const path of topLevelFiles) {
-    if (!excluded.has(path) && await Bun.file(join(root, path)).exists()) files.push(path);
+    if (!excluded.has(path) && await isFile(join(root, path))) files.push(path);
   }
   for (const directory of sourceDirectories) {
     if (excluded.has(directory)) continue;
@@ -114,22 +115,22 @@ export async function createReleaseManifest(
 
 export async function writeReleaseManifest(path: string, manifest: ReleaseManifest): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, `${JSON.stringify(manifest, null, 2)}\n`);
+  await writeText(path, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 export async function validateIosHost(root: string): Promise<HostContractValidation> {
   const errors: string[] = [];
   const requiredFiles = ["ios/BloodViewController.h", "ios/BloodViewController.m", "ios/build.sh", "ios/host.xcconfig"];
   for (const path of requiredFiles) {
-    if (!await Bun.file(join(root, path)).exists()) errors.push(`missing iOS host input ${path}`);
+    if (!await isFile(join(root, path))) errors.push(`missing iOS host input ${path}`);
   }
   if (errors.length > 0) return { ok: false, errors };
 
   const [source, build, config, mobileText] = await Promise.all([
-    Bun.file(join(root, "ios/BloodViewController.m")).text(),
-    Bun.file(join(root, "ios/build.sh")).text(),
-    Bun.file(join(root, "ios/host.xcconfig")).text(),
-    Bun.file(join(root, "blood.mobile.toml")).text(),
+    readText(join(root, "ios/BloodViewController.m")),
+    readText(join(root, "ios/build.sh")),
+    readText(join(root, "ios/host.xcconfig")),
+    readText(join(root, "blood.mobile.toml")),
   ]);
   const sourceRequirements = ["#import \"ui_abi.h\"", "ui_metal_create", "ui_metal_render_frame", "blood_ui_present_frame"];
   for (const requirement of sourceRequirements) {

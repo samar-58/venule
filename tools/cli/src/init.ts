@@ -1,11 +1,15 @@
 import { chmod, lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { isFile, readText } from "./sys.ts";
 
 export const PROJECT_NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
 
 export class InitError extends Error {
-  constructor(readonly code: string, message: string) {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
     super(message);
+    this.code = code;
     this.name = "InitError";
   }
 }
@@ -62,9 +66,9 @@ async function listFiles(root: string, directory: string, pattern: RegExp): Prom
 }
 
 async function template(root: string, path: string): Promise<string> {
-  const file = Bun.file(join(root, path));
-  if (!(await file.exists())) throw new InitError("E_INIT_TEMPLATE", `Missing scaffold template: ${path}`);
-  return file.text();
+  const file = join(root, path);
+  if (!(await isFile(file))) throw new InitError("E_INIT_TEMPLATE", `Missing scaffold template: ${path}`);
+  return readText(file);
 }
 
 /** Drops this repository's no-documentation rule: an app may well want a README. */

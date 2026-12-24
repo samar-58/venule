@@ -3,6 +3,7 @@
  * `blood.mobile.toml`, `blood-toolchain.toml`, `package.blood`, and iOS host config.
  */
 import { join } from "node:path";
+import { readText } from "./sys.ts";
 
 export type TomlScalar = string | number | boolean | readonly string[];
 export type TomlTable = Record<string, Record<string, TomlScalar>>;
@@ -329,9 +330,9 @@ export function parseXcconfig(text: string): Record<string, string> {
 
 export async function loadIosHostConfig(root: string): Promise<IosHostConfig> {
   const [xcconfigText, plistText, pkgText] = await Promise.all([
-    Bun.file(join(root, "ios/host.xcconfig")).text(),
-    Bun.file(join(root, "ios/Info.plist")).text(),
-    Bun.file(join(root, "package.blood")).text(),
+    readText(join(root, "ios/host.xcconfig")),
+    readText(join(root, "ios/Info.plist")),
+    readText(join(root, "package.blood")),
   ]);
   const xcconfig = parseXcconfig(xcconfigText);
   const pkg = parseBloodPackage(pkgText);

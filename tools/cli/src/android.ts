@@ -2,6 +2,7 @@ import { chmod, cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
+import { type Env, readJson, readText, run, which, writeText } from "./sys.ts";
 
 export interface AndroidHostConfig {
   readonly applicationId: string;
@@ -76,8 +77,8 @@ export interface PackagedAndroidResources {
 /** Environment for the Android cdylib build: Blood 0.0.20+ invokes the NDK compiler directly. */
 export function androidBuildEnv(
   ndkCc: string,
-  env: Record<string, string | undefined> = Bun.env,
-): Record<string, string | undefined> {
+  env: Env = process.env,
+): Env {
   return { ...env, BLOOD_CC: ndkCc };
 }
 
@@ -102,7 +103,7 @@ function compareNumericVersions(a: string, b: string): number {
 }
 
 export async function loadAndroidHostConfig(root: string): Promise<AndroidHostConfig> {
-  const raw = (await Bun.file(join(root, "hosts/android/host.json")).json()) as Partial<AndroidHostConfig>;
+  const raw = (await readJson(join(root, "hosts/android/host.json"))) as Partial<AndroidHostConfig>;
   if (
     typeof raw.applicationId !== "string" ||
     typeof raw.libName !== "string" ||
@@ -144,10 +145,10 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
   const errors: string[] = [];
 
   const [mobileToml, manifestXml, lockText, packageBlood] = await Promise.all([
-    Bun.file(join(root, "blood.mobile.toml")).text(),
-    Bun.file(join(root, "hosts/android/AndroidManifest.xml")).text(),
-    Bun.file(join(root, "package.lock")).text(),
-    Bun.file(join(root, "package.blood")).text(),
+    readText(join(root, "blood.mobile.toml")),
+    readText(join(root, "hosts/android/AndroidManifest.xml")),
+    readText(join(root, "package.lock")),
+    readText(join(root, "package.blood")),
   ]);
 
   const mobile = parseMobileManifest(mobileToml);
@@ -203,9 +204,9 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
 
 export async function resolveLockedUiPackage(
   root: string,
-  env: Record<string, string | undefined> = Bun.env,
+  env: Env = process.env,
 ): Promise<{ readonly hash: string; readonly dir: string } | null> {
-  const lockText = await Bun.file(join(root, "package.lock")).text();
+  const lockText = await readText(join(root, "package.lock"));
   const uiDep = parseLockedBloodDeps(lockText).find((dep) => dep.name === "ui");
   if (!uiDep) return null;
 
@@ -278,7 +279,7 @@ async function probeNdkDirectory(
 
 export async function probeAndroidToolchain(
   minSdk: number,
-  env: Record<string, string | undefined> = Bun.env,
+  env: Env = process.env,
 ): Promise<AndroidToolchainProbe> {
   const home = env.HOME ?? homedir();
   const sdkCandidates = [
@@ -463,20 +464,15 @@ const DEBUG_KEY = { alias: "androiddebugkey", password: "android" } as const;
 /** Runs a command and returns null, or what went wrong. */
 export async function runTool(
   cmd: string[],
-  env: Record<string, string | undefined> = Bun.env,
+  env: Env = process.env,
   cwd?: string,
 ): Promise<string | null> {
-  const proc = Bun.spawn(cmd, { env, stdout: "pipe", stderr: "pipe", ...(cwd === undefined ? {} : { cwd }) });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+  const { stdout, stderr, exitCode } = await run(cmd, { env, ...(cwd === undefined ? {} : { cwd }) });
   return exitCode === 0 ? null : stderr.trim() || stdout.trim() || `${cmd[0]} exited with ${exitCode}`;
 }
 
 /** The standard Android debug key, created on first use exactly as Android Studio does. */
-export async function ensureDebugKey(env: Record<string, string | undefined> = Bun.env): Promise<AndroidSigningKey> {
+export async function ensureDebugKey(env: Env = process.env): Promise<AndroidSigningKey> {
   const keystore = join(env.HOME ?? homedir(), ".android/debug.keystore");
   if (!(await pathExists(keystore))) {
     await mkdir(dirname(keystore), { recursive: true });
@@ -496,7 +492,7 @@ export async function signApk(
   key: AndroidSigningKey,
   input: string,
   output: string,
-  env: Record<string, string | undefined> = Bun.env,
+  env: Env = process.env,
 ): Promise<void> {
   const passwords = key.kind === "debug"
     ? ["--ks-pass", `pass:${DEBUG_KEY.password}`, "--key-pass", `pass:${DEBUG_KEY.password}`]
@@ -523,7 +519,7 @@ export async function copyAndroidAppSources(
   root: string,
   stageDir: string,
 ): Promise<{ readonly entry: string; readonly toolchain: string }> {
-  const pkg = parseBloodPackage(await Bun.file(join(root, "package.blood")).text());
+  const pkg = parseBloodPackage(await readText(join(root, "package.blood")));
   const sourceRoot = pkg.src;
   const entry = pkg.entry;
   const app = /^blood_mobile\.(.+)\.main$/.exec(entry ?? "")?.[1]?.replaceAll(".", "/");
@@ -553,8 +549,8 @@ export async function compileAndroidJava(root: string, sdk: AndroidSdkProbe, min
   const classes = join(outDir, "java");
   await rm(classes, { recursive: true, force: true });
   await mkdir(classes, { recursive: true });
-  const javaHome = Bun.env.JAVA_HOME;
-  const javac = javaHome && (await pathExists(join(javaHome, "bin/javac"))) ? join(javaHome, "bin/javac") : Bun.which("javac");
+  const javaHome = process.env.JAVA_HOME;
+  const javac = javaHome && (await pathExists(join(javaHome, "bin/javac"))) ? join(javaHome, "bin/javac") : which("javac");
   if (javac === null) throw new Error("Android apps need a JDK (17 or newer) to compile hosts/android/java. Install one or set JAVA_HOME.");
   const error =
     (await runTool([
@@ -579,7 +575,7 @@ export async function packApk(
   const unaligned = sdk.zipalign ? `${output}.unaligned` : output;
   await cp(resourcesApk, unaligned, { force: true });
   const error =
-    (await runTool(["zip", "-q", "-0", "-u", unaligned, ...files], Bun.env, stageDir)) ??
+    (await runTool(["zip", "-q", "-0", "-u", unaligned, ...files], process.env, stageDir)) ??
     (sdk.zipalign ? await runTool([sdk.zipalign, "-f", "-p", "4", unaligned, output]) : null);
   if (sdk.zipalign) await rm(unaligned, { force: true });
   if (error !== null) throw new Error(error);
@@ -589,7 +585,7 @@ export async function stageAndroidCdylibPackage(
   root: string,
   stageDir: string,
   config: AndroidHostConfig,
-  env: Record<string, string | undefined> = Bun.env,
+  env: Env = process.env,
   release = false,
 ): Promise<StagedAndroidPackage> {
   const lockedUi = await resolveLockedUiPackage(root, env);
@@ -678,7 +674,7 @@ export async function stageAndroidCdylibPackage(
   ].join("\n");
 
   const manifestPath = join(stageDir, "package.blood");
-  await Bun.write(manifestPath, manifestContent);
+  await writeText(manifestPath, manifestContent);
 
   return {
     stageDir,
@@ -709,51 +705,32 @@ export async function packageAndroidResources(
   const compiledRes = join(outDir, "res.zip");
   const apkPath = join(outDir, `${libName}-resources.apk`);
 
-  const compileProc = Bun.spawn(
-    [sdk.aapt2, "compile", "--dir", join(root, "hosts/android/res"), "-o", compiledRes],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  const [compileErr, compileExit] = await Promise.all([
-    new Response(compileProc.stderr).text(),
-    compileProc.exited,
-  ]);
-  if (compileExit !== 0) {
-    return { ok: false, apkPath: null, badging: null, stderr: compileErr.trim() || "aapt2 compile failed" };
+  const compiled = await run([sdk.aapt2, "compile", "--dir", join(root, "hosts/android/res"), "-o", compiledRes]);
+  if (compiled.exitCode !== 0) {
+    return { ok: false, apkPath: null, badging: null, stderr: compiled.stderr.trim() || "aapt2 compile failed" };
   }
 
-  const linkProc = Bun.spawn(
-    [
-      sdk.aapt2,
-      "link",
-      ...(debuggable ? ["--debug-mode"] : []),
-      ...((await pathExists(join(root, "assets"))) ? ["-A", join(root, "assets")] : []),
-      "-I",
-      sdk.androidJar,
-      "--manifest",
-      join(root, "hosts/android/AndroidManifest.xml"),
-      compiledRes,
-      "-o",
-      apkPath,
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  const [linkErr, linkExit] = await Promise.all([
-    new Response(linkProc.stderr).text(),
-    linkProc.exited,
+  const linked = await run([
+    sdk.aapt2,
+    "link",
+    ...(debuggable ? ["--debug-mode"] : []),
+    ...((await pathExists(join(root, "assets"))) ? ["-A", join(root, "assets")] : []),
+    "-I",
+    sdk.androidJar,
+    "--manifest",
+    join(root, "hosts/android/AndroidManifest.xml"),
+    compiledRes,
+    "-o",
+    apkPath,
   ]);
-  if (linkExit !== 0) {
-    return { ok: false, apkPath: null, badging: null, stderr: linkErr.trim() || "aapt2 link failed" };
+  if (linked.exitCode !== 0) {
+    return { ok: false, apkPath: null, badging: null, stderr: linked.stderr.trim() || "aapt2 link failed" };
   }
 
-  const dumpProc = Bun.spawn([sdk.aapt2, "dump", "badging", apkPath], { stdout: "pipe", stderr: "pipe" });
-  const [badging, dumpErr, dumpExit] = await Promise.all([
-    new Response(dumpProc.stdout).text(),
-    new Response(dumpProc.stderr).text(),
-    dumpProc.exited,
-  ]);
-  if (dumpExit !== 0) {
-    return { ok: false, apkPath, badging: null, stderr: dumpErr.trim() || "aapt2 dump badging failed" };
+  const dumped = await run([sdk.aapt2, "dump", "badging", apkPath]);
+  if (dumped.exitCode !== 0) {
+    return { ok: false, apkPath, badging: null, stderr: dumped.stderr.trim() || "aapt2 dump badging failed" };
   }
 
-  return { ok: true, apkPath, badging: badging.trim(), stderr: null };
+  return { ok: true, apkPath, badging: dumped.stdout.trim(), stderr: null };
 }

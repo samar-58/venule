@@ -10,8 +10,8 @@ describe("bm CLI", () => {
     try {
       const first = join(temp, "first-app");
       const second = join(temp, "second-app");
-      const firstResult = await Bun.$`bun ${import.meta.dir}/index.ts init --out ${first} --name sample-app --json`.text();
-      const secondResult = await Bun.$`bun ${import.meta.dir}/index.ts init ${second} --name sample-app --json`.text();
+      const firstResult = await Bun.$`node ${import.meta.dir}/index.ts init --out ${first} --name sample-app --json`.text();
+      const secondResult = await Bun.$`node ${import.meta.dir}/index.ts init ${second} --name sample-app --json`.text();
       const firstPayload = JSON.parse(firstResult) as { ok: boolean; project: string; files: string[] };
       const secondPayload = JSON.parse(secondResult) as { ok: boolean; files: string[] };
 
@@ -32,9 +32,9 @@ describe("bm CLI", () => {
 
       // Commands act on the project they run from, not on the Blood Mobile checkout.
       const nested = join(first, "examples");
-      const inspected = await Bun.$`bun ${import.meta.dir}/index.ts inspect --json`.cwd(nested).json();
+      const inspected = await Bun.$`node ${import.meta.dir}/index.ts inspect --json`.cwd(nested).json();
       expect(inspected.hosts.android.applicationId).toBe("dev.bloodmobile.sample_app");
-      const doctor = await Bun.$`bun ${import.meta.dir}/index.ts doctor --json`.cwd(first).json();
+      const doctor = await Bun.$`node ${import.meta.dir}/index.ts doctor --json`.cwd(first).json();
       expect(doctor).toMatchObject({ ok: true, project: "sample-app" });
 
       // Everything ios/build.sh and the Android stage read has to be in the scaffold.
@@ -44,7 +44,7 @@ describe("bm CLI", () => {
       expect(await Bun.file(join(first, "ios/Info.plist")).text()).toContain("dev.bloodmobile.sample-app");
       expect(await Bun.file(join(first, ".gitignore")).text()).not.toContain("*.md");
 
-      const repeat = await Bun.$`bun ${import.meta.dir}/index.ts init --out ${first} --json`.quiet().nothrow();
+      const repeat = await Bun.$`node ${import.meta.dir}/index.ts init --out ${first} --json`.quiet().nothrow();
       expect(repeat.exitCode).toBe(2);
       expect(JSON.parse(repeat.stdout.toString())).toMatchObject({ ok: false, code: "E_INIT_EXISTS" });
     } finally {
@@ -56,7 +56,7 @@ describe("bm CLI", () => {
     const temp = await mkdtemp(join(tmpdir(), "blood-init-invalid-"));
     try {
       const target = join(temp, "invalid");
-      const result = await Bun.$`bun ${import.meta.dir}/index.ts init --out ${target} --name SampleApp --json`.quiet().nothrow();
+      const result = await Bun.$`node ${import.meta.dir}/index.ts init --out ${target} --name SampleApp --json`.quiet().nothrow();
       expect(result.exitCode).toBe(2);
       expect(JSON.parse(result.stdout.toString())).toMatchObject({ ok: false, code: "E_INIT_NAME" });
       expect(await Bun.file(target).exists()).toBe(false);
@@ -66,7 +66,7 @@ describe("bm CLI", () => {
   });
 
   test("has a machine-readable entry point with symmetric iOS and Android host metadata", async () => {
-    const result = await Bun.$`bun ${import.meta.dir}/index.ts inspect --json`.text();
+    const result = await Bun.$`node ${import.meta.dir}/index.ts inspect --json`.text();
     const payload = JSON.parse(result) as {
       protocol: number;
       renderer: string;
@@ -84,7 +84,7 @@ describe("bm CLI", () => {
   });
 
   test("exposes deterministic module artifacts targeting Blood, Objective-C, Java, and TestPhone", async () => {
-    const result = await Bun.$`bun ${import.meta.dir}/index.ts codegen --json`.text();
+    const result = await Bun.$`node ${import.meta.dir}/index.ts codegen --json`.text();
     const payload = JSON.parse(result) as {
       ok: boolean;
       module: string;
@@ -104,7 +104,7 @@ describe("bm CLI", () => {
   });
 
   test("checks public release metadata", async () => {
-    const result = await Bun.$`bun ${import.meta.dir}/index.ts release --json`.text();
+    const result = await Bun.$`node ${import.meta.dir}/index.ts release --json`.text();
     const payload = JSON.parse(result) as {
       ok: boolean;
       version: string;
@@ -120,7 +120,7 @@ describe("bm CLI", () => {
     const temp = await mkdtemp(join(tmpdir(), "blood-release-"));
     try {
       const manifestPath = join(temp, "release-manifest.json");
-      const result = await Bun.$`bun ${import.meta.dir}/index.ts release --dry-run --out ${manifestPath} --json`.text();
+      const result = await Bun.$`node ${import.meta.dir}/index.ts release --dry-run --out ${manifestPath} --json`.text();
       const payload = JSON.parse(result) as {
         ok: boolean;
         dry_run: boolean;
@@ -143,7 +143,7 @@ describe("bm CLI", () => {
   });
 
   test("reports a structured compiler setup error", async () => {
-    const result = await Bun.$`env -u BLOOD_BIN HOME=/nonexistent PATH=/usr/bin:/bin ${process.execPath} ${import.meta.dir}/index.ts build --json`.quiet().nothrow();
+    const result = await Bun.$`env -u BLOOD_BIN HOME=/nonexistent PATH=/usr/bin:/bin ${Bun.which("node")} ${import.meta.dir}/index.ts build --json`.quiet().nothrow();
     const payload = JSON.parse(result.stdout.toString()) as { ok: boolean; code: string };
     expect(payload.ok).toBe(false);
     expect(payload.code).toBe("E_COMPILER_UNAVAILABLE");
@@ -152,7 +152,7 @@ describe("bm CLI", () => {
   test("reports benchmark metrics from a trace and artifact", async () => {
     const trace = "tools/bench/fixtures/counter.trace.json";
     const artifact = `${import.meta.dir}/index.ts`;
-    const result = await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${artifact} --json`.text();
+    const result = await Bun.$`node ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${artifact} --json`.text();
     const payload = JSON.parse(result) as {
       ok: boolean;
       source: string;
@@ -181,7 +181,7 @@ describe("bm CLI", () => {
     ["E_BENCH_THRESHOLDS", ["--trace", "tools/bench/fixtures/counter.trace.json", "--thresholds", "missing.thresholds.json"]],
     ["E_BENCH_THRESHOLDS", ["--trace", "tools/bench/fixtures/counter.trace.json", "--thresholds", "package.json"]],
   ])("reports structured benchmark error %s for %p", async (code, args) => {
-    const result = await Bun.$`bun ${import.meta.dir}/index.ts bench ${args} --json`.quiet().nothrow();
+    const result = await Bun.$`node ${import.meta.dir}/index.ts bench ${args} --json`.quiet().nothrow();
     const payload = JSON.parse(result.stdout.toString()) as { ok: boolean; code: string };
     expect(result.exitCode).toBe(2);
     expect(payload.ok).toBe(false);
@@ -194,7 +194,7 @@ describe("bm CLI", () => {
     const thresholds = "tools/bench/fixtures/counter.thresholds.synthetic.json";
 
     const gateResult =
-      await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --baseline ${baseline} --thresholds ${thresholds} --json`.text();
+      await Bun.$`node ${import.meta.dir}/index.ts bench --trace ${trace} --baseline ${baseline} --thresholds ${thresholds} --json`.text();
     const gatePayload = JSON.parse(gateResult) as {
       ok: boolean;
       source: string;
@@ -218,15 +218,15 @@ describe("bm CLI", () => {
       await Bun.write(biggerArtifact, "12345678");
 
       const saveResult =
-        await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${smallArtifact} --out ${savedBaseline} --json`.text();
+        await Bun.$`node ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${smallArtifact} --out ${savedBaseline} --json`.text();
       expect((JSON.parse(saveResult) as { ok: boolean }).ok).toBe(true);
 
       const noRegression =
-        await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${smallArtifact} --baseline ${savedBaseline} --fail-on-regression --json`.quiet().nothrow();
+        await Bun.$`node ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${smallArtifact} --baseline ${savedBaseline} --fail-on-regression --json`.quiet().nothrow();
       expect(noRegression.exitCode).toBe(0);
 
       const regressed =
-        await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${biggerArtifact} --baseline ${savedBaseline} --fail-on-regression --json`.quiet().nothrow();
+        await Bun.$`node ${import.meta.dir}/index.ts bench --trace ${trace} --artifact ${biggerArtifact} --baseline ${savedBaseline} --fail-on-regression --json`.quiet().nothrow();
       const regressedPayload = JSON.parse(regressed.stdout.toString()) as {
         ok: boolean;
         code: string;
@@ -250,7 +250,7 @@ describe("bm CLI", () => {
         }),
       );
       const gateFail =
-        await Bun.$`bun ${import.meta.dir}/index.ts bench --trace ${trace} --thresholds ${strictDevicePolicy} --json`.quiet().nothrow();
+        await Bun.$`node ${import.meta.dir}/index.ts bench --trace ${trace} --thresholds ${strictDevicePolicy} --json`.quiet().nothrow();
       const gateFailPayload = JSON.parse(gateFail.stdout.toString()) as {
         ok: boolean;
         code: string;

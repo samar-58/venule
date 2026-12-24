@@ -284,7 +284,7 @@ describe("bm bench --ingest CLI workflow", () => {
       );
 
       const first =
-        await Bun.$`bun ${entry} bench --ingest ${rawLogPath} --trace-out ${traceOutPath} --artifact ${artifactPath} --thresholds ${policyPath} --out ${reportOutPath} --json`
+        await Bun.$`node ${entry} bench --ingest ${rawLogPath} --trace-out ${traceOutPath} --artifact ${artifactPath} --thresholds ${policyPath} --out ${reportOutPath} --json`
           .quiet()
           .nothrow();
       expect(first.exitCode).toBe(0);
@@ -309,7 +309,7 @@ describe("bm bench --ingest CLI workflow", () => {
 
       // The written normalized trace round-trips through `bm bench --trace` with baseline comparison
       const replay =
-        await Bun.$`bun ${entry} bench --trace ${traceOutPath} --artifact ${artifactPath} --baseline ${reportOutPath} --thresholds ${policyPath} --fail-on-regression --json`
+        await Bun.$`node ${entry} bench --trace ${traceOutPath} --artifact ${artifactPath} --baseline ${reportOutPath} --thresholds ${policyPath} --fail-on-regression --json`
           .quiet()
           .nothrow();
       expect(replay.exitCode).toBe(0);
@@ -343,7 +343,7 @@ describe("bm bench --ingest CLI workflow", () => {
       ];
 
       for (const [expectedCode, args] of cases) {
-        const res = await Bun.$`bun ${entry} bench ${args} --json`.quiet().nothrow();
+        const res = await Bun.$`node ${entry} bench ${args} --json`.quiet().nothrow();
         expect(res.exitCode).toBe(2);
         const body = JSON.parse(res.stdout.toString()) as { ok: boolean; code: string };
         expect(body.ok).toBe(false);

@@ -6,6 +6,7 @@
 import { existsSync, watch } from "node:fs";
 import { cp, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   androidBuildEnv,
   copyAndroidAppSources,
@@ -21,6 +22,7 @@ import {
 } from "./android.ts";
 import { parseAdbDevices, parseSimctlIosDevices, selectAndroidTarget, selectIosSimulator, spawnCommandRunner } from "./capture.ts";
 import { parseBloodPackage } from "./manifest.ts";
+import { readText, run, writeText } from "./sys.ts";
 
 export type DevPlatform = "ios" | "android";
 
@@ -61,7 +63,7 @@ async function must(cmd: string[], env?: Record<string, string | undefined>, cwd
 
 /** Replaces `path` in one step, so a watcher never reads half of it. */
 async function replaceFile(path: string, content: string): Promise<void> {
-  await Bun.write(`${path}.next`, content);
+  await writeText(`${path}.next`, content);
   await rename(`${path}.next`, path);
 }
 
@@ -75,7 +77,7 @@ async function iosSession(options: DevOptions): Promise<DevSession> {
   await rm(live, { recursive: true, force: true });
   await mkdir(live, { recursive: true });
   const script = join(root, "ios/build.sh");
-  const env = { ...Bun.env, BLOOD_BIN: compiler };
+  const env = { ...process.env, BLOOD_BIN: compiler };
   const use = (library: string) => replaceFile(join(live, "current"), library.slice(live.length + 1));
   return {
     target: `${simulator.name} (${simulator.udid})`,
@@ -90,10 +92,12 @@ async function iosSession(options: DevOptions): Promise<DevSession> {
       await use(library);
       await must([script, "dev", out], env);
       const app = join(out, "BloodMobile.app");
-      const bundle = (await Bun.$`plutil -extract CFBundleIdentifier raw ${join(app, "Info.plist")}`.text()).trim();
+      const plist = await run(["plutil", "-extract", "CFBundleIdentifier", "raw", join(app, "Info.plist")]);
+      if (plist.exitCode !== 0) throw new Error(plist.stderr.trim() || "The built app has no bundle ID");
+      const bundle = plist.stdout.trim();
       await must(["xcrun", "simctl", "install", simulator.udid, app]);
       await must(["xcrun", "simctl", "launch", "--terminate-running-process", simulator.udid, bundle], {
-        ...Bun.env,
+        ...process.env,
         SIMCTL_CHILD_BLOOD_DEV_DIR: live,
       });
     },
@@ -176,7 +180,7 @@ export async function runDev(options: DevOptions): Promise<void> {
   let wake: () => void = () => {};
   let changed = false;
   const nativeChanges = new Set<string>();
-  const source = parseBloodPackage(await Bun.file(join(options.root, "package.blood")).text()).src ?? "examples";
+  const source = parseBloodPackage(await readText(join(options.root, "package.blood"))).src ?? "examples";
   const watchers = [
     watch(join(options.root, source), { recursive: true }, (_event, name) => {
       if (!name?.endsWith(".blood") || name.endsWith("_tests.blood")) return;
@@ -201,7 +205,7 @@ export async function runDev(options: DevOptions): Promise<void> {
     while (!options.signal.aborted) {
       if (!changed && nativeChanges.size === 0) {
         await new Promise<void>((resolve) => { wake = resolve; });
-        await Bun.sleep(50); // Editors often write a file in several steps.
+        await sleep(50); // Editors often write a file in several steps.
         continue;
       }
       started = performance.now();

@@ -23,6 +23,7 @@ import {
   type TraceProvenanceInput,
 } from "../../../bench/src/index.ts";
 import { captureHostTrace, type CaptureTargetInfo } from "../capture.ts";
+import { isFile, readJson, readText, writeText } from "../sys.ts";
 
 export interface BenchCommandContext {
   readonly root: string;
@@ -49,7 +50,7 @@ function benchPath(root: string, optionValue: BenchCommandContext["optionValue"]
 async function loadTrace(path: string): Promise<BenchTrace> {
   let value: unknown;
   try {
-    value = await Bun.file(path).json();
+    value = await readJson(path);
   } catch {
     throw new BenchError("E_BENCH_TRACE", `Trace is not readable JSON: ${path}`);
   }
@@ -59,7 +60,7 @@ async function loadTrace(path: string): Promise<BenchTrace> {
 async function loadBaseline(path: string): Promise<BenchReport> {
   let value: unknown;
   try {
-    value = await Bun.file(path).json();
+    value = await readJson(path);
   } catch {
     throw new BenchError("E_BENCH_BASELINE", `Baseline is not readable JSON: ${path}`);
   }
@@ -69,7 +70,7 @@ async function loadBaseline(path: string): Promise<BenchReport> {
 async function loadThresholds(path: string): Promise<BenchThresholds> {
   let value: unknown;
   try {
-    value = await Bun.file(path).json();
+    value = await readJson(path);
   } catch {
     throw new BenchError("E_BENCH_THRESHOLDS", `Thresholds file is not readable JSON: ${path}`);
   }
@@ -139,12 +140,11 @@ function benchProvenanceOptions(optionValue: BenchCommandContext["optionValue"],
 }
 
 async function loadRawText(path: string, code: string, label: string): Promise<string> {
-  const file = Bun.file(path);
-  if (!(await file.exists())) {
+  if (!(await isFile(path))) {
     throw new BenchError(code, `${label} not found: ${path}`);
   }
   try {
-    return await file.text();
+    return await readText(path);
   } catch (error) {
     throw new BenchError(code, `${label} is not readable: ${path} (${error instanceof Error ? error.message : String(error)})`);
   }
@@ -244,7 +244,7 @@ export async function runBenchCommand(ctx: BenchCommandContext, args: readonly s
       }
       try {
         await mkdir(dirname(traceOutPath), { recursive: true });
-        await Bun.write(traceOutPath, `${JSON.stringify(trace, null, 2)}\n`);
+        await writeText(traceOutPath, `${JSON.stringify(trace, null, 2)}\n`);
       } catch (error) {
         throw new BenchError(
           "E_BENCH_OUTPUT",
@@ -275,7 +275,7 @@ export async function runBenchCommand(ctx: BenchCommandContext, args: readonly s
       }
       try {
         await mkdir(dirname(outPath), { recursive: true });
-        await Bun.write(outPath, `${JSON.stringify(report, null, 2)}\n`);
+        await writeText(outPath, `${JSON.stringify(report, null, 2)}\n`);
       } catch (error) {
         throw new BenchError("E_BENCH_OUTPUT", `Benchmark report is not writable: ${outPath} (${error instanceof Error ? error.message : String(error)})`);
       }

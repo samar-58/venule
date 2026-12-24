@@ -7,7 +7,7 @@ const root = join(import.meta.dir, "../../..");
 const entry = join(import.meta.dir, "index.ts");
 
 async function bm(args: readonly string[], env: Record<string, string> = {}) {
-  const child = Bun.spawn([process.execPath, entry, ...args], {
+  const child = Bun.spawn(["node", entry, ...args], {
     cwd: root,
     env: { ...Bun.env, ...env },
     stdin: "ignore",

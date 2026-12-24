@@ -140,12 +140,13 @@ export const COMMANDS = [
 export type CommandName = (typeof COMMANDS)[number]["name"];
 
 export class UsageError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly command: CommandName | null = null,
-  ) {
+  readonly code: string;
+  readonly command: CommandName | null;
+
+  constructor(code: string, message: string, command: CommandName | null = null) {
     super(message);
+    this.code = code;
+    this.command = command;
     this.name = "UsageError";
   }
 }

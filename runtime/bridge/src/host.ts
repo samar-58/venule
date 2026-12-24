@@ -24,7 +24,11 @@ export class HostBridge {
   private frameSequence = 0;
   private readonly pending = new Set<RequestId>();
 
-  constructor(private readonly emitMessage: (message: HostMessage) => void) {}
+  private readonly emitMessage: (message: HostMessage) => void;
+
+  constructor(emitMessage: (message: HostMessage) => void) {
+    this.emitMessage = emitMessage;
+  }
 
   get snapshot(): HostBridgeSnapshot {
     return {

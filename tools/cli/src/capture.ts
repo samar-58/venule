@@ -9,6 +9,7 @@ import {
   type TraceProvenanceInput,
 } from "../../bench/src/index.ts";
 import { loadAndroidHostConfig, probeAndroidToolchain } from "./android.ts";
+import { isFile, readText, run, which } from "./sys.ts";
 
 export interface CommandOutput {
   readonly exitCode: number;
@@ -55,12 +56,7 @@ function captureError(message: string): never {
 
 export async function spawnCommandRunner(cmd: readonly string[]): Promise<CommandOutput> {
   try {
-    const proc = Bun.spawn([...cmd], { stdout: "pipe", stderr: "pipe" });
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
+    const { exitCode, stdout, stderr } = await run(cmd);
     return { exitCode, stdout, stderr };
   } catch (error) {
     return {
@@ -72,11 +68,10 @@ export async function spawnCommandRunner(cmd: readonly string[]): Promise<Comman
 }
 
 async function defaultReadFile(path: string): Promise<string> {
-  const file = Bun.file(path);
-  if (!(await file.exists())) {
+  if (!(await isFile(path))) {
     return captureError(`Host trace file not found: ${path}`);
   }
-  return file.text();
+  return readText(path);
 }
 
 function isoUtcNow(now: () => Date): string {
@@ -339,7 +334,7 @@ export async function captureAndroidTrace(options: CaptureTraceOptions): Promise
   const now = options.now ?? (() => new Date());
   const config = await loadAndroidHostConfig(options.root);
   const toolchain = await probeAndroidToolchain(config.minSdk, options.env);
-  const adb = toolchain.sdk.adb ?? (options.runner ? "adb" : Bun.which("adb"));
+  const adb = toolchain.sdk.adb ?? (options.runner ? "adb" : which("adb"));
   if (!adb) {
     return captureError("Android adb not found. Install Android platform-tools or set ANDROID_HOME.");
   }

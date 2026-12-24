@@ -5,6 +5,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveLockedUiPackage } from "./android.ts";
+import { readText } from "./sys.ts";
 
 export interface GuideTopic {
   readonly name: string;
@@ -129,7 +130,7 @@ async function hostFiles(root: string): Promise<Map<string, string>> {
   const files = new Map<string, string>();
   for (const file of names) {
     const name = file.replace(/\.blood$/, "");
-    if (!INTERNAL.has(name)) files.set(name, await Bun.file(join(folder, file)).text());
+    if (!INTERNAL.has(name)) files.set(name, await readText(join(folder, file)));
   }
   return files;
 }
@@ -150,15 +151,15 @@ export async function guide(root: string, topic: string): Promise<string | null>
     const ui = await resolveLockedUiPackage(root);
     if (ui === null) return "The ui package isn't downloaded yet. Run `blood check` once, then ask again.\n";
     if (topic === "views") {
-      const views = publicItems(await Bun.file(join(ui.dir, "view.blood")).text())
+      const views = publicItems(await readText(join(ui.dir, "view.blood")))
         .split("\n\n").filter((item) => /^pub fn View\./m.test(item) && !/^\/\/\/ Internal/m.test(item));
-      const slab = await Bun.file(join(ui.dir, "slab/slab.blood")).text();
+      const slab = await readText(join(ui.dir, "slab/slab.blood"));
       const style = publicItems(slab).split("\n\n").filter((item) => /^pub struct (Style|Box|Font|Insets) /m.test(item));
       return `# Styles and boxes\n\n${style.join("\n\n")}\n\n# Views\n\n${views.join("\n\n")}\n`;
     }
     const names = (await readdir(join(ui.dir, "kit"))).filter((name) => name.endsWith(".blood") && !name.endsWith("_tests.blood")).sort();
     const parts = await Promise.all(names.map(async (name) =>
-      `# ${name.replace(/\.blood$/, "")}\n\n${publicItems(await Bun.file(join(ui.dir, "kit", name)).text())}`));
+      `# ${name.replace(/\.blood$/, "")}\n\n${publicItems(await readText(join(ui.dir, "kit", name)))}`));
     return `Call these as \`ui.kit.name(mut v, ..)\`. They were made for desktop apps too, so check sizes on a phone.\n\n${parts.join("\n\n")}\n`;
   }
   const source = (await hostFiles(root)).get(topic);

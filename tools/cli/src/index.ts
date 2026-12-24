@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 import { existsSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -13,9 +13,10 @@ import { guide, guideTopics } from "./guide.ts";
 import { InitError, scaffoldProject } from "./init.ts";
 import { loadIosHostConfig, parseMobileManifest, parseToolchainManifest } from "./manifest.ts";
 import { createReleaseManifest, validateIosHost, writeReleaseManifest } from "./release.ts";
+import { isFile, readJson, readText, run, writeText } from "./sys.ts";
 
 /** The Blood Mobile checkout this CLI runs from: scaffold templates and benchmark fixtures. */
-const toolRoot = join(import.meta.dir, "../../..");
+const toolRoot = join(import.meta.dirname, "../../..");
 /** The project being worked on: the nearest directory above the caller with a `blood.mobile.toml`. */
 const root = findProjectRoot(process.cwd()) ?? toolRoot;
 
@@ -27,10 +28,10 @@ function findProjectRoot(start: string): string | null {
 }
 
 async function projectName(): Promise<string> {
-  const manifest = Bun.file(join(root, "blood.mobile.toml"));
-  if (!(await manifest.exists())) return "blood-mobile";
+  const manifest = join(root, "blood.mobile.toml");
+  if (!(await isFile(manifest))) return "blood-mobile";
   try {
-    return parseMobileManifest(await manifest.text()).app.name;
+    return parseMobileManifest(await readText(manifest)).app.name;
   } catch {
     return "blood-mobile";
   }
@@ -55,14 +56,14 @@ async function loadModuleSchemas(): Promise<ModuleSchema[]> {
   const schemas: ModuleSchema[] = [];
   for (const moduleName of moduleNames) {
     const path = join(modulesDirectory, moduleName, "module.json");
-    const schema = await Bun.file(path).json();
+    const schema = await readJson(path);
     schemas.push(validateModuleSchema(schema));
   }
   return schemas;
 }
 
 async function loadModuleSchema(path: string): Promise<ModuleSchema> {
-  return validateModuleSchema(await Bun.file(path).json());
+  return validateModuleSchema(await readJson(path));
 }
 
 function optionValue(args: readonly string[], name: string, fallback: string): string {
@@ -80,8 +81,8 @@ function optionArgs(options: ParsedOptions): string[] {
 
 async function trackedFiles(): Promise<string[]> {
   try {
-    const result = await Bun.$`git -C ${root} ls-files`.text();
-    return result.split("\n").map((file) => file.trim()).filter(Boolean);
+    const { stdout } = await run(["git", "-C", root, "ls-files"]);
+    return stdout.split("\n").map((file) => file.trim()).filter(Boolean);
   } catch {
     return [];
   }
@@ -98,7 +99,7 @@ async function doctor(json: boolean): Promise<number> {
   const blockedFiles = root === toolRoot ? forbiddenTrackedFiles(await trackedFiles()) : [];
   let toolchainPinOk = false;
   try {
-    const toolchain = parseToolchainManifest(await Bun.file(join(root, "blood-toolchain.toml")).text());
+    const toolchain = parseToolchainManifest(await readText(join(root, "blood-toolchain.toml")));
     toolchainPinOk = /^[0-9a-f]{40}$/.test(toolchain.blood.revision);
   } catch {
     toolchainPinOk = false;
@@ -108,8 +109,8 @@ async function doctor(json: boolean): Promise<number> {
   const androidHost = await validateAndroidHost(root);
   const androidToolchain = await probeAndroidToolchain(androidHost.config.minSdk);
   const checks = [
-    { name: "manifest", ok: await Bun.file(join(root, "blood.mobile.toml")).exists() },
-    { name: "blood_package", ok: await Bun.file(join(root, "package.blood")).exists() && await Bun.file(join(root, "package.lock")).exists() },
+    { name: "manifest", ok: await isFile(join(root, "blood.mobile.toml")) },
+    { name: "blood_package", ok: await isFile(join(root, "package.blood")) && await isFile(join(root, "package.lock")) },
     { name: "toolchain_pin", ok: toolchainPinOk },
     { name: "module_schemas", ok: modules.length > 0 || root !== toolRoot, count: modules.length },
     { name: "codegen", ok: generated },
@@ -220,11 +221,11 @@ async function codegen(args: readonly string[], json: boolean): Promise<number> 
   if (outputDirectory.length > 0) {
     const directory = outputDirectory.startsWith("/") ? outputDirectory : join(root, outputDirectory);
     await mkdir(directory, { recursive: true });
-    await Bun.write(join(directory, `${schema.name}.blood`), artifacts.blood);
-    await Bun.write(join(directory, `${schema.name}.h`), artifacts.header);
-    await Bun.write(join(directory, objcFileName(schema)), artifacts.objc);
-    await Bun.write(join(directory, `${javaClassName(schema)}.java`), artifacts.java);
-    await Bun.write(join(directory, `${schema.name}.fake.blood`), artifacts.fake);
+    await writeText(join(directory, `${schema.name}.blood`), artifacts.blood);
+    await writeText(join(directory, `${schema.name}.h`), artifacts.header);
+    await writeText(join(directory, objcFileName(schema)), artifacts.objc);
+    await writeText(join(directory, `${javaClassName(schema)}.java`), artifacts.java);
+    await writeText(join(directory, `${schema.name}.fake.blood`), artifacts.fake);
   }
 
   output(
@@ -256,7 +257,7 @@ async function releaseCheck(args: readonly string[], json: boolean): Promise<num
     output({ ok: false, command: "release", code: "E_RELEASE_PROJECT", message: "bm release checks the Blood Mobile repository itself. To ship an app, use bm build --release." }, json);
     return 2;
   }
-  const rootPackage = (await Bun.file(join(root, "package.json")).json()) as { version?: unknown };
+  const rootPackage = (await readJson(join(root, "package.json"))) as { version?: unknown };
   const modules = await loadModuleSchemas();
   const version = isReleaseVersion(rootPackage.version) ? rootPackage.version : null;
   const dryRun = args.includes("--dry-run");
@@ -277,13 +278,13 @@ async function releaseCheck(args: readonly string[], json: boolean): Promise<num
   ];
   const workspaceVersions = await Promise.all(
     workspacePackagePaths.map(async (path) => {
-      const packageJson = (await Bun.file(join(root, path)).json()) as { version?: unknown };
+      const packageJson = (await readJson(join(root, path))) as { version?: unknown };
       return { path, version: packageJson.version };
     }),
   );
   let toolchainPinOk = false;
   try {
-    toolchainPinOk = /^[0-9a-f]{40}$/.test(parseToolchainManifest(await Bun.file(join(root, "blood-toolchain.toml")).text()).blood.revision);
+    toolchainPinOk = /^[0-9a-f]{40}$/.test(parseToolchainManifest(await readText(join(root, "blood-toolchain.toml"))).blood.revision);
   } catch {
     toolchainPinOk = false;
   }
@@ -302,15 +303,15 @@ async function releaseCheck(args: readonly string[], json: boolean): Promise<num
     },
     {
       name: "license",
-      ok: await Bun.file(join(root, "LICENSE")).exists(),
+      ok: await isFile(join(root, "LICENSE")),
     },
     {
       name: "mobile_manifest",
-      ok: await Bun.file(join(root, "blood.mobile.toml")).exists(),
+      ok: await isFile(join(root, "blood.mobile.toml")),
     },
     {
       name: "blood_package",
-      ok: await Bun.file(join(root, "package.blood")).exists() && await Bun.file(join(root, "package.lock")).exists(),
+      ok: await isFile(join(root, "package.blood")) && await isFile(join(root, "package.lock")),
     },
     {
       name: "toolchain_pin",
@@ -369,7 +370,7 @@ async function dev(args: readonly string[], json: boolean): Promise<number> {
   const platform = optionValue(args, "--platform", "");
   if (platform !== "ios" && platform !== "android") return fail("E_USAGE", "bm dev needs --platform ios or --platform android");
   const compiler = bloodCompiler();
-  if (compiler === undefined || !(await Bun.file(compiler).exists())) {
+  if (compiler === undefined || !(await isFile(compiler))) {
     return fail("E_COMPILER_UNAVAILABLE", "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN.");
   }
   // With --json, one event per line so tools can follow along.
@@ -414,12 +415,12 @@ async function help(command: Parameters<typeof helpData>[0], json: boolean): Pro
 }
 
 async function main(): Promise<number> {
-  const argv = Bun.argv.slice(2);
+  const argv = process.argv.slice(2);
   const json = argv.includes("--json");
   try {
     const invocation = parseInvocation(argv);
     if (invocation.kind === "version") {
-      const manifest = (await Bun.file(join(import.meta.dir, "../package.json")).json()) as { version: string };
+      const manifest = (await readJson(join(import.meta.dirname, "../package.json"))) as { version: string };
       if (json) output({ ok: true, command: "version", version: manifest.version }, true);
       else console.log(manifest.version);
       return 0;

@@ -220,7 +220,7 @@ describe("Android host integration", () => {
   });
 
   test("CLI inspect reports Android NativeActivity Vulkan host metadata", async () => {
-    const result = await Bun.$`bun ${import.meta.dir}/index.ts inspect --json`.text();
+    const result = await Bun.$`node ${import.meta.dir}/index.ts inspect --json`.text();
     const payload = JSON.parse(result) as {
       hosts: { android: { applicationId: string; libName: string; renderer: string; activityClass: string } };
     };
