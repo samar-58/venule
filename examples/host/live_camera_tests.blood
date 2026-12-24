@@ -1,0 +1,81 @@
+namespace venule_tests
+
+fn camera_answer(ok: bool, move values: Vec<str>) -> venule.Reply {
+    venule.Reply { id: 1u32, ok, values: move values, body: [], more: ok }
+}
+
+test "what an open camera reports is understood" {
+    let can = venule.CameraAbility { torch: true, flash: false, focus: true, most_zoom: 8.5 }
+    assert venule.live_camera_reply(camera_answer(true, ["ready", "true", "false", "true", "8.5"])) == .Ready { can }
+    assert venule.live_camera_reply(camera_answer(true, ["paused", "in use"])) == .Paused { why: "in use" }
+    assert venule.live_camera_reply(camera_answer(true, ["resumed"])) == .Resumed
+    assert venule.live_camera_reply(camera_answer(true, ["tapped", "12.5", "300"])) == .Tapped { x: 12.5, y: 300.0 }
+    assert venule.live_camera_reply(camera_answer(false, ["cancelled"])) == .Closed
+    assert venule.live_camera_reply(camera_answer(false, ["permission denied"])) == .Failed { why: "permission denied" }
+    let broken: Vec<Vec<str>> = [[], ["ready"], ["ready", "true", "true", "true", "far"], ["tapped", "1"], ["paused"], ["?"]]
+    for values in broken { assert venule.live_camera_reply(camera_answer(true, values.clone())) is .Failed { .. } }
+}
+
+test "photos and videos come back as names of stored files" {
+    let photo = venule.camera_photo_reply(camera_answer(true, ["receipt", "1200", "1600"]))
+    assert photo == .Ok(venule.StoredPhoto { name: "receipt", width: 1200u32, height: 1600u32 })
+    assert venule.camera_photo_reply(camera_answer(true, ["receipt", "1200", "-1"])) is .Err(_)
+    assert venule.camera_photo_reply(camera_answer(false, ["busy"])) == .Err("busy")
+
+    assert venule.video_reply(camera_answer(true, ["started"])) == .Ok(.Started)
+    let video = venule.video_reply(camera_answer(true, ["finished", "clip", "4100", "1080", "1920"]))
+    assert video == .Ok(.Finished { name: "clip", duration_ms: 4100u64, width: 1080u32, height: 1920u32 })
+    assert venule.video_reply(camera_answer(true, ["finished", "clip"])) is .Err(_)
+    assert venule.video_reply(camera_answer(false, ["permission denied"])) == .Err("permission denied")
+
+    assert venule.camera_zoom_reply(camera_answer(true, ["2.5"])) == .Ok(2.5)
+    assert venule.camera_zoom_reply(camera_answer(true, [])) is .Err(_)
+    assert venule.camera_ack_reply(camera_answer(true, [])) is .Ok(_)
+    assert venule.camera_ack_reply(camera_answer(false, ["unavailable"])) is .Err("unavailable")
+}
+
+test "a scanned code has a kind, a text and a place" {
+    let seen = venule.scan_reply(camera_answer(true, ["code", "qr", "https://a.example/?q=1", "10", "20.5", "90", "91"]))
+    assert seen == .Ok(.Code { kind: .Qr, text: "https://a.example/?q=1", place: ui.Rect.new(10.0, 20.5, 90.0, 91.0) })
+    assert venule.scan_reply(camera_answer(true, ["reading", "qr", "ean-13"])) == .Ok(.Reading { kinds: [.Qr, .Ean13] })
+    assert venule.scan_reply(camera_answer(true, ["code", "runes", "x", "0", "0", "1", "1"])) is .Err(_)
+    assert venule.scan_reply(camera_answer(true, ["code", "qr", "x", "0", "0"])) is .Err(_)
+    assert venule.scan_reply(camera_answer(false, ["unavailable"])) == .Err("unavailable")
+}
+
+test "every kind of code has a name of its own that comes back as the same kind" {
+    let kinds: Vec<venule.CodeKind> = [.Qr, .Ean13, .Ean8, .UpcA, .UpcE, .Code128, .Code39, .DataMatrix, .Pdf417, .Aztec]
+    let phone = venule.Phone.new()
+    phone.scan_codes(kinds.view_of())
+    let values: Vec<str> = ["reading"]
+    for wire in phone.take()[0u64].args { values.push(wire.clone()) }
+    assert venule.scan_reply(camera_answer(true, move values)) == .Ok(.Reading { kinds: move kinds })
+}
+
+test "an app asks for the camera by the number it draws it with" {
+    let phone = venule.Phone.new()
+    let camera = phone.open_camera(3u32, .Front)
+    phone.camera_photo("me", 800u32, .Auto)
+    phone.camera_torch(true)
+    phone.camera_zoom(2.5)
+    phone.camera_focus(100.0, 50.5)
+    phone.record_video("clip", 15_000u64)
+    phone.stop_video()
+    phone.scan_codes([])
+    phone.cancel(camera)
+    let asked = phone.take()
+    let services: Vec<str> = []
+    for request in asked { services.push(request.service.clone()) }
+    assert services == [
+        "live_camera.open", "live_camera.photo", "live_camera.torch", "live_camera.zoom", "live_camera.focus"
+        "live_camera.record", "live_camera.stop", "live_camera.scan", "cancel"
+    ]
+    assert asked[0u64].args == ["3", "front"]
+    assert asked[1u64].args == ["me", "800", "auto"]
+    assert asked[2u64].args == ["true"]
+    assert asked[3u64].args == ["2.5"]
+    assert asked[4u64].args == ["100.0", "50.5"]
+    assert asked[5u64].args == ["clip", "15000"]
+    assert asked[7u64].args == []
+    assert asked[8u64].args == ["${camera}"]
+}

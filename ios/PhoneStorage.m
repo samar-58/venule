@@ -24,7 +24,7 @@ static NSURL *folder(void) {
     return url;
 }
 
-static NSURL *fileFor(NSString *key) {
+NSURL *PhoneStorageFile(NSString *key) {
     NSData *bytes = [key dataUsingEncoding:NSUTF8StringEncoding];
     NSMutableString *name = [NSMutableString stringWithString:@"k"]; // So the empty key has a name too.
     for (NSUInteger i = 0; i < bytes.length; i += 1) [name appendFormat:@"%02x", ((const uint8_t *)bytes.bytes)[i]];
@@ -32,7 +32,7 @@ static NSURL *fileFor(NSString *key) {
 }
 
 void PhoneStorageRead(NSString *key, void (^done)(NSData *value)) {
-    dispatch_async(storageQueue(), ^{ done([NSData dataWithContentsOfURL:fileFor(key)]); });
+    dispatch_async(storageQueue(), ^{ done([NSData dataWithContentsOfURL:PhoneStorageFile(key)]); });
 }
 
 static NSArray<NSString *> *keysStartingWith(NSString *prefix) {
@@ -90,13 +90,13 @@ static void run(PhoneCall *call) {
         [call failWithReason:@"the key is too long"];
     } else if ([action isEqual:@"set"]) {
         NSError *error = nil;
-        if ([call.body writeToURL:fileFor(key) options:NSDataWritingAtomic error:&error]) [call replyWithValues:@[] body:nil];
+        if ([call.body writeToURL:PhoneStorageFile(key) options:NSDataWritingAtomic error:&error]) [call replyWithValues:@[] body:nil];
         else [call failWithReason:error.localizedDescription ?: @"could not write"];
     } else if ([action isEqual:@"get"]) {
-        replyFound(call, [NSData dataWithContentsOfURL:fileFor(key)]);
+        replyFound(call, [NSData dataWithContentsOfURL:PhoneStorageFile(key)]);
     } else if ([action isEqual:@"delete"]) {
         NSError *error = nil;
-        if ([NSFileManager.defaultManager removeItemAtURL:fileFor(key) error:&error] || error.code == NSFileNoSuchFileError) {
+        if ([NSFileManager.defaultManager removeItemAtURL:PhoneStorageFile(key) error:&error] || error.code == NSFileNoSuchFileError) {
             [call replyWithValues:@[] body:nil];
         } else {
             [call failWithReason:error.localizedDescription ?: @"could not delete"];

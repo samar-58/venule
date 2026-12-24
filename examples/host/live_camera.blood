@@ -1,0 +1,277 @@
+/// The camera inside the app's own screen: a live picture, photos, video, and reading QR codes and barcodes.
+/// Implemented in ios/PhoneLiveCamera.m (AVCaptureSession) and services/LiveCamera.java (camera2).
+/// For the phone's own camera screen, which needs far less, see camera.blood.
+///
+///     .Open => { s.camera = s.phone.open_camera(3u32, .Back) }
+///     // in draw, like the web pages in embeds.blood:
+///     v.surface("camera", 3u32, .Fill, .Fill)
+///
+///     .Shoot => { s.shot = s.phone.camera_photo("receipt", 1600u32, .Auto) }
+///     // The photo is now stored under "receipt", as if by `store_set`:
+///     s.phone.load_stored_image("receipt", 800u32)
+///
+/// The picture fills its place, cut off at the sides rather than stretched, and the front camera's is mirrored.
+/// The phone draws it above everything the app draws, so put buttons beside it, not over it. Touches on it come
+/// as `Tapped`.
+///
+/// There is one camera at a time: opening another closes the first. `s.phone.cancel(s.camera)` closes it. While
+/// the app or the `v.surface` isn't on screen, or while something else has the camera, it is let go and says
+/// `Paused`; it comes back by itself and says `Resumed`. The zoom is then as it was, and the torch is off.
+///
+/// Opening asks for `.Camera` and recording asks for `.Microphone`, if the app hasn't yet.
+///
+/// Photos and videos are stored files: `upload` sends them, `store_delete` removes them, and `open_video` plays
+/// "stored:" and the name. A name is a key like those in storage.blood, without "/" or "\".
+///
+/// Failure reasons: "permission denied", "permission restricted", "unavailable" (no such camera, or it can't do
+/// this), "no camera open", "busy" (still taking a photo or recording), "invalid file name", "timeout".
+///
+/// Wire formats:
+/// - `live_camera.open`: args = [slot, "back" | "front"], body = []
+///   -> ["ready", has torch, has flash, can focus, most zoom], ["paused", "hidden" | "in use" | "unavailable"],
+///      ["resumed"] and ["tapped", x, y], until cancelled
+///   has and can: "true" | "false". x, y: points from the picture's top left corner
+/// - `live_camera.photo`: args = [name, max_side, "off" | "on" | "auto" for the flash] -> ok [name, width, height]
+///   max_side: decimal u32 maximum pixel length of the longer side ("0" keeps the camera's own size)
+/// - `live_camera.torch`: args = ["true" | "false"] -> ok []
+/// - `live_camera.zoom`: args = [factor], 1 being none -> ok [the factor it has now]
+/// - `live_camera.focus`: args = [x, y] -> ok []
+/// - `live_camera.record`: args = [name, limit_ms], limit_ms "0" being none
+///   -> partial: ["started"], final: ["finished", name, duration_ms, width, height]
+/// - `live_camera.stop`: args = [] -> ok []
+/// - `live_camera.scan`: args = [kind, ...], none being all of them
+///   -> ["reading", kind, ...] and ["code", kind, text, x, y, width, height], until cancelled
+namespace venule
+
+@derive(Eq, Show, Copy)
+pub enum Lens { Back, Front }
+
+@derive(Eq, Show, Copy)
+pub enum Flash { Off, On, Auto }
+
+/// What the open camera can do.
+@derive(Eq, Show, Copy)
+pub struct CameraAbility {
+    pub torch: bool
+    pub flash: bool
+    /// Whether `camera_focus` works.
+    pub focus: bool
+    pub most_zoom: f32
+}
+
+/// What an open camera reports.
+@derive(Eq, Show)
+pub enum LiveCameraEvent {
+    Ready { can: CameraAbility }
+    /// `why` is "hidden" when the app or the picture isn't on screen, "in use" when something else has the
+    /// camera, or "unavailable".
+    Paused { why: str }
+    Resumed
+    /// A finger tapped the picture, for example to focus there with `camera_focus`.
+    Tapped { x: f32, y: f32 }
+    Closed
+    Failed { why: str }
+}
+
+/// A photo stored under `name`, upright.
+@derive(Eq, Show)
+pub struct StoredPhoto {
+    pub name: str
+    pub width: u32
+    pub height: u32
+}
+
+@derive(Eq, Show)
+pub enum VideoEvent {
+    Started
+    /// An mp4 file with H.264 and AAC, stored under `name`. Also sent when the limit was reached or the app
+    /// was left: the video then ends there.
+    Finished { name: str, duration_ms: u64, width: u32, height: u32 }
+}
+
+@derive(Eq, Show, Copy)
+pub enum CodeKind {
+    Qr
+    Ean13
+    Ean8
+    UpcA
+    UpcE
+    Code128
+    Code39
+    DataMatrix
+    Pdf417
+    Aztec
+}
+
+@derive(Eq)
+pub enum ScanEvent {
+    /// Scanning works on this phone, for these of the kinds asked for.
+    Reading { kinds: Vec<CodeKind> }
+    /// `place` is in points from the picture's top left corner. A code in sight is reported once, and again
+    /// only when it has been out of sight for two seconds.
+    Code { kind: CodeKind, text: str, place: ui.Rect }
+}
+
+/// Opens a camera to draw in `v.surface` number `slot`.
+pub fn Phone.open_camera(mut p: Phone, slot: u32, lens: Lens) -> u32 {
+    let side: str = match lens { .Back => "back", .Front => "front" }
+    p.send("live_camera.open", ["${slot}", side], [])
+}
+
+/// Takes a photo with the open camera and stores it under `name`, shrunk until its longer side is at most
+/// `max_side` pixels (`0` keeps it whole). Fails with "busy" while a video is recorded.
+pub fn Phone.camera_photo(mut p: Phone, name: str, max_side: u32, flash: Flash) -> u32 {
+    let light: str = match flash { .Off => "off", .On => "on", .Auto => "auto" }
+    p.send("live_camera.photo", [name.clone(), "${max_side}", light], [])
+}
+
+/// Keeps the camera's light on, or turns it off.
+pub fn Phone.camera_torch(mut p: Phone, on: bool) -> u32 {
+    p.send("live_camera.torch", [if on { "true" } else { "false" }], [])
+}
+
+/// Makes everything `factor` times larger, from 1 to the camera's `most_zoom`.
+pub fn Phone.camera_zoom(mut p: Phone, factor: f32) -> u32 { p.send("live_camera.zoom", ["${factor}"], []) }
+
+/// Focuses, and sets the brightness, for what is at a point of the picture. The camera goes back to doing that
+/// by itself after a while.
+pub fn Phone.camera_focus(mut p: Phone, x: f32, y: f32) -> u32 { p.send("live_camera.focus", ["${x}", "${y}"], []) }
+
+/// Records a video with sound and stores it under `name`. It ends with `stop_video`, after `limit_ms`
+/// milliseconds (`0` for no limit), or when the camera pauses. `cancel` throws it away.
+/// Scanning may stand still meanwhile.
+pub fn Phone.record_video(mut p: Phone, name: str, limit_ms: u64) -> u32 {
+    p.send("live_camera.record", [name.clone(), "${limit_ms}"], [])
+}
+
+/// Ends the video being recorded. The video itself is a reply to `record_video`.
+pub fn Phone.stop_video(mut p: Phone) -> u32 { p.send("live_camera.stop", [], []) }
+
+/// Reads codes of these kinds, or of every kind when there are none, with whichever camera is open, until
+/// `cancel`. A second call replaces the first.
+///
+/// iPhones read every kind. Android has no code reader of its own, so Venule brings one, for `Qr`, `Ean13`,
+/// `Ean8`, `UpcA` and `UpcE`. Asking only for others fails with "unavailable" there.
+pub fn Phone.scan_codes(mut p: Phone, kinds: [CodeKind]) -> u32 {
+    let args: Vec<str> = []
+    for kind in kinds { args.push(code_kind_wire(kind)) }
+    p.send("live_camera.scan", move args, [])
+}
+
+priv fn code_kind_wire(kind: CodeKind) -> str {
+    match kind {
+        .Qr => "qr"
+        .Ean13 => "ean-13"
+        .Ean8 => "ean-8"
+        .UpcA => "upc-a"
+        .UpcE => "upc-e"
+        .Code128 => "code-128"
+        .Code39 => "code-39"
+        .DataMatrix => "data-matrix"
+        .Pdf417 => "pdf-417"
+        .Aztec => "aztec"
+    }
+}
+
+priv fn code_kind(wire: str) -> Option<CodeKind> {
+    match wire {
+        "qr" => .Some(.Qr)
+        "ean-13" => .Some(.Ean13)
+        "ean-8" => .Some(.Ean8)
+        "upc-a" => .Some(.UpcA)
+        "upc-e" => .Some(.UpcE)
+        "code-128" => .Some(.Code128)
+        "code-39" => .Some(.Code39)
+        "data-matrix" => .Some(.DataMatrix)
+        "pdf-417" => .Some(.Pdf417)
+        "aztec" => .Some(.Aztec)
+        _ => .None
+    }
+}
+
+/// The numbers in `values` from `from` on, or `.None` if one isn't a number.
+priv fn numbers(values: [str], from: u64) -> Option<Vec<f32>> {
+    let out: Vec<f32> = []
+    for i in from..values.len() {
+        let .Ok(n) = try std.num.parse_f64(values[i]) else { return .None }
+        out.push(n.to_f32())
+    }
+    .Some(move out)
+}
+
+/// Decodes a reply from `open_camera`.
+pub fn live_camera_reply(reply: Reply) -> LiveCameraEvent {
+    if !reply.ok {
+        let why = reply.error()
+        return if why == "cancelled" { .Closed } else { .Failed { why: move why } }
+    }
+    let count = reply.values.len()
+    if count == 0u64 { return .Failed { why: "malformed reply" } }
+    match reply.values[0u64] {
+        "ready" if count == 5u64 => {
+            let .Some(zoom) = numbers(reply.values.view_of(), 4u64) else { return .Failed { why: "malformed reply" } }
+            .Ready { can: CameraAbility {
+                torch: reply.values[1u64] == "true"
+                flash: reply.values[2u64] == "true"
+                focus: reply.values[3u64] == "true"
+                most_zoom: zoom[0u64]
+            } }
+        }
+        "paused" if count == 2u64 => .Paused { why: reply.values[1u64].clone() }
+        "resumed" => .Resumed
+        "tapped" if count == 3u64 => {
+            let .Some(at) = numbers(reply.values.view_of(), 1u64) else { return .Failed { why: "malformed reply" } }
+            .Tapped { x: at[0u64], y: at[1u64] }
+        }
+        _ => .Failed { why: "malformed reply" }
+    }
+}
+
+/// Decodes a reply from `camera_photo`.
+pub fn camera_photo_reply(reply: Reply) -> Result<StoredPhoto, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() != 3u64 { return .Err("malformed reply") }
+    let width: Option<u32> = try std.num.parse_u32(reply.values[1u64])
+    let height: Option<u32> = try std.num.parse_u32(reply.values[2u64])
+    let (.Some(w), .Some(h)) = (width, height) else { return .Err("malformed reply") }
+    .Ok(StoredPhoto { name: reply.values[0u64].clone(), width: w, height: h })
+}
+
+/// Decodes a reply from `camera_zoom`: the zoom the camera has now, which is never beyond what it can do.
+pub fn camera_zoom_reply(reply: Reply) -> Result<f32, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    let .Some(now) = numbers(reply.values.view_of(), 0u64) else { return .Err("malformed reply") }
+    if now.len() == 1u64 { .Ok(now[0u64]) } else { .Err("malformed reply") }
+}
+
+/// Decodes a reply from `camera_torch`, `camera_focus` or `stop_video`.
+pub fn camera_ack_reply(reply: Reply) -> Result<(), str> { if reply.ok { .Ok(()) } else { .Err(reply.error()) } }
+
+/// Decodes a reply from `record_video`.
+pub fn video_reply(reply: Reply) -> Result<VideoEvent, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    let count = reply.values.len()
+    if count == 1u64 && reply.values[0u64] == "started" { return .Ok(.Started) }
+    if count != 5u64 || reply.values[0u64] != "finished" { return .Err("malformed reply") }
+    let duration: Option<u64> = try std.num.parse_u64(reply.values[2u64])
+    let width: Option<u32> = try std.num.parse_u32(reply.values[3u64])
+    let height: Option<u32> = try std.num.parse_u32(reply.values[4u64])
+    let (.Some(duration_ms), .Some(w), .Some(h)) = (duration, width, height) else { return .Err("malformed reply") }
+    .Ok(.Finished { name: reply.values[1u64].clone(), duration_ms, width: w, height: h })
+}
+
+/// Decodes a reply from `scan_codes`.
+pub fn scan_reply(reply: Reply) -> Result<ScanEvent, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    let count = reply.values.len()
+    if count > 0u64 && reply.values[0u64] == "reading" {
+        let kinds: Vec<CodeKind> = []
+        for i in 1u64..count { if code_kind(reply.values[i]) is .Some(kind) { kinds.push(kind) } }
+        return .Ok(.Reading { kinds: move kinds })
+    }
+    if count != 7u64 || reply.values[0u64] != "code" { return .Err("malformed reply") }
+    let (.Some(kind), .Some(at)) = (code_kind(reply.values[1u64]), numbers(reply.values.view_of(), 3u64)) else {
+        return .Err("malformed reply")
+    }
+    .Ok(.Code { kind, text: reply.values[2u64].clone(), place: ui.Rect.new(at[0u64], at[1u64], at[2u64], at[3u64]) })
+}

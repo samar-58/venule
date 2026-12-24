@@ -14,7 +14,8 @@
 ///   A page sends a message with `venule.postMessage("text")`.
 /// - `embeds.video`: args = [slot, url, "true" | "false" to repeat], body = []
 ///   -> ["ready", milliseconds], ["ended"] and ["failed", why], until cancelled
-///   `url` is https, or "asset:" and the name of a file in assets/.
+///   `url` is https, "asset:" and the name of a file in assets/, or "stored:" and the name of a stored file,
+///   such as a video from live_camera.blood. A stored file that isn't there fails the call with "missing".
 /// - `embeds.run`: args = [slot, script] -> ok [the script's result as text]
 /// - `embeds.place`: sent by the host, not by apps. body = for each embed on screen: u32 slot, then f32 x, y, w, h
 ///   and the visible part's x, y, w, h, in points. An embed that isn't listed is hidden.

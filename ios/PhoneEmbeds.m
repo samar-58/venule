@@ -1,5 +1,6 @@
 // Web pages and video inside the app. Wire formats: examples/host/embeds.blood.
-#import "PhoneServices.h"
+#import "PhoneEmbeds.h"
+#import "PhoneFiles.h"
 #import <AVKit/AVKit.h>
 #import <WebKit/WebKit.h>
 
@@ -7,10 +8,20 @@
 @interface VenuleEmbed : UIView
 @property(nonatomic) UIView *content;
 @property(nonatomic) UIViewController *controller; // For video.
+@property(nonatomic, copy) void (^shown)(BOOL on);
+@property(nonatomic) BOOL placed;
 @end
 
 @implementation VenuleEmbed
+- (void)show:(BOOL)on {
+    if (self.hidden != on) return;
+    self.hidden = !on;
+    // Not before the first time it is drawn, which comes a little after the app asks for it.
+    if (_shown && _placed) _shown(on);
+    _placed = _placed || on;
+}
 - (void)close {
+    [self show:NO];
     [_controller willMoveToParentViewController:nil];
     [self removeFromSuperview];
     [_controller removeFromParentViewController];
@@ -37,17 +48,19 @@ static void placeAll(void) {
         if (!embed) continue;
         embed.frame = CGRectMake(n[4], n[5], n[6], n[7]);
         embed.content.frame = CGRectMake(n[0] - n[4], n[1] - n[5], n[2], n[3]);
-        embed.hidden = NO;
+        [embed show:YES];
         [hidden removeObjectForKey:@(slot)];
     }
-    for (VenuleEmbed *embed in hidden.allValues) embed.hidden = YES;
+    for (VenuleEmbed *embed in hidden.allValues) [embed show:NO];
 }
 
-static void show(PhoneCall *call, UIView *content, UIViewController *controller, void (^stop)(void)) {
+void PhoneShowEmbed(PhoneCall *call, UIView *content, UIViewController *controller, void (^shown)(BOOL on), void (^stop)(void)) {
     NSNumber *slot = @([call arg:0].intValue);
     [openEmbeds()[slot] close];
     VenuleEmbed *embed = [[VenuleEmbed alloc] initWithFrame:CGRectZero];
     embed.clipsToBounds = YES;
+    embed.hidden = YES;
+    embed.shown = shown;
     embed.content = content;
     embed.controller = controller;
     if (controller) [call.presenter addChildViewController:controller];
@@ -120,7 +133,7 @@ static void openWeb(PhoneCall *call) {
     WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectZero configuration:configuration];
     web.navigationDelegate = delegate;
     web.allowsBackForwardNavigationGestures = YES;
-    show(call, web, nil, ^{
+    PhoneShowEmbed(call, web, nil, nil, ^{
         [web stopLoading];
         [web.configuration.userContentController removeScriptMessageHandlerForName:@"venule"];
         delegate.call = nil; // The page's configuration keeps its delegate for a while.
@@ -193,13 +206,20 @@ static void openVideo(PhoneCall *call) {
     NSURL *url = [address hasPrefix:@"asset:"]
         ? [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:[@"assets/" stringByAppendingString:[address substringFromIndex:6]]]
         : [NSURL URLWithString:address];
+    NSDictionary *options = nil;
+    if ([address hasPrefix:@"stored:"]) {
+        url = PhoneStoredFileURL([address substringFromIndex:7]);
+        if (!url) { [call failWithReason:@"missing"]; return; }
+        // Stored files have no extension, which is all the player would go by.
+        if (!url.pathExtension.length) options = @{ AVURLAssetOverrideMIMETypeKey: @"video/mp4" };
+    }
     if (!url) { [call failWithReason:@"bad-url"]; return; }
     VenuleVideo *video = [[VenuleVideo alloc] init];
     video.call = call;
-    video.player = [AVPlayer playerWithURL:url];
+    video.player = [AVPlayer playerWithPlayerItem:[AVPlayerItem playerItemWithAsset:[AVURLAsset URLAssetWithURL:url options:options]]];
     AVPlayerViewController *controller = [[AVPlayerViewController alloc] init];
     controller.player = video.player;
-    show(call, controller.view, controller, ^{ [video stop]; });
+    PhoneShowEmbed(call, controller.view, controller, nil, ^{ [video stop]; });
     [video start];
 }
 
