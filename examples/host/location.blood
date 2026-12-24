@@ -1,5 +1,18 @@
-/// Where the phone is, once or as it moves.
+/// Where the phone is, once or as it moves, including in the background.
 /// Implemented in ios/PhoneLocation.m (CLLocationManager) and Location.java (LocationManager).
+///
+/// Official platform limits for background location:
+/// - iOS: Requires `UIBackgroundModes` entry `"location"` plus `NSLocationWhenInUseUsageDescription`
+///   (and `NSLocationAlwaysAndWhenInUseUsageDescription` if launching/continuing without foreground
+///   start). With When In Use permission, tracking must start in the foreground and shows the blue
+///   status bar / Dynamic Island indicator (`showsBackgroundLocationIndicator = true`). Force-quitting
+///   the app stops updates until the user opens it again.
+///   https://developer.apple.com/documentation/corelocation/cllocationmanager/allowsbackgroundlocationupdates
+/// - Android: Runs inside a foreground service (`Location$TrackingService`) with an ongoing
+///   notification and `foregroundServiceType="location"` (plus `FOREGROUND_SERVICE` and, on API 34+,
+///   `FOREGROUND_SERVICE_LOCATION`). Starting from the background is blocked on Android 12+ (API 31+)
+///   without an exemption. Force-stopping kills the service until the user opens the app again.
+///   https://developer.android.com/develop/background-work/services/fgs/service-types#location
 ///
 /// Wire formats:
 /// - `location.current`: args = [timeout_ms], body = [] -> ok [latitude, longitude, accuracy, timestamp_ms]
@@ -10,6 +23,8 @@
 ///   timestamp_ms: i64 Unix epoch milliseconds
 /// - `location.watch`: args = [meters], body = [] -> the same values for every fix, until cancelled
 ///   meters: decimal u32, how far the phone must move before the next reply ("0" for every fix)
+/// - `location.watch_background`: args = [meters, title, text], body = []
+///   -> the same values for every fix while foregrounded or backgrounded, until cancelled
 namespace venule
 
 @derive(Eq, Show, Copy)
@@ -20,6 +35,17 @@ pub struct Location {
     pub timestamp_ms: i64
 }
 
+/// Settings for continuous background location tracking (such as a run tracker).
+@derive(Eq, Show)
+pub struct BackgroundLocation {
+    /// Minimum movement in meters between fixes (`0` delivers every fix).
+    pub meters: u32 = 0u32
+    /// Title shown in Android's ongoing location-tracking notification.
+    pub title: str = "Location active"
+    /// Body text shown in Android's ongoing location-tracking notification.
+    pub text: str = "Tracking location in the background"
+}
+
 /// Finds the phone once. Ask for `.Location` with `permission_request` first.
 pub fn Phone.current_location(mut p: Phone, timeout_ms: u64) -> u32 {
     p.send("location.current", ["${timeout_ms}"], [])
@@ -28,6 +54,15 @@ pub fn Phone.current_location(mut p: Phone, timeout_ms: u64) -> u32 {
 /// Follows the phone, replying each time it has moved `meters` or more. Stop with `cancel`.
 pub fn Phone.watch_location(mut p: Phone, meters: u32) -> u32 {
     p.send("location.watch", ["${meters}"], [])
+}
+
+/// Follows the phone even after the app leaves the screen, displaying the system's visible
+/// background-location indicator (blue indicator on iOS, ongoing notification on Android).
+/// Replies decode with `location_reply`. Stop with `cancel` so the indicator and GPS stop at once.
+/// Fails with a plain error if the required Info.plist mode or Android manifest service/permissions
+/// are missing.
+pub fn Phone.watch_location_in_background(mut p: Phone, options: BackgroundLocation) -> u32 {
+    p.send("location.watch_background", ["${options.meters}", options.title.clone(), options.text.clone()], [])
 }
 
 /// Decodes a reply from `current_location` or `watch_location`.

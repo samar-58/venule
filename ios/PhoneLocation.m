@@ -9,6 +9,7 @@
 @property(nonatomic, strong) dispatch_source_t timer;
 @property(nonatomic) BOOL finished;
 @property(nonatomic) BOOL watching; // Report every fix instead of finishing with the first.
+@property(nonatomic) BOOL background; // Keep tracking in the background with visible indicator.
 @property(nonatomic, copy) void (^onFinish)(VenuleLocationSession *session);
 @end
 
@@ -17,6 +18,10 @@
     if (_timer) {
         dispatch_source_cancel(_timer);
         _timer = nil;
+    }
+    if (_background) {
+        _manager.allowsBackgroundLocationUpdates = NO;
+        _manager.showsBackgroundLocationIndicator = NO;
     }
     [_manager stopUpdatingLocation];
     _manager.delegate = nil;
@@ -143,7 +148,31 @@ static void handleWatchLocation(PhoneCall *call) {
     [session.manager startUpdatingLocation];
 }
 
+static BOOL hasLocationBackgroundMode(void) {
+    id modes = [NSBundle.mainBundle objectForInfoDictionaryKey:@"UIBackgroundModes"];
+    return [modes isKindOfClass:[NSArray class]] && [(NSArray *)modes containsObject:@"location"];
+}
+
+static void handleWatchBackgroundLocation(PhoneCall *call) {
+    if (!hasLocationBackgroundMode()) {
+        [call failWithReason:@"Info.plist missing UIBackgroundModes entry location"];
+        return;
+    }
+    VenuleLocationSession *session = startSession(call);
+    if (!session) return;
+    session.watching = YES;
+    session.background = YES;
+    session.manager.allowsBackgroundLocationUpdates = YES;
+    session.manager.showsBackgroundLocationIndicator = YES;
+    session.manager.pausesLocationUpdatesAutomatically = NO;
+    session.manager.activityType = CLActivityTypeFitness;
+    double meters = [call arg:0].doubleValue;
+    session.manager.distanceFilter = meters > 0 ? meters : kCLDistanceFilterNone;
+    [session.manager startUpdatingLocation];
+}
+
 __attribute__((constructor)) static void registerLocationService(void) {
     PhoneRegister(@"location.current", ^(PhoneCall *call) { handleCurrentLocation(call); });
     PhoneRegister(@"location.watch", ^(PhoneCall *call) { handleWatchLocation(call); });
+    PhoneRegister(@"location.watch_background", ^(PhoneCall *call) { handleWatchBackgroundLocation(call); });
 }

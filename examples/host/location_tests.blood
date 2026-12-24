@@ -80,3 +80,35 @@ test "location_reply rejects failures and malformed coordinates" {
     let bad_ts = venule.Reply { id: 8u32, ok: true, values: ["0.0", "0.0", "1.0", "not-int"], body: [] }
     assert venule.location_reply(bad_ts) is .Err(_)
 }
+
+test "watch_location_in_background sends distance filter and notification copy" {
+    let phone = venule.Phone.new()
+    let id = phone.watch_location_in_background(venule.BackgroundLocation {
+        meters: 25u32
+        title: "Morning Run"
+        text: "Recording GPS route"
+    })
+    let sent = phone.take()
+    assert sent.len() == 1u64
+    assert sent[0u64].id == id
+    assert sent[0u64].service == "location.watch_background"
+    assert sent[0u64].args == ["25", "Morning Run", "Recording GPS route"]
+    assert sent[0u64].body == []
+
+    let fix = venule.Reply {
+        id
+        ok: true
+        values: ["37.7749", "-122.4194", "4.5", "1700000001000"]
+        body: []
+        more: true
+    }
+    assert venule.location_reply(fix) is .Ok(_)
+
+    let undeclared = venule.Reply {
+        id
+        ok: false
+        values: ["Info.plist missing UIBackgroundModes entry location"]
+        body: []
+    }
+    assert venule.location_reply(undeclared) == .Err("Info.plist missing UIBackgroundModes entry location")
+}
