@@ -36,6 +36,7 @@ test "a todo is typed, added with Return or the button, completed and cleared" {
     // Text is ignored until a field has focus.
     phone.type_text("lost")
     assert phone.shows("What needs doing?")
+    assert phone.shows("No tasks yet")
 
     assert phone.tap("What needs doing?")
     phone.type_text("你好")
@@ -46,10 +47,16 @@ test "a todo is typed, added with Return or the button, completed and cleared" {
 
     phone.type_text("Second")
     assert phone.tap("Add")
-    assert phone.shows("2 active · 0 completed")
+    assert phone.shows("2 active · 0 done")
 
-    assert phone.tap("○")
+    assert phone.tap("Complete 你")
     assert phone.tap("Clear done")
-    assert phone.shows("1 active · 0 completed")
+    assert phone.shows("1 active · 0 done")
     assert !phone.shows("你")
+
+    assert phone.tap("Completed")
+    assert phone.shows("Nothing completed")
+    assert phone.tap("All")
+    assert phone.tap("Delete Second")
+    assert phone.shows("No tasks yet")
 }

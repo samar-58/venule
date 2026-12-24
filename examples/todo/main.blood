@@ -50,47 +50,274 @@ pub fn completed_count(todos: [Todo]) -> u64 {
     count
 }
 
+@derive(Copy)
+struct Look {
+    page: ui.StyleId
+    heading: ui.StyleId
+    field: ui.StyleId
+    add: ui.StyleId
+    track: ui.StyleId
+    pill: ui.StyleId
+    seg: ui.StyleId
+    seg_active: ui.StyleId
+    group: ui.StyleId
+    rule: ui.StyleId
+    check_hit: ui.StyleId
+    ring_open: ui.StyleId
+    ring_done: ui.StyleId
+    check_mark: ui.StyleId
+    title: ui.StyleId
+    title_done: ui.StyleId
+    remove_hit: ui.StyleId
+    remove_glyph: ui.StyleId
+    counts: ui.StyleId
+    clear: ui.StyleId
+    badge: ui.StyleId
+    badge_mark: ui.StyleId
+    empty_title: ui.StyleId
+    empty_hint: ui.StyleId
+}
+
+/// Every style in one place. Labels in tall boxes need `text_trim: .Cap` to sit in the middle.
+fn make_look(mut v: ui.View<Msg>) -> Look {
+    let bg = ui.Color.from_rgb(0x0c0c0eu32, 1.0)
+    let surface = ui.Color.from_rgb(0x161619u32, 1.0)
+    let pill_bg = ui.Color.from_rgb(0x28282fu32, 1.0)
+    let border = ui.Color.from_rgb(0x23232au32, 1.0)
+    let border_hi = ui.Color.from_rgb(0x383842u32, 1.0)
+    let ink = ui.Color.from_rgb(0xf2f1edu32, 1.0)
+    let muted = ui.Color.from_rgb(0x8e8e93u32, 1.0)
+    let done_ink = ui.Color.from_rgb(0x63636bu32, 1.0)
+    let subtle = ui.Color.from_rgb(0x52525bu32, 1.0)
+    let accent = ui.Color.from_rgb(0xdc2638u32, 1.0)
+    let accent_hi = ui.Color.from_rgb(0xe8384au32, 1.0)
+    let accent_press = ui.Color.from_rgb(0xb81d2du32, 1.0)
+    let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let title_base = ui.Style { font: ui.Font.sized(16.0, ui.FACE_REGULAR), pad: ui.Insets.xy(0.0, 8.0) }
+    let hit_base = ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), corners: .Circle, pad: ui.Insets.zero() }
+
+    Look {
+        page: v.style(ui.Style { bg: .Some(bg) })
+        heading: v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_BOLD), color: .Some(ink) })
+        field: v.style(ui.Style {
+            font: ui.Font.sized(17.0, ui.FACE_REGULAR)
+            bg: .Some(surface)
+            border_w: 1.0
+            border: .Some(border)
+            color: .Some(ink)
+            caret_ink: .Some(accent)
+            radius: 12.0
+            pad: ui.Insets.xy(12.0, 10.0)
+        })
+        add: v.style(ui.Style {
+            font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center), text_trim: .Cap
+            bg: .Some(accent)
+            pressed_bg: .Some(accent_press)
+            color: .Some(white)
+            radius: 12.0
+            pad: ui.Insets.zero()
+        })
+        track: v.style(ui.Style { bg: .Some(surface), border_w: 1.0, border: .Some(border), radius: 10.0 })
+        pill: v.style(ui.Style {
+            bg: .Some(pill_bg)
+            border_w: 1.0
+            border: .Some(border_hi)
+            radius: 7.0
+            transition: .Curve(ui.motion.SNAP.enter)
+        })
+        seg: v.style(ui.Style {
+            font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), text_trim: .Cap
+            bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(white.with_alpha(0.07))
+            color: .Some(muted)
+            radius: 8.0
+            pad: ui.Insets.zero()
+        })
+        seg_active: v.style(ui.Style {
+            font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), text_trim: .Cap
+            bg: .Some(ui.Color.clear())
+            color: .Some(ink)
+            radius: 8.0
+            pad: ui.Insets.zero()
+        })
+        group: v.style(ui.Style { bg: .Some(surface), border_w: 1.0, border: .Some(border), radius: 14.0, clip_children: true })
+        rule: v.style(ui.Style { bg: .Some(border), corners: .Sharp })
+        check_hit: v.style(ui.Style { pressed_bg: .Some(accent.with_alpha(0.18)), ..hit_base })
+        ring_open: v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            border_w: 1.75
+            border: .Some(subtle)
+            corners: .Circle
+        })
+        ring_done: v.style(ui.Style { bg: .Some(accent), corners: .Circle })
+        check_mark: v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_BOLD, .Center), text_trim: .Cap, color: .Some(white) })
+        title: v.style(ui.Style { color: .Some(ink), ..title_base })
+        title_done: v.style(ui.Style { color: .Some(done_ink), ..title_base })
+        remove_hit: v.style(ui.Style { pressed_bg: .Some(accent.with_alpha(0.22)), ..hit_base })
+        remove_glyph: v.style(ui.Style {
+            font: ui.Font.aligned(19.0, ui.FACE_REGULAR, .Center), text_trim: .Cap
+            color: .Some(subtle)
+            pressed_color: .Some(accent_hi)
+        })
+        counts: v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(muted) })
+        clear: v.style(ui.Style {
+            font: ui.Font.aligned(13.5, ui.FACE_MEDIUM, .Right), text_trim: .Cap
+            bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(accent.with_alpha(0.22))
+            color: .Some(accent_hi)
+            radius: 8.0
+            pad: ui.Insets { left: 12.0, top: 0.0, right: 2.0, bottom: 0.0 }
+        })
+        badge: v.style(ui.Style { bg: .Some(surface), border_w: 1.5, border: .Some(border_hi), corners: .Circle })
+        badge_mark: v.style(ui.Style { font: ui.Font.aligned(18.0, ui.FACE_MEDIUM, .Center), text_trim: .Cap, color: .Some(subtle) })
+        empty_title: v.style(ui.Style { font: ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center), color: .Some(ink) })
+        empty_hint: v.style(ui.Style { font: ui.Font.aligned(13.5, ui.FACE_REGULAR, .Center), color: .Some(muted) })
+    }
+}
+
+fn draw_segment(mut v: ui.View<Msg>, key: str, label: str, target: Filter, current: Filter, look: Look) {
+    let selected = current == target
+    v.button_box(key, label, .Fill, .Fill, if selected { look.seg_active } else { look.seg }, .SetFilter { filter: target })
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+fn draw_filters(mut v: ui.View<Msg>, current: Filter, look: Look) {
+    let inner_w = v.width() - 32.0 - 6.0
+    let seg_w = if inner_w > 0.0 { inner_w / 3.0 } else { 0.0 }
+    let slot: f32 = match current { .All => 0.0, .Active => 1.0, .Completed => 2.0 }
+    v.stack("filters", ui.Box { w: .Fill, h: .Fixed(44.0) }) { mut v =>
+        v.col("chrome", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+            v.decorative()
+            v.row("rail", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(3.0), style: look.track }) { mut v =>
+                if seg_w > 0.0 {
+                    if slot > 0.0 { v.spacer("lead", .Fixed(slot * seg_w), .Fill) }
+                    v.rect("pill", ui.Box { w: .Fixed(seg_w), h: .Fill, style: look.pill })
+                }
+            }
+        }
+        v.row("items", ui.Box.fill()) { mut v =>
+            draw_segment(mut v, "all", "All", .All, current, look)
+            draw_segment(mut v, "active", "Active", .Active, current, look)
+            draw_segment(mut v, "completed", "Completed", .Completed, current, look)
+        }
+    }
+}
+
+fn draw_row(mut v: ui.View<Msg>, todo: Todo, look: Look) {
+    let toggle_label = if todo.done { "Mark ${todo.title} active" } else { "Complete ${todo.title}" }
+    v.row("todo-${todo.id}", ui.Box {
+        w: .Fill, h: .Hug, min_h: 52.0, gap: 2.0, align: .Center
+        pad: ui.Insets.xy(2.0, 4.0)
+    }) { mut v =>
+        v.stack("check", ui.Box.fixed(44.0, 44.0)) { mut v =>
+            v.button_box("toggle", toggle_label, .Fill, .Fill, look.check_hit, .Toggle { id: todo.id })
+            v.describe_switch(todo.done)
+            v.row("visual", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.decorative()
+                if todo.done {
+                    v.row("dot", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: look.ring_done }) { mut v =>
+                        v.text_box("mark", "✓", .Fill, .Fill, look.check_mark)
+                    }
+                } else {
+                    v.rect("ring", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: look.ring_open })
+                }
+            }
+        }
+        v.text_box("title", todo.title, .Fill, .Hug, if todo.done { look.title_done } else { look.title })
+        v.stack("remove", ui.Box.fixed(44.0, 44.0)) { mut v =>
+            v.button_box("delete", "Delete ${todo.title}", .Fill, .Fill, look.remove_hit, .Delete { id: todo.id })
+            v.row("visual", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.decorative()
+                v.text_box("glyph", "×", .Fill, .Fill, look.remove_glyph)
+            }
+        }
+    }
+}
+
+fn draw_empty(mut v: ui.View<Msg>, total: u64, filter: Filter, look: Look) {
+    let (title, hint) = if total == 0u64 {
+        ("No tasks yet", "Add one above to get started.")
+    } else if filter is .Active {
+        ("All caught up", "Every task is complete.")
+    } else {
+        ("Nothing completed", "Tap a circle to finish a task.")
+    }
+    v.col("empty", ui.Box {
+        w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center
+        pad: ui.Insets.xy(24.0, 32.0)
+    }) { mut v =>
+        v.row("badge", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: look.badge }) { mut v =>
+            v.decorative()
+            v.text_box("glyph", "✓", .Fill, .Fill, look.badge_mark)
+        }
+        v.spacer("gap", .Fixed(0.0), .Fixed(4.0))
+        v.text_box("title", title, .Fill, .Hug, look.empty_title)
+        v.text_box("hint", hint, .Fill, .Hug, look.empty_hint)
+    }
+}
+
 fn draw(s: TodoApp, mut v: ui.View<Msg>) {
-    // Phone sizes: 17 pt text, and buttons tall enough to tap.
-    let body = ui.Font.sized(17.0, 0u8)
-    let title = v.style(ui.Style { font: ui.Font.sized(28.0, 2u8) })
-    let text = v.style(ui.Style { font: body })
-    let button = v.style(ui.Style { font: body, pad: ui.Insets.xy(14.0, 10.0), radius: 8.0 })
+    let look = make_look(mut v)
+    let active = active_count(s.todos.view_of())
+    let done = completed_count(s.todos.view_of())
+    let total = s.todos.len()
 
-    v.vstack_box(ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.all(20.0) }, |mut v| {
-        v.text("title", "Todo", title)
+    v.col("page", ui.Box {
+        w: .Fill, h: .Fill, gap: 10.0
+        pad: ui.Insets { left: 16.0, top: 10.0, right: 16.0, bottom: 16.0 }
+        style: look.page
+    }) { mut v =>
+        v.text("title", "Todo", look.heading)
+        v.spacer("head-gap", .Fixed(0.0), .Fixed(2.0))
 
-        v.hstack_box(ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-            v.text_field("draft", "What needs doing?", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(37.0), font: .Some(body) }, draft_changed)
+        v.row("compose", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.text_field("draft", "What needs doing?", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(44.0), style: look.field }, draft_changed)
             v.on_key(.Enter, ui.Mods {}, .Add)
-            v.button_box("add", "Add", .Hug, .Hug, button, .Add)
-        })
+            v.button_box("add", "Add", .Fixed(64.0), .Fixed(44.0), look.add, .Add)
+        }
 
-        v.hstack(8.0, |mut v| {
-            v.button_box("all", "All", .Hug, .Hug, button, .SetFilter { filter: .All })
-            v.button_box("active", "Active", .Hug, .Hug, button, .SetFilter { filter: .Active })
-            v.button_box("completed", "Completed", .Hug, .Hug, button, .SetFilter { filter: .Completed })
-        })
+        draw_filters(mut v, s.filter, look)
 
-        v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.vstack(8.0, |mut v| {
-                for todo in s.todos {
-                    if visible(todo, s.filter) {
-                        v.row("todo-${todo.id}", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
-                            v.button_box("toggle", if todo.done { "✓" } else { "○" }, .Hug, .Hug, button, .Toggle { id: todo.id })
-                            v.text_box("title", todo.title, .Fill, .Hug, text)
-                            v.button_box("delete", "Delete", .Hug, .Hug, button, .Delete { id: todo.id })
+        let shown = 0u64
+        for todo in s.todos { if visible(todo, s.filter) { shown += 1u64 } }
+
+        if shown == 0u64 {
+            draw_empty(mut v, total, s.filter, look)
+        } else {
+            v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("group", ui.Box { w: .Fill, h: .Hug, style: look.group }) { mut v =>
+                    let index = 0u64
+                    for todo in s.todos {
+                        if visible(todo, s.filter) {
+                            if index > 0u64 {
+                                v.row("sep-${todo.id}", ui.Box {
+                                    w: .Fill, h: .Fixed(1.0)
+                                    pad: ui.Insets { left: 48.0, top: 0.0, right: 14.0, bottom: 0.0 }
+                                }) { mut v =>
+                                    v.decorative()
+                                    v.rect("line", ui.Box { w: .Fill, h: .Fixed(1.0), style: look.rule })
+                                }
+                            }
+                            draw_row(mut v, todo, look)
+                            index += 1u64
                         }
                     }
                 }
-            })
+            }
         }
 
-        v.hstack_box(ui.Box { h: .Hug, gap: 8.0, align: .Center }, |mut v| {
-            v.text_box("counts", "${active_count(s.todos.view_of())} active · ${completed_count(s.todos.view_of())} completed", .Fill, .Hug, text)
-            v.button_box("clear", "Clear done", .Hug, .Hug, button, .ClearCompleted)
-        })
-    })
+        if total > 0u64 {
+            v.col("footer", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: look.rule })
+                v.row("bar", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 8.0, align: .Center }) { mut v =>
+                    v.text_box("counts", "${active} active · ${done} done", .Fill, .Hug, look.counts)
+                    if done > 0u64 {
+                        v.button_box("clear", "Clear done", .Hug, .Fixed(44.0), look.clear, .ClearCompleted)
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn on(mut s: TodoApp, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
