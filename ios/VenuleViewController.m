@@ -19,7 +19,7 @@
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 // Venule's own events, numbered as in examples/host/app.blood.
 enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit };
-enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256 };
+enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
 enum { WantsFrame = 1, Snapshot = 4, HandlesBack = 8, Light = 16 };
 
 static uint64_t venuleBenchNowUs(void) {
@@ -107,6 +107,7 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) BOOL wasSuspended;
 @property(nonatomic) NSDictionary<NSNumber *, UIAccessibilityElement *> *elements;
 @property(nonatomic, weak) UITouch *finger;
+@property(nonatomic, weak) UITouch *secondFinger; // For making pictures larger.
 @property(nonatomic) BOOL suspended, retry, inFlight;
 @property(nonatomic) CGSize size;
 @property(nonatomic) CGFloat scale;
@@ -420,6 +421,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     }];
     _typing.dragged = ^(UIGestureRecognizerState state, CGPoint at) { [weakSelf dragged:state at:at]; };
     _waiting = [NSMutableArray array];
+    self.multipleTouchEnabled = YES;
     [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
@@ -452,7 +454,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)suspend:(NSNotification *)notification {
     (void)notification;
     if (_finger && !_suspended) [self touch:TouchCancel];
-    _finger = nil;
+    _finger = _secondFinger = nil;
     if (!_suspended && _handle) [self send:PhoneBackground mods:0 a:0 b:0 text:nil];
     _suspended = _wasSuspended = YES;
     _link.paused = YES;
@@ -473,7 +475,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     CGFloat scale = self.window.screen.scale;
     if (_suspended || !self.window || size.width < 1 || size.height < 1 || scale <= 0) return;
     if (_handle && _renderer && CGSizeEqualToSize(_size, size) && _scale == scale) return;
-    _finger = nil;
+    _finger = _secondFinger = nil;
     if (!_handle) {
         NSData *data = [NSData dataWithContentsOfURL:_snapshotURL];
         _handle = blood_ios_open(data.bytes, data.length);
@@ -603,20 +605,28 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (!_finger) [self point:Move at:recognizer.state == UIGestureRecognizerStateEnded ? CGPointMake(-1, -1) : [recognizer locationInView:self]];
 }
 // examples/host/touch.blood decides what fingers mean, so they are reported as they are.
-- (void)touch:(uint32_t)phase {
-    CGPoint p = [_finger locationInView:self];
+- (void)touch:(uint32_t)phase { [self touch:phase by:_finger]; }
+- (void)touch:(uint32_t)phase by:(UITouch *)finger {
+    CGPoint p = [finger locationInView:self];
     [self send:PhoneTouch mods:phase a:fixed(p.x) b:fixed(p.y) text:nil];
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (_finger) return;
-    _finger = touches.anyObject;
-    [_typing finish];
-    [self touch:_handlesBack && [_finger locationInView:self].x < 24 ? TouchDown | TouchEdge : TouchDown];
+    for (UITouch *touch in touches) {
+        if (!_finger) {
+            _finger = touch;
+            [_typing finish];
+            [self touch:_handlesBack && [_finger locationInView:self].x < 24 ? TouchDown | TouchEdge : TouchDown];
+        } else if (!_secondFinger) {
+            _secondFinger = touch;
+            [self touch:TouchDown | TouchSecond by:touch];
+        }
+    }
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
     if (_finger && [touches containsObject:_finger]) [self touch:TouchMove];
+    if (_secondFinger && [touches containsObject:_secondFinger]) [self touch:TouchMove | TouchSecond by:_secondFinger];
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
@@ -627,6 +637,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [self lift:touches phase:TouchCancel];
 }
 - (void)lift:(NSSet<UITouch *> *)touches phase:(uint32_t)phase {
+    if (_secondFinger && [touches containsObject:_secondFinger]) {
+        [self touch:phase | TouchSecond by:_secondFinger];
+        _secondFinger = nil;
+    }
     if (!_finger || ![touches containsObject:_finger]) return;
     [self touch:phase];
     _finger = nil;

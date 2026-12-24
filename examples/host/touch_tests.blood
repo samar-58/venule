@@ -64,7 +64,7 @@ fn Hand.frames(mut h: Hand, count: u64) {
     for _i in 0u64..count {
         h.now_ns += 16_666_667u64
         h.scene.input(mut h.app, .Tick { now_ns: h.now_ns })
-        h.touch.tick(mut h.scene)
+        h.touch.tick(mut h.scene, mut h.app)
         let _ = h.scene.step(h.app, mut h.shell, ui.OutlineText {})
     }
 }
@@ -115,7 +115,7 @@ test "a flung list keeps moving, and touching it stops it without pressing" {
     let h = Hand.open()
     h.drag(200.0, 500.0, 200.0, 300.0)
     h.lift(200.0, 300.0)
-    assert h.touch.moving()
+    assert h.touch.moving(h.now_ns)
     let lifted = h.offset()
     h.frames(6u64)
     let later = h.offset()
@@ -126,7 +126,7 @@ test "a flung list keeps moving, and touching it stops it without pressing" {
     h.lift(200.0, 400.0)
     h.frames(10u64)
     assert h.offset() == caught
-    assert !h.touch.moving()
+    assert !h.touch.moving(h.now_ns)
     assert h.app.pressed.is_empty()
 }
 
@@ -135,7 +135,7 @@ test "a finger that pauses before lifting leaves the list where it is" {
     h.drag(200.0, 500.0, 200.0, 300.0)
     h.frames(8u64)
     h.lift(200.0, 300.0)
-    assert !h.touch.moving()
+    assert !h.touch.moving(h.now_ns)
     assert h.offset() == 192.0
 }
 

@@ -47,7 +47,7 @@
 
 // Venule's own events and request bit, numbered as in examples/host/app.blood.
 enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE, EV_EDIT };
-enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL };
+enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL, TOUCH_SECOND = 512 };
 #define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
 #define REQ_HANDLES_BACK 8u
 #define REQ_LIGHT 16u
@@ -291,6 +291,7 @@ void venule_request(uint64_t handle, uint32_t request, const uint8_t *service, s
 
 static bool g_pointer_down;
 static int32_t g_finger = -1; // The touch being followed, or -1.
+static int32_t g_second_finger = -1; // One more, for making pictures larger.
 static bool g_hide_pending; // The keyboard should close once the finger lifts.
 static bool g_edits_posted;
 
@@ -344,7 +345,7 @@ static void stop_typing(void) {
     g_hide_pending = false;
     g_view_gesture = false;
     g_typing_area = (Edges){ 0 };
-    g_finger = -1;
+    g_finger = g_second_finger = -1;
 }
 
 // ---- Fingers ------------------------------------------------------------------------------------
@@ -366,10 +367,16 @@ static void queue_touch(uint32_t phase, const AInputEvent *event, size_t pointer
         .kind = EV_TOUCH, .mods = phase, .t_ns = (uint64_t)AMotionEvent_getEventTime(event),
         .a = fixed16_exact(AMotionEvent_getX(event, pointer)), .b = fixed16_exact(AMotionEvent_getY(event, pointer)),
     };
-    AppEvent *last = g_events_len > 0u ? &g_events[g_events_len - 1u] : NULL;
-    if (phase == TOUCH_MOVE && last != NULL && last->kind == EV_TOUCH && last->mods == TOUCH_MOVE) *last = next;
-    else queue_event(next);
-    if (phase != TOUCH_MOVE) {
+    bool moves = (phase & 3u) == TOUCH_MOVE, replaced = false;
+    // Of two fingers, each has its own last place.
+    for (size_t i = g_events_len; moves && !replaced && i > 0u && i + 2u > g_events_len; i -= 1u) {
+        AppEvent *last = &g_events[i - 1u];
+        if (last->kind != EV_TOUCH || (last->mods & 3u) != TOUCH_MOVE) break;
+        replaced = last->mods == phase;
+        if (replaced) *last = next;
+    }
+    if (!replaced) queue_event(next);
+    if (!moves) {
         flush_events();
     } else if (!g_move_posted) {
         g_move_posted = true;
@@ -390,23 +397,36 @@ static bool touch(const AInputEvent *event) {
             return true;
         case AMOTION_EVENT_ACTION_MOVE:
             for (size_t i = 0u; i < AMotionEvent_getPointerCount(event); i += 1u) {
-                if (AMotionEvent_getPointerId(event, i) == g_finger) queue_touch(TOUCH_MOVE, event, i);
+                int32_t finger = AMotionEvent_getPointerId(event, i);
+                if (finger == g_finger) queue_touch(TOUCH_MOVE, event, i);
+                else if (finger == g_second_finger) queue_touch(TOUCH_MOVE | TOUCH_SECOND, event, i);
             }
             return true;
         case AMOTION_EVENT_ACTION_UP:
-        case AMOTION_EVENT_ACTION_POINTER_UP:
+        case AMOTION_EVENT_ACTION_POINTER_UP: {
+            uint32_t phase = (AMotionEvent_getFlags(event) & TOUCH_WAS_CANCELED) != 0 ? TOUCH_CANCEL : TOUCH_UP;
+            if (AMotionEvent_getPointerId(event, at) == g_second_finger) {
+                g_second_finger = -1;
+                queue_touch(phase | TOUCH_SECOND, event, at);
+            }
             if (AMotionEvent_getPointerId(event, at) != g_finger) return true;
             g_finger = -1;
             g_pointer_down = false;
-            queue_touch((AMotionEvent_getFlags(event) & TOUCH_WAS_CANCELED) != 0 ? TOUCH_CANCEL : TOUCH_UP, event, at);
+            queue_touch(phase, event, at);
             return true;
+        }
         case AMOTION_EVENT_ACTION_CANCEL:
+            g_second_finger = -1;
             if (g_finger < 0) return true;
             g_finger = -1;
             g_pointer_down = false;
             queue_touch(TOUCH_CANCEL, event, 0u);
             return true;
-        case AMOTION_EVENT_ACTION_POINTER_DOWN: return true;
+        case AMOTION_EVENT_ACTION_POINTER_DOWN:
+            if (g_finger < 0 || g_second_finger >= 0) return true;
+            g_second_finger = AMotionEvent_getPointerId(event, at);
+            queue_touch(TOUCH_DOWN | TOUCH_SECOND, event, at);
+            return true;
         default: return false;
     }
 }

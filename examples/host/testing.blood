@@ -15,6 +15,7 @@ pub struct TestPhone<A, Msg> {
     pub scene: ui.Scene<Msg>
     shell: ui.Window
     now_ns: u64 = 0u64
+    priv touch: Touch = Touch.new()
 }
 
 /// Opens `app` on a screen `width` by `height` points and draws it once. Motion is reduced, so
@@ -36,8 +37,11 @@ pub fn TestPhone.start<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Sto
 pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
     let queued: Vec<Request> = MobileApp.requests(mut t.app)
     t.requests.append_move(move queued)
+    let moved: Vec<Scrolled> = []
     for _i in 0u64..8u64 {
+        t.touch.place(mut t.scene)
         let _ = t.scene.step(t.app, mut t.shell, ui.OutlineText {})
+        t.touch.follow(mut t.scene, mut moved)
         if !t.scene.wants_frame_now() { return }
     }
 }
@@ -77,6 +81,28 @@ pub fn TestPhone.tap<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Stora
     t.settle()
     t.scene.input(mut t.app, .Up { x, y })
     t.settle()
+    true
+}
+
+/// Swipes a finger from the center of the element labelled `label` by `dx`, `dy` points, turning pages and
+/// opening rows like on a phone. False if the element isn't visible.
+pub fn TestPhone.swipe<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(
+    mut t: TestPhone<A, Msg>, label: str, dx: f32, dy: f32,
+) -> bool {
+    let .Some(at) = t.find(label) else { return false }
+    for i in 0u64..12u64 {
+        let phase = if i == 0u64 { TOUCH_DOWN } else if i == 11u64 { TOUCH_UP } else { TOUCH_MOVE }
+        let part = if i == 11u64 { 1.0 } else { i.to_f32() / 10.0 }
+        t.now_ns += 16_000_000u64
+        let event = t.touch.route(mut t.scene, mut t.app, ui.engine.HostEvent {
+            kind: EV_TOUCH, mods: phase, t_ns: t.now_ns
+            a: ((at.x + at.w * 0.5 + dx * part) * 16.0).to_i32(), b: ((at.y + at.h * 0.5 + dy * part) * 16.0).to_i32()
+        })
+        if t.touch.take_message(t.scene) is .Some(msg) { ui.dispatch(mut t.scene, mut t.app, msg) }
+        if event is .Some(meant) { let _ = t.event(meant) }
+        t.settle()
+    }
+    t.wait(1000u64)
     true
 }
 

@@ -1,0 +1,315 @@
+namespace venule_gestures_tests
+
+/// Three pages, the first with a sideways list and rows to swipe, the last with a picture.
+pub struct Deck {
+    drawn: u64 = 0u64
+    page: u64 = 0u64
+    stays: bool = false
+    events: Vec<str> = []
+    slid: Vec<venule.Scrolled> = []
+}
+
+pub enum DeckMsg { Turned { page: u64 }, Did { what: str } }
+
+fn did(what: str) -> DeckMsg { .Did { what: what.clone() } }
+
+fn draw_item(mut v: ui.View<DeckMsg>, i: u64) { v.button_box("item", "Item ${i}", .Fill, .Fill, ui.StyleId.none(), did("item ${i}")) }
+fn draw_delete(mut v: ui.View<DeckMsg>, i: u64) { v.button_box("delete", "Delete ${i}", .Fill, .Fill, ui.StyleId.none(), did("delete ${i}")) }
+fn draw_mail(mut v: ui.View<DeckMsg>, i: u64) {
+    v.button_box("mail", "Mail ${i}", .Fill, .Fill, ui.StyleId.none(), did("mail ${i}"))
+    venule.on_long_press(mut v, did("held ${i}"))
+    venule.on_double_tap(mut v, did("twice ${i}"))
+}
+
+fn draw_page(mut v: ui.View<DeckMsg>, page: u64) {
+    if page == 0u64 {
+        v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            venule.columns(mut v, "photos", ui.Box { w: .Fill, h: .Fixed(100.0) }, 1000u64, 100.0, |mut v, i| draw_item(mut v, i))
+            for i in 0u64..30u64 {
+                venule.swipe_row(mut v, "row${i}", ui.Box { w: .Fill, h: .Fixed(50.0) }, 80.0, |mut v| draw_delete(mut v, i), |mut v| draw_mail(mut v, i))
+            }
+        }
+    } else if page == 1u64 {
+        v.button_box("middle", "Middle", .Fill, .Fill, ui.StyleId.none(), did("middle"))
+    } else {
+        venule.zoomable(mut v, "photo", 400.0, 600.0, venule.Picture { image: ui.ImageId { raw: 1u32 }, width: 400u32, height: 300u32 }, 4.0)
+    }
+}
+
+fn turned(page: u64) -> DeckMsg { .Turned { page } }
+
+impl ui.App<DeckMsg> for Deck {
+    fn draw(s: Deck, mut v: ui.View<DeckMsg>) {
+        venule.note_offsets(mut v, s.slid) // As the host does.
+        venule.pages(mut v, "deck", ui.Box { w: .Fill, h: .Fill }, 3u64, s.page, |mut v, i| draw_page(mut v, i), turned)
+    }
+
+    fn on(mut s: Deck, msg: DeckMsg, mut _cmds: ui.Cmds<DeckMsg>) {
+        match msg {
+            .Turned { page } => { s.events.push("turned ${page}"); if !s.stays { s.page = page } }
+            .Did { what } => s.events.push(what.clone())
+        }
+    }
+}
+
+/// A 400 by 600 screen with fingers on it, stepped the way the host does it.
+struct Hand {
+    scene: ui.Scene<DeckMsg>
+    shell: ui.Window
+    app: Deck
+    touch: venule.Touch = venule.Touch.new()
+    now_ns: u64 = 1_000_000_000u64
+    draws: u64 = 0u64
+}
+
+fn Hand.open(move app: Deck) -> Hand {
+    let h = Hand { scene: ui.Scene.open<DeckMsg>(256u64, 400.0, 600.0), shell: ui.Window.headless(.Dark), app: move app }
+    h.frames(3u64)
+    h
+}
+
+fn Hand.message(mut h: Hand) { if h.touch.take_message(h.scene) is .Some(msg) { ui.dispatch(mut h.scene, mut h.app, msg) } }
+
+fn Hand.draw(mut h: Hand) {
+    h.touch.place(mut h.scene)
+    let before = h.scene.slab.v.edit_gen
+    let _ = h.scene.step(h.app, mut h.shell, ui.OutlineText {})
+    if h.scene.slab.v.edit_gen != before { h.draws += 1u64 }
+    h.touch.follow(mut h.scene, mut h.app.slid)
+}
+
+fn Hand.frames(mut h: Hand, count: u64) {
+    for _i in 0u64..count {
+        h.now_ns += 16_666_667u64
+        h.scene.input(mut h.app, .Tick { now_ns: h.now_ns })
+        h.touch.tick(mut h.scene, mut h.app)
+        h.message()
+        h.draw()
+    }
+}
+
+fn Hand.send(mut h: Hand, phase: u32, x: f32, y: f32) {
+    h.now_ns += 16_666_667u64
+    let _ = h.touch.route(mut h.scene, mut h.app, ui.engine.HostEvent {
+        kind: venule.EV_TOUCH, mods: phase, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: h.now_ns,
+    })
+    h.message()
+    h.draw()
+}
+
+/// Moves a finger in ten steps and lifts it, at rest or on the way.
+fn Hand.drag(mut h: Hand, x: f32, y: f32, dx: f32, dy: f32, rests: bool) {
+    h.send(venule.TOUCH_DOWN, x, y)
+    for i in 1u64..11u64 { h.send(venule.TOUCH_MOVE, x + dx * i.to_f32() / 10.0, y + dy * i.to_f32() / 10.0) }
+    if rests { h.now_ns += 200_000_000u64 }
+    h.send(venule.TOUCH_UP, x + dx, y + dy)
+}
+
+fn Hand.tap(mut h: Hand, x: f32, y: f32) { h.send(venule.TOUCH_DOWN, x, y); h.send(venule.TOUCH_UP, x, y) }
+
+/// Where the element labelled `label` is.
+fn Hand.find(h: Hand, label: str) -> Option<ui.Rect> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    ui.ios.visible(h.scene, mut nodes)
+    let names = h.scene.a11y.curr.bytes.view_of()
+    for node in nodes {
+        let from = node.label_at.to_u64()
+        if std.text.from_utf8_lossy(names[from..from + node.label_len.to_u64()]) == label { return .Some(ui.Rect.new(node.x, node.y, node.w, node.h)) }
+    }
+    .None
+}
+
+fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 1.0 }
+
+test "a sideways list follows the finger, and presses what is under it afterwards" {
+    let h = Hand.open(Deck {})
+    h.drag(300.0, 50.0, -208.0, 0.0, true)
+    h.frames(60u64)
+    let .Some(at) = h.find("Item 3") else { assert false }
+    assert near(at.x, 100.0)
+    h.tap(150.0, 50.0)
+    assert h.app.events == ["item 3"]
+}
+
+test "a flung sideways list goes on, and never runs out of items" {
+    let h = Hand.open(Deck {})
+    for _i in 0u64..6u64 {
+        h.drag(380.0, 50.0, -300.0, 0.0, false)
+        for _j in 0u64..30u64 {
+            h.frames(1u64)
+            let shown = 0u64
+            for node in h.scene.slab.shown.presented { if node.w == 100.0 && node.h == 100.0 && node.x > -100.0 && node.x < 400.0 { shown += 1u64 } }
+            assert shown >= 4u64
+        }
+    }
+    assert h.find("Item 0") is .None
+}
+
+test "moving a sideways list doesn't draw the app again" {
+    let h = Hand.open(Deck {})
+    h.frames(30u64)
+    let before = h.draws
+    h.drag(300.0, 50.0, -100.0, 0.0, true)
+    h.frames(30u64)
+    assert h.draws == before
+}
+
+test "the first clear direction decides between a sideways list and the list around it" {
+    let h = Hand.open(Deck {})
+    h.drag(200.0, 50.0, 0.0, -108.0, true)
+    h.frames(60u64)
+    let .Some(row) = h.find("Mail 1") else { assert false }
+    assert near(row.y, 50.0)
+    assert h.app.page == 0u64
+}
+
+test "a page turns with a short quick swipe, and not with a short slow one" {
+    let h = Hand.open(Deck { page: 1u64 })
+    assert h.find("Middle") is .Some(_)
+    h.drag(300.0, 300.0, -80.0, 0.0, true)
+    h.frames(90u64)
+    assert h.app.events.is_empty()
+    let .Some(at) = h.find("Middle") else { assert false }
+    assert near(at.w, 400.0)
+
+    h.drag(300.0, 300.0, -120.0, 0.0, false)
+    assert h.app.events == ["turned 2"]
+    h.frames(90u64)
+    assert h.find("Middle") is .None
+}
+
+test "a page is shown right away, and turns when the app says so" {
+    let h = Hand.open(Deck { page: 1u64 })
+    h.app.page = 0u64
+    h.scene.invalidate()
+    h.frames(90u64)
+    let .Some(item) = h.find("Item 1") else { assert false }
+    assert near(item.x, 100.0)
+}
+
+test "a refused page slides back" {
+    let h = Hand.open(Deck { page: 1u64, stays: true })
+    h.drag(350.0, 400.0, -300.0, 0.0, false)
+    assert h.app.events == ["turned 2"]
+    h.frames(120u64)
+    let .Some(at) = h.find("Middle") else { assert false }
+    assert near(at.w, 400.0)
+}
+
+test "a row opens, its button works, and touching anything else closes it" {
+    let h = Hand.open(Deck {})
+    h.drag(300.0, 125.0, -70.0, 0.0, true)
+    h.frames(60u64)
+    let .Some(open) = h.find("Mail 0") else { assert false }
+    assert near(open.w, 320.0) // The rest is outside the screen.
+    assert h.app.events.is_empty()
+
+    h.tap(100.0, 300.0) // Elsewhere: only closes it.
+    h.frames(60u64)
+    let .Some(closed) = h.find("Mail 0") else { assert false }
+    assert near(closed.w, 400.0)
+    assert h.app.events.is_empty()
+
+    h.drag(300.0, 125.0, -70.0, 0.0, true)
+    h.frames(60u64)
+    h.tap(360.0, 125.0)
+    assert h.app.events == ["delete 0"]
+    h.frames(60u64)
+    let .Some(after) = h.find("Mail 0") else { assert false }
+    assert near(after.w, 400.0)
+}
+
+test "holding, tapping twice and tapping once are told apart" {
+    let h = Hand.open(Deck {})
+    h.send(venule.TOUCH_DOWN, 200.0, 125.0)
+    h.frames(40u64)
+    h.send(venule.TOUCH_UP, 200.0, 125.0)
+    assert h.app.events == ["held 0"]
+    h.frames(40u64)
+    h.tap(200.0, 175.0)
+    h.frames(5u64)
+    h.tap(200.0, 175.0)
+    assert h.app.events == ["held 0", "mail 1", "twice 1"]
+    h.frames(60u64)
+    h.tap(200.0, 175.0)
+    assert h.app.events == ["held 0", "mail 1", "twice 1", "mail 1"]
+}
+
+/// The picture as it is drawn.
+fn Hand.picture(h: Hand) -> ui.Rect {
+    let node = h.scene.slab.v.decl.images[0].node
+    h.scene.slab.shown.presented[node.to_u64()]
+}
+
+test "two fingers make a picture larger around what is between them, and one moves it" {
+    let h = Hand.open(Deck { page: 2u64 })
+    assert h.picture() == ui.Rect.new(0.0, 150.0, 400.0, 300.0)
+    h.send(venule.TOUCH_DOWN, 100.0, 300.0)
+    h.send(venule.TOUCH_SECOND | venule.TOUCH_DOWN, 200.0, 300.0)
+    for i in 1u64..11u64 { h.send(venule.TOUCH_SECOND | venule.TOUCH_MOVE, 200.0 + 10.0 * i.to_f32(), 300.0) }
+    // Twice as far apart. What was at 150 is now at 200.
+    let large = h.picture()
+    assert near(large.w, 800.0) && near(large.h, 600.0)
+    assert near(large.x, 200.0 - 150.0 * 2.0)
+    h.send(venule.TOUCH_SECOND | venule.TOUCH_UP, 300.0, 300.0)
+
+    h.send(venule.TOUCH_MOVE, 60.0, 300.0)
+    assert near(h.picture().x, large.x - 40.0)
+    // Pulled too far, it slides back until it covers the box again.
+    h.send(venule.TOUCH_MOVE, 390.0, 300.0)
+    h.now_ns += 200_000_000u64
+    h.send(venule.TOUCH_UP, 390.0, 300.0)
+    h.frames(120u64)
+    assert near(h.picture().x, 0.0)
+    assert h.app.page == 2u64
+}
+
+test "tapping a picture twice makes it larger there, and twice again fits it" {
+    let h = Hand.open(Deck { page: 2u64 })
+    h.tap(100.0, 300.0)
+    h.tap(100.0, 300.0)
+    h.frames(120u64)
+    let large = h.picture()
+    assert near(large.w, 1000.0)
+    assert near(large.x, 100.0 - 100.0 * 2.5)
+    h.frames(30u64)
+    h.tap(100.0, 300.0)
+    h.tap(100.0, 300.0)
+    h.frames(120u64)
+    assert near(h.picture().w, 400.0)
+}
+
+test "a second finger where nothing grows changes nothing" {
+    let h = Hand.open(Deck { page: 1u64 })
+    h.send(venule.TOUCH_DOWN, 100.0, 300.0)
+    h.send(venule.TOUCH_SECOND | venule.TOUCH_DOWN, 200.0, 300.0)
+    h.send(venule.TOUCH_SECOND | venule.TOUCH_UP, 200.0, 300.0)
+    h.send(venule.TOUCH_UP, 100.0, 300.0)
+    assert h.app.events == ["middle"]
+}
+
+test "a cancelled gesture leaves nothing half way" {
+    let h = Hand.open(Deck { page: 1u64 })
+    h.send(venule.TOUCH_DOWN, 300.0, 300.0)
+    h.send(venule.TOUCH_MOVE, 200.0, 300.0)
+    h.send(venule.TOUCH_CANCEL, 200.0, 300.0)
+    h.frames(120u64)
+    let .Some(at) = h.find("Middle") else { assert false }
+    assert near(at.w, 400.0)
+}
+
+impl venule.MobileApp<DeckMsg> for Deck {
+    fn save(_s: Deck) -> Vec<u8> { [] }
+    fn requests(mut _s: Deck) -> Vec<venule.Request> { [] }
+    fn receive(_s: Deck, _event: venule.PhoneEvent) -> Option<DeckMsg> { .None }
+}
+
+test "an app's own tests can swipe" {
+    let phone = venule.TestPhone.start<Deck, DeckMsg>(Deck { page: 1u64 }, 400.0, 600.0)
+    assert phone.swipe("Middle", 250.0, 0.0)
+    assert phone.app.page == 0u64
+    assert !phone.shows("Middle")
+    assert phone.swipe("Mail 2", -100.0, 0.0)
+    assert phone.tap("Delete 2")
+    assert phone.app.events == ["turned 0", "delete 2"]
+}

@@ -47,6 +47,8 @@ pub struct Padded<A> {
     pub theme: ui.tokens.Theme = .Dark
     /// Where its long lists are scrolled. See rows.blood.
     pub scrolled: Vec<Scrolled> = []
+    /// The same for what moves sideways. See gestures.blood.
+    pub slid: Vec<Scrolled> = []
     /// The field the phone is showing instead of Blood. See typing.blood.
     pub typing: Typing = Typing {}
     /// How far a finger has pulled the top screen aside. See navigation.blood.
@@ -56,6 +58,7 @@ pub struct Padded<A> {
 impl<A: ui.App<Msg>, Msg> ui.App<Msg> for Padded<A> {
     fn draw(s: Padded<A>, mut v: ui.View<Msg>) {
         note_offsets(mut v, s.scrolled)
+        note_offsets(mut v, s.slid)
         note_typing(mut v, s.typing)
         note_pulled(mut v, s.pulled)
         let paper: Option<ui.Color> = if s.theme is .Light { .Some(ui.Theme.light().bg) } else { .None } // Dark is black.
@@ -109,14 +112,16 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         r.root.pulled = pulled
         r.surface.window.invalidate()
     }
+    r.touch.place(mut r.surface.window)
     r.surface.frame(r.root, handle)
+    r.touch.follow(mut r.surface.window, mut r.root.slid)
     r.root.typing.reveal(mut r.surface.window, r.touch.scrolling())
     place_typing(handle, r.surface.window, mut r.root.typing, r.root.theme)
     place_embeds(handle, r.surface.window.slab.shown.surfaces.view_of(), mut r.placed)
     let back = if MobileApp.receive(r.root.app, .Back) is .Some(_) { REQ_HANDLES_BACK } else { 0u32 }
     let bits = r.surface.requests(if r.root.typing.field.is_none() { 0u32 } else { 1u32 }, r.root.changed) | back
         | (if r.root.theme is .Light { REQ_LIGHT } else { 0u32 })
-        | (if r.touch.moving() { REQ_WANTS_FRAME } else { 0u32 })
+        | (if r.touch.moving(r.surface.window.now_ns) { REQ_WANTS_FRAME } else { 0u32 })
     std.hot.box_put<Running<A, Msg>>(handle, move r)
     for request in requests { Requests.start(handle, request) }
     bits
@@ -127,7 +132,9 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
 ) {
     let event: PhoneEvent = match ev.kind {
         EV_TOUCH => {
-            let .Some(meant) = r.touch.route(mut r.surface.window, mut r.root, ev) else { return }
+            let meant = r.touch.route(mut r.surface.window, mut r.root, ev)
+            send_gesture(mut r)
+            let .Some(meant) = meant else { return }
             meant
         }
         EV_REPLY => .Reply { reply: unpack_reply(ev.a.to_u32(), ev.b != 0, ev.b == 2, text) }
@@ -146,7 +153,8 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         _ => {
             if ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_BLUR { r.touch.cancel(mut r.surface.window, mut r.root) }
             ui.ios.route(mut r.surface.window, mut r.root, ev)
-            r.touch.tick(mut r.surface.window)
+            r.touch.tick(mut r.surface.window, mut r.root)
+            send_gesture(mut r)
             if !r.touch.went_back(r.surface.window.now_ns) { return }
             .Back
         }
@@ -158,6 +166,10 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         }
         ui.dispatch(mut r.surface.window, mut r.root, msg)
     }
+}
+
+priv fn send_gesture<A: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut r: Running<A, Msg>) {
+    if r.touch.take_message(r.surface.window) is .Some(msg) { ui.dispatch(mut r.surface.window, mut r.root, msg) }
 }
 
 /// Writes the saved state into `out` and returns its size. With too little room, only the size.

@@ -2,7 +2,8 @@
 /// where fingers are; everything that makes scrolling feel right is here.
 namespace venule
 
-/// A finger. a, b = position in 1/16 pt, mods = one of `TOUCH_`, plus `TOUCH_EDGE` when it went down.
+/// A finger. a, b = position in 1/16 pt, mods = one of `TOUCH_`, plus `TOUCH_EDGE` when it went down, and
+/// `TOUCH_SECOND` for a second finger. Any others aren't reported.
 pub const EV_TOUCH: u32 = 104u32
 pub const TOUCH_DOWN: u32 = 0u32
 pub const TOUCH_MOVE: u32 = 1u32
@@ -10,11 +11,15 @@ pub const TOUCH_UP: u32 = 2u32
 pub const TOUCH_CANCEL: u32 = 3u32
 /// It went down on the edge that iOS apps swipe back from, while the app can go back.
 pub const TOUCH_EDGE: u32 = 256u32
+pub const TOUCH_SECOND: u32 = 512u32
 
 /// How far a finger moves, in points, before it stops being a tap.
 const SLOP: f32 = 8.0
 /// How far past the top a list must be pulled to refresh it.
 const PULL: f32 = 72.0
+/// Nanoseconds until a resting finger is a long press, and between two taps that belong together.
+const HOLD: u64 = 500_000_000u64
+const DOUBLE: u64 = 300_000_000u64
 /// The part of its speed a flung list loses each second is 1 - e^-FRICTION, as in UIScrollView.
 const FRICTION: f32 = 2.0
 /// Points a second. Slower than this, a list stops.
@@ -25,10 +30,15 @@ enum Finger {
     Up
     /// Down, and still a tap if it lifts now.
     Pressing
+    /// Down on a row that is pulled aside. Lifting it closes the row.
+    Closing
     /// Moving something that has `on_drag`, or typing over text.
     Dragging
     Scrolling
     SwipingBack
+    /// Moving a picture that is larger than its box, and with a second finger its size.
+    Panning { zoom: u64 }
+    Pinching { pinch: Pinch }
     /// Moved without anything to move. Lifting it does nothing.
     Spent
 }
@@ -45,13 +55,19 @@ pub struct Touch {
     priv edge: bool = false
     priv start_x: f32 = 0.0
     priv start_y: f32 = 0.0
+    /// Where it was last, and where a second finger is.
+    priv x: f32 = 0.0
     priv y: f32 = 0.0
+    priv second_x: f32 = 0.0
+    priv second_y: f32 = 0.0
     priv at_ns: u64 = 0u64
-    /// The list being scrolled or flung.
+    /// The list being scrolled or flung, and whether it goes sideways: see gestures.blood.
     priv list: ui.Id = ui.Id.none()
+    priv sideways: bool = false
     /// Where the finger has pulled the list, before the give past its ends.
     priv offset: f32 = 0.0
     priv speed: f32 = 0.0
+    priv speed_across: f32 = 0.0
     priv fling: Option<Fling> = .None
     /// How far the top screen is pulled aside, and whether it is on its way out.
     priv pull: Option<ui.engine.Sprung> = .None
@@ -60,6 +76,15 @@ pub struct Touch {
     priv gone: bool = false
     /// The field being typed in when the finger came down.
     priv field: Option<Typed> = .None
+    pub moved: Moved = Moved {}
+    /// The row that is pulled aside.
+    priv open: ui.Id = ui.Id.none()
+    /// What a finger that stays rests on, since when, and where its message is.
+    priv held: Option<(u64, u64)> = .None
+    /// The element last tapped, and when.
+    priv tapped: Option<(u64, u64)> = .None
+    /// Where in `msgs` a message is that a gesture has just sent.
+    priv message: Option<u64> = .None
 }
 
 @derive(Copy)
@@ -72,7 +97,26 @@ struct Typed {
 pub fn Touch.new() -> Touch { Touch {} }
 
 /// Whether frames are needed even if nothing else asks for them.
-pub fn Touch.moving(t: Touch) -> bool { t.fling is .Some(_) || (t.pull is .Some(_) && !t.gone && !(t.finger is .SwipingBack)) }
+pub fn Touch.moving(t: Touch, now_ns: u64) -> bool {
+    t.fling is .Some(_) || t.held is .Some(_) || t.moved.busy(now_ns) || (t.pull is .Some(_) && !t.gone && !(t.finger is .SwipingBack))
+}
+
+/// The message of a gesture that was just recognized, once.
+pub fn Touch.take_message<Msg: std.Clone>(mut t: Touch, w: ui.Scene<Msg>) -> Option<Msg> {
+    let .Some(at) = t.message else { return .None }
+    t.message = .None
+    let .Some(drawn) = w.routing.current else { return .None } // `ui` keeps the messages of a few frames.
+    if at < w.bindings[drawn].msgs.len() { .Some(w.bindings[drawn].msgs[at].clone()) } else { .None }
+}
+
+/// Puts everything a finger has moved where it now is. Call it before each frame.
+pub fn Touch.place<Msg>(mut t: Touch, mut w: ui.Scene<Msg>) { t.moved.place(mut w, !(t.finger is .Up)) }
+
+/// Follows what the app has just drawn. Call it after each frame. `offsets` are for `note_offsets`.
+pub fn Touch.follow<Msg>(mut t: Touch, mut w: ui.Scene<Msg>, mut offsets: Vec<Scrolled>) {
+    let held: Option<ui.Id> = if t.finger is .Scrolling && t.sideways { .Some(t.list) } else { .None }
+    t.moved.follow(mut w, held, mut offsets)
+}
 
 /// Whether a finger is moving a list, or let go of one that still moves.
 pub fn Touch.scrolling(t: Touch) -> bool { t.finger is .Scrolling || t.fling is .Some(_) }
@@ -97,6 +141,7 @@ pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
     if !ui.engine.route_event_tick(ev, mut w, mut app) { return .None } // Advances the clock.
     let x = ev.a.to_f32() / 16.0
     let y = ev.b.to_f32() / 16.0
+    if (ev.mods & TOUCH_SECOND) != 0u32 { t.second_finger(mut w, mut app, ev.mods & 3u32, x, y); return .None }
     match ev.mods & 3u32 {
         TOUCH_DOWN => {
             if t.going_back {
@@ -111,12 +156,34 @@ pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
         TOUCH_MOVE => t.move_to(mut w, mut app, x, y, ev.t_ns)
         TOUCH_UP => {
             // Lifting usually repeats the last place, which says nothing about the finger's speed.
-            if y != t.y || !(t.finger is .Scrolling) { t.move_to(mut w, mut app, x, y, ev.t_ns) }
+            if x != t.x || y != t.y || !(t.finger is .Scrolling | .Panning { .. }) { t.move_to(mut w, mut app, x, y, ev.t_ns) }
             return t.lift(mut w, mut app, x, y, ev.t_ns)
         }
         _ => t.cancel(mut w, mut app)
     }
     .None
+}
+
+/// A second finger only means something on a picture that can be made larger.
+fn Touch.second_finger<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, phase: u32, x: f32, y: f32) {
+    t.second_x = x
+    t.second_y = y
+    if phase == TOUCH_DOWN {
+        if t.finger is .Up | .SwipingBack { return }
+        let .Some(zoom) = t.moved.zoom_at(w, (t.x + x) * 0.5, (t.y + y) * 0.5) else { return }
+        if t.finger is .Scrolling { let _ = t.let_go(mut w) }
+        let_go_of_press(mut w, mut app)
+        t.held = .None
+        t.finger = .Pinching { pinch: t.moved.pinch(w, zoom, (t.x, t.y), (t.second_x, t.second_y)) }
+    } else if t.finger is .Pinching { pinch } {
+        if phase == TOUCH_MOVE { t.moved.follow_pinch(w, pinch, (t.x, t.y), (t.second_x, t.second_y)); return }
+        // The first finger goes on moving the picture.
+        let zoom = pinch.zoom
+        t.finger = .Panning { zoom }
+        t.speed = 0.0
+        t.speed_across = 0.0
+        t.at_ns = w.now_ns
+    }
 }
 
 fn Touch.down<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, x: f32, y: f32, edge: bool) {
@@ -125,24 +192,52 @@ fn Touch.down<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>
     let caught = t.fling is .Some(_) || w.eph.scroll_busy(w.now_ns)
     t.start_x = x
     t.start_y = y
+    t.x = x
     t.y = y
     t.at_ns = w.now_ns
     t.speed = 0.0
+    t.speed_across = 0.0
+    t.held = .None
     t.edge = edge
     t.fling = .None
-    if caught && t.list_at(w, x, y, 0.0) is .Some(range) && range.key == t.list.bits {
+    if caught {
         // Touching a moving list stops it, and must not press what happens to be under the finger.
-        t.start_scrolling(mut w, range)
-        return
+        let list: Option<ui.engine.ScrollRange> = if t.sideways { range_at(w, x, y, 0.0) } else { t.list_at(w, x, y, 0.0) }
+        if list is .Some(range) && range.key == t.list.bits && (!t.sideways || w.eph.scroll_at(t.list, w.now_ns).v != 0.0) {
+            t.start_scrolling(mut w, range, t.sideways)
+            return
+        }
+    }
+    if !t.open.is_none() {
+        let open = find_strip(w, t.open)
+        if open is .Some(row) && y >= row.at.y && y < row.at.y + row.at.h {
+            // What is behind the row can be pressed. The row itself is only there to be put back.
+            if x < row.at.x + row.at.w - row.most { t.finger = .Closing; return }
+        } else {
+            t.close_row(mut w)
+            if open is .Some(_) { t.finger = .Spent; return }
+        }
     }
     t.finger = .Pressing
     let field = typing_field(w)
     t.field = if field.is_none() { .None } else { .Some(Typed { field, owner: w.eph.focus_owner, caret: w.eph.caret }) }
+    if message_at(w, NOTE_HOLD, x, y) is .Some((_, message)) { t.held = .Some((w.now_ns, message)) }
     w.input(mut app, .Down { x, y })
 }
 
+/// Puts back a row that was pulled aside.
+fn Touch.close_row<Msg>(mut t: Touch, mut w: ui.Scene<Msg>) {
+    let row = t.open
+    t.open = ui.Id.none()
+    if w.eph.scroll_of(row) == 0.0 { return }
+    place(mut w, row, ui.engine.Sprung.from(w.motion.spring(.Scroll), w.eph.scroll_at(row, w.now_ns), 0.0, w.now_ns, 0.1))
+}
+
 fn Touch.move_to<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, x: f32, y: f32, now_ns: u64) {
-    if t.finger is .Pressing { t.decide(mut w, mut app, x, y) }
+    if t.finger is .Pressing | .Closing { t.decide(mut w, mut app, x, y) }
+    let (dx, dy) = (x - t.x, y - t.y)
+    t.x = x
+    if !(t.finger is .Scrolling) { t.y = y }
     match t.finger {
         .Dragging => w.input(mut app, .Move { x, y })
         .SwipingBack => if t.pull is .Some(was) && now_ns > t.at_ns {
@@ -153,8 +248,18 @@ fn Touch.move_to<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<M
             t.at_ns = now_ns
             t.pull = .Some(ui.engine.Sprung.rest(to))
         }
+        .Panning { zoom } => {
+            t.moved.pan(w, zoom, dx, dy)
+            if now_ns <= t.at_ns { return }
+            let seconds = (now_ns - t.at_ns).to_f32() / 1.0e9
+            let weight = if seconds > 0.04 { 1.0 } else { seconds / 0.04 }
+            t.speed_across += (dx / seconds - t.speed_across) * weight
+            t.speed += (dy / seconds - t.speed) * weight
+            t.at_ns = now_ns
+        }
+        .Pinching { pinch } => t.moved.follow_pinch(w, pinch, (x, y), (t.second_x, t.second_y))
         .Scrolling => {
-            let moved = t.y - y
+            let moved = if t.sideways { 0.0 - dx } else { 0.0 - dy }
             t.y = y
             if t.range(w) is .Some(range) && now_ns > t.at_ns {
                 // Averages over about three frames, so one late event doesn't decide the speed.
@@ -178,9 +283,18 @@ fn Touch.decide<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Ms
     let dx = x - t.start_x
     let dy = y - t.start_y
     if dx * dx + dy * dy < SLOP * SLOP { return }
+    t.held = .None
     let sideways = std.f32.abs(dx) > std.f32.abs(dy)
-    let list: Option<ui.engine.ScrollRange> = if sideways { .None } else { t.list_at(w, t.start_x, t.start_y, 0.0 - dy) }
-    if t.edge && sideways && dx > 0.0 {
+    let list: Option<ui.engine.ScrollRange> = if !sideways { t.list_at(w, t.start_x, t.start_y, 0.0 - dy) }
+        else if w.is_dragging() { .None } else { range_at(w, t.start_x, t.start_y, 0.0 - dx) }
+    let zoom = t.moved.zoom_at(w, t.start_x, t.start_y)
+    if zoom is .Some(at) && t.moved.scale(at, w.now_ns) > 1.0 {
+        let_go_of_press(mut w, mut app)
+        t.finger = .Panning { zoom: at }
+        t.x = x
+        t.y = y
+        t.at_ns = w.now_ns
+    } else if t.edge && sideways && dx > 0.0 {
         let_go_of_press(mut w, mut app)
         t.finger = .SwipingBack
         if can_pull_back(w) { t.pull = .Some(ui.engine.Sprung.rest(0.0)) }
@@ -193,8 +307,10 @@ fn Touch.decide<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Ms
             w.eph.focus_owner = before.owner
             w.eph.caret = before.caret
         }
-        t.start_scrolling(mut w, range)
-        t.y = t.start_y + (if dy > 0.0 { SLOP } else { 0.0 - SLOP }) // Starts smoothly, without a jump.
+        t.start_scrolling(mut w, range, sideways)
+        // Starts smoothly, without a jump.
+        t.x = t.start_x + (if dx > 0.0 { SLOP } else { 0.0 - SLOP })
+        t.y = t.start_y + (if dy > 0.0 { SLOP } else { 0.0 - SLOP })
     } else if w.is_dragging() {
         t.finger = .Dragging
     } else {
@@ -211,9 +327,11 @@ fn let_go_of_press<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app
     w.eph.pointer_y = -1.0
 }
 
-fn Touch.start_scrolling<Msg>(mut t: Touch, mut w: ui.Scene<Msg>, range: ui.engine.ScrollRange) {
+fn Touch.start_scrolling<Msg>(mut t: Touch, mut w: ui.Scene<Msg>, range: ui.engine.ScrollRange, sideways: bool) {
     t.finger = .Scrolling
     t.list = ui.Id { bits: range.key }
+    t.sideways = sideways
+    if !t.open.is_none() && t.open != t.list { t.close_row(mut w) }
     let shown = w.eph.scroll_at(t.list, w.now_ns).x
     t.offset = ui.engine.unband(shown, range.most, range.height)
     place(mut w, t.list, ui.engine.Sprung.rest(shown))
@@ -223,8 +341,20 @@ fn Touch.lift<A: ui.App<Msg>, Msg: std.Clone>(
     mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, x: f32, y: f32, now_ns: u64,
 ) -> Option<PhoneEvent> {
     let was = std.mem.replace(mut t.finger, Finger.Up)
+    t.held = .None
     match was {
-        .Pressing => w.input(mut app, .Up { x, y })
+        .Pressing => {
+            if t.second_tap(w, x, y) { let_go_of_press(mut w, mut app) } else { w.input(mut app, .Up { x, y }) }
+            w.input(mut app, .Move { x: -1.0, y: -1.0 }) // A finger that has left doesn't light anything.
+            // What was behind the row has been used.
+            if !t.open.is_none() { t.close_row(mut w) }
+        }
+        .Closing => t.close_row(mut w)
+        .Panning { zoom } => {
+            if now_ns > t.at_ns + 60_000_000u64 { t.speed = 0.0; t.speed_across = 0.0 }
+            t.moved.let_go(w, zoom, (t.speed_across, t.speed))
+        }
+        .Pinching { pinch } => t.moved.let_go(w, pinch.zoom, (0.0, 0.0))
         .Dragging => w.input(mut app, .Up { x, y })
         .SwipingBack => {
             let .Some(pulled) = t.pull else {
@@ -242,7 +372,7 @@ fn Touch.lift<A: ui.App<Msg>, Msg: std.Clone>(
         .Scrolling => {
             // A finger that stopped before lifting lets go of a still list.
             if now_ns > t.at_ns + 60_000_000u64 { t.speed = 0.0 }
-            let pulled = ui.engine.band(t.offset, 0.0, 600.0) < 0.0 - PULL
+            let pulled = !t.sideways && ui.engine.band(t.offset, 0.0, 600.0) < 0.0 - PULL
             t.let_go(mut w)
             if pulled { return .Some(.Pulled) }
         }
@@ -251,12 +381,28 @@ fn Touch.lift<A: ui.App<Msg>, Msg: std.Clone>(
     .None
 }
 
+/// Handles a tap that belongs to the one before it. The first of two is remembered.
+fn Touch.second_tap<Msg>(mut t: Touch, w: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    let zoom = t.moved.zoom_at(w, x, y)
+    let message = message_at(w, NOTE_DOUBLE, x, y)
+    let on = if zoom is .Some(i) { i + 1u64 } else if message is .Some((id, _)) { id } else { return false }
+    let before = std.mem.replace(mut t.tapped, .Some((on, w.now_ns)))
+    let again = before is .Some((id, since)) && id == on && w.now_ns <= since + DOUBLE
+    if !again { return false }
+    t.tapped = .None
+    if zoom is .Some(i) { t.moved.double_tap(w, i, x, y) } else if message is .Some((_, at)) { t.message = .Some(at) }
+    true
+}
+
 /// Another app, a system gesture or a new screen size took the finger.
 pub fn Touch.cancel<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A) {
     let was = std.mem.replace(mut t.finger, Finger.Up)
     t.speed = 0.0
     if was is .Scrolling { t.let_go(mut w) }
     if was is .SwipingBack { t.pull = .None }
+    if was is .Panning { zoom } { t.moved.let_go(w, zoom, (0.0, 0.0)) }
+    if was is .Pinching { pinch } { t.moved.let_go(w, pinch.zoom, (0.0, 0.0)) }
+    t.held = .None
     let_go_of_press(mut w, mut app)
 }
 
@@ -265,6 +411,7 @@ fn Touch.let_go<Msg>(mut t: Touch, mut w: ui.Scene<Msg>) {
     let .Some(range) = t.range(w) else { return }
     let shown = ui.engine.band(t.offset, range.most, range.height)
     let end = ui.engine.clamp(shown, range.most)
+    if t.sideways && t.snap(mut w, shown) { return }
     if shown != end {
         place(mut w, t.list, ui.engine.Sprung.from(w.motion.spring(.Scroll), ui.motion.Pose { x: shown, v: 0.0 }, end, w.now_ns, 0.1))
     } else if std.f32.abs(t.speed) > SLOWEST * 4.0 {
@@ -273,8 +420,36 @@ fn Touch.let_go<Msg>(mut t: Touch, mut w: ui.Scene<Msg>) {
     }
 }
 
-/// Moves a flung list. Call after each tick.
-pub fn Touch.tick<Msg>(mut t: Touch, mut w: ui.Scene<Msg>) {
+/// Lets pages stop at one of them, and a row either open or closed. False for other lists.
+fn Touch.snap<Msg>(mut t: Touch, mut w: ui.Scene<Msg>, from: f32) -> bool {
+    let .Some(strip) = find_strip(w, t.list) else { return false }
+    if strip.kind == FREE { return false }
+    let meant = from + t.speed * 0.15 // Where it would end up if it went on for a moment.
+    let to: f32 = 0.0
+    if strip.kind == ROW {
+        if meant > strip.most * 0.5 { to = strip.most }
+        t.open = if to > 0.0 { strip.id } else { ui.Id.none() }
+    } else {
+        // Never further than the next one, however fast the finger was.
+        let page = t.moved.page(strip.id)
+        let base = page.to_f32() * strip.at.w
+        let next = if meant > base + strip.at.w * 0.5 && page + 1u64 < strip.pages { page + 1u64 }
+            else if meant < base - strip.at.w * 0.5 && page > 0u64 { page - 1u64 } else { page }
+        if next != page { t.message = t.moved.turned(w, strip.id, next) }
+        to = next.to_f32() * strip.at.w
+    }
+    place(mut w, strip.id, ui.engine.Sprung.from(w.motion.spring(.Scroll), ui.motion.Pose { x: from, v: t.speed }, to, w.now_ns, 0.1))
+    true
+}
+
+/// Moves a flung list, and notices a finger that rests. Call after each tick.
+pub fn Touch.tick<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A) {
+    if t.held is .Some((since, message)) && w.now_ns >= since + HOLD {
+        t.held = .None
+        t.message = .Some(message)
+        let_go_of_press(mut w, mut app)
+        t.finger = .Spent
+    }
     if !t.going_back && !t.gone && t.pull is .Some(pulled) && !(t.finger is .SwipingBack) && !pulled.busy(w.now_ns) { t.pull = .None }
     let .Some(fling) = t.fling else { return }
     let .Some(range) = t.range(w) else { t.fling = .None; return }
@@ -309,7 +484,17 @@ fn Touch.list_at<Msg>(_t: Touch, w: ui.Scene<Msg>, x: f32, y: f32, dy: f32) -> O
 }
 
 /// The list's current size, or `.None` once it has left the screen.
-fn Touch.range<Msg>(t: Touch, w: ui.Scene<Msg>) -> Option<ui.engine.ScrollRange> { w.scroll_range_for(t.list.bits) }
+fn Touch.range<Msg>(t: Touch, w: ui.Scene<Msg>) -> Option<ui.engine.ScrollRange> {
+    if !t.sideways { return w.scroll_range_for(t.list.bits) }
+    if find_strip(w, t.list) is .Some(strip) { .Some(range_of(strip)) } else { .None }
+}
+
+fn range_of(strip: Strip) -> ui.engine.ScrollRange { ui.engine.ScrollRange { key: strip.id.bits, height: strip.at.w, most: strip.most } }
+
+/// The strip at a point, as if it were a list on its side.
+fn range_at<Msg>(w: ui.Scene<Msg>, x: f32, y: f32, dx: f32) -> Option<ui.engine.ScrollRange> {
+    if strip_at(w, x, y, dx) is .Some(strip) { .Some(range_of(strip)) } else { .None }
+}
 
 /// Puts a list where `y` says and asks for a frame. The engine's own steps either stop at the list's
 /// ends or spring back at once, which doesn't suit a finger that stays down.

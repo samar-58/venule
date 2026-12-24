@@ -42,10 +42,7 @@ pub fn rows_under<Msg>(
     // need nothing drawn, however far a list is pulled past its ends.
     let ready_from = if first == 0u64 { 0.0 - std.f32.MAX } else { above + first.to_f32() * height }
     let ready_to = if end == count { std.f32.MAX } else { above + end.to_f32() * height }
-    v.decl.lists.push(ui.ListAt {
-        first: list, end: NOTE_DRAWN, anchor: 0u64, top: ready_from,
-        sticky: .Some(ui.Sticky { row: 0u64, y: ready_to }), count: 0u64,
-    })
+    note_drawn(mut v, list, ready_from, ready_to)
     // Opened and closed by hand, so that `row` may itself contain rows and columns.
     let scroll = v.open_scroll(key, b)
     if above > 0.0 {
@@ -61,6 +58,13 @@ pub fn rows_under<Msg>(
     }
     v.spacer("after", .Fill, .Fixed { pt: (count - end).to_f32() * height })
     v.end(move scroll)
+}
+
+/// Says which part of a list is ready to be shown.
+fn note_drawn<Msg>(mut v: ui.View<Msg>, list: u64, from: f32, to: f32) {
+    v.decl.lists.push(ui.ListAt {
+        first: list, end: NOTE_DRAWN, anchor: 0u64, top: from, sticky: .Some(ui.Sticky { row: 0u64, y: to }), count: 0u64,
+    })
 }
 
 fn index_at(y: f32, height: f32, count: u64) -> u64 {

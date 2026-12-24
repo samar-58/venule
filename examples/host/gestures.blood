@@ -1,0 +1,445 @@
+/// Things a finger moves sideways, holds or pinches. What they draw is here, and what fingers do to them is
+/// in touch.blood. The app isn't drawn again while something moves, only when more of it must exist.
+///
+///     // Any number of items side by side:
+///     venule.columns(mut v, "photos", ui.Box { w: .Fill, h: .Fixed(120.0) }, s.photos.len(), 130.0, |mut v, i| { draw_photo(mut v, s.photos[i]) })
+///
+///     // Whole pages, one at a time. `turned` makes the message when a finger has turned one:
+///     venule.pages(mut v, "intro", ui.Box.fill(), 3u64, s.page, |mut v, i| { draw_page(mut v, i) }, turned)
+///     // in on:
+///     .Turned { page } => { s.page = page } // Set it to turn a page from the app, too.
+///
+///     // A row that a finger pulls aside to show what is behind its right end:
+///     venule.swipe_row(mut v, "mail", ui.Box { w: .Fill, h: .Fixed(64.0) }, 88.0, |mut v| { draw_delete(mut v) }, |mut v| { draw_mail(mut v) })
+///
+///     // After an element, in addition to what a tap does:
+///     venule.on_long_press(mut v, .Hold)
+///     venule.on_double_tap(mut v, .Like)
+///
+///     // A picture in a box of 360 by 480 points that two fingers, or two taps, make up to 4 times larger:
+///     venule.zoomable(mut v, "photo", 360.0, 480.0, s.photo, 4.0)
+///
+/// Give the closures functions rather than nesting rows and columns in them, which Blood refuses.
+namespace venule
+
+/// Notes left in a frame's declaration, like the ones in rows.blood.
+/// A strip is a box whose content moves sideways. first = strip, anchor = how many pages it has,
+/// top = how wide its content is, sticky = its kind.
+const NOTE_STRIP: u64 = 0xB1000000_57819000u64
+/// A part of a strip that moves. first = strip, anchor = the part, top = how many widths of the strip it is to the right.
+const NOTE_LANE: u64 = 0xB1000000_1A9E0000u64
+/// first = strip, anchor = the page the app wants, count = where in `msgs` are the messages for turning to the
+/// page before it, to it and to the one after.
+const NOTE_PAGE: u64 = 0xB1000000_9A6E0000u64
+/// first = element, count = where in `msgs` its message is.
+const NOTE_HOLD: u64 = 0xB1000000_801D0000u64
+const NOTE_DOUBLE: u64 = 0xB1000000_D0B1E000u64
+/// first = box, anchor = picture, top = the largest scale.
+const NOTE_ZOOM: u64 = 0xB1000000_2003E000u64
+
+const FREE: u64 = 0u64
+const PAGES: u64 = 1u64
+const ROW: u64 = 2u64
+
+priv fn leave<Msg>(mut v: ui.View<Msg>, kind: u64, first: u64, anchor: u64, top: f32, more: u64, count: u64) {
+    v.decl.lists.push(ui.ListAt { first, end: kind, anchor, top, sticky: .Some(ui.Sticky { row: more, y: 0.0 }), count })
+}
+
+/// Hides what is outside the box just opened.
+priv fn clip<Msg>(mut v: ui.View<Msg>) {
+    let node = v.decl.len() - 1u64
+    let style = v.decl.styles[v.decl.style[node].to_u64()]
+    v.decl.style[node] = v.decl.intern_style(ui.engine.NO_SLOT, ui.Style { clip_children: true, ..style })
+}
+
+/// A list of `count` items side by side, each `width` points wide. Only those near the screen exist.
+pub fn columns<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, count: u64, width: f32, item: |mut ui.View<Msg>, u64| -> ()) {
+    let strip = v.scope_id().child(key).bits
+    let from = noted_offset(v.decl.lists, strip) - AHEAD
+    let first = index_at(from, width, count)
+    let end = index_at(from + v.vp().w + AHEAD * 2.0 + width, width, count)
+    note_drawn(mut v, strip, if first == 0u64 { 0.0 - std.f32.MAX } else { first.to_f32() * width }, if end == count { std.f32.MAX } else { end.to_f32() * width })
+    leave(mut v, NOTE_STRIP, strip, 0u64, count.to_f32() * width, FREE, 0u64)
+
+    // Opened and closed by hand, so that `item` may itself contain rows and columns.
+    let outer = v.open_col(key, b)
+    clip(mut v)
+    let lane = v.open_row("lane", ui.Box { w: .Fixed { pt: count.to_f32() * width }, h: .Fill })
+    leave(mut v, NOTE_LANE, strip, v.scope_id().bits, 0.0, 0u64, 0u64)
+    v.spacer("before", .Fixed { pt: first.to_f32() * width }, .Fill)
+    for i in first..end {
+        let cell = v.open_col_at("item", i, ui.Box { w: .Fixed { pt: width }, h: .Fill })
+        item(mut v, i)
+        v.end(move cell)
+    }
+    v.end(move lane)
+    v.end(move outer)
+}
+
+/// `count` pages as large as the box, showing `page`. A finger turns them one at a time, which sends
+/// `turned`; when the app sets another `page` itself, it slides there.
+pub fn pages<Msg>(
+    mut v: ui.View<Msg>, key: str, b: ui.Box, count: u64, page: u64,
+    draw_page: |mut ui.View<Msg>, u64| -> (), turned: |u64| -> Msg,
+) {
+    if count == 0u64 { return }
+    let strip = v.scope_id().child(key).bits
+    let now = if page < count { page } else { count - 1u64 }
+    leave(mut v, NOTE_STRIP, strip, count, 0.0, PAGES, 0u64)
+    leave(mut v, NOTE_PAGE, strip, now, 0.0, 0u64, v.msgs.len())
+    for to in [if now == 0u64 { 0u64 } else { now - 1u64 }, now, now + 1u64] { v.msgs.push(turned(to)) }
+
+    let outer = v.open_stack(key, b)
+    clip(mut v)
+    // Until the host has placed the pages, there is only this one.
+    let placed = noted(v.decl.lists, strip, NOTE_OFFSET) is .Some(_)
+    let first = if placed && now > 0u64 { now - 1u64 } else { now }
+    let end = if placed && now + 1u64 < count { now + 2u64 } else { now + 1u64 }
+    for i in first..end {
+        let one = v.open_col_at("page", i, ui.Box { w: .Fill, h: .Fill })
+        leave(mut v, NOTE_LANE, strip, v.scope_id().bits, i.to_f32(), 0u64, 0u64)
+        draw_page(mut v, i)
+        v.end(move one)
+    }
+    v.end(move outer)
+}
+
+/// A row that a finger can pull aside, showing what `behind` draws in the last `width` points under it.
+/// `front` should fill the row and have a background. Only one row is open at a time, and touching
+/// anything else closes it.
+pub fn swipe_row<Msg>(
+    mut v: ui.View<Msg>, key: str, b: ui.Box, width: f32, behind: |mut ui.View<Msg>| -> (), front: |mut ui.View<Msg>| -> (),
+) {
+    let strip = v.scope_id().child(key).bits
+    leave(mut v, NOTE_STRIP, strip, 0u64, width, ROW, 0u64)
+    let outer = v.open_stack(key, b)
+    clip(mut v)
+    let under = v.open_row("under", ui.Box { w: .Fill, h: .Fill })
+    v.spacer("rest", .Fill, .Fill)
+    let last = v.open_col("behind", ui.Box { w: .Fixed { pt: width }, h: .Fill })
+    behind(mut v)
+    v.end(move last)
+    v.end(move under)
+    let over = v.open_col("front", ui.Box { w: .Fill, h: .Fill })
+    leave(mut v, NOTE_LANE, strip, v.scope_id().bits, 0.0, 0u64, 0u64)
+    front(mut v)
+    v.end(move over)
+    v.end(move outer)
+}
+
+/// Sends `msg` when a finger rests on the element drawn last. Lifting it then isn't a tap.
+pub fn on_long_press<Msg>(mut v: ui.View<Msg>, move msg: Msg) { note_message(mut v, NOTE_HOLD, move msg) }
+
+/// Sends `msg` for the second of two quick taps on the element drawn last. The first one is a tap as usual.
+pub fn on_double_tap<Msg>(mut v: ui.View<Msg>, move msg: Msg) { note_message(mut v, NOTE_DOUBLE, move msg) }
+
+priv fn note_message<Msg>(mut v: ui.View<Msg>, kind: u64, move msg: Msg) {
+    leave(mut v, kind, v.last_id().bits, 0u64, 0.0, 0u64, v.msgs.len())
+    v.msgs.push(move msg)
+}
+
+/// A picture that two fingers make larger, up to `most` times, and one then moves around. Two quick taps
+/// make it larger, or fit again. It starts as large as fits in `width` by `height` points.
+pub fn zoomable<Msg>(mut v: ui.View<Msg>, key: str, width: f32, height: f32, picture: Picture, most: f32) {
+    let outer = v.open_col(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height }, align: .Center, justify: .Center })
+    clip(mut v)
+    let box = v.scope_id()
+    leave(mut v, NOTE_ZOOM, box.bits, box.child("picture").bits, most, 0u64, 0u64)
+    v.image("picture", picture.fit(width, height), picture.image)
+    v.end(move outer)
+}
+
+// ---- What the host does with them ----
+
+/// A strip as it is on the screen.
+@derive(Copy)
+struct Strip {
+    id: ui.Id
+    kind: u64
+    at: ui.Rect
+    pages: u64
+    /// How far its content can move.
+    most: f32
+}
+
+priv fn rect_of<Msg>(w: ui.Scene<Msg>, id: u64) -> Option<ui.Rect> {
+    let .Some(node) = w.slab.v.decl.find(ui.Id { bits: id }) else { return .None }
+    if node.to_u64() < w.slab.shown.presented.len() { .Some(w.slab.shown.presented[node.to_u64()]) } else { .None }
+}
+
+priv fn strip_of<Msg>(w: ui.Scene<Msg>, note: ui.ListAt) -> Option<Strip> {
+    let .Some(at) = rect_of(w, note.first) else { return .None }
+    let .Some(kind) = note.sticky else { return .None }
+    let most = if kind.row == ROW { note.top } else if kind.row == PAGES { (note.anchor - 1u64).to_f32() * at.w }
+        else if note.top > at.w { note.top - at.w } else { 0.0 }
+    .Some(Strip { id: ui.Id { bits: note.first }, kind: kind.row, at, pages: note.anchor, most })
+}
+
+fn find_strip<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<Strip> {
+    for note in w.slab.v.decl.lists { if note.end == NOTE_STRIP && note.first == id.bits { return strip_of(w, note) } }
+    .None
+}
+
+/// Whether the element `id` is at a point, with nothing over it that keeps fingers out, such as a sheet.
+priv fn is_at<Msg>(w: ui.Scene<Msg>, id: u64, x: f32, y: f32) -> bool {
+    let .Some(node) = w.slab.v.decl.find(ui.Id { bits: id }) else { return false }
+    let i = node.to_u64()
+    if i >= w.slab.shown.presented.len() || w.routing.displayed.is_occluded(ui.Id { bits: id }) { return false }
+    let clip = w.slab.shown.clip[i]
+    let at = w.slab.shown.presented[i]
+    let seen = if clip == ui.Rect.zero() { at } else { ui.engine.clip_to(clip, at) }
+    x >= seen.x && x < seen.x + seen.w && y >= seen.y && y < seen.y + seen.h
+}
+
+/// The innermost strip at a point that can still move by `dx`, or else the innermost one.
+fn strip_at<Msg>(w: ui.Scene<Msg>, x: f32, y: f32, dx: f32) -> Option<Strip> {
+    let first: Option<Strip> = .None
+    for i in 0u64..w.slab.v.decl.lists.len() {
+        let note = w.slab.v.decl.lists[w.slab.v.decl.lists.len() - 1u64 - i] // Inner ones come later.
+        if note.end != NOTE_STRIP || !is_at(w, note.first, x, y) { continue }
+        let .Some(strip) = strip_of(w, note) else { continue }
+        let now = w.eph.scroll_of(strip.id)
+        if (dx > 0.0 && now < strip.most) || (dx < 0.0 && now > 0.0) { return .Some(strip) }
+        if first is .None { first = .Some(strip) }
+    }
+    first
+}
+
+/// Which message the innermost element at a point left for `kind`, and that element.
+fn message_at<Msg>(w: ui.Scene<Msg>, kind: u64, x: f32, y: f32) -> Option<(u64, u64)> {
+    let found: Option<(u64, u64)> = .None
+    for note in w.slab.v.decl.lists { if note.end == kind && is_at(w, note.first, x, y) { found = .Some((note.first, note.count)) } }
+    found
+}
+
+/// A picture larger than it fits, by its scale and how far its middle is from the middle of its box.
+@derive(Copy)
+struct Zoom {
+    box: u64
+    picture: u64
+    most: f32
+    scale: ui.engine.Sprung
+    x: ui.engine.Sprung
+    y: ui.engine.Sprung
+}
+
+/// What fingers have done to strips and pictures, as far as `ui` doesn't keep it.
+pub struct Moved {
+    /// The page each strip of pages is on, and how wide it was then.
+    priv pages: Vec<(u64, u64, f32)> = []
+    /// Where parts of strips were put. They go back there if they return to the screen.
+    priv lanes: Vec<(u64, f32)> = []
+    priv zooms: Vec<Zoom> = []
+}
+
+/// Puts a part of the screen where it was moved to, and asks for a frame if that is somewhere else.
+priv fn put<Msg>(mut w: ui.Scene<Msg>, id: u64, prop: ui.Prop, x: f32) {
+    let node = ui.Id { bits: id }
+    if w.motion.is_pinned(node, prop) && w.motion.at(node, prop, w.now_ns).x == x { return }
+    w.motion.animate(node, prop, ui.motion.Pose { x, v: 0.0 }, x, w.now_ns, .Inherit)
+    w.eph.scroll_clock = w.eph.scroll_clock.wrapping_add(1u64)
+    w.scroll_moved = true
+}
+
+/// Moves everything to where it now is. Pictures that left the screen are forgotten, unless a finger is `held`.
+pub fn Moved.place<Msg>(mut m: Moved, mut w: ui.Scene<Msg>, held: bool) {
+    let lanes: Vec<(u64, f32)> = []
+    for note in w.slab.v.decl.lists {
+        if note.end != NOTE_LANE { continue }
+        let .Some(at) = rect_of(w, note.first) else { continue }
+        lanes.push((note.anchor, note.top * at.w - w.eph.scroll_at(ui.Id { bits: note.first }, w.now_ns).x))
+    }
+    for (lane, x) in lanes { put(mut w, lane, .X, x) }
+    for (lane, x) in m.lanes {
+        if lanes.len() >= 64u64 { break }
+        let shown = false
+        for (other, _x) in lanes { if other == lane { shown = true } }
+        if !shown { put(mut w, lane, .X, x); lanes.push((lane, x)) }
+    }
+    m.lanes = move lanes
+
+    let kept: Vec<Zoom> = []
+    for zoom in m.zooms {
+        let .Some(node) = w.slab.v.decl.find(ui.Id { bits: zoom.picture }) else { if held { kept.push(zoom) }; continue }
+        if node.to_u64() >= w.slab.shown.laid.len() { kept.push(zoom); continue }
+        let at = w.slab.shown.laid[node.to_u64()]
+        let more = zoom.scale.at(w.now_ns).x - 1.0
+        put(mut w, zoom.picture, .OffsetW, at.w * more)
+        put(mut w, zoom.picture, .OffsetH, at.h * more)
+        put(mut w, zoom.picture, .X, zoom.x.at(w.now_ns).x - at.w * more * 0.5)
+        put(mut w, zoom.picture, .Y, zoom.y.at(w.now_ns).x - at.h * more * 0.5)
+        kept.push(zoom)
+    }
+    m.zooms = move kept
+}
+
+/// Follows what the app has just drawn: slides to a page it chose, and asks for items that are missing.
+/// Call it after each frame, unless a finger is moving `held`.
+pub fn Moved.follow<Msg>(mut m: Moved, mut w: ui.Scene<Msg>, held: Option<ui.Id>, mut offsets: Vec<Scrolled>) {
+    let now: Vec<Scrolled> = []
+    let missing = false
+    for note in w.slab.v.decl.lists {
+        if note.end != NOTE_STRIP { continue }
+        let .Some(strip) = strip_of(w, note) else { continue }
+        if strip.kind == PAGES && held != .Some(strip.id) { m.turn_to_wanted(mut w, strip) }
+        let x = w.eph.scroll_at(strip.id, w.now_ns).x
+        now.push(Scrolled { list: strip.id.bits, y: x })
+        let known = false
+        for at in offsets { if at.list == strip.id.bits { known = true } }
+        if strip.kind == PAGES && !known { missing = true } // Now that it is placed, its neighbors can be drawn.
+        for drawn in w.slab.v.decl.lists {
+            if drawn.end != NOTE_DRAWN || drawn.first != strip.id.bits { continue }
+            if drawn.sticky is .Some(to) && (x < drawn.top && x >= 0.0 || x + strip.at.w > to.y && x <= strip.most) { missing = true }
+        }
+    }
+    offsets = move now
+    if missing { w.invalidate() }
+}
+
+priv fn Moved.turn_to_wanted<Msg>(mut m: Moved, mut w: ui.Scene<Msg>, strip: Strip) {
+    let wanted = noted(w.slab.v.decl.lists, strip.id.bits, NOTE_PAGE) ?? 0u64
+    let to = wanted.to_f32() * strip.at.w
+    for i in 0u64..m.pages.len() {
+        let (id, page, width) = m.pages[i]
+        if id != strip.id.bits { continue }
+        if width != strip.at.w {
+            place(mut w, strip.id, ui.engine.Sprung.rest(to)) // The phone was turned.
+        } else if page != wanted {
+            // From a page further away, only the last step is seen.
+            let from = w.eph.scroll_at(strip.id, w.now_ns)
+            if from.x < to - width { from = ui.motion.Pose { x: to - width, v: 0.0 } }
+            if from.x > to + width { from = ui.motion.Pose { x: to + width, v: 0.0 } }
+            place(mut w, strip.id, ui.engine.Sprung.from(w.motion.spring(.Scroll), from, to, w.now_ns, 0.1))
+        }
+        m.pages[i] = (id, wanted, strip.at.w)
+        return
+    }
+    if m.pages.len() >= 64u64 { m.pages = m.pages[1u64..].to_vec() }
+    m.pages.push((strip.id.bits, wanted, strip.at.w))
+    place(mut w, strip.id, ui.engine.Sprung.rest(to))
+}
+
+/// The page a strip is on.
+fn Moved.page(m: Moved, strip: ui.Id) -> u64 {
+    for (id, page, _width) in m.pages { if id == strip.bits { return page } }
+    0u64
+}
+
+/// A finger has turned `strip` to `page`. Returns where in `msgs` the message about it is.
+fn Moved.turned<Msg>(mut m: Moved, w: ui.Scene<Msg>, strip: ui.Id, page: u64) -> Option<u64> {
+    for i in 0u64..m.pages.len() {
+        let (id, _page, width) = m.pages[i]
+        if id == strip.bits { m.pages[i] = (id, page, width) }
+    }
+    for note in w.slab.v.decl.lists {
+        if note.end == NOTE_PAGE && note.first == strip.bits && page + 1u64 >= note.anchor && page <= note.anchor + 1u64 {
+            return .Some(note.count + page + 1u64 - note.anchor)
+        }
+    }
+    .None
+}
+
+/// Whether a picture is still growing, shrinking or sliding.
+fn Moved.busy(m: Moved, now_ns: u64) -> bool {
+    for zoom in m.zooms { if zoom.scale.busy(now_ns) || zoom.x.busy(now_ns) || zoom.y.busy(now_ns) { return true } }
+    false
+}
+
+/// Where the picture at a point is in `zooms`, which gets it if it can be made larger.
+fn Moved.zoom_at<Msg>(mut m: Moved, w: ui.Scene<Msg>, x: f32, y: f32) -> Option<u64> {
+    for note in w.slab.v.decl.lists {
+        if note.end != NOTE_ZOOM || !is_at(w, note.first, x, y) { continue }
+        for i in 0u64..m.zooms.len() { if m.zooms[i].box == note.first { return .Some(i) } }
+        let rest = ui.engine.Sprung.rest(0.0)
+        m.zooms.push(Zoom { box: note.first, picture: note.anchor, most: note.top, scale: ui.engine.Sprung.rest(1.0), x: rest, y: rest })
+        return .Some(m.zooms.len() - 1u64)
+    }
+    .None
+}
+
+fn Moved.scale(m: Moved, i: u64, now_ns: u64) -> f32 { m.zooms[i].scale.at(now_ns).x }
+
+/// Two fingers on a picture: how far apart they started, and where the picture was then.
+@derive(Copy)
+struct Pinch {
+    zoom: u64
+    apart: f32
+    scale: f32
+    /// From the middle of the box to the middle between the fingers, and to the middle of the picture.
+    from: (f32, f32)
+    at: (f32, f32)
+}
+
+priv fn middle<Msg>(w: ui.Scene<Msg>, box: u64) -> (f32, f32) {
+    let at = rect_of(w, box) ?? ui.Rect.zero()
+    (at.x + at.w * 0.5, at.y + at.h * 0.5)
+}
+
+fn Moved.pinch<Msg>(m: Moved, w: ui.Scene<Msg>, i: u64, a: (f32, f32), b: (f32, f32)) -> Pinch {
+    let zoom = m.zooms[i]
+    let mid = middle(w, zoom.box)
+    Pinch {
+        zoom: i, apart: distance(a, b), scale: zoom.scale.at(w.now_ns).x
+        from: ((a.0 + b.0) * 0.5 - mid.0, (a.1 + b.1) * 0.5 - mid.1)
+        at: (zoom.x.at(w.now_ns).x, zoom.y.at(w.now_ns).x)
+    }
+}
+
+fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
+    let apart = std.f32.sqrt((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1))
+    if apart > 1.0 { apart } else { 1.0 }
+}
+
+/// Keeps what was between the fingers between them. Past the limits it gives less and less.
+fn Moved.follow_pinch<Msg>(mut m: Moved, w: ui.Scene<Msg>, pinch: Pinch, a: (f32, f32), b: (f32, f32)) {
+    let most = m.zooms[pinch.zoom].most
+    let asked = pinch.scale * distance(a, b) / pinch.apart
+    let scale = if asked < 1.0 { 1.0 - (1.0 - asked) * 0.4 } else if asked > most { most + (asked - most) * 0.3 } else { asked }
+    let mid = middle(w, m.zooms[pinch.zoom].box)
+    let grown = scale / pinch.scale
+    m.zooms[pinch.zoom].scale = ui.engine.Sprung.rest(scale)
+    m.zooms[pinch.zoom].x = ui.engine.Sprung.rest((a.0 + b.0) * 0.5 - mid.0 - (pinch.from.0 - pinch.at.0) * grown)
+    m.zooms[pinch.zoom].y = ui.engine.Sprung.rest((a.1 + b.1) * 0.5 - mid.1 - (pinch.from.1 - pinch.at.1) * grown)
+}
+
+/// Moves a picture by a finger.
+fn Moved.pan<Msg>(mut m: Moved, w: ui.Scene<Msg>, i: u64, dx: f32, dy: f32) {
+    m.zooms[i].x = ui.engine.Sprung.rest(m.zooms[i].x.at(w.now_ns).x + dx)
+    m.zooms[i].y = ui.engine.Sprung.rest(m.zooms[i].y.at(w.now_ns).x + dy)
+}
+
+/// Lets a picture slide on from its speed, and back to where its box is covered.
+fn Moved.let_go<Msg>(mut m: Moved, w: ui.Scene<Msg>, i: u64, speed: (f32, f32)) {
+    let zoom = m.zooms[i]
+    let scale = ui.engine.clamp(zoom.scale.at(w.now_ns).x - 1.0, zoom.most - 1.0) + 1.0
+    // Shrinking back, it goes towards the middle by as much.
+    let kept = scale / zoom.scale.at(w.now_ns).x
+    m.settle(w, i, scale, (zoom.x.at(w.now_ns).x * kept + speed.0 * 0.2, zoom.y.at(w.now_ns).x * kept + speed.1 * 0.2), speed)
+}
+
+/// Makes a picture larger around a point, or fit again if it already is larger.
+fn Moved.double_tap<Msg>(mut m: Moved, w: ui.Scene<Msg>, i: u64, x: f32, y: f32) {
+    let zoom = m.zooms[i]
+    if zoom.scale.at(w.now_ns).x > 1.01 { m.settle(w, i, 1.0, (0.0, 0.0), (0.0, 0.0)); return }
+    let mid = middle(w, zoom.box)
+    let scale = if zoom.most < 2.5 { zoom.most } else { 2.5 }
+    m.settle(w, i, scale, ((mid.0 - x) * (scale - 1.0), (mid.1 - y) * (scale - 1.0)), (0.0, 0.0))
+}
+
+priv fn Moved.settle<Msg>(mut m: Moved, w: ui.Scene<Msg>, i: u64, scale: f32, to: (f32, f32), speed: (f32, f32)) {
+    let zoom = m.zooms[i]
+    let .Some(node) = w.slab.v.decl.find(ui.Id { bits: zoom.picture }) else { return }
+    let fits = w.slab.shown.laid[node.to_u64()]
+    let box = rect_of(w, zoom.box) ?? fits
+    let x = within(to.0, (fits.w * scale - box.w) * 0.5)
+    let y = within(to.1, (fits.h * scale - box.h) * 0.5)
+    let spring = w.motion.spring(.Scroll)
+    m.zooms[i].scale = ui.engine.Sprung.from(spring, ui.motion.Pose { x: zoom.scale.at(w.now_ns).x, v: 0.0 }, scale, w.now_ns, 0.001)
+    m.zooms[i].x = ui.engine.Sprung.from(spring, ui.motion.Pose { x: zoom.x.at(w.now_ns).x, v: speed.0 }, x, w.now_ns, 0.1)
+    m.zooms[i].y = ui.engine.Sprung.from(spring, ui.motion.Pose { x: zoom.y.at(w.now_ns).x, v: speed.1 }, y, w.now_ns, 0.1)
+}
+
+priv fn within(x: f32, most: f32) -> f32 {
+    let limit = if most > 0.0 { most } else { 0.0 }
+    if x > limit { limit } else if x < 0.0 - limit { 0.0 - limit } else { x }
+}

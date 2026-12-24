@@ -73,7 +73,7 @@ priv fn note<Msg>(mut v: ui.View<Msg>, about: u64, kind: u64, value: u64) {
     v.decl.lists.push(ui.ListAt { first: about, end: kind, anchor: value, top: 0.0, sticky: .None, count: 0u64 })
 }
 
-priv fn noted(notes: Vec<ui.ListAt>, about: u64, kind: u64) -> Option<u64> {
+fn noted(notes: Vec<ui.ListAt>, about: u64, kind: u64) -> Option<u64> {
     for at in notes { if at.end == kind && at.first == about { return .Some(at.anchor) } }
     .None
 }
