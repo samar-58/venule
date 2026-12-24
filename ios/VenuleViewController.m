@@ -111,7 +111,8 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) BOOL wasSuspended;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic, weak) UITouch *secondFinger; // For making pictures larger.
-@property(nonatomic) BOOL suspended, retry, inFlight, clockSynced, failed;
+@property(nonatomic) BOOL suspended, retry, inFlight, clockSynced, failed, saveDue;
+@property(nonatomic) CFTimeInterval lastSave;
 @property(nonatomic) CFTimeInterval lastFailure;
 @property(nonatomic) int failures;
 @property(nonatomic) int64_t clockOffsetMs;
@@ -483,6 +484,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_finger && !_suspended) [self touch:TouchCancel];
     _finger = _secondFinger = nil;
     if (!_suspended && _handle) [self send:PhoneBackground mods:0 a:0 b:0 text:nil];
+    [self saveIfDue]; // The system may end the app from here on.
     _suspended = _wasSuspended = YES;
     _link.paused = YES;
     [self traceRecordSuspend];
@@ -659,7 +661,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _inFlight = NO;
     if (blood_last_trap_code()) { [self fail]; return NO; }
     _link.paused = !_retry && !(requests & WantsFrame);
-    if (requests & Snapshot) [self saveState];
+    if (requests & Snapshot) [self saveSoon];
     _handlesBack = (requests & HandlesBack) != 0;
     if (_light != ((requests & Light) != 0)) {
         _light = !_light;
@@ -669,7 +671,24 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     return YES;
 }
 
+/// Saves at most once a second, because an app that follows a sensor or a sound changes many times in one.
+- (void)saveSoon {
+    if (_saveDue) return;
+    CFTimeInterval wait = _lastSave + 1 - CACurrentMediaTime();
+    if (wait <= 0) { [self saveState]; return; }
+    _saveDue = YES;
+    __weak VenuleSurface *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakSelf saveIfDue]; });
+}
+
+- (void)saveIfDue {
+    if (!_saveDue) return;
+    _saveDue = NO;
+    if (_handle && !_failed) [self saveState];
+}
+
 - (void)saveState {
+    _lastSave = CACurrentMediaTime();
     NSError *error = nil;
     NSMutableData *data = [NSMutableData dataWithLength:blood_ios_snapshot(_handle, NULL, 0)];
     if (data.length && !blood_last_trap_code()) blood_ios_snapshot(_handle, data.mutableBytes, data.length);
