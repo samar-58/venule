@@ -6,6 +6,10 @@
 #import <math.h>
 #import <stdlib.h>
 
+#if VENULE_WITHOUT_MOTION
+__attribute__((constructor)) static void refuseMotionService(void) { PhoneRefuse(@"motion.watch"); }
+#else
+
 static CMMotionManager *sharedMotionManager(void) {
     static CMMotionManager *manager;
     static dispatch_once_t once;
@@ -138,6 +142,7 @@ static void ensureMotionLifecycle(void) {
 
 // ---- Heading (CLLocationManager) ----------------------------------------------------------------
 
+#if !VENULE_WITHOUT_LOCATION
 @interface VenuleHeadingSession : NSObject <CLLocationManagerDelegate>
 @property(nonatomic, strong) CLLocationManager *manager;
 @property(nonatomic, strong) PhoneCall *call;
@@ -199,6 +204,7 @@ static NSMutableSet<VenuleHeadingSession *> *activeHeadingSessions(void) {
     dispatch_once(&once, ^{ set = [NSMutableSet set]; });
     return set;
 }
+#endif
 
 static void handleWatchMotion(PhoneCall *call) {
     NSString *kind = [call arg:0];
@@ -227,6 +233,9 @@ static void handleWatchMotion(PhoneCall *call) {
     }
 
     if ([kind isEqualToString:@"heading"]) {
+#if VENULE_WITHOUT_LOCATION
+        [call failWithReason:@"permission denied"];
+#else
         if (![CLLocationManager headingAvailable]) {
             [call failWithReason:@"unavailable"];
             return;
@@ -252,6 +261,7 @@ static void handleWatchMotion(PhoneCall *call) {
         call.onCancel = ^{ [weakSession stop]; };
         manager.delegate = session;
         [manager startUpdatingHeading];
+#endif
         return;
     }
 
@@ -261,3 +271,4 @@ static void handleWatchMotion(PhoneCall *call) {
 __attribute__((constructor)) static void registerMotionService(void) {
     PhoneRegister(@"motion.watch", ^(PhoneCall *call) { handleWatchMotion(call); });
 }
+#endif

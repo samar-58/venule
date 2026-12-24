@@ -276,6 +276,7 @@ static void handleShareFile(PhoneCall *call) {
 
 // ---- Save photo ---------------------------------------------------------------------------------
 
+#if !VENULE_WITHOUT_PHOTOS
 static void saveJpegToLibrary(PhoneCall *call, NSData *jpeg) {
     [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
         PHAssetCreationRequest *req = [PHAssetCreationRequest creationRequestForAsset];
@@ -311,9 +312,14 @@ static void handleSavePhoto(PhoneCall *call) {
     }
     saveJpegToLibrary(call, jpeg);
 }
+#endif
 
 __attribute__((constructor)) static void registerFileServices(void) {
     PhoneRegister(@"files.pick", ^(PhoneCall *call) { handlePickFile(call); });
     PhoneRegister(@"files.share", ^(PhoneCall *call) { handleShareFile(call); });
+#if VENULE_WITHOUT_PHOTOS
+    PhoneRefuse(@"files.save_photo");
+#else
     PhoneRegister(@"files.save_photo", ^(PhoneCall *call) { handleSavePhoto(call); });
+#endif
 }

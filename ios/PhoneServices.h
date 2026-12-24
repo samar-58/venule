@@ -39,6 +39,13 @@ typedef void (^PhoneService)(PhoneCall *call);
 /// Handlers run on the main thread and must not block it. An unknown name fails with "unknown service".
 void PhoneRegister(NSString *name, PhoneService service);
 
+/// App Review turns down apps that contain code for the camera, location and so on without a reason for it in
+/// their Info.plist, even when it never runs. So ios/build.sh sets VENULE_WITHOUT_CAMERA, _LOCATION, _MICROPHONE,
+/// _BIOMETRICS, _PHOTOS, _CALENDAR and _MOTION for what an app doesn't declare, and the code is left out.
+static inline void PhoneRefuse(NSString *name) {
+    PhoneRegister(name, ^(PhoneCall *call) { [call failWithReason:@"permission denied"]; });
+}
+
 /// What a surface does for calls made by its app.
 @protocol PhoneSurface <NSObject>
 - (void)deliverReply:(uint32_t)request state:(PhoneState)state bytes:(NSData *)bytes;

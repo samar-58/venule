@@ -32,6 +32,7 @@ static NSData *encodeDownsampledJpegFromData(NSData *rawData, uint32_t maxSide, 
     return jpeg;
 }
 
+#if !VENULE_WITHOUT_CAMERA
 static NSData *encodeDownsampledJpegFromUIImage(UIImage *image, uint32_t maxSide, uint32_t *outWidth, uint32_t *outHeight) {
     if (!image) return nil;
     CGFloat pxW = round(image.size.width * image.scale);
@@ -58,12 +59,15 @@ static NSData *encodeDownsampledJpegFromUIImage(UIImage *image, uint32_t maxSide
     *outHeight = (uint32_t)targetH;
     return jpeg;
 }
+#endif
 
 // ---- Camera capture & picker session ------------------------------------------------------------
 
 @interface VenuleCameraSession : NSObject <
+#if !VENULE_WITHOUT_CAMERA
     UIImagePickerControllerDelegate,
     UINavigationControllerDelegate,
+#endif
     PHPickerViewControllerDelegate,
     UIAdaptivePresentationControllerDelegate
 >
@@ -104,6 +108,7 @@ static NSData *encodeDownsampledJpegFromUIImage(UIImage *image, uint32_t maxSide
     [self finishWithError:@"cancelled"];
 }
 
+#if !VENULE_WITHOUT_CAMERA
 - (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
     [picker dismissViewControllerAnimated:YES completion:^{
         [self finishWithError:@"cancelled"];
@@ -129,6 +134,7 @@ didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> 
         });
     }];
 }
+#endif
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     PHPickerResult *result = results.firstObject;
@@ -174,6 +180,7 @@ static uint32_t parseMaxSide(PhoneCall *call) {
     return value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
 }
 
+#if !VENULE_WITHOUT_CAMERA
 static void presentCamera(PhoneCall *call, uint32_t maxSide) {
     UIViewController *presenter = call.presenter;
     if (!presenter) {
@@ -226,6 +233,7 @@ static void handleTakePhoto(PhoneCall *call) {
     }
     presentCamera(call, maxSide);
 }
+#endif
 
 static void handlePickPhoto(PhoneCall *call) {
     UIViewController *presenter = call.presenter;
@@ -255,6 +263,10 @@ static void handlePickPhoto(PhoneCall *call) {
 }
 
 __attribute__((constructor)) static void registerCameraServices(void) {
+#if VENULE_WITHOUT_CAMERA
+    PhoneRefuse(@"camera.take");
+#else
     PhoneRegister(@"camera.take", ^(PhoneCall *call) { handleTakePhoto(call); });
+#endif
     PhoneRegister(@"camera.pick", ^(PhoneCall *call) { handlePickPhoto(call); });
 }

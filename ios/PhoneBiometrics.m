@@ -2,6 +2,10 @@
 #import "PhoneServices.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 
+#if VENULE_WITHOUT_BIOMETRICS
+__attribute__((constructor)) static void refuseBiometricsService(void) { PhoneRefuse(@"biometrics.authenticate"); }
+#else
+
 static NSString *biometricReasonFor(NSError *error) {
     if (!error) return @"failed";
     if ([error.domain isEqualToString:LAErrorDomain]) {
@@ -46,3 +50,4 @@ static void handleAuthenticate(PhoneCall *call) {
 __attribute__((constructor)) static void registerBiometricsService(void) {
     PhoneRegister(@"biometrics.authenticate", ^(PhoneCall *call) { handleAuthenticate(call); });
 }
+#endif

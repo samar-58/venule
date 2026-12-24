@@ -70,6 +70,7 @@
 
 // ---- Calendar event editor ----------------------------------------------------------------------
 
+#if !VENULE_WITHOUT_CALENDAR
 @interface VenuleEventSession : NSObject <EKEventEditViewDelegate, UIAdaptivePresentationControllerDelegate>
 @property(nonatomic, strong) PhoneCall *call;
 @property(nonatomic, weak) UIViewController *editor;
@@ -113,6 +114,8 @@
 }
 @end
 
+#endif
+
 static NSMutableSet *activeContactSessions(void) {
     static NSMutableSet *sessions;
     static dispatch_once_t once;
@@ -140,6 +143,7 @@ static void handlePickContact(PhoneCall *call) {
     [presenter presentViewController:picker animated:YES completion:nil];
 }
 
+#if !VENULE_WITHOUT_CALENDAR
 static void handleAddEvent(PhoneCall *call) {
     NSString *title = [call arg:0];
     long long startMs = strtoll([call arg:1].UTF8String, NULL, 10);
@@ -180,8 +184,13 @@ static void handleAddEvent(PhoneCall *call) {
     call.onCancel = ^{ [weakSession cancel]; };
     [presenter presentViewController:editor animated:YES completion:nil];
 }
+#endif
 
 __attribute__((constructor)) static void registerContactAndCalendarServices(void) {
     PhoneRegister(@"contacts.pick", ^(PhoneCall *call) { handlePickContact(call); });
+#if VENULE_WITHOUT_CALENDAR
+    PhoneRefuse(@"calendar.add_event");
+#else
     PhoneRegister(@"calendar.add_event", ^(PhoneCall *call) { handleAddEvent(call); });
+#endif
 }

@@ -704,6 +704,9 @@ static BOOL hasAudioBackgroundMode(void) {
 }
 
 - (void)record:(PhoneCall *)call {
+#if VENULE_WITHOUT_MICROPHONE
+    [call failWithReason:@"permission denied"];
+#else
     AVAuthorizationStatus auth = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
     if (auth == AVAuthorizationStatusRestricted) { [call failWithReason:@"permission restricted"]; return; }
     if (auth != AVAuthorizationStatusAuthorized) { [call failWithReason:@"permission denied"]; return; }
@@ -768,6 +771,7 @@ static BOOL hasAudioBackgroundMode(void) {
     });
     r.timer = timer;
     dispatch_resume(timer);
+#endif
 }
 
 - (void)recordStop:(PhoneCall *)call {

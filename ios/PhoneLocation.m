@@ -3,6 +3,14 @@
 #import <math.h>
 #import <stdlib.h>
 
+#if VENULE_WITHOUT_LOCATION
+__attribute__((constructor)) static void refuseLocationService(void) {
+    PhoneRefuse(@"location.current");
+    PhoneRefuse(@"location.watch");
+    PhoneRefuse(@"location.watch_background");
+}
+#else
+
 @interface VenuleLocationSession : NSObject <CLLocationManagerDelegate>
 @property(nonatomic, strong) CLLocationManager *manager;
 @property(nonatomic, strong) PhoneCall *call;
@@ -176,3 +184,4 @@ __attribute__((constructor)) static void registerLocationService(void) {
     PhoneRegister(@"location.watch", ^(PhoneCall *call) { handleWatchLocation(call); });
     PhoneRegister(@"location.watch_background", ^(PhoneCall *call) { handleWatchBackgroundLocation(call); });
 }
+#endif

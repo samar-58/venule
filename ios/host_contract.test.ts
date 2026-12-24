@@ -50,4 +50,14 @@ describe("iOS host integration", () => {
     expect(source).toContain("TASK_VM_INFO");
     expect(source).not.toContain('@"synthetic"');
   });
+
+  test("supports staged xcassets compilation, PrivacyInfo.xcprivacy, dSYM generation, and IPA packaging", async () => {
+    const build = await read("build.sh");
+    expect(build).toContain("xcrun actool");
+    expect(build).toContain("PrivacyInfo.xcprivacy");
+    expect(build).toContain("dsymutil");
+    expect(build).toContain("Payload/Venule.app");
+    expect(build).toContain("VENULE_IOS_FORMAT");
+    expect(build).toContain("Provisioning profile");
+  });
 });

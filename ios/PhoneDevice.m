@@ -8,6 +8,7 @@
 
 // ---- Location permission session ----------------------------------------------------------------
 
+#if !VENULE_WITHOUT_LOCATION
 @interface VenuleLocationPermissionSession : NSObject <CLLocationManagerDelegate>
 @property(nonatomic, strong) CLLocationManager *manager;
 @property(nonatomic, strong) PhoneCall *call;
@@ -52,6 +53,7 @@ static NSMutableSet<VenuleLocationPermissionSession *> *activeLocationPermission
     dispatch_once(&once, ^{ sessions = [NSMutableSet set]; });
     return sessions;
 }
+#endif
 
 // ---- Device helpers -----------------------------------------------------------------------------
 
@@ -67,6 +69,7 @@ static NSString *deviceModelIdentifier(void) {
     return UIDevice.currentDevice.model ?: @"iPhone";
 }
 
+#if !VENULE_WITHOUT_CAMERA || !VENULE_WITHOUT_MICROPHONE
 static NSString *cameraStatusString(AVAuthorizationStatus status) {
     switch (status) {
         case AVAuthorizationStatusNotDetermined: return @"not-asked";
@@ -75,6 +78,23 @@ static NSString *cameraStatusString(AVAuthorizationStatus status) {
         case AVAuthorizationStatusDenied: return @"denied";
     }
     return @"denied";
+}
+#endif
+
+/// Whether this app leaves out the code for a permission. People can't be asked for it then.
+static BOOL isLeftOut(NSString *permission) {
+    NSArray<NSString *> *names = @[
+#if VENULE_WITHOUT_CAMERA
+        @"camera",
+#endif
+#if VENULE_WITHOUT_MICROPHONE
+        @"microphone",
+#endif
+#if VENULE_WITHOUT_LOCATION
+        @"location",
+#endif
+    ];
+    return [names containsObject:permission];
 }
 
 static NSString *notificationStatusString(UNAuthorizationStatus status) {
@@ -217,15 +237,23 @@ static void handleKeepAwake(PhoneCall *call) {
 
 static void handlePermissionStatus(PhoneCall *call) {
     NSString *perm = [call arg:0];
-    if ([perm isEqualToString:@"camera"]) {
+    if (isLeftOut(perm)) {
+        [call replyWithValues:@[@"denied"] body:nil];
+#if !VENULE_WITHOUT_CAMERA
+    } else if ([perm isEqualToString:@"camera"]) {
         AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
         [call replyWithValues:@[cameraStatusString(status)] body:nil];
+#endif
+#if !VENULE_WITHOUT_MICROPHONE
     } else if ([perm isEqualToString:@"microphone"]) {
         AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
         [call replyWithValues:@[cameraStatusString(status)] body:nil];
+#endif
+#if !VENULE_WITHOUT_LOCATION
     } else if ([perm isEqualToString:@"location"]) {
         CLLocationManager *manager = [[CLLocationManager alloc] init];
         [call replyWithValues:@[locationStatusString(manager.authorizationStatus)] body:nil];
+#endif
     } else if ([perm isEqualToString:@"notifications"]) {
         [[UNUserNotificationCenter currentNotificationCenter]
             getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
@@ -238,7 +266,10 @@ static void handlePermissionStatus(PhoneCall *call) {
 
 static void handlePermissionRequest(PhoneCall *call) {
     NSString *perm = [call arg:0];
-    if ([perm isEqualToString:@"camera"]) {
+    if (isLeftOut(perm)) {
+        [call replyWithValues:@[@"denied"] body:nil];
+#if !VENULE_WITHOUT_CAMERA
+    } else if ([perm isEqualToString:@"camera"]) {
         AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
         if (status != AVAuthorizationStatusNotDetermined) {
             [call replyWithValues:@[cameraStatusString(status)] body:nil];
@@ -247,6 +278,8 @@ static void handlePermissionRequest(PhoneCall *call) {
         [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
             [call replyWithValues:@[granted ? @"granted" : @"denied"] body:nil];
         }];
+#endif
+#if !VENULE_WITHOUT_MICROPHONE
     } else if ([perm isEqualToString:@"microphone"]) {
         AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
         if (status != AVAuthorizationStatusNotDetermined) {
@@ -256,6 +289,8 @@ static void handlePermissionRequest(PhoneCall *call) {
         [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
             [call replyWithValues:@[granted ? @"granted" : @"denied"] body:nil];
         }];
+#endif
+#if !VENULE_WITHOUT_LOCATION
     } else if ([perm isEqualToString:@"location"]) {
         CLLocationManager *manager = [[CLLocationManager alloc] init];
         CLAuthorizationStatus current = manager.authorizationStatus;
@@ -276,6 +311,7 @@ static void handlePermissionRequest(PhoneCall *call) {
         [activeLocationPermissionSessions() addObject:session];
         manager.delegate = session;
         [manager requestWhenInUseAuthorization];
+#endif
     } else if ([perm isEqualToString:@"notifications"]) {
         UNAuthorizationOptions opts = UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge;
         [[UNUserNotificationCenter currentNotificationCenter]

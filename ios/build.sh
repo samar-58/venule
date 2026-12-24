@@ -63,13 +63,22 @@ else
 fi
 if [ -n "${VENULE_IOS_RELEASE:-}" ]; then
     blood_mode=--release
-    clang_mode="-O2 -DNDEBUG"
+    clang_mode="-O2 -DNDEBUG -g"
+elif [ "$mode" = device ]; then
+    blood_mode=
+    clang_mode="-g"
 else
     blood_mode=
     clang_mode=
 fi
 case "$mode" in dev|dev-code) blood_mode=--dev ;; esac
-clang_args="$clang_mode -std=c23 -fobjc-arc -fmodules -Wall -Wextra -Werror -target $target"
+stage=${VENULE_IOS_STAGE_DIR:-}
+# Code for what the app doesn't declare stays out of it. See ios/PhoneServices.h.
+without=
+if [ -n "$stage" ] && [ -f "$stage/without" ]; then
+    without=$(sed -n 's/^\([A-Z][A-Z]*\)$/-DVENULE_WITHOUT_\1=1/p' "$stage/without" | tr '\n' ' ')
+fi
+clang_args="$clang_mode $without-std=c23 -fobjc-arc -fmodules -Wall -Wextra -Werror -target $target"
 frameworks="-framework UIKit -framework Foundation -framework CoreFoundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface -framework AVFoundation -framework CoreLocation -framework PhotosUI -framework Security -framework UserNotifications"
 
 # Hide a command's output unless it fails, so compiler errors reach the caller.
@@ -114,14 +123,82 @@ sign_app() {
     fi
     security cms -D -i "$VENULE_IOS_PROFILE" -o "$tmp/profile.plist"
     plutil -extract Entitlements xml1 -o "$tmp/entitlements.plist" "$tmp/profile.plist"
+    # App Store profiles say get-task-allow is false, and an app for the store has to leave it out.
+    if [ "$(plutil -extract get-task-allow raw -o - "$tmp/entitlements.plist" 2>/dev/null)" != true ]; then
+        plutil -remove get-task-allow "$tmp/entitlements.plist" >/dev/null 2>&1 || true
+    fi
     team=$(plutil -extract TeamIdentifier.0 raw -o - "$tmp/profile.plist")
     bundle_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")
+    profile_app_id=$(plutil -extract application-identifier raw -o - "$tmp/entitlements.plist")
+    expected_app_id="$team.$bundle_id"
+    case "$profile_app_id" in
+        "$expected_app_id") ;;
+        *\*)
+            prefix=${profile_app_id%\*}
+            case "$expected_app_id" in
+                "$prefix"*) ;;
+                *)
+                    echo "Provisioning profile ($profile_app_id) does not cover bundle ID ($expected_app_id)." >&2
+                    return 1
+                    ;;
+            esac
+            ;;
+        *)
+            echo "Provisioning profile ($profile_app_id) does not match bundle ID ($expected_app_id)." >&2
+            return 1
+            ;;
+    esac
     # A wildcard profile grants TEAM.*, but the signature must name the exact app.
-    plutil -replace application-identifier -string "$team.$bundle_id" "$tmp/entitlements.plist"
+    plutil -replace application-identifier -string "$expected_app_id" "$tmp/entitlements.plist"
+    if plutil -extract keychain-access-groups xml1 -o /dev/null "$tmp/entitlements.plist" 2>/dev/null; then
+        plutil -replace keychain-access-groups -json "[\"$expected_app_id\"]" "$tmp/entitlements.plist"
+    fi
     cp "$VENULE_IOS_PROFILE" "$app/embedded.mobileprovision"
     codesign --force --sign "$VENULE_IOS_SIGN_IDENTITY" --entitlements "$tmp/entitlements.plist" "$app"
     codesign --verify --strict "$app"
     echo "signed: yes"
+}
+
+# Sets an Info.plist key, unless the app has its own value for it.
+default_key() {
+    plutil -extract "$2" xml1 -o /dev/null "$1/Info.plist" 2>/dev/null || plutil -insert "$2" "$3" "$4" "$1/Info.plist"
+}
+
+# What Xcode writes into every app. App Store Connect reads from it which SDK an app was built with.
+describe_build() {
+    app=$1
+    xcode=$(xcodebuild -version)
+    sdk_version=$(xcrun --sdk "$sdk" --show-sdk-version)
+    sdk_build=$(xcrun --sdk "$sdk" --show-sdk-build-version)
+    set -- DTPlatformName "$sdk" DTPlatformVersion "$sdk_version" DTPlatformBuild "$sdk_build" \
+        DTSDKName "$sdk$sdk_version" DTSDKBuild "$sdk_build" \
+        DTXcode "$(printf '%s\n' "$xcode" | awk '/^Xcode/ { split($2, v, "."); printf "%02d%d%d", v[1], v[2], v[3] }')" \
+        DTXcodeBuild "$(printf '%s\n' "$xcode" | awk '/^Build version/ { print $3 }')" \
+        DTCompiler com.apple.compilers.llvm.clang.1_0 BuildMachineOSBuild "$(sw_vers -buildVersion)"
+    while [ $# -gt 0 ]; do
+        plutil -replace "$1" -string "$2" "$app/Info.plist"
+        shift 2
+    done
+    plutil -replace CFBundleSupportedPlatforms -json '["iPhoneOS"]' "$app/Info.plist"
+    default_key "$app" CFBundleInfoDictionaryVersion -string 6.0
+    default_key "$app" CFBundleDevelopmentRegion -string en
+    default_key "$app" LSRequiresIPhoneOS -bool true
+    default_key "$app" UIRequiredDeviceCapabilities -json '["arm64","metal"]'
+}
+
+compile_assets() {
+    app=$1
+    tmp=$2
+    xcassets=$3
+    min_os=$(plutil -extract MinimumOSVersion raw -o - "$app/Info.plist" 2>/dev/null || echo "17.0")
+    set -- "$xcassets" --compile "$app" --platform "$sdk" --target-device iphone --minimum-deployment-target "$min_os" --output-partial-info-plist "$tmp/asset-info.plist"
+    if [ -d "$xcassets/AppIcon.appiconset" ]; then
+        set -- "$@" --app-icon AppIcon
+    fi
+    quietly xcrun actool "$@"
+    if [ -f "$tmp/asset-info.plist" ]; then
+        quietly /usr/libexec/PlistBuddy -c "Merge $tmp/asset-info.plist" "$app/Info.plist"
+    fi
 }
 
 case "$mode" in
@@ -159,6 +236,10 @@ EOF_CHECK
             -I "$tmp" -I "$ui_package" -I "$ui_package/mac" \
             "$tmp/ios_host_check.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m" \
             $frameworks -o "$tmp/venule-ios-host-check"
+        # And once more as an app that declares nothing builds it.
+        # shellcheck disable=SC2086
+        xcrun --sdk "$sdk" clang $clang_args -fsyntax-only -I "$tmp" -I "$ui_package" -I "$ui_package/mac" \
+            $(sed -n 's/^#.*\(VENULE_WITHOUT_[A-Z]*\).*/-D\1=1/p' "$root"/ios/Phone*.m | sort -u) "$root"/ios/Phone*.m
         file "$tmp/venule-ios-host-check"
         ;;
     archive)
@@ -176,9 +257,15 @@ EOF_CHECK
         ;;
     app|device|dev)
         if [ "$mode" = device ]; then out=${2:-"$root/build/ios-device"}; else out=${2:-"$root/build/ios"}; fi
+        mkdir -p "$out"
+        out=$(CDPATH= cd -- "$out" && pwd)
         blood="$out/libvenule.a"
         if [ "$mode" = dev ]; then blood=; else build_archive "$out"; fi
-        tmp=$(mktemp -d "${TMPDIR:-/tmp}/venule-ios-app.XXXXXX")
+        # In one place every time, because the linker notes where it found things: the same code makes the same app.
+        tmp="$out/objects"
+        rm -rf "$tmp"
+        mkdir -p "$tmp"
+        export ZERO_AR_DATE=1
         trap 'rm -rf "$tmp"' EXIT HUP INT TERM
         cat > "$tmp/android_stub.c" <<'EOF_STUB'
 #include <stdint.h>
@@ -200,33 +287,63 @@ EOF_STUB
             objects="$objects $object"
         done
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" -c "$tmp/android_stub.c" -o "$tmp/android_stub.o"
+        info_plist_src="$root/ios/Info.plist"
+        if [ -n "$stage" ] && [ -f "$stage/Info.plist" ]; then info_plist_src="$stage/Info.plist"; fi
         # The Keychain only serves apps that say who they are. A device build says it in its signature; the
         # simulator reads it from the binary.
         entitlements=
         if [ "$mode" != device ]; then
-            bundle_id=${VENULE_IOS_BUNDLE_ID:-$(plutil -extract CFBundleIdentifier raw -o - "$root/ios/Info.plist")}
+            bundle_id=${VENULE_IOS_BUNDLE_ID:-$(plutil -extract CFBundleIdentifier raw -o - "$info_plist_src")}
             plutil -create xml1 "$tmp/simulator.plist"
             plutil -insert application-identifier -string "SIMULATOR.$bundle_id" "$tmp/simulator.plist"
             entitlements="-Wl,-sectcreate,__TEXT,__entitlements,$tmp/simulator.plist"
         fi
+        # Frameworks nothing uses would still be listed in the app. Code loaded later by `dev` may want them.
+        unused=-Wl,-dead_strip_dylibs
+        if [ "$mode" = dev ]; then unused=; fi
         # shellcheck disable=SC2086
-        xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" $entitlements \
+        xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" $entitlements $unused \
             $objects "$tmp/android_stub.o" $blood -Wl,-export_dynamic $frameworks -o "$tmp/Venule"
         app="$out/Venule.app"
         rm -rf "$app"
         mkdir -p "$app"
         cp "$tmp/Venule" "$app/Venule"
-        cp "$root/ios/Info.plist" "$app/Info.plist"
+        cp "$info_plist_src" "$app/Info.plist"
         # ios/main.m opens the app in a scene, which iOS only does when asked to.
-        plutil -extract UIApplicationSceneManifest xml1 -o /dev/null "$app/Info.plist" 2>/dev/null ||
-            plutil -insert UIApplicationSceneManifest -json '{"UIApplicationSupportsMultipleScenes":false}' "$app/Info.plist"
+        default_key "$app" UIApplicationSceneManifest -json '{"UIApplicationSupportsMultipleScenes":false}'
+        # An app with a PrivacyInfo.xcprivacy of its own, for what it added to ios/, has to cover the host's too.
+        if [ -f "$root/ios/PrivacyInfo.xcprivacy" ]; then
+            cp "$root/ios/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy"
+        elif [ -n "$stage" ] && [ -f "$stage/PrivacyInfo.xcprivacy" ]; then
+            cp "$stage/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy"
+        fi
+        if [ -n "$stage" ] && [ -d "$stage/Assets.xcassets" ]; then
+            compile_assets "$app" "$tmp" "$stage/Assets.xcassets"
+        fi
         if [ -d "$root/assets" ]; then cp -R "$root/assets" "$app/assets"; fi
         if [ -n "${VENULE_IOS_BUNDLE_ID:-}" ]; then
             plutil -replace CFBundleIdentifier -string "$VENULE_IOS_BUNDLE_ID" "$app/Info.plist"
         fi
+        if [ -n "${VENULE_IOS_RELEASE:-}" ] || [ "$mode" = device ]; then
+            rm -rf "$out/Venule.app.dSYM"
+            quietly xcrun dsymutil "$app/Venule" -o "$out/Venule.app.dSYM"
+            echo "dsym: $out/Venule.app.dSYM"
+        fi
         if [ "$mode" = device ]; then
-            plutil -insert CFBundleSupportedPlatforms -json '["iPhoneOS"]' "$app/Info.plist"
+            # The dSYM has the names now. Signing comes last, over everything in the app.
+            if [ -n "${VENULE_IOS_RELEASE:-}" ]; then quietly xcrun strip -S -x "$app/Venule"; fi
+            describe_build "$app"
             sign_app "$app" "$tmp"
+        fi
+        if [ "${VENULE_IOS_FORMAT:-app}" = ipa ]; then
+            ipa_name=${VENULE_IOS_IPA_NAME:-Venule}
+            ipa="$out/$ipa_name.ipa"
+            rm -rf "$tmp/ipa" "$ipa"
+            mkdir -p "$tmp/ipa/Payload"
+            cp -R "$app" "$tmp/ipa/Payload/Venule.app"
+            find "$tmp/ipa/Payload" -exec touch -h -t 200001010000 {} +
+            (cd "$tmp/ipa" && find Payload | LC_ALL=C sort | zip -q -X -y "$ipa" -@)
+            echo "ipa: $ipa"
         fi
         file "$app/Venule"
         printf '%s\n' "$app"
