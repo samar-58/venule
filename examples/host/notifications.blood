@@ -1,14 +1,42 @@
-/// Local notifications: permission request, scheduling, cancellation.
-/// Implemented in ios/PhoneNotifications.m and Notifications.java.
+/// Local notifications: permission request, one-shot and repeating scheduling, listing, taps, and cancellation.
+/// Implemented in ios/PhoneNotifications.m and services/Notifications.java.
+///
+/// Platform behavior:
+/// - Both platforms persist scheduled notifications across a phone restart.
+/// - iOS allows at most 64 pending local notifications per app (`MAX_PENDING_NOTIFICATIONS_IOS`).
+///   Scheduling a new id when 64 are already pending fails with "pending notification limit reached (64)".
+///   Replacing an existing pending id is allowed.
+/// - Android 12+ restricts exact alarms behind a Settings permission; Venule uses
+///   `AlarmManager.setAndAllowWhileIdle` which needs no special permission. When the phone is awake,
+///   delivery is typically within seconds to ~1 minute; in Doze mode Android batches per-app alarms
+///   to at most once every 9 minutes (so delivery can be ~9-15 minutes late, or longer in lower
+///   App Standby buckets).
+/// - On DST clock-change days: a non-existent spring-forward time is shifted forward by the gap
+///   duration; an ambiguous fall-back time fires once at the earlier occurrence.
 ///
 /// Wire formats:
 /// - Permission: uses `permissions.request` with args = ["notifications"] (see permissions.blood)
 /// - `notifications.schedule`: args = [id, title, body, delay_seconds], body = [] -> ok []
-///   delay_seconds: decimal u64 seconds ("0" posts immediately). Android may show it a little late to
-///   save battery. Both platforms keep it across a restart of the phone.
+///   delay_seconds: decimal u64 seconds ("0" posts immediately).
+/// - `notifications.schedule_at`: args = [id, title, body, year, month, day, hour, minute, second], body = [] -> ok []
+///   Fails with "invalid date or time" or "time is in the past" if not a valid future local date/time.
+/// - `notifications.schedule_daily`: args = [id, title, body, hour, minute], body = [] -> ok []
+/// - `notifications.schedule_weekly`: args = [id, title, body, weekday, hour, minute], body = [] -> ok []
+///   weekday: ISO-8601 "1" (Mon) .. "7" (Sun)
+/// - `notifications.list`: args = [], body = [] -> ok [id, title, body, kind, a, b, c, d, e, f, ...]
+///   10 strings per pending notification, sorted by id:
+///   kind == "after":  a = delay_seconds, b..f = ""
+///   kind == "at":     a = year, b = month, c = day, d = hour, e = minute, f = second
+///   kind == "daily":  a = hour, b = minute, c..f = ""
+///   kind == "weekly": a = iso_weekday (1..7), b = hour, c = minute, d..f = ""
+/// - `notifications.watch_taps`: args = [], body = [] -> partial replies [id, title, body] for each
+///   notification tap, starting with any notification that launched the app, until cancelled.
 /// - `notifications.cancel`: args = [id], body = [] -> ok []
 /// - `notifications.cancel_all`: args = [], body = [] -> ok []
 namespace venule
+
+/// Maximum pending local notifications iOS allows per app before silently dropping older ones.
+pub const MAX_PENDING_NOTIFICATIONS_IOS: u64 = 64u64
 
 @derive(Eq, Show)
 pub struct LocalNotification {
@@ -16,6 +44,36 @@ pub struct LocalNotification {
     pub title: str
     pub body: str
     pub delay_seconds: u64 = 0u64
+}
+
+/// When a scheduled notification fires, in the phone's local time zone.
+@derive(Eq, Show, Copy)
+pub enum NotificationTrigger {
+    /// Once, after `delay_seconds` from scheduling time.
+    After { delay_seconds: u64 }
+    /// Once, at a specific local date and time.
+    At { date: LocalDate, time: LocalTime }
+    /// Every day at `hour`:`minute` local time.
+    Daily { hour: u8, minute: u8 }
+    /// Every week on `weekday` at `hour`:`minute` local time.
+    Weekly { weekday: Weekday, hour: u8, minute: u8 }
+}
+
+/// A pending notification returned by `list_notifications`.
+@derive(Eq, Show)
+pub struct ScheduledNotification {
+    pub id: str
+    pub title: str
+    pub body: str
+    pub trigger: NotificationTrigger
+}
+
+/// A notification the user tapped (either while the app was open or to launch the app).
+@derive(Eq, Show)
+pub struct NotificationTap {
+    pub id: str
+    pub title: str
+    pub body: str
 }
 
 pub fn Phone.request_notification_permission(mut p: Phone) -> u32 {
@@ -30,6 +88,59 @@ pub fn Phone.schedule_notification(mut p: Phone, notification: LocalNotification
     )
 }
 
+/// Schedules a one-shot notification for a local calendar date and time.
+pub fn Phone.schedule_notification_at(
+    mut p: Phone, id: str, title: str, body: str, date: LocalDate, time: LocalTime,
+) -> u32 {
+    p.send(
+        "notifications.schedule_at",
+        [
+            id.clone(),
+            title.clone(),
+            body.clone(),
+            "${date.year}",
+            "${date.month}",
+            "${date.day}",
+            "${time.hour}",
+            "${time.minute}",
+            "${time.second}",
+        ],
+        [],
+    )
+}
+
+/// Schedules a notification that repeats every day at `hour`:`minute` in the phone's local time.
+pub fn Phone.schedule_daily_notification(
+    mut p: Phone, id: str, title: str, body: str, hour: u8, minute: u8,
+) -> u32 {
+    p.send(
+        "notifications.schedule_daily",
+        [id.clone(), title.clone(), body.clone(), "${hour}", "${minute}"],
+        [],
+    )
+}
+
+/// Schedules a notification that repeats every week on `weekday` at `hour`:`minute` local time.
+pub fn Phone.schedule_weekly_notification(
+    mut p: Phone, id: str, title: str, body: str, weekday: Weekday, hour: u8, minute: u8,
+) -> u32 {
+    p.send(
+        "notifications.schedule_weekly",
+        [id.clone(), title.clone(), body.clone(), "${weekday.iso_number()}", "${hour}", "${minute}"],
+        [],
+    )
+}
+
+/// Lists all pending scheduled notifications, sorted by id.
+pub fn Phone.list_notifications(mut p: Phone) -> u32 {
+    p.send("notifications.list", [], [])
+}
+
+/// Reports every notification tap, starting with one that opened the app, until cancelled.
+pub fn Phone.watch_notification_taps(mut p: Phone) -> u32 {
+    p.send("notifications.watch_taps", [], [])
+}
+
 pub fn Phone.cancel_notification(mut p: Phone, id: str) -> u32 {
     p.send("notifications.cancel", [id.clone()], [])
 }
@@ -38,15 +149,83 @@ pub fn Phone.cancel_all_notifications(mut p: Phone) -> u32 {
     p.send("notifications.cancel_all", [], [])
 }
 
-/// Decodes a reply from `schedule_notification`, `cancel_notification`, or `cancel_all_notifications`.
+/// Decodes a reply from scheduling or cancelling notifications.
 pub fn notification_reply(reply: Reply) -> Result<(), str> {
     if !reply.ok {
-        let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
-            reply.values[0u64].clone()
-        } else {
-            "failed"
-        }
-        return .Err(move reason)
+        return .Err(reply.error())
     }
     .Ok(())
+}
+
+priv fn notif_parse_i32(s: str) -> Option<i32> {
+    let parsed: Option<i64> = try std.num.parse_i64(s)
+    let .Some(v) = parsed else { return .None }
+    if v < -2_147_483_648i64 || v > 2_147_483_647i64 { return .None }
+    .Some(v.to_i32())
+}
+
+priv fn notif_parse_u8(s: str, lo: u8, hi: u8) -> Option<u8> {
+    let parsed: Option<u64> = try std.num.parse_u64(s)
+    let .Some(v) = parsed else { return .None }
+    if v < lo.to_u64() || v > hi.to_u64() { return .None }
+    .Some(v.to_u8())
+}
+
+/// Decodes a reply from `list_notifications`.
+pub fn notification_list_reply(reply: Reply) -> Result<Vec<ScheduledNotification>, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() % 10u64 != 0u64 { return .Err("malformed notification list reply") }
+    let count = reply.values.len() / 10u64
+    let items: Vec<ScheduledNotification> = []
+    for i in 0u64..count {
+        let base = i * 10u64
+        let id = reply.values[base].clone()
+        let title = reply.values[base + 1u64].clone()
+        let body = reply.values[base + 2u64].clone()
+        let trigger: NotificationTrigger = match reply.values[base + 3u64] {
+            "after" => {
+                let sec_opt: Option<u64> = try std.num.parse_u64(reply.values[base + 4u64])
+                let .Some(delay_seconds) = sec_opt else { return .Err("malformed notification delay") }
+                .After { delay_seconds }
+            }
+            "at" => {
+                let .Some(year) = notif_parse_i32(reply.values[base + 4u64]) else { return .Err("malformed notification year") }
+                let .Some(month) = notif_parse_u8(reply.values[base + 5u64], 1u8, 12u8) else { return .Err("malformed notification month") }
+                let .Some(day) = notif_parse_u8(reply.values[base + 6u64], 1u8, 31u8) else { return .Err("malformed notification day") }
+                let .Some(date) = LocalDate.new(year, month, day) else { return .Err("invalid notification date") }
+                let .Some(hour) = notif_parse_u8(reply.values[base + 7u64], 0u8, 23u8) else { return .Err("malformed notification hour") }
+                let .Some(minute) = notif_parse_u8(reply.values[base + 8u64], 0u8, 59u8) else { return .Err("malformed notification minute") }
+                let .Some(second) = notif_parse_u8(reply.values[base + 9u64], 0u8, 59u8) else { return .Err("malformed notification second") }
+                .At { date, time: LocalTime { hour, minute, second } }
+            }
+            "daily" => {
+                let .Some(hour) = notif_parse_u8(reply.values[base + 4u64], 0u8, 23u8) else { return .Err("malformed notification hour") }
+                let .Some(minute) = notif_parse_u8(reply.values[base + 5u64], 0u8, 59u8) else { return .Err("malformed notification minute") }
+                .Daily { hour, minute }
+            }
+            "weekly" => {
+                let .Some(wd_num) = notif_parse_u8(reply.values[base + 4u64], 1u8, 7u8) else { return .Err("malformed notification weekday") }
+                let .Some(weekday) = Weekday.from_iso(wd_num) else { return .Err("malformed notification weekday") }
+                let .Some(hour) = notif_parse_u8(reply.values[base + 5u64], 0u8, 23u8) else { return .Err("malformed notification hour") }
+                let .Some(minute) = notif_parse_u8(reply.values[base + 6u64], 0u8, 59u8) else { return .Err("malformed notification minute") }
+                .Weekly { weekday, hour, minute }
+            }
+            _ => { return .Err("malformed notification trigger kind") }
+        }
+        items.push(ScheduledNotification { id: move id, title: move title, body: move body, trigger })
+    }
+    .Ok(move items)
+}
+
+/// Decodes a reply from `watch_notification_taps`.
+pub fn notification_tap_reply(reply: Reply) -> Result<NotificationTap, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() < 3u64 { return .Err("malformed notification tap reply") }
+    let id = reply.values[0u64].clone()
+    if id.is_empty() { return .Err("malformed notification tap id") }
+    .Ok(NotificationTap {
+        id: move id
+        title: reply.values[1u64].clone()
+        body: reply.values[2u64].clone()
+    })
 }

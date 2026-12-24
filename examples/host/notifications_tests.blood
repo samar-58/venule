@@ -105,3 +105,91 @@ test "notification_reply handles empty failure reason" {
         .Ok(()) => false
     }
 }
+
+test "calendar, daily, weekly, list, and tap notification wrappers encode wire args and decode replies" {
+    let phone = venule.Phone.new()
+    let at_id = phone.schedule_notification_at(
+        "meeting",
+        "Standup",
+        "Join room 2",
+        venule.LocalDate { year: 2026, month: 12u8, day: 25u8 },
+        venule.LocalTime { hour: 9u8, minute: 30u8, second: 0u8 },
+    )
+    let daily_id = phone.schedule_daily_notification("pills", "Vitamins", "Take with water", 8u8, 15u8)
+    let weekly_id = phone.schedule_weekly_notification("retro", "Weekly retro", "Review notes", .Fri, 16u8, 0u8)
+    let list_id = phone.list_notifications()
+    let taps_id = phone.watch_notification_taps()
+    let reqs = phone.take()
+
+    assert reqs[0u64].id == at_id
+    assert reqs[0u64].service == "notifications.schedule_at"
+    assert reqs[0u64].args == ["meeting", "Standup", "Join room 2", "2026", "12", "25", "9", "30", "0"]
+
+    assert reqs[1u64].id == daily_id
+    assert reqs[1u64].service == "notifications.schedule_daily"
+    assert reqs[1u64].args == ["pills", "Vitamins", "Take with water", "8", "15"]
+
+    assert reqs[2u64].id == weekly_id
+    assert reqs[2u64].service == "notifications.schedule_weekly"
+    assert reqs[2u64].args == ["retro", "Weekly retro", "Review notes", "5", "16", "0"]
+
+    assert reqs[3u64].id == list_id
+    assert reqs[3u64].service == "notifications.list"
+    assert reqs[3u64].args == []
+
+    assert reqs[4u64].id == taps_id
+    assert reqs[4u64].service == "notifications.watch_taps"
+    assert reqs[4u64].args == []
+
+    // Empty list
+    assert venule.notification_list_reply(venule.Reply { id: list_id, ok: true, values: [], body: [] }) == .Ok([])
+
+    // Mixed list of all 4 trigger kinds
+    let listed = venule.notification_list_reply(venule.Reply {
+        id: list_id,
+        ok: true,
+        values: [
+            "a-delay", "Quick", "In 30s", "after", "30", "", "", "", "", "",
+            "b-at", "Standup", "Room 2", "at", "2026", "12", "25", "9", "30", "0",
+            "c-daily", "Vitamins", "Water", "daily", "8", "15", "", "", "", "",
+            "d-weekly", "Retro", "Notes", "weekly", "5", "16", "0", "", "", "",
+        ],
+        body: [],
+    })
+    assert listed == .Ok([
+        venule.ScheduledNotification { id: "a-delay", title: "Quick", body: "In 30s", trigger: .After { delay_seconds: 30u64 } },
+        venule.ScheduledNotification {
+            id: "b-at", title: "Standup", body: "Room 2",
+            trigger: .At {
+                date: venule.LocalDate { year: 2026, month: 12u8, day: 25u8 },
+                time: venule.LocalTime { hour: 9u8, minute: 30u8, second: 0u8 },
+            },
+        },
+        venule.ScheduledNotification { id: "c-daily", title: "Vitamins", body: "Water", trigger: .Daily { hour: 8u8, minute: 15u8 } },
+        venule.ScheduledNotification { id: "d-weekly", title: "Retro", body: "Notes", trigger: .Weekly { weekday: .Fri, hour: 16u8, minute: 0u8 } },
+    ])
+
+    // Malformed list replies rejected
+    assert venule.notification_list_reply(venule.Reply { id: list_id, ok: true, values: ["short"], body: [] }) is .Err(_)
+    assert venule.notification_list_reply(venule.Reply {
+        id: list_id, ok: true,
+        values: ["bad-date", "T", "B", "at", "2025", "2", "29", "9", "0", "0"],
+        body: [],
+    }) is .Err(_)
+
+    // Tap decoding
+    let tap = venule.notification_tap_reply(venule.Reply {
+        id: taps_id, ok: true, values: ["meeting", "Standup", "Join room 2"], body: [], more: true,
+    })
+    assert tap == .Ok(venule.NotificationTap { id: "meeting", title: "Standup", body: "Join room 2" })
+    assert venule.notification_tap_reply(venule.Reply { id: taps_id, ok: true, values: ["", "T", "B"], body: [] }) is .Err(_)
+    assert venule.notification_tap_reply(venule.Reply { id: taps_id, ok: false, values: ["cancelled"], body: [] }) == .Err("cancelled")
+
+    // iOS 64-pending limit error propagates cleanly
+    assert match venule.notification_reply(venule.Reply {
+        id: at_id, ok: false, values: ["pending notification limit reached (64)"], body: [],
+    }) {
+        .Err(e) => e == "pending notification limit reached (64)"
+        .Ok(()) => false
+    }
+}

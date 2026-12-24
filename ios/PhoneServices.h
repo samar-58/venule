@@ -54,3 +54,6 @@ void PhoneClose(id<PhoneSurface> surface);
 
 /// Tells the app a link opened it. Implemented in PhoneDevice.m.
 void PhoneLinkOpened(NSURL *url);
+
+/// Attaches the notification delegate at launch so cold-start taps reach the app. Implemented in PhoneNotifications.m.
+void PhoneNotificationsPrepare(void);

@@ -10,6 +10,7 @@
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     (void)application;
     (void)options;
+    PhoneNotificationsPrepare();
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
         inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];

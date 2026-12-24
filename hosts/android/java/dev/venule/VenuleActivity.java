@@ -181,7 +181,9 @@ public final class VenuleActivity extends NativeActivity {
     }
 
     private static void receive(Intent intent) {
-        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
+        if (intent == null) return;
+        dev.venule.services.Notifications.onIntent(intent);
+        if (!Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
         String url = intent.getData().toString();
         if (links.isEmpty()) unread = url;
         for (Links listener : new ArrayList<>(links)) listener.opened(url);
