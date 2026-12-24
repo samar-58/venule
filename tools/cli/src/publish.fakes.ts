@@ -99,7 +99,7 @@ export async function fakePlay(change: Partial<FakePlayState> = {}): Promise<Fak
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const email = "sender@example-project.iam.gserviceaccount.com";
   const state: FakePlayState = {
-    applicationId: "com.example.shop",
+    applicationId: "org.sample.shop",
     bundles: [6],
     tracks: [{ track: "production" }, { track: "beta" }, { track: "alpha" }, { track: "internal", releases: [{ name: "6 (1.0.0)", versionCodes: ["6"], status: "completed" }] }],
     onCommit: () => null,
@@ -233,7 +233,7 @@ export function appleError(status: number, code: string, detail: string): Answer
 export async function fakeAppStore(change: Partial<FakeAppStoreState> = {}): Promise<FakeAppStore> {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const state: FakeAppStoreState = {
-    bundleId: "com.example.shop",
+    bundleId: "org.sample.shop",
     builds: [["1.0.0", "6"]],
     groups: [
       { id: "g1", name: "Team", isInternalGroup: true, hasAccessToAllBuilds: false },
@@ -415,7 +415,7 @@ export interface AabOptions {
 }
 
 export async function writeAab(path: string, options: AabOptions = {}): Promise<void> {
-  const { applicationId = "com.example.shop", versionCode = 7, targetApi = 36, debuggable = false, owner = "Example", padding } = options;
+  const { applicationId = "org.sample.shop", versionCode = 7, targetApi = 36, debuggable = false, owner = "Example", padding } = options;
   await zip(path, {
     "BundleConfig.pb": "x",
     "base/manifest/AndroidManifest.xml": element("manifest", { package: applicationId, versionCode: String(versionCode), versionName: "1.0.0" }, [
@@ -439,7 +439,7 @@ export interface IpaOptions {
 }
 
 export async function writeIpa(path: string, options: IpaOptions = {}): Promise<void> {
-  const { bundleId = "com.example.shop", version = "1.0.0", build = "7", encryption = false, signed = true, profile = "", expires = "2099-01-01T00:00:00Z" } = options;
+  const { bundleId = "org.sample.shop", version = "1.0.0", build = "7", encryption = false, signed = true, profile = "", expires = "2099-01-01T00:00:00Z" } = options;
   const plist = (inside: string): string => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>${inside}</dict></plist>`;
   await zip(path, {
     "Payload/Venule.app/Info.plist": plist(

@@ -389,10 +389,13 @@ async function symbolFiles(job: Job, aab: string): Promise<{ native: string | nu
     if (!(await isFile(path))) throw new PublishError("E_PUBLISH_FILE", `File not found: ${given}`);
     return path;
   };
-  const beside = aab.replace(/-release\.aab$/, "-native-debug-symbols.zip");
+  const beside = async (ending: string): Promise<string | null> => {
+    const path = aab.replace(/-release\.aab$/, ending);
+    return path !== aab && (await isFile(path)) ? path : null;
+  };
   return {
-    native: (await named("--symbols")) ?? (beside !== aab && (await isFile(beside)) ? beside : null),
-    mapping: await named("--mapping"),
+    native: (await named("--symbols")) ?? (await beside("-native-debug-symbols.zip")),
+    mapping: (await named("--mapping")) ?? (await beside("-mapping.txt")),
   };
 }
 

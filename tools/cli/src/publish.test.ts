@@ -37,14 +37,14 @@ version = "pinned-by-project"
 
 [targets.ios]
 minimum_os = "17.0"
-bundle_id = "com.example.shop"
+bundle_id = "org.sample.shop"
 build_number = "7" # raised for each upload
 
 [targets.android]
 minimum_api = 28
 target_api = 36
 abi = ["arm64-v8a"]
-application_id = "com.example.shop"
+application_id = "org.sample.shop"
 version_code = 7
 `;
 
@@ -124,14 +124,15 @@ describe("venule publish android", () => {
     const { state } = await startPlay();
     await writeAab(aab());
     await writeFile(join(root, "build/android/shop-native-debug-symbols.zip"), "symbols");
+    await writeFile(join(root, "build/android/shop-mapping.txt"), "lines");
     const { code, result, said } = await publish(toPlay("--yes", "--notes", "Faster lists"));
     expect(result).toMatchObject({ ok: true, platform: "android", status: "published", version_code: 7, track: "internal" });
     expect(code).toBe(0);
     expect(state.tracks.find(({ track }) => track === "internal")?.releases).toEqual([
       { versionCodes: ["7"], status: "completed", releaseNotes: [{ language: "en-GB", text: "Faster lists" }] },
     ]);
-    expect(state.symbols).toEqual([{ path: "7/nativeCode", bytes: 7 }]);
-    expect(said).toContain("Shop (com.example.shop)");
+    expect(state.symbols).toEqual([{ path: "7/nativeCode", bytes: 7 }, { path: "7/proguard", bytes: 5 }]);
+    expect(said).toContain("Shop (org.sample.shop)");
     expect(said).toContain("sender@example-project.iam.gserviceaccount.com");
     expect(said).toContain("internal testing");
     expect(play!.requests.find(({ path }) => path.endsWith(":commit"))?.query.get("changesInReviewBehavior")).toBe("ERROR_IF_IN_REVIEW");
@@ -173,7 +174,7 @@ describe("venule publish android", () => {
     expect(result).toMatchObject({ ok: true, status: "checked", dry_run: true });
     expect(said).toContain("Nothing was sent");
     expect(state.committed).toEqual([]);
-    expect(changes(play!)).toEqual(["POST /androidpublisher/v3/applications/com.example.shop/edits", "DELETE /androidpublisher/v3/applications/com.example.shop/edits/1"]);
+    expect(changes(play!)).toEqual(["POST /androidpublisher/v3/applications/org.sample.shop/edits", "DELETE /androidpublisher/v3/applications/org.sample.shop/edits/1"]);
   });
 
   test("asks first, and stops at anything but yes", async () => {
@@ -225,7 +226,7 @@ describe("venule publish android", () => {
   test("refuses files Google Play wouldn't take", async () => {
     await startPlay();
     const problems: Array<[Parameters<typeof writeAab>[1], string]> = [
-      [{ applicationId: "com.example.other" }, "com.example.other"],
+      [{ applicationId: "org.sample.other" }, "org.sample.other"],
       [{ debuggable: true }, "debug build"],
       [{ owner: null }, "isn't signed"],
       [{ owner: "Android Debug" }, "debug key"],
@@ -276,7 +277,7 @@ describe("venule publish android", () => {
   });
 
   test("explains the first upload by hand when Google Play doesn't know the app", async () => {
-    await startPlay({ applicationId: "com.example.unknown" } as Partial<FakePlayState>);
+    await startPlay({ applicationId: "org.sample.unknown" } as Partial<FakePlayState>);
     await writeAab(aab());
     const { result } = await publish(toPlay("--yes"));
     expect(result).toMatchObject({ ok: false, code: "E_PUBLISH_NO_APP" });
@@ -328,7 +329,7 @@ describe("venule publish ios", () => {
     expect(state.notes).toEqual({ "en-US": "Try the lists" });
     expect(state.grouped).toEqual(["g1:new"]);
     expect(state.reviews).toBe(0);
-    expect(said).toContain("Shop (com.example.shop)");
+    expect(said).toContain("Shop (org.sample.shop)");
     expect(said).toContain("team Example Team");
   });
 
@@ -413,7 +414,7 @@ describe("venule publish ios", () => {
   test("refuses files the App Store wouldn't take", async () => {
     await startApple();
     const problems: Array<[Parameters<typeof writeIpa>[1], string]> = [
-      [{ bundleId: "com.example.other" }, "com.example.other"],
+      [{ bundleId: "org.sample.other" }, "org.sample.other"],
       [{ signed: false }, "isn't signed"],
       [{ profile: "<key>ProvisionedDevices</key><array/>" }, "development or ad hoc"],
       [{ profile: "<key>get-task-allow</key><true/>" }, "debugging"],
@@ -437,7 +438,7 @@ describe("venule publish ios", () => {
     await startApple({ onRequest: ({ path }) => (path === "/v1/buildUploads" ? appleError(403, "FORBIDDEN_ERROR", "This request is forbidden for security reasons") : null) });
     expect((await publish(toApple("--yes"))).result).toMatchObject({ ok: false, code: "E_PUBLISH_PERMISSION" });
     await apple!.close();
-    await startApple({ bundleId: "com.example.unknown" } as Partial<FakeAppStoreState>);
+    await startApple({ bundleId: "org.sample.unknown" } as Partial<FakeAppStoreState>);
     expect((await publish(toApple("--yes"))).result).toMatchObject({ ok: false, code: "E_PUBLISH_NO_APP" });
     expect((await publish([...toApple("--yes"), "--key-id", "WRONGKEY99"])).result).toMatchObject({ ok: false, code: "E_PUBLISH_KEY" });
   });
@@ -498,7 +499,7 @@ describe("venule publish setup", () => {
   test("explains the first time with this app's own names, and checks keys without any store", async () => {
     const { result } = await publish(["--to", "setup"]);
     expect(result).toMatchObject({ ok: true, target: "setup", status: "explained" });
-    expect(result.text).toContain("com.example.shop");
+    expect(result.text).toContain("org.sample.shop");
     await startPlay();
     await startApple();
     const checked = await publish(["--to", "setup", "--service-account", "play.json", "--api-key", `AuthKey_${KEY_ID}.p8`, "--issuer", ISSUER]);
