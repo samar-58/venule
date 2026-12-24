@@ -142,6 +142,8 @@ static int64_t parseContentRangeTotal(NSString *header) {
     for (NSUInteger i = 4; i + 1 < call.args.count; i += 2) {
         [req addValue:call.args[i + 1] forHTTPHeaderField:call.args[i]];
     }
+    // Ranges and lengths count compressed bytes, but the part on disk is what they unpack to.
+    [req setValue:@"identity" forHTTPHeaderField:@"Accept-Encoding"];
 
     NSURL *dir = PhoneFilesDirectory();
     VenuleTransfer *tr = [[VenuleTransfer alloc] init];
