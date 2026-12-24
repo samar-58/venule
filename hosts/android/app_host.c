@@ -802,8 +802,12 @@ static uint64_t renderer_present(
         QuadInst *page = (QuadInst *)&q[i]; // Blood fills this list again before it is next used.
         if (page->fill[3] >= 1.0f && page->rect[0] < 1.0f && page->rect[2] > width - 1.0f &&
             fabsf(page->rect[1] - top) < 1.0f && fabsf(page->rect[1] + page->rect[3] - bottom) < 1.0f) {
-            page->rect[1] = page->clip[1] = 0.0f;
-            page->rect[3] = page->clip[3] = height;
+            page->rect[1] = 0.0f;
+            page->rect[3] = height;
+            if (page->clip[2] > 0.0f) { // All zeros means it isn't clipped.
+                page->clip[1] = 0.0f;
+                page->clip[3] = height;
+            }
         }
     }
     uint64_t us = g_ops.present(
