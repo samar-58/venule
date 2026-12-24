@@ -1,10 +1,21 @@
 /// What went wrong in the app on people's phones.
 ///
 /// When the app's own code fails, for example with an index past the end of a list, the host opens it again
-/// from what it last saved. If it fails again within ten seconds, the saved data is set aside as
-/// `venule-state.failed` and the app starts empty, and after a third time people get a "Try again" button
-/// instead. Each failure is kept as a report until the app clears it; the newest 20 are. Send them wherever you
-/// like, ideally after asking:
+/// from what it last saved. After the third time within ten seconds people get a "Try again" button first.
+///
+/// If it is the opening itself that fails, twice in a row and before anything was drawn, then the saved data is
+/// what the app can't stand. It is set aside, where nothing is written over it, and the app starts empty. A later
+/// version that does understand it can give people their data back:
+///
+///     let _ = s.phone.set_aside_data()
+///     // when the reply comes:
+///     if venule.set_aside_data_reply(reply) is .Ok(.Some(saved)) {
+///         // Take over what is in `saved`, as `App.open` would.
+///         let _ = s.phone.drop_set_aside_data() // Then ask again: there may be more.
+///     }
+///
+/// Each failure is kept as a report until the app clears it; the newest 20 are. Send them wherever you like,
+/// ideally after asking:
 ///
 ///     let _ = s.phone.crash_reports()
 ///     // when the reply comes:
@@ -18,6 +29,8 @@
 /// Wire format:
 /// - `crashes.list`: args = [] -> ok [when in ms, message, app version, system, phone model] for each, oldest first
 /// - `crashes.clear`: args = [] -> ok []
+/// - `crashes.set_aside_data`: args = [] -> ok [how many there are], body = the oldest
+/// - `crashes.drop_set_aside_data`: args = [] -> ok [], without the oldest
 namespace venule
 
 @derive(Eq, Show)
@@ -36,6 +49,19 @@ pub struct CrashReport {
 pub fn Phone.crash_reports(mut p: Phone) -> u32 { p.send("crashes.list", [], []) }
 
 pub fn Phone.clear_crash_reports(mut p: Phone) -> u32 { p.send("crashes.clear", [], []) }
+
+/// Asks for the oldest saved data that the app couldn't be opened from.
+pub fn Phone.set_aside_data(mut p: Phone) -> u32 { p.send("crashes.set_aside_data", [], []) }
+
+/// Deletes the data that `set_aside_data` gives. The next one is then the oldest.
+pub fn Phone.drop_set_aside_data(mut p: Phone) -> u32 { p.send("crashes.drop_set_aside_data", [], []) }
+
+/// `.None` when nothing is set aside, which is usual.
+pub fn set_aside_data_reply(reply: Reply) -> Result<Option<Vec<u8>>, str> {
+    if !reply.ok { return .Err(failure(reply)) }
+    if reply.values.is_empty() || reply.values[0u64] == "0" { return .Ok(.None) }
+    .Ok(.Some(reply.body.clone()))
+}
 
 pub fn crash_reports_reply(reply: Reply) -> Result<Vec<CrashReport>, str> {
     if !reply.ok { return .Err(failure(reply)) }

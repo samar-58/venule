@@ -67,6 +67,8 @@ void PhoneNotificationsPrepare(void);
 
 /// Keeps a report of a failure in the app's own code. Implemented in PhoneCrashes.m.
 void PhoneRecordCrash(NSString *message);
+/// Moves saved data the app can't be opened from to where it is never written over. Also in PhoneCrashes.m.
+void PhoneSetAside(NSURL *saved);
 
 /// Registers background refresh handlers and reconnects pending background transfers at launch.
 /// Implemented in PhoneBackground.m and PhoneTransfers.m.

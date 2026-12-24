@@ -115,6 +115,7 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) CFTimeInterval lastSave;
 @property(nonatomic) CFTimeInterval lastFailure;
 @property(nonatomic) int failures;
+@property(nonatomic) BOOL fromSaved; // It was opened with saved data, and hasn't been drawn since.
 @property(nonatomic) int64_t clockOffsetMs;
 @property(nonatomic) CGSize size;
 @property(nonatomic) CGFloat scale;
@@ -507,6 +508,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _finger = _secondFinger = nil;
     if (!_handle) {
         NSData *data = [NSData dataWithContentsOfURL:_snapshotURL];
+        _fromSaved = data.length > 0;
         _handle = blood_ios_open(data.bytes, data.length);
         if (!_handle || blood_last_trap_code()) { [self fail]; return; }
         _newApp = YES;
@@ -593,6 +595,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_handle) blood_ios_close(_handle);
     if (swap) swap();
     _failed = NO;
+    _fromSaved = saved.length > 0;
     _handle = blood_ios_open(saved.bytes, saved.length);
     if (!_handle || blood_last_trap_code()) { [self fail]; return; }
     _size = CGSizeZero; // Forces the next layout to send a resize.
@@ -629,13 +632,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         [self.presenter presentViewController:alert animated:YES completion:nil];
         return;
     }
-    if (_failures == 2) {
-        NSURL *aside = [_snapshotURL URLByAppendingPathExtension:@"failed"];
-        if ([NSFileManager.defaultManager fileExistsAtPath:_snapshotURL.path]) {
-            [NSFileManager.defaultManager removeItemAtURL:aside error:nil];
-            [NSFileManager.defaultManager moveItemAtURL:_snapshotURL toURL:aside error:nil];
-        }
-    }
+    if (_failures == 2 && _fromSaved) PhoneSetAside(_snapshotURL);
     [self reopenAppWith:[NSData dataWithContentsOfURL:_snapshotURL] after:nil];
 }
 
@@ -684,6 +681,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if ([active objectForKey:key] == self) [active removeObjectForKey:key];
     _inFlight = NO;
     if (blood_last_trap_code()) { [self fail]; return NO; }
+    if (kind == Resize) _fromSaved = NO;
     if (kind == PhoneReply && mods) return YES; // Another follows, and its answer counts.
     _link.paused = !_retry && !(requests & WantsFrame);
     if (requests & Snapshot) [self saveSoon];

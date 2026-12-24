@@ -19,7 +19,6 @@ import android.window.SplashScreenView;
 import dev.venule.services.Crashes;
 import dev.venule.services.Embeds;
 import dev.venule.services.Typing;
-import java.io.File;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -165,29 +164,28 @@ public final class VenuleActivity extends NativeActivity {
 
     // ---- Failures in the app's own code. See examples/host/crashes.blood. ----
 
-    private static final int AS_SAVED = 1, EMPTY = 2;
-    private static int failures, reopen;
+    private static int failures;
     private static long lastFailure;
+    private static boolean reopening;
 
-    /** How to open the app: 0 as usual, 1 from its file, 2 with nothing. Called from C, once per activity. */
-    int reopening() {
-        int how = reopen;
-        reopen = 0;
-        return how;
+    /** Whether to open the app from its file, not from what Android kept for the last activity. Called from C, once per activity. */
+    boolean reopening() {
+        boolean now = reopening;
+        reopening = false;
+        return now;
     }
 
-    /** The app can't go on. Called from C, in the middle of an event. */
-    void failed(String message) {
+    /** The app can't go on. {@code opening} if it never got as far as a drawing from its saved data. Called from C, in the middle of an event. */
+    void failed(String message, boolean opening) {
         Crashes.record(this, message);
         long now = SystemClock.elapsedRealtime();
         failures = now - lastFailure < 10_000 ? failures + 1 : 1;
         lastFailure = now;
         getWindow().getDecorView().post(() -> {
             if (isFinishing()) return;
+            reopening = true;
             if (failures > 2) { askToTryAgain(); return; }
-            reopen = failures == 1 ? AS_SAVED : EMPTY;
-            File saved = new File(getFilesDir(), "venule-state");
-            if (reopen == EMPTY && saved.exists() && !saved.renameTo(new File(getFilesDir(), "venule-state.failed"))) return;
+            if (failures == 2 && opening) Crashes.setAside(this);
             recreate();
         });
     }

@@ -77,6 +77,7 @@ static uint64_t g_frame_start_us;
 static uint64_t g_handle;    // The running app, once it has handled an event.
 static bool g_handles_back;
 static bool g_failed;        // The app trapped. It is about to be opened again, in a new activity.
+static bool g_from_saved;    // It was opened with saved data, and hasn't been drawn since.
 static bool g_light; // The app is drawn in light mode.
 static bool g_reduce_motion; // "Remove animations" is on. The pinned host doesn't look.
 static uint8_t *g_elements;  // The app's last answer to ASK_ELEMENTS.
@@ -551,7 +552,8 @@ static void check_for_failure(void) {
     JNIEnv *env = g_activity->env;
     if ((*env)->PushLocalFrame(env, 8) != JNI_OK) { (*env)->ExceptionClear(env); return; }
     const char *message = blood_last_trap_msg();
-    jni_void(env, g_activity->clazz, "failed", "(Ljava/lang/String;)V", phone_jni_new_string(env, message != NULL ? message : "failed"));
+    jni_void(env, g_activity->clazz, "failed", "(Ljava/lang/String;Z)V",
+        phone_jni_new_string(env, message != NULL ? message : "failed"), (jint)g_from_saved);
     (void)phone_jni_clear_exception(env);
     (void)(*env)->PopLocalFrame(env, NULL);
 }
@@ -640,6 +642,7 @@ uint32_t venule_android_event(
         requests = blood_android_event(handle, kind, mods, a, b, now_ns, reduce_motion, text, text_len);
     }
     check_for_failure();
+    if (kind == BLOOD_ANDROID_EV_RESIZE && blood_last_trap_code() == 0) g_from_saved = false;
     if ((requests & REQ_CHANGED) != 0u) save_soon();
     g_editing = (requests & BLOOD_ANDROID_REQ_WANTS_KEYBOARD) != 0u;
     g_handles_back = (requests & REQ_HANDLES_BACK) != 0u;
@@ -909,10 +912,11 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     ops.present = renderer_present;
     blood_android_set_renderer_ops(&ops);
 
-    jint reopening = jni_int(activity->env, activity->clazz, "reopening", "()I");
-    if (phone_jni_clear_exception(activity->env)) reopening = 0;
-    if (reopening != 0) { saved_state = NULL; saved_state_size = 0u; }
-    void *stored = saved_state == NULL && reopening != 2 ? read_state(activity, &saved_state_size) : NULL;
+    bool reopening = jni_bool(activity->env, activity->clazz, "reopening", "()Z");
+    if (phone_jni_clear_exception(activity->env)) reopening = false;
+    if (reopening) { saved_state = NULL; saved_state_size = 0u; }
+    void *stored = saved_state == NULL ? read_state(activity, &saved_state_size) : NULL;
+    bool from_saved = stored != NULL || saved_state != NULL;
     venule_ui_android_on_create(activity, stored != NULL ? stored : saved_state, saved_state_size);
     free(stored);
     if (activity->instance == NULL) return; // The host logged why it could not start.
@@ -924,6 +928,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     g_insets_handle = 0u;
     g_handles_back = false;
     g_failed = false;
+    g_from_saved = from_saved;
     g_light = false;
     g_editing = false;
     attach_screen_reader(activity);

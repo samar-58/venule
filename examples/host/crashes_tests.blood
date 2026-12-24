@@ -29,3 +29,17 @@ test "bytes saved without a version are left as they are" {
     assert venule.saved_version([]).bytes.is_empty()
     assert venule.saved_version([0xF7u8, 0x56u8]).version == 0u32
 }
+
+test "data that was set aside is told from none" {
+    let phone = venule.Phone.new()
+    let id = phone.set_aside_data()
+    let _ = phone.drop_set_aside_data()
+    let sent = phone.take()
+    assert sent[0].service == "crashes.set_aside_data"
+    assert sent[1].service == "crashes.drop_set_aside_data"
+    let .Ok(.Some(saved)) = venule.set_aside_data_reply(venule.Reply { id, ok: true, values: ["2"], body: [7u8, 8u8] }) else { assert false }
+    assert saved == [7u8, 8u8]
+    let .Ok(.None) = venule.set_aside_data_reply(venule.Reply { id, ok: true, values: ["0"], body: [] }) else { assert false }
+    let .Err(why) = venule.set_aside_data_reply(venule.Reply { id, ok: false, values: ["no space"], body: [] }) else { assert false }
+    assert why == "no space"
+}
