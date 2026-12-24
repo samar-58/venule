@@ -75,6 +75,7 @@ describe("store signing helpers and readiness checks", () => {
       const baseline = await storeReadinessChecks(temp);
       expect(baseline.find((c) => c.name === "store_icon")?.ok).toBe(false);
       expect(baseline.find((c) => c.name === "store_version")?.ok).toBe(false);
+      expect(baseline.find((c) => c.name === "store_encryption")?.detail).toContain("uses_non_exempt_encryption");
 
       await Bun.write(join(temp, "assets/icon.png"), encodePng(solidImage(1024, 1024, [0xdc, 0x26, 0x38, 0xff])));
       await Bun.write(

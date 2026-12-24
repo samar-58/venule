@@ -136,6 +136,10 @@ describe("build-time branding and privacy manifest generation", () => {
       expect(plist).not.toContain("NSLocationWhenInUseUsageDescription");
       expect(plist).not.toContain("NSMicrophoneUsageDescription");
 
+      // Whether an app is exempt is for its developer to say, so nothing is said for them.
+      const unsaid = parseMobileManifest(FULL_MANIFEST.replace("uses_non_exempt_encryption = false\n", ""));
+      expect(await Bun.file((await prepareIosBranding(temp, unsaid, join(temp, "build/unsaid"))).infoPlistPath).text()).not.toContain("ITSAppUsesNonExemptEncryption");
+
       const privacy = await Bun.file(prepared.privacyManifestPath).text();
       expect(privacy).toContain("<key>NSPrivacyTracking</key><false/>");
       expect(privacy).toContain("NSPrivacyAccessedAPICategoryFileTimestamp");

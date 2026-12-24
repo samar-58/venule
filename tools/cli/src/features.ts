@@ -68,7 +68,7 @@ const asked = (name: string) => new RegExp(String.raw`permissions?[._](?:status|
 
 export const FEATURES = {
   camera: {
-    name: "the camera", services: /^camera\.take$/, calls: asked("Camera"),
+    name: "the camera", services: /^(camera\.take|live_camera\.open)$/, calls: asked("Camera"),
     android: { asks: ["CAMERA"], key: "camera", hardware: ["camera", "camera.autofocus"] },
     ios: { reason: "NSCameraUsageDescription", key: "camera", code: "CAMERA" },
   },
@@ -83,7 +83,7 @@ export const FEATURES = {
     ios: { reason: "NSLocationWhenInUseUsageDescription", key: "location" },
   },
   microphone: {
-    name: "the microphone", services: /^sound\.record$/, calls: asked("Microphone"),
+    name: "the microphone", services: /^(sound|live_camera)\.record$/, calls: asked("Microphone"),
     android: { asks: ["RECORD_AUDIO"], key: "microphone", hardware: ["microphone"] },
     ios: { reason: "NSMicrophoneUsageDescription", key: "microphone", code: "MICROPHONE" },
   },

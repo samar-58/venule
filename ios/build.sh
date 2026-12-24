@@ -256,10 +256,18 @@ EOF_CHECK
             -I "$tmp" -I "$ui_package" -I "$ui_package/mac" \
             "$tmp/ios_host_check.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m" \
             $frameworks -o "$tmp/venule-ios-host-check"
-        # And once more as an app that declares nothing builds it.
+        # And once more as an app that declares nothing builds it. App Review would turn that app down for any of
+        # these, so a new file that uses one needs an #if VENULE_WITHOUT_... around it, as in PhoneServices.h.
         # shellcheck disable=SC2086
-        xcrun --sdk "$sdk" clang $clang_args -fsyntax-only -I "$tmp" -I "$ui_package" -I "$ui_package/mac" \
-            $(sed -n 's/^#.*\(VENULE_WITHOUT_[A-Z]*\).*/-D\1=1/p' "$root"/ios/Phone*.m | sort -u) "$root"/ios/Phone*.m
+        (cd "$tmp" && xcrun --sdk "$sdk" clang $clang_args -c -I "$tmp" -I "$ui_package" -I "$ui_package/mac" \
+            $(sed -n 's/^#.*\(VENULE_WITHOUT_[A-Z]*\).*/-D\1=1/p' "$root"/ios/Phone*.m | sort -u) "$root"/ios/Phone*.m)
+        protected='AVCaptureDevice|AVAudioRecorder|UIImagePickerController|CLLocationManager|PHPhotoLibrary|EKEventStore|LAContext|CMMotionManager'
+        for object in "$tmp"/Phone*.o; do
+            if found=$(nm -u "$object" | grep -oE "_OBJC_CLASS_[$]_($protected)$"); then
+                echo "ios/$(basename "$object" .o).m uses $(echo $found | sed 's/_OBJC_CLASS_[$]_//g') in an app that declares nothing." >&2
+                exit 1
+            fi
+        done
         file "$tmp/venule-ios-host-check"
         ;;
     archive)

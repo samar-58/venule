@@ -74,6 +74,8 @@ describe("which features an app uses", () => {
     ["s.phone.permission_status(venule.Permission.Location)", ["location"]],
     ["s.phone.request_notification_permission()", ["notifications"]],
     ['s.phone.send("camera.take", ["0"], [])', ["camera"]],
+    ['s.phone.send("live_camera.open", ["1", "back"], [])', ["camera"]],
+    ['s.phone.send("live_camera.record", ["a", "0"], [])', ["microphone"]],
     ["s.phone.watch_motion(.Heading, 100u32)", ["heading", "motion"]],
     ["s.phone.watch_motion(.Gyroscope, 100u32)", ["motion"]],
     ["s.phone.http_get(url)", ["internet"]],

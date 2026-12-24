@@ -171,10 +171,10 @@ says what to add. On iPhone you write the reason people read when they are asked
 
 | Used for | Android \`permissions\` | iPhone reason |
 | --- | --- | --- |
-| \`take_photo\` | camera | camera |
+| \`take_photo\`, \`open_camera\` | camera | camera |
 | \`current_location\`, \`watch_location\` | location | location |
 | \`watch_motion(.Heading)\` | | location |
-| \`record_sound\` | microphone | microphone |
+| \`record_sound\`, \`record_video\` | microphone | microphone |
 | \`schedule_notification\` and the like | notifications | |
 | \`authenticate\` | | face_id |
 | \`save_photo\` | | photos |
