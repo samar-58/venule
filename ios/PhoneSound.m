@@ -64,6 +64,8 @@
     dispatch_source_set_event_handler(timer, ^{
         VenuleSoundPlayer *s = weakSelf;
         if (!s || s.finished || !s.player.isPlaying) return;
+        // Nobody sees it move, and the app would get hours of these when it comes back.
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
         [s.call sendValues:@[@"position", @([s positionMs]).stringValue, @([s durationMs]).stringValue] body:nil];
     });
     _timer = timer;
