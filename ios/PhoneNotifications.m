@@ -164,15 +164,29 @@ static int64_t resolveLocalToEpochSec(NSTimeZone *tz, int32_t year, int32_t mont
     return best;
 }
 
+/// Runs `work` after everything asked for before it is done, which it says by calling `done`. Otherwise
+/// cancelling would overtake a scheduling still looking up what is pending, and many at once would all find room.
+static void inOrder(void (^work)(void (^done)(void))) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("dev.venule.notifications", DISPATCH_QUEUE_SERIAL); });
+    dispatch_async(queue, ^{
+        dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+        work(^{ dispatch_semaphore_signal(finished); });
+        dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    });
+}
+
 // ---- Shared submission with permission and 64-pending checks -------------------------------------
 
 static void submitNotification(PhoneCall *call, NSString *identifier, NSString *title, NSString *body,
                                NSDictionary *meta, UNNotificationTrigger *trigger) {
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
     ensureNotificationDelegate(center);
-    [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+    inOrder(^(void (^done)(void)) { [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
         if (settings.authorizationStatus == UNAuthorizationStatusDenied) {
             [call failWithReason:@"permission denied"];
+            done();
             return;
         }
         void (^enqueue)(void) = ^{
@@ -187,6 +201,7 @@ static void submitNotification(PhoneCall *call, NSString *identifier, NSString *
             [center addNotificationRequest:request withCompletionHandler:^(NSError *error) {
                 if (error) [call failWithReason:error.localizedDescription ?: @"schedule failed"];
                 else [call replyWithValues:@[] body:nil];
+                done();
             }];
         };
 
@@ -201,11 +216,12 @@ static void submitNotification(PhoneCall *call, NSString *identifier, NSString *
             }
             if (!replacing && pending.count >= kMaxPendingNotifications) {
                 [call failWithReason:@"pending notification limit reached (64)"];
+                done();
                 return;
             }
             enqueue();
         }];
-    }];
+    }]; });
 }
 
 // ---- Service handlers ----------------------------------------------------------------------------
@@ -343,7 +359,7 @@ static void handleScheduleWeekly(PhoneCall *call) {
 
 static void handleList(PhoneCall *call) {
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-    [center getPendingNotificationRequestsWithCompletionHandler:^(NSArray<UNNotificationRequest *> *pending) {
+    inOrder(^(void (^done)(void)) { [center getPendingNotificationRequestsWithCompletionHandler:^(NSArray<UNNotificationRequest *> *pending) {
         NSArray<UNNotificationRequest *> *sorted = [pending sortedArrayUsingComparator:^NSComparisonResult(UNNotificationRequest *a, UNNotificationRequest *b) {
             return [a.identifier compare:b.identifier];
         }];
@@ -393,7 +409,8 @@ static void handleList(PhoneCall *call) {
             [values addObjectsFromArray:@[identifier, title, body, kind, a, b, c, d, e, f]];
         }
         [call replyWithValues:values body:nil];
-    }];
+        done();
+    }]; });
 }
 
 static void handleWatchTaps(PhoneCall *call) {
@@ -416,16 +433,22 @@ static void handleCancel(PhoneCall *call) {
         return;
     }
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-    [center removePendingNotificationRequestsWithIdentifiers:@[identifier]];
-    [center removeDeliveredNotificationsWithIdentifiers:@[identifier]];
-    [call replyWithValues:@[] body:nil];
+    inOrder(^(void (^done)(void)) {
+        [center removePendingNotificationRequestsWithIdentifiers:@[identifier]];
+        [center removeDeliveredNotificationsWithIdentifiers:@[identifier]];
+        [call replyWithValues:@[] body:nil];
+        done();
+    });
 }
 
 static void handleCancelAll(PhoneCall *call) {
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-    [center removeAllPendingNotificationRequests];
-    [center removeAllDeliveredNotifications];
-    [call replyWithValues:@[] body:nil];
+    inOrder(^(void (^done)(void)) {
+        [center removeAllPendingNotificationRequests];
+        [center removeAllDeliveredNotifications];
+        [call replyWithValues:@[] body:nil];
+        done();
+    });
 }
 
 __attribute__((constructor)) static void registerNotificationServices(void) {
