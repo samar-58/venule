@@ -47,6 +47,8 @@ jobs:
       - run: bun run check
       - run: bun run release:check
       - run: bun run bench:check
+      - name: Make an app with the packed CLI
+        run: bun run pack && node build/npm/venule.js init "$RUNNER_TEMP/my-app"
 
   blood-build:
     runs-on: macos-15
