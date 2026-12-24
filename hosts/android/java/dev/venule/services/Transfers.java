@@ -36,9 +36,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -137,6 +139,26 @@ public final class Transfers {
         } catch (Exception ignored) {}
     }
 
+    private static final Set<String> writing = new HashSet<>();
+
+    /** Waits until no other download writes the stored file {@code name}. False if cancelled meanwhile. */
+    private static boolean claim(String name, AtomicBoolean cancelled) {
+        synchronized (writing) {
+            while (!writing.add(name)) {
+                if (cancelled.get()) return false;
+                try { writing.wait(200); } catch (InterruptedException e) { return false; }
+            }
+            return true;
+        }
+    }
+
+    private static void release(String name) {
+        synchronized (writing) {
+            writing.remove(name);
+            writing.notifyAll();
+        }
+    }
+
     // ---- Foreground streaming transfers ---------------------------------------------------------
 
     public static void download(Call call) {
@@ -155,7 +177,14 @@ public final class Transfers {
             if (c != null) c.disconnect();
         });
 
-        call.inBackground(() -> runDownload(call, app, urlStr, name, timeoutMs, maxBytes, cancelled, active, false));
+        call.inBackground(() -> {
+            if (!claim(name, cancelled)) return;
+            try {
+                runDownload(call, app, urlStr, name, timeoutMs, maxBytes, cancelled, active, false);
+            } finally {
+                release(name);
+            }
+        });
     }
 
     private static void runDownload(
@@ -909,8 +938,14 @@ public final class Transfers {
                 try {
                     if ("upload".equals(snapshot.optString("kind"))) {
                         wantsReschedule = executeBgUpload(app, tid, snapshot, job);
+                    } else if (!claim(snapshot.optString("name"), job.cancelled)) {
+                        wantsReschedule = !job.userCancelled.get();
                     } else {
-                        wantsReschedule = executeBgDownload(app, tid, snapshot, job, false);
+                        try {
+                            wantsReschedule = executeBgDownload(app, tid, snapshot, job, false);
+                        } finally {
+                            release(snapshot.optString("name"));
+                        }
                     }
                 } finally {
                     synchronized (bgLock) { activeJobs.remove(tid, job); } // Android may have started it again by now.
