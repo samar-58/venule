@@ -20,6 +20,7 @@ import dev.venule.services.Crashes;
 import dev.venule.services.Typing;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -40,6 +41,7 @@ public final class VenuleActivity extends NativeActivity {
 
     private final SparseArray<Result> results = new SparseArray<>();
     private final SparseArray<Permissions> permissions = new SparseArray<>();
+    private final ArrayDeque<Runnable> askNext = new ArrayDeque<>();
     private int lastRequest;
     private Accessibility accessibility;
 
@@ -221,8 +223,11 @@ public final class VenuleActivity extends NativeActivity {
     /** Asks for permissions. {@code done} runs once there is an answer; check what was granted then. */
     public void askFor(String[] names, Permissions done) {
         int request = ++lastRequest;
+        Runnable ask = () -> requestPermissions(names, request);
+        // Android shows one question at a time, and answers no to another meanwhile without showing it.
+        boolean busy = permissions.size() > 0;
         permissions.put(request, done);
-        requestPermissions(names, request);
+        if (busy) askNext.add(ask); else ask.run();
     }
 
     @Override
@@ -230,6 +235,7 @@ public final class VenuleActivity extends NativeActivity {
         Permissions done = permissions.get(request);
         permissions.remove(request);
         if (done != null) done.done();
+        if (!askNext.isEmpty()) askNext.remove().run();
     }
 
     // ---- Links that open the app ----
