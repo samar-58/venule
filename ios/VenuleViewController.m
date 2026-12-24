@@ -111,7 +111,7 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) BOOL wasSuspended;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic, weak) UITouch *secondFinger; // For making pictures larger.
-@property(nonatomic) BOOL suspended, retry, inFlight, clockSynced, failed, saveDue;
+@property(nonatomic) BOOL suspended, retry, inFlight, clockSynced, failed, saveDue, catchingUp;
 @property(nonatomic) CFTimeInterval lastSave;
 @property(nonatomic) CFTimeInterval lastFailure;
 @property(nonatomic) int failures;
@@ -537,7 +537,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (self.paused) return;
     NSArray<void (^)(void)> *waiting = [_waiting copy];
     [_waiting removeAllObjects];
-    for (void (^tell)(void) in waiting) tell();
+    for (void (^tell)(void) in waiting) {
+        _catchingUp = tell != waiting.lastObject;
+        tell();
+    }
 }
 
 /// The app's fonts, from assets/fonts. A name such as 16-Inter.ttf makes it face 16.
@@ -562,7 +565,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         [_waiting addObject:^{ [weakSelf deliverReply:request state:state bytes:bytes]; }];
         return;
     }
-    [self send:PhoneReply mods:0 a:(int32_t)request b:(int32_t)state text:bytes];
+    [self send:PhoneReply mods:_catchingUp a:(int32_t)request b:(int32_t)state text:bytes];
 }
 
 - (void)reopenAppAfter:(void (^)(void))swap {
@@ -669,6 +672,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if ([active objectForKey:key] == self) [active removeObjectForKey:key];
     _inFlight = NO;
     if (blood_last_trap_code()) { [self fail]; return NO; }
+    if (kind == PhoneReply && mods) return YES; // Another follows, and its answer counts.
     _link.paused = !_retry && !(requests & WantsFrame);
     if (requests & Snapshot) [self saveSoon];
     _handlesBack = (requests & HandlesBack) != 0;

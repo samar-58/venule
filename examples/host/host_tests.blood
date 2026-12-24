@@ -107,6 +107,11 @@ test "the C-facing host sends requests, takes replies, reports Back, saves and i
         assert (after & venule.REQ_HANDLES_BACK) != 0u32
         assert (after & 4u32) != 0u32 // Asks the host to save.
 
+        // One that another follows is taken in without being drawn, and the bits come with the last.
+        let followed = ui.engine.HostEvent { kind: venule.EV_REPLY, mods: 1u32, a: 1, b: 1, t_ns: 4u64 }
+        assert venule.step_app<Echo, Msg>(handle, followed, true, wire.view_of()) == 0u32
+        assert (venule.step_app<Echo, Msg>(handle, answer, true, wire.view_of()) & venule.REQ_HANDLES_BACK) != 0u32
+
         let small: Vec<u8> = []
         assert venule.save_app<Echo, Msg>(handle, mut small.slice_mut(0u64, 0u64)) == 5u64
         let room: Vec<u8> = [0u8, 0u8, 0u8, 0u8, 0u8]
