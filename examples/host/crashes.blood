@@ -1,0 +1,52 @@
+/// What went wrong in the app on people's phones.
+///
+/// When the app's own code fails, for example with an index past the end of a list, the host opens it again
+/// from what it last saved. If it fails again within ten seconds, the saved data is set aside as
+/// `venule-state.failed` and the app starts empty, and after a third time people get a "Try again" button
+/// instead. Each failure is kept as a report until the app clears it; the newest 20 are. Send them wherever you
+/// like, ideally after asking:
+///
+///     let _ = s.phone.crash_reports()
+///     // when the reply comes:
+///     if venule.crash_reports_reply(reply) is .Ok(reports) { ... }
+///
+/// Failures outside Blood, in the framework or the system, end the app. App Store Connect and Play Console
+/// collect those by themselves.
+///
+/// Implemented in ios/PhoneCrashes.m and services/Crashes.java.
+///
+/// Wire format:
+/// - `crashes.list`: args = [] -> ok [when in ms, message, app version, system, phone model] for each, oldest first
+/// - `crashes.clear`: args = [] -> ok []
+namespace venule
+
+@derive(Eq, Show)
+pub struct CrashReport {
+    /// UTC, in Unix epoch milliseconds.
+    pub when_ms: i64
+    /// What failed, with the file and line it was in.
+    pub message: str
+    pub app_version: str
+    /// Such as "iOS 26.3" or "Android 15".
+    pub system: str
+    /// Such as "iPhone15,5" or "Pixel 9".
+    pub phone: str
+}
+
+pub fn Phone.crash_reports(mut p: Phone) -> u32 { p.send("crashes.list", [], []) }
+
+pub fn Phone.clear_crash_reports(mut p: Phone) -> u32 { p.send("crashes.clear", [], []) }
+
+pub fn crash_reports_reply(reply: Reply) -> Result<Vec<CrashReport>, str> {
+    if !reply.ok { return .Err(failure(reply)) }
+    let reports: Vec<CrashReport> = []
+    for i in 0u64..reply.values.len() / 5u64 {
+        let at = i * 5u64
+        reports.push(CrashReport {
+            when_ms: std.num.parse_i64(reply.values[at]) catch { _ => 0i64 }
+            message: reply.values[at + 1u64].clone(), app_version: reply.values[at + 2u64].clone()
+            system: reply.values[at + 3u64].clone(), phone: reply.values[at + 4u64].clone()
+        })
+    }
+    .Ok(move reports)
+}

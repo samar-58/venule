@@ -108,7 +108,9 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) NSDictionary<NSNumber *, UIAccessibilityElement *> *elements;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic, weak) UITouch *secondFinger; // For making pictures larger.
-@property(nonatomic) BOOL suspended, retry, inFlight, clockSynced;
+@property(nonatomic) BOOL suspended, retry, inFlight, clockSynced, failed;
+@property(nonatomic) CFTimeInterval lastFailure;
+@property(nonatomic) int failures;
 @property(nonatomic) int64_t clockOffsetMs;
 @property(nonatomic) CGSize size;
 @property(nonatomic) CGFloat scale;
@@ -474,13 +476,13 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [super layoutSubviews];
     CGSize size = CGSizeMake(floor(self.bounds.size.width), floor(self.bounds.size.height));
     CGFloat scale = self.window.screen.scale;
-    if (_suspended || !self.window || size.width < 1 || size.height < 1 || scale <= 0) return;
+    if (_failed || _suspended || !self.window || size.width < 1 || size.height < 1 || scale <= 0) return;
     if (_handle && _renderer && CGSizeEqualToSize(_size, size) && _scale == scale) return;
     _finger = _secondFinger = nil;
     if (!_handle) {
         NSData *data = [NSData dataWithContentsOfURL:_snapshotURL];
         _handle = blood_ios_open(data.bytes, data.length);
-        if (!_handle) { NSLog(@"Cannot open Blood snapshot: %s", blood_last_trap_msg()); return; }
+        if (!_handle || blood_last_trap_code()) { [self fail]; return; }
         _newApp = YES;
     }
     if (!_renderer) {
@@ -529,18 +531,63 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 
 - (void)reopenAppAfter:(void (^)(void))swap {
-    NSMutableData *saved = [NSMutableData dataWithLength:_handle ? blood_ios_snapshot(_handle, NULL, 0) : 0];
+    NSMutableData *saved = [NSMutableData dataWithLength:_handle && !_failed ? blood_ios_snapshot(_handle, NULL, 0) : 0];
     if (saved.length) blood_ios_snapshot(_handle, saved.mutableBytes, saved.length);
+    [self reopenAppWith:_failed ? [NSData dataWithContentsOfURL:_snapshotURL] : saved after:swap];
+}
+
+- (void)reopenAppWith:(NSData *)saved after:(void (^)(void))swap {
     PhoneClose(self);
     [_waiting removeAllObjects];
+    [_typing place:@[] body:NSData.data];
+    [_typing updateWhileHeld:NO light:_light];
     if (_handle) blood_ios_close(_handle);
-    swap();
+    if (swap) swap();
+    _failed = NO;
     _handle = blood_ios_open(saved.bytes, saved.length);
-    if (!_handle) NSLog(@"Cannot reopen the app: %s", blood_last_trap_msg());
+    if (!_handle || blood_last_trap_code()) { [self fail]; return; }
     _size = CGSizeZero; // Forces the next layout to send a resize.
     _newApp = YES;
     _clockSynced = NO;
     [self setNeedsLayout];
+}
+
+/// The app's own code failed. What happens then is described in examples/host/crashes.blood.
+- (void)fail {
+    NSString *message = @(blood_last_trap_msg() ?: "failed");
+    NSLog(@"The app failed: %@", message);
+    PhoneRecordCrash(message);
+    _failed = YES;
+    _link.paused = YES;
+    CFTimeInterval now = CACurrentMediaTime();
+    _failures = now - _lastFailure < 10 ? _failures + 1 : 1;
+    _lastFailure = now;
+    __weak VenuleSurface *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf recover]; });
+}
+
+- (void)recover {
+    if (!_failed) return; // `venule dev` was quicker.
+    if (_failures > 2) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:nil message:@"Something went wrong."
+            preferredStyle:UIAlertControllerStyleAlert];
+        __weak VenuleSurface *weakSelf = self;
+        [alert addAction:[UIAlertAction actionWithTitle:@"Try again" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            (void)action;
+            weakSelf.failures = 0;
+            [weakSelf reopenAppWith:[NSData dataWithContentsOfURL:weakSelf.snapshotURL] after:nil];
+        }]];
+        [self.presenter presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    if (_failures == 2) {
+        NSURL *aside = [_snapshotURL URLByAppendingPathExtension:@"failed"];
+        if ([NSFileManager.defaultManager fileExistsAtPath:_snapshotURL.path]) {
+            [NSFileManager.defaultManager removeItemAtURL:aside error:nil];
+            [NSFileManager.defaultManager moveItemAtURL:_snapshotURL toURL:aside error:nil];
+        }
+    }
+    [self reopenAppWith:[NSData dataWithContentsOfURL:_snapshotURL] after:nil];
 }
 
 - (UIViewController *)presenter {
@@ -562,7 +609,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text {
-    if (_suspended || !_renderer || !_handle || _inFlight || !NSThread.isMainThread) return NO;
+    if (_failed || _suspended || !_renderer || !_handle || _inFlight || !NSThread.isMainThread) return NO;
     uint64_t handle = _handle;
     NSNumber *key = @(handle);
     NSMapTable<NSNumber *, VenuleSurface *> *active = activeSurfaces();
@@ -586,7 +633,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     uint32_t requests = blood_ios_event(handle, kind, mods, a, b, nowNs, reduceMotion, text.bytes, text.length);
     if ([active objectForKey:key] == self) [active removeObjectForKey:key];
     _inFlight = NO;
-    if (blood_last_trap_code()) { NSLog(@"Blood frame failed: %s", blood_last_trap_msg()); _link.paused = YES; return NO; }
+    if (blood_last_trap_code()) { [self fail]; return NO; }
     _link.paused = !_retry && !(requests & WantsFrame);
     if (requests & Snapshot) [self saveState];
     _handlesBack = (requests & HandlesBack) != 0;

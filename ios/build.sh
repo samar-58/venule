@@ -217,6 +217,9 @@ EOF_STUB
         mkdir -p "$app"
         cp "$tmp/Venule" "$app/Venule"
         cp "$root/ios/Info.plist" "$app/Info.plist"
+        # ios/main.m opens the app in a scene, which iOS only does when asked to.
+        plutil -extract UIApplicationSceneManifest xml1 -o /dev/null "$app/Info.plist" 2>/dev/null ||
+            plutil -insert UIApplicationSceneManifest -json '{"UIApplicationSupportsMultipleScenes":false}' "$app/Info.plist"
         if [ -d "$root/assets" ]; then cp -R "$root/assets" "$app/assets"; fi
         if [ -n "${VENULE_IOS_BUNDLE_ID:-}" ]; then
             plutil -replace CFBundleIdentifier -string "$VENULE_IOS_BUNDLE_ID" "$app/Info.plist"

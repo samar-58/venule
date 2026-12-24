@@ -1,0 +1,41 @@
+/// Says which version of its own format an app saved, so that a later version of the app can tell.
+///
+///     fn save(s: App) -> Vec<u8> { venule.with_version(2u32, s.to_bytes()) }
+///
+///     pub fn App.open(saved: [u8]) -> App {
+///         let old = venule.saved_version(saved)
+///         assert old.version <= 2u32 // Newer than this version of the app knows.
+///         if old.version == 2u32 { App.from_bytes(old.bytes) } else { App.from_first_format(old.bytes) }
+///     }
+///
+/// Version 0 means it was saved without one, or never. Don't start empty when the bytes make no sense, because the
+/// empty app is soon saved over them. Fail, as the `assert` above does: the host then keeps the bytes and starts
+/// the app without them. See crashes.blood.
+namespace venule
+
+/// Starts what `with_version` makes. Its first byte can't start UTF-8 text such as JSON.
+const VERSIONED: [u8; 4] = [0xF7u8, 0x56u8, 0x4Eu8, 0x31u8]
+
+pub struct Saved {
+    /// 0 for bytes without one.
+    pub version: u32
+    pub bytes: Vec<u8>
+}
+
+pub fn with_version(version: u32, bytes: Vec<u8>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for b in VERSIONED { out.push_byte(b) }
+    out.push_u32_le(version)
+    out.push_bytes(bytes.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn saved_version(saved: [u8]) -> Saved {
+    let marked = saved.len() >= 8u64
+    for i in 0u64..4u64 { if marked && saved[i] != VERSIONED[i] { marked = false } }
+    let at = 4u64
+    let version = if marked { read_u32(saved, mut at) ?? 0u32 } else { 0u32 }
+    let bytes: Vec<u8> = []
+    for b in saved[(if marked { 8u64 } else { 0u64 })..] { bytes.push(b) }
+    Saved { version, bytes: move bytes }
+}

@@ -49,6 +49,7 @@
 enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE, EV_EDIT, EV_CLOCK };
 enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL, TOUCH_SECOND = 512 };
 #define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
+#define REQ_CHANGED 4u // Something may have changed since the app was last saved.
 #define REQ_HANDLES_BACK 8u
 #define REQ_LIGHT 16u
 
@@ -72,6 +73,7 @@ static int64_t g_clock_offset_ms;
 static uint64_t g_frame_start_us;
 static uint64_t g_handle;    // The running app, once it has handled an event.
 static bool g_handles_back;
+static bool g_failed;        // The app trapped. It is about to be opened again, in a new activity.
 static bool g_light; // The app is drawn in light mode.
 static const AInputEvent *g_dispatching; // The key event that passed the keyboard and reached the app.
 static bool g_back_key;      // That event is a Back press the app wants.
@@ -466,6 +468,37 @@ static void set_light(bool light) {
     (void)phone_jni_clear_exception(g_activity->env);
 }
 
+static void write_state(ANativeActivity *activity, bool for_good);
+static bool g_save_posted;
+
+static void save_now(long frame_time_ns, void *data) {
+    (void)frame_time_ns;
+    (void)data;
+    g_save_posted = false;
+    if (g_activity != NULL) write_state(g_activity, false);
+}
+
+/// Saves once a second while the app keeps changing, so that little is lost if it fails.
+static void save_soon(void) {
+    if (g_save_posted) return;
+    g_save_posted = true;
+    AChoreographer_postFrameCallbackDelayed(AChoreographer_getInstance(), save_now, NULL, 1000);
+}
+
+// ---- Failures -----------------------------------------------------------------------------------
+
+/// Tells Java when the app has trapped, which the pinned host answers by standing still.
+static void check_for_failure(void) {
+    if (g_failed || g_activity == NULL || blood_last_trap_code() == 0) return;
+    g_failed = true;
+    JNIEnv *env = g_activity->env;
+    if ((*env)->PushLocalFrame(env, 8) != JNI_OK) { (*env)->ExceptionClear(env); return; }
+    const char *message = blood_last_trap_msg();
+    jni_void(env, g_activity->clazz, "failed", "(Ljava/lang/String;)V", phone_jni_new_string(env, message != NULL ? message : "failed"));
+    (void)phone_jni_clear_exception(env);
+    (void)(*env)->PopLocalFrame(env, NULL);
+}
+
 // ---- Blood events -------------------------------------------------------------------------------
 
 /// The same events the iOS host counts as input (see venuleBenchIsInputEvent).
@@ -545,6 +578,8 @@ uint32_t venule_android_event(
         if (g_trace.enabled) g_frame_start_us = venule_bench_android_now_us();
         requests = blood_android_event(handle, kind, mods, a, b, now_ns, reduce_motion, text, text_len);
     }
+    check_for_failure();
+    if ((requests & REQ_CHANGED) != 0u) save_soon();
     g_editing = (requests & BLOOD_ANDROID_REQ_WANTS_KEYBOARD) != 0u;
     g_handles_back = (requests & REQ_HANDLES_BACK) != 0u;
     set_light((requests & REQ_LIGHT) != 0u);
@@ -687,9 +722,11 @@ static bool state_path(ANativeActivity *activity, const char *suffix, char *out,
     return length > 0 && (size_t)length < size;
 }
 
-static void write_state(ANativeActivity *activity) {
+/// `for_good` also waits until it is on the disk, which survives the battery running out but takes a moment.
+static void write_state(ANativeActivity *activity, bool for_good) {
     char path[512], partial[512];
-    if (g_handle == 0u || !state_path(activity, "", path, sizeof(path)) ||
+    // A failed app has nothing to save, and must not lose what it saved before.
+    if (g_failed || g_handle == 0u || !state_path(activity, "", path, sizeof(path)) ||
         !state_path(activity, ".partial", partial, sizeof(partial))) return;
     size_t size = (size_t)blood_android_snapshot(g_handle, NULL, 0u);
     if (size == 0u) { (void)unlink(path); return; }
@@ -697,6 +734,7 @@ static void write_state(ANativeActivity *activity) {
     FILE *file = bytes != NULL ? fopen(partial, "wb") : NULL;
     if (file != NULL) {
         bool ok = blood_android_snapshot(g_handle, bytes, size) == size && fwrite(bytes, 1u, size, file) == size;
+        ok = fflush(file) == 0 && (!for_good || fsync(fileno(file)) == 0) && ok;
         ok = fclose(file) == 0 && ok;
         if (ok) (void)rename(partial, path); else (void)unlink(partial);
     }
@@ -733,7 +771,7 @@ static void on_pause(ANativeActivity *activity) {
     if (activity == g_activity && g_handle != 0u) {
         queue_event((AppEvent){ .kind = EV_BACKGROUND });
         flush_events();
-        write_state(activity);
+        write_state(activity, true);
     }
     g_host.onPause(activity);
     venule_bench_android_record_suspend(&g_trace);
@@ -743,6 +781,7 @@ static void on_window_created(ANativeActivity *activity, ANativeWindow *window) 
     if (activity == g_activity) g_window = window;
     (void)refresh_insets(activity);
     g_host.onNativeWindowCreated(activity, window);
+    check_for_failure(); // The host opens the app when it first has a window.
 }
 
 static void on_window_resized(ANativeActivity *activity, ANativeWindow *window) {
@@ -799,7 +838,10 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     ops.present = renderer_present;
     blood_android_set_renderer_ops(&ops);
 
-    void *stored = saved_state == NULL ? read_state(activity, &saved_state_size) : NULL;
+    jint reopening = jni_int(activity->env, activity->clazz, "reopening", "()I");
+    if (phone_jni_clear_exception(activity->env)) reopening = 0;
+    if (reopening != 0) { saved_state = NULL; saved_state_size = 0u; }
+    void *stored = saved_state == NULL && reopening != 2 ? read_state(activity, &saved_state_size) : NULL;
     venule_ui_android_on_create(activity, stored != NULL ? stored : saved_state, saved_state_size);
     free(stored);
     if (activity->instance == NULL) return; // The host logged why it could not start.
@@ -811,6 +853,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     g_insets_handle = 0u;
     g_handle = 0u;
     g_handles_back = false;
+    g_failed = false;
     g_light = false;
     g_editing = false;
     phone_on_replies(activity, on_replies);

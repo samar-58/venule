@@ -57,3 +57,6 @@ void PhoneLinkOpened(NSURL *url);
 
 /// Attaches the notification delegate at launch so cold-start taps reach the app. Implemented in PhoneNotifications.m.
 void PhoneNotificationsPrepare(void);
+
+/// Keeps a report of a failure in the app's own code. Implemented in PhoneCrashes.m.
+void PhoneRecordCrash(NSString *message);

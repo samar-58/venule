@@ -47,8 +47,11 @@ __attribute__((constructor)) static void startDev(void) {
         NSString *next = currentBuild();
         if (!next.length || [next isEqualToString:running]) return;
         running = next;
-        UIWindow *window = UIApplication.sharedApplication.delegate.window;
-        [(VenuleViewController *)window.rootViewController reopenAppAfter:^{ loadBuild(next); }];
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            VenuleViewController *app = (VenuleViewController *)((UIWindowScene *)scene).windows.firstObject.rootViewController;
+            if ([app isKindOfClass:VenuleViewController.class]) [app reopenAppAfter:^{ loadBuild(next); }];
+        }
     }];
 }
 

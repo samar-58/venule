@@ -1,5 +1,6 @@
 package dev.venule;
 
+import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.res.Configuration;
@@ -7,6 +8,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.SparseArray;
 import android.view.SurfaceView;
 import android.view.View;
@@ -14,7 +16,9 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.window.SplashScreenView;
+import dev.venule.services.Crashes;
 import dev.venule.services.Typing;
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -71,6 +75,10 @@ public final class VenuleActivity extends NativeActivity {
         });
         addContentView(screen, new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // An activity made again keeps its window, and with it the room that was left for the system bars.
+        View around = (View) findViewById(android.R.id.content).getParent();
+        around.setFitsSystemWindows(false);
+        around.setPadding(0, 0, 0, 0);
         // The first frame is ready long before Android's splash screen has faded out over it.
         if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setOnExitAnimationListener(SplashScreenView::remove);
         accessibility = new Accessibility(this);
@@ -125,6 +133,43 @@ public final class VenuleActivity extends NativeActivity {
 
     /** Does what the Back button does, for a window of ours that has the focus instead. */
     public void goBack() { if (!Native.back()) finish(); }
+
+    // ---- Failures in the app's own code. See examples/host/crashes.blood. ----
+
+    private static final int AS_SAVED = 1, EMPTY = 2;
+    private static int failures, reopen;
+    private static long lastFailure;
+
+    /** How to open the app: 0 as usual, 1 from its file, 2 with nothing. Called from C, once per activity. */
+    int reopening() {
+        int how = reopen;
+        reopen = 0;
+        return how;
+    }
+
+    /** The app can't go on. Called from C, in the middle of an event. */
+    void failed(String message) {
+        Crashes.record(this, message);
+        long now = SystemClock.elapsedRealtime();
+        failures = now - lastFailure < 10_000 ? failures + 1 : 1;
+        lastFailure = now;
+        getWindow().getDecorView().post(() -> {
+            if (isFinishing()) return;
+            if (failures > 2) { askToTryAgain(); return; }
+            reopen = failures == 1 ? AS_SAVED : EMPTY;
+            File saved = new File(getFilesDir(), "venule-state");
+            if (reopen == EMPTY && saved.exists() && !saved.renameTo(new File(getFilesDir(), "venule-state.failed"))) return;
+            recreate();
+        });
+    }
+
+    private void askToTryAgain() {
+        new AlertDialog.Builder(this).setMessage("Something went wrong.").setCancelable(false)
+            .setPositiveButton("Try again", (dialog, which) -> {
+                failures = 0;
+                recreate();
+            }).show();
+    }
 
     // ---- Typing. See services/Typing.java. ----
 
