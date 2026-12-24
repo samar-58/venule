@@ -355,3 +355,160 @@ test "clock requests and reply decoders cover info, watch, DST gap/ambiguous, an
     assert venule.formatted_time_reply(venule.Reply { id: 8u32, ok: true, values: ["3 minutes ago"], body: [] }) == .Ok("3 minutes ago")
     assert venule.formatted_time_reply(venule.Reply { id: 9u32, ok: false, values: ["unknown format style"], body: [] }) == .Err("unknown format style")
 }
+
+// ---- LocalClock ------------------------------------------------------------------------------------
+
+/// A reply of `watch_clock` with the given offsets, and words changed from the English ones.
+fn clock_reply(zone: str, first: i32, changes: [(i64, i32)], words: [(u64, str)]) -> venule.Reply {
+    let values: Vec<str> = ["initial", "1766577900000", zone.clone(), "0", "false"]
+    let english = "0|AM|PM|AD|0|MMM d|M/d/yy|MMM d, y|EEEE, MMMM d, y|h:mm a|MMM d, y, h:mm a|ccc|cccc|LLLL y|MMM d, h:mm a"
+    for word in english.split("|") { values.push(word.clone()) }
+    for _i in 0u64..2u64 {
+        for name in "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec".split("|") { values.push(name.clone()) }
+        for name in "January|February|March|April|May|June|July|August|September|October|November|December".split("|") { values.push(name.clone()) }
+    }
+    for _i in 0u64..2u64 {
+        for name in "Mon|Tue|Wed|Thu|Fri|Sat|Sun".split("|") { values.push(name.clone()) }
+        for name in "Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday".split("|") { values.push(name.clone()) }
+    }
+    for (at, word) in words { values[5u64 + at] = word.clone() }
+    let body = std.bytes.Bytes.new()
+    body.push_u32_le(first.to_u32())
+    for (second, offset) in changes {
+        body.push_u64_le(second.to_u64())
+        body.push_u32_le(offset.to_u32())
+    }
+    venule.Reply { id: 1u32, ok: true, values: move values, body: std.bytes.Bytes.into_vec(move body), more: true }
+}
+
+fn clock_from(reply: venule.Reply) -> venule.LocalClock {
+    match venule.local_clock_reply(reply) {
+        .Ok(clock) => clock.clone()
+        .Err(reason) => { assert reason == ""; venule.LocalClock.new() }
+    }
+}
+
+fn utc(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> i64 {
+    venule.utc_epoch_ms(venule.LocalDate { year, month, day }, venule.LocalTime { hour, minute }) ?? 0i64
+}
+
+/// The nth Sunday of a month, as US clocks count them.
+fn sunday(year: i32, month: u8, nth: i64) -> venule.LocalDate {
+    let first = venule.LocalDate { year, month, day: 1u8 }
+    first.add_days((7i64 - first.weekday().iso_number().to_i64()) + (nth - 1i64) * 7i64)
+}
+
+/// New York's clock changes from 2007 to 2099, by the rule it has had since 2007.
+fn new_york() -> venule.LocalClock {
+    let changes: Vec<(i64, i32)> = []
+    for year in 2007i32..2100i32 {
+        changes.push((sunday(year, 3u8, 2i64).days_since_epoch() * 86_400i64 + 7i64 * 3_600i64, -14_400))
+        changes.push((sunday(year, 11u8, 1i64).days_since_epoch() * 86_400i64 + 6i64 * 3_600i64, -18_000))
+    }
+    clock_from(clock_reply("America/New_York", -18_000, changes.view_of(), []))
+}
+
+test "LocalClock finds the offset on both sides of a clock change" {
+    let ny = new_york()
+    let spring = utc(2026, 3u8, 8u8, 7u8, 0u8)
+    assert ny.local(spring - 1_000i64).time == venule.LocalTime { hour: 1u8, minute: 59u8, second: 59u8 }
+    assert ny.local(spring).time == venule.LocalTime { hour: 3u8, minute: 0u8 }
+    assert ny.local(spring - 1i64).offset_seconds == -18_000
+    let autumn = utc(2026, 11u8, 1u8, 6u8, 0u8)
+    assert ny.local(autumn - 60_000i64).time == venule.LocalTime { hour: 1u8, minute: 59u8 }
+    assert ny.local(autumn).time == venule.LocalTime { hour: 1u8, minute: 0u8 }
+    // Just after midnight in UTC it is still yesterday there.
+    assert ny.local(utc(2026, 1u8, 1u8, 2u8, 0u8)).date == venule.LocalDate { year: 2025, month: 12u8, day: 31u8 }
+}
+
+test "LocalClock covers times before and after the table" {
+    let ny = new_york()
+    assert ny.offset_at(utc(1850, 7u8, 4u8, 12u8, 0u8)) == -18_000
+    for year in [2100i32, 2101, 2104, 2126, 2200, 2399, 2400] {
+        let spring = sunday(year, 3u8, 2i64).days_since_epoch() * 86_400_000i64 + 7i64 * venule.HOUR_MS
+        let autumn = sunday(year, 11u8, 1i64).days_since_epoch() * 86_400_000i64 + 6i64 * venule.HOUR_MS
+        assert ny.offset_at(spring - 1i64) == -18_000
+        assert ny.offset_at(spring) == -14_400
+        assert ny.offset_at(autumn - 1i64) == -14_400
+        assert ny.offset_at(autumn) == -18_000
+        assert ny.offset_at(utc(year, 12u8, 31u8, 23u8, 59u8)) == -18_000
+    }
+}
+
+test "LocalClock knows half-hour zones and follows the person when they travel" {
+    let now = utc(2026, 12u8, 24u8, 20u8, 30u8)
+    let clock = clock_from(clock_reply("Asia/Kolkata", 19_800, [], []))
+    assert clock.local(now).date.day == 25u8
+    assert clock.format(now, .TimeShort) == "2:00 AM"
+    // Lord Howe Island moves its clocks by half an hour.
+    clock = clock_from(clock_reply("Australia/Lord_Howe", 37_800, [(1_759_591_800i64, 39_600), (1_775_314_800i64, 37_800)], []))
+    assert clock.time_zone == "Australia/Lord_Howe"
+    assert clock.local(1_759_591_799_000i64).time == venule.LocalTime { hour: 1u8, minute: 59u8, second: 59u8 }
+    assert clock.local(1_759_591_800_000i64).time == venule.LocalTime { hour: 2u8, minute: 30u8 }
+}
+
+test "LocalClock.resolve tells skipped and repeated times apart" {
+    let ny = new_york()
+    let time = venule.LocalTime { hour: 2u8, minute: 30u8 }
+    let .Some(gap) = ny.resolve(venule.LocalDate { year: 2026, month: 3u8, day: 8u8 }, time) else { assert false; return }
+    assert gap.kind == .Gap
+    assert gap.epoch_ms == utc(2026, 3u8, 8u8, 7u8, 30u8)
+    assert gap.local.time == venule.LocalTime { hour: 3u8, minute: 30u8 }
+    let one = venule.LocalTime { hour: 1u8, minute: 30u8 }
+    let .Some(twice) = ny.resolve(venule.LocalDate { year: 2026, month: 11u8, day: 1u8 }, one) else { assert false; return }
+    assert twice.kind == .Ambiguous
+    assert twice.epoch_ms == utc(2026, 11u8, 1u8, 5u8, 30u8)
+    assert twice.later_epoch_ms == .Some(utc(2026, 11u8, 1u8, 6u8, 30u8))
+    assert twice.later_offset_seconds == .Some(-18_000)
+    // The hours around a change, on the same days.
+    for (month, day, hour, offset) in [(3u8, 8u8, 1u8, 5u8), (3u8, 8u8, 3u8, 4u8), (11u8, 1u8, 0u8, 4u8), (11u8, 1u8, 2u8, 5u8)] {
+        let .Some(exact) = ny.resolve(venule.LocalDate { year: 2026, month, day }, venule.LocalTime { hour, minute: 0u8 }) else { assert false; return }
+        assert exact.kind == .Exact
+        assert exact.epoch_ms == utc(2026, month, day, hour + offset, 0u8)
+    }
+    assert ny.resolve(venule.LocalDate { year: 2026, month: 2u8, day: 30u8 }, one) is .None
+}
+
+test "LocalClock writes dates and times in the phone's order, names and digits" {
+    let at = utc(2026, 1u8, 3u8, 14u8, 5u8)
+    let plain = venule.LocalClock.new()
+    assert plain.format(at, .DayMonthTime) == "3 Jan, 14:05"
+    assert plain.format(at, .DateShort) == "03/01/2026"
+    assert plain.format(at, .DateFull) == "Saturday, 3 January 2026"
+    assert plain.month_name(12u8) == "December"
+    assert plain.month_name(13u8) == ""
+    assert plain.weekday_name(.Mon, true) == "Mon"
+
+    let us = clock_from(clock_reply("UTC", 0, [], []))
+    assert us.format(at, .DayMonthTime) == "Jan 3, 2:05 PM"
+    assert us.format(utc(2026, 1u8, 3u8, 0u8, 5u8), .TimeShort) == "12:05 AM"
+    assert us.format(utc(2026, 1u8, 3u8, 12u8, 5u8), .TimeShort) == "12:05 PM"
+    assert us.format(at, .DateShort) == "1/3/26"
+    assert us.format_date(venule.LocalDate { year: 1990, month: 7u8, day: 14u8 }, .DateMedium) == "Jul 14, 1990"
+    assert us.format_time_of_day(venule.LocalTime { hour: 9u8, minute: 0u8 }) == "9:00 AM"
+
+    // Quoted words, names that change when they stand alone, and digits of another script.
+    let words = [
+        (0u64, "٠"), (6u64, "d‏/M‏/y"), (8u64, "EEEE, d 'de' MMMM 'de' y"), (13u64, "LLLL y"), (9u64, "HH 'o''clock' mm")
+        (27u64, "stycznia"), (51u64, "styczeń")
+    ]
+    let other = clock_from(clock_reply("UTC", 0, [], words))
+    assert other.format(at, .DateShort) == "٣‏/١‏/٢٠٢٦"
+    assert other.format(at, .DateFull) == "Saturday, ٣ de stycznia de ٢٠٢٦"
+    assert other.format(at, .MonthYear) == "styczeń ٢٠٢٦"
+    assert other.format(at, .TimeShort) == "١٤ o'clock ٠٥"
+
+    // Thai years are counted from the Buddha.
+    let thai = clock_from(clock_reply("UTC", 0, [], [(3u64, "พ.ศ."), (4u64, "543"), (7u64, "d MMM G y")]))
+    assert thai.format(at, .DateMedium) == "3 Jan พ.ศ. 2569"
+}
+
+test "local_clock_reply refuses a reply that is cut short, and watch_clock's old reply still decodes" {
+    let old = venule.Reply { id: 1u32, ok: true, values: ["day", "1", "UTC", "0", "true"], body: [], more: true }
+    assert venule.clock_watch_reply(old) is .Ok(_)
+    assert venule.local_clock_reply(old) is .Err(_)
+    let cut = clock_reply("UTC", 0, [(5i64, 3_600)], [])
+    let _ = try cut.body.pop()
+    assert venule.local_clock_reply(cut) is .Err(_)
+    assert venule.local_clock_reply(venule.Reply { id: 1u32, ok: false, values: ["cancelled"], body: [] }) is .Err(_)
+}

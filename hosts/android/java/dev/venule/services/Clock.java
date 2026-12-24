@@ -5,24 +5,40 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.icu.text.DateFormat;
+import android.icu.text.DateFormatSymbols;
+import android.icu.text.NumberFormat;
 import android.icu.text.RelativeDateTimeFormatter;
+import android.icu.text.SimpleDateFormat;
+import android.icu.util.BuddhistCalendar;
+import android.icu.util.Calendar;
+import android.icu.util.GregorianCalendar;
+import android.icu.util.TaiwanCalendar;
 import android.icu.util.TimeZone;
 import android.os.Build;
 import dev.venule.Call;
 import dev.venule.VenuleActivity;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.DateTimeException;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.zone.ZoneOffsetTransition;
 import java.time.zone.ZoneRules;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /** Date, time, time zones, localized formatting and clock-change notifications. Wire formats: examples/host/clock.blood. */
 public final class Clock {
+    private static final ExecutorService work = Executors.newSingleThreadExecutor();
+
     private Clock() {}
 
     private static Long parseStrictLong(String text) {
@@ -69,51 +85,40 @@ public final class Clock {
 
     public static void watch(Call call) {
         Context app = VenuleActivity.current().getApplicationContext();
-        String[] last = new String[3]; // [day, tz, uses24]
-        Object lock = new Object();
+        String[] last = new String[2]; // The day and the zone.
+        List<String> lastWords = new ArrayList<>();
 
-        java.util.function.Consumer<String> emit = kind -> {
-            String[] values;
-            synchronized (lock) {
-                String[] info = infoValues(app, last);
-                values = new String[] { kind, info[0], info[1], info[2], info[3] };
-            }
-            call.send(values);
-        };
+        // Sends a reply if anything changed, or in any case when the clock was set. Off the main thread, and one
+        // at a time, so that the last reply is also the newest.
+        Consumer<Boolean> emit = clockWasSet -> work.execute(() -> {
+            String[] now = new String[3];
+            String[] info = infoValues(app, now);
+            List<String> words = new ArrayList<>();
+            words.add(info[3]);
+            words.addAll(dateWords(now[2].equals("true")));
+            String why = last[0] == null ? "initial" : !now[1].equals(last[1]) ? "time_zone"
+                : !now[0].equals(last[0]) ? "day" : clockWasSet || !words.equals(lastWords) ? "clock" : null;
+            if (why == null) return;
+            last[0] = now[0];
+            last[1] = now[1];
+            lastWords.clear();
+            lastWords.addAll(words);
+            List<String> values = new ArrayList<>(Arrays.asList(why, info[0], info[1], info[2]));
+            values.addAll(words);
+            call.send(offsetTable(ZoneId.of(now[1])), values.toArray(new String[0]));
+        });
 
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                if (intent == null || intent.getAction() == null) return;
-                String action = intent.getAction();
-                if (Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
-                    emit.accept("time_zone");
-                } else if (Intent.ACTION_DATE_CHANGED.equals(action)) {
-                    synchronized (lock) {
-                        String day = LocalDate.now(ZoneId.systemDefault()).toString();
-                        if (day.equals(last[0])) return;
-                    }
-                    emit.accept("day");
-                } else if (Intent.ACTION_TIME_CHANGED.equals(action)) {
-                    emit.accept("clock");
-                } else if (Intent.ACTION_TIME_TICK.equals(action) || Intent.ACTION_LOCALE_CHANGED.equals(action)) {
-                    String nextKind = null;
-                    synchronized (lock) {
-                        ZoneId zone = ZoneId.systemDefault();
-                        String day = LocalDate.now(zone).toString();
-                        String tz = zone.getId();
-                        String uses24 = android.text.format.DateFormat.is24HourFormat(app) ? "true" : "false";
-                        if (!tz.equals(last[1])) nextKind = "time_zone";
-                        else if (!day.equals(last[0])) nextKind = "day";
-                        else if (!uses24.equals(last[2])) nextKind = "clock";
-                    }
-                    if (nextKind != null) emit.accept(nextKind);
-                }
+                emit.accept(Intent.ACTION_TIME_CHANGED.equals(intent.getAction()));
             }
         };
+        Runnable language = () -> emit.accept(false);
 
         call.onCancel(() -> {
             try { app.unregisterReceiver(receiver); } catch (IllegalArgumentException ignored) {}
+            Languages.removeLocaleWatcher(language);
         });
 
         IntentFilter filter = new IntentFilter();
@@ -127,7 +132,63 @@ public final class Clock {
         } else {
             app.registerReceiver(receiver, filter);
         }
-        emit.accept("initial");
+        Languages.addLocaleWatcher(language);
+        emit.accept(false);
+    }
+
+    private static final String[] STYLES = {
+        "day_month", "date_short", "date_medium", "date_full", "time_short",
+        "date_time_short", "weekday_short", "weekday_long", "month_year", "day_month_time",
+    };
+
+    /** How the phone writes dates and times: what a {@code clock.watch} reply says after the clock itself. */
+    private static List<String> dateWords(boolean is24) {
+        Locale locale = Languages.locale();
+        // The app counts in Gregorian months. Calendars that only number the years differently fit too; for the
+        // others the phone writes Gregorian dates.
+        Calendar calendar = Calendar.getInstance(locale);
+        int shift = calendar instanceof BuddhistCalendar ? 543 : calendar instanceof TaiwanCalendar ? -1911 : 0;
+        if (shift == 0) calendar = new GregorianCalendar(locale);
+        DateFormatSymbols names = new DateFormatSymbols(calendar, locale);
+        String[] halves = names.getAmPmStrings(), eras = names.getEras();
+        List<String> words = new ArrayList<>(Arrays.asList(
+            NumberFormat.getIntegerInstance(locale).format(0), halves[0], halves[1],
+            eras.length == 0 ? "" : eras[eras.length - 1], String.valueOf(shift)));
+        for (String style : STYLES) {
+            DateFormat format = formatter(style, locale, is24, calendar);
+            words.add(format instanceof SimpleDateFormat ? ((SimpleDateFormat) format).toPattern() : "");
+        }
+        int[] uses = { DateFormatSymbols.FORMAT, DateFormatSymbols.STANDALONE };
+        int[] widths = { DateFormatSymbols.ABBREVIATED, DateFormatSymbols.WIDE };
+        for (int use : uses) {
+            for (int width : widths) words.addAll(Arrays.asList(names.getMonths(use, width)).subList(0, 12));
+        }
+        for (int use : uses) {
+            for (int width : widths) {
+                String[] days = names.getWeekdays(use, width); // From Sunday, at 1.
+                words.addAll(Arrays.asList(days).subList(2, 8));
+                words.add(days[1]);
+            }
+        }
+        return words;
+    }
+
+    /** Every offset {@code zone} has from 1900 to 2100, as {@code clock.watch} sends them. */
+    private static byte[] offsetTable(ZoneId zone) {
+        ZoneRules rules = zone.getRules();
+        Instant start = Instant.parse("1900-01-01T00:00:00Z"), end = Instant.parse("2100-01-01T00:00:00Z");
+        List<ZoneOffsetTransition> changes = new ArrayList<>();
+        ZoneOffsetTransition next = rules.nextTransition(start.minusSeconds(1));
+        while (next != null && !next.getInstant().isAfter(end)) {
+            changes.add(next);
+            next = rules.nextTransition(next.getInstant());
+        }
+        ByteBuffer out = ByteBuffer.allocate(4 + 12 * changes.size()).order(ByteOrder.LITTLE_ENDIAN);
+        out.putInt(rules.getOffset(start.minusSeconds(1)).getTotalSeconds());
+        for (ZoneOffsetTransition change : changes) {
+            out.putLong(change.toEpochSecond()).putInt(change.getOffsetAfter().getTotalSeconds());
+        }
+        return out.array();
     }
 
     public static void toLocal(Call call) {
@@ -237,42 +298,29 @@ public final class Clock {
 
         Context context = VenuleActivity.current();
         boolean is24 = android.text.format.DateFormat.is24HourFormat(context);
-        Locale locale = Locale.getDefault();
-        DateFormat df;
-        switch (style) {
-            case "day_month":
-                df = DateFormat.getInstanceForSkeleton("dMMM", locale);
-                break;
-            case "date_short":
-                df = DateFormat.getDateInstance(DateFormat.SHORT, locale);
-                break;
-            case "date_medium":
-                df = DateFormat.getDateInstance(DateFormat.MEDIUM, locale);
-                break;
-            case "date_full":
-                df = DateFormat.getDateInstance(DateFormat.FULL, locale);
-                break;
-            case "time_short":
-                df = DateFormat.getInstanceForSkeleton(is24 ? "Hm" : "hm", locale);
-                break;
-            case "date_time_short":
-                df = DateFormat.getInstanceForSkeleton(is24 ? "yMMMdHm" : "yMMMdhm", locale);
-                break;
-            case "weekday_short":
-                df = DateFormat.getInstanceForSkeleton("EEE", locale);
-                break;
-            case "weekday_long":
-                df = DateFormat.getInstanceForSkeleton("EEEE", locale);
-                break;
-            case "month_year":
-                df = DateFormat.getInstanceForSkeleton("yMMMM", locale);
-                break;
-            default:
-                call.fail("unknown format style");
-                return;
-        }
+        Locale locale = Languages.locale();
+        DateFormat df = formatter(style, locale, is24, Calendar.getInstance(locale));
+        if (df == null) { call.fail("unknown format style"); return; }
         df.setTimeZone(TimeZone.getTimeZone(zone.getId()));
         call.reply(df.format(new Date(epochMs.longValue())));
+    }
+
+    /** The formatter for a style of {@code clock.format}, or null if there is no such style. */
+    private static DateFormat formatter(String style, Locale locale, boolean is24, Calendar calendar) {
+        String time = is24 ? "Hm" : "hm";
+        switch (style) {
+            case "day_month": return DateFormat.getInstanceForSkeleton(calendar, "dMMM", locale);
+            case "date_short": return DateFormat.getDateInstance(calendar, DateFormat.SHORT, locale);
+            case "date_medium": return DateFormat.getDateInstance(calendar, DateFormat.MEDIUM, locale);
+            case "date_full": return DateFormat.getDateInstance(calendar, DateFormat.FULL, locale);
+            case "time_short": return DateFormat.getInstanceForSkeleton(calendar, time, locale);
+            case "date_time_short": return DateFormat.getInstanceForSkeleton(calendar, "yMMMd" + time, locale);
+            case "weekday_short": return DateFormat.getInstanceForSkeleton(calendar, "EEE", locale);
+            case "weekday_long": return DateFormat.getInstanceForSkeleton(calendar, "EEEE", locale);
+            case "month_year": return DateFormat.getInstanceForSkeleton(calendar, "yMMMM", locale);
+            case "day_month_time": return DateFormat.getInstanceForSkeleton(calendar, "MMMd" + time, locale);
+            default: return null;
+        }
     }
 
     public static void formatRelative(Call call) {
@@ -290,7 +338,7 @@ public final class Clock {
 
         long diffMs = epochMs.longValue() - refMs;
         long absSec = Math.abs(diffMs) / 1000L;
-        RelativeDateTimeFormatter rf = RelativeDateTimeFormatter.getInstance(Locale.getDefault());
+        RelativeDateTimeFormatter rf = RelativeDateTimeFormatter.getInstance(Languages.locale());
         String result;
         if (absSec < 1L) {
             result = rf.format(RelativeDateTimeFormatter.Direction.PLAIN, RelativeDateTimeFormatter.AbsoluteUnit.NOW);

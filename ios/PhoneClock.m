@@ -1,6 +1,7 @@
 // Date, time, time zones, localized formatting and clock-change notifications.
 // Wire formats: examples/host/clock.blood.
 #import "PhoneServices.h"
+#import "PhoneLanguages.h"
 #import <errno.h>
 #import <math.h>
 #import <stdlib.h>
@@ -94,6 +95,113 @@ static BOOL phoneUses24Hour(void) {
     return fmt != nil && ([fmt containsString:@"H"] || [fmt containsString:@"k"]);
 }
 
+static int32_t offsetAtSec(NSTimeZone *tz, int64_t epochSec) {
+    return (int32_t)[tz secondsFromGMTForDate:[NSDate dateWithTimeIntervalSince1970:(double)epochSec]];
+}
+
+/// The formatter for a style of `clock.format`, or nil if there is no such style. `asPhone` is whether `locale`
+/// knows which clock the person wants; only the phone's own does.
+static NSDateFormatter *formatterForStyle(NSString *style, NSLocale *locale, BOOL asPhone) {
+    NSString *time = asPhone ? @"jmm" : phoneUses24Hour() ? @"Hmm" : @"hmm";
+    NSDictionary<NSString *, NSString *> *templates = @{
+        @"day_month": @"dMMM",
+        @"weekday_short": @"EEE",
+        @"weekday_long": @"EEEE",
+        @"month_year": @"MMMM y",
+        @"day_month_time": [@"dMMM" stringByAppendingString:time],
+        @"time_short": time,
+        @"date_time_short": [@"yMMMd" stringByAppendingString:time],
+    };
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.locale = locale;
+    df.dateStyle = df.timeStyle = NSDateFormatterNoStyle;
+    if ([style isEqualToString:@"date_short"]) df.dateStyle = NSDateFormatterShortStyle;
+    else if ([style isEqualToString:@"date_medium"]) df.dateStyle = NSDateFormatterMediumStyle;
+    else if ([style isEqualToString:@"date_full"]) df.dateStyle = NSDateFormatterFullStyle;
+    else if (asPhone && [style isEqualToString:@"time_short"]) df.timeStyle = NSDateFormatterShortStyle;
+    else if (asPhone && [style isEqualToString:@"date_time_short"]) {
+        df.dateStyle = NSDateFormatterMediumStyle;
+        df.timeStyle = NSDateFormatterShortStyle;
+    } else if (templates[style]) [df setLocalizedDateFormatFromTemplate:templates[style]];
+    else return nil;
+    return df;
+}
+
+static NSArray<NSString *> *mondayFirst(NSArray<NSString *> *days) {
+    return [[days subarrayWithRange:NSMakeRange(1, 6)] arrayByAddingObject:days[0]];
+}
+
+/// How the phone writes dates and times: what a `clock.watch` reply says after the clock itself.
+static NSArray<NSString *> *dateWords(void) {
+    NSLocale *locale = PhoneLocale();
+    BOOL asPhone = PhoneLocaleIsPhones();
+    // The app counts in Gregorian months. Calendars that only number the years differently fit too; for the
+    // others the phone writes Gregorian dates.
+    NSString *calendar = [locale objectForKey:NSLocaleCalendar] ? [[locale objectForKey:NSLocaleCalendar] calendarIdentifier] : nil;
+    int shift = 0;
+    if ([calendar isEqualToString:NSCalendarIdentifierBuddhist]) shift = 543;
+    else if ([calendar isEqualToString:NSCalendarIdentifierRepublicOfChina]) shift = -1911;
+    else if (![calendar isEqualToString:NSCalendarIdentifierGregorian]) {
+        NSMutableDictionary<NSString *, NSString *> *parts =
+            [[NSLocale componentsFromLocaleIdentifier:locale.localeIdentifier] mutableCopy];
+        parts[@"calendar"] = NSCalendarIdentifierGregorian;
+        locale = [NSLocale localeWithLocaleIdentifier:[NSLocale localeIdentifierFromComponents:parts]];
+        asPhone = NO;
+    }
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.locale = locale;
+    NSNumberFormatter *digits = [[NSNumberFormatter alloc] init];
+    digits.locale = locale;
+    NSMutableArray<NSString *> *words = [NSMutableArray arrayWithObjects:
+        [digits stringFromNumber:@0] ?: @"0", df.AMSymbol ?: @"AM", df.PMSymbol ?: @"PM", df.eraSymbols.lastObject ?: @"",
+        [NSString stringWithFormat:@"%d", shift], nil];
+    for (NSString *style in @[@"day_month", @"date_short", @"date_medium", @"date_full", @"time_short", @"date_time_short",
+                              @"weekday_short", @"weekday_long", @"month_year", @"day_month_time"]) {
+        [words addObject:formatterForStyle(style, locale, asPhone).dateFormat ?: @""];
+    }
+    [words addObjectsFromArray:df.shortMonthSymbols];
+    [words addObjectsFromArray:df.monthSymbols];
+    [words addObjectsFromArray:df.shortStandaloneMonthSymbols];
+    [words addObjectsFromArray:df.standaloneMonthSymbols];
+    [words addObjectsFromArray:mondayFirst(df.shortWeekdaySymbols)];
+    [words addObjectsFromArray:mondayFirst(df.weekdaySymbols)];
+    [words addObjectsFromArray:mondayFirst(df.shortStandaloneWeekdaySymbols)];
+    [words addObjectsFromArray:mondayFirst(df.standaloneWeekdaySymbols)];
+    return words;
+}
+
+static const int64_t kTableStart = -2208988800, kTableEnd = 4102444800; // 1900-01-01 and 2100-01-01 in UTC.
+
+/// Every offset `tz` has between those years, as `clock.watch` sends them. Foundation can only be asked for the
+/// next daylight saving change, not for a zone that moved for good, so this looks at each day.
+static NSData *offsetTable(NSTimeZone *tz) {
+    static NSString *name;
+    static NSData *table;
+    if (table && [tz.name isEqualToString:name]) return table;
+    NSMutableData *out = [NSMutableData data];
+    int32_t last = offsetAtSec(tz, kTableStart), wire = (int32_t)CFSwapInt32HostToLittle((uint32_t)last);
+    [out appendBytes:&wire length:4];
+    for (int64_t day = kTableStart + 86400; day <= kTableEnd; day += 86400) {
+        int32_t next = offsetAtSec(tz, day);
+        if (next == last) continue;
+        int64_t before = day - 86400, after = day;
+        while (after - before > 1) {
+            int64_t middle = before + (after - before) / 2;
+            if (offsetAtSec(tz, middle) == last) before = middle;
+            else after = middle;
+        }
+        last = offsetAtSec(tz, after);
+        uint64_t second = CFSwapInt64HostToLittle((uint64_t)after);
+        wire = (int32_t)CFSwapInt32HostToLittle((uint32_t)last);
+        [out appendBytes:&second length:8];
+        [out appendBytes:&wire length:4];
+        if (last != next) day = after - after % 86400; // It moved twice that day.
+    }
+    name = [tz.name copy];
+    table = out;
+    return table;
+}
+
 static NSArray<NSString *> *clockInfoValues(NSString **outDayKey, NSString **outTzName, BOOL *outUses24) {
     [NSTimeZone resetSystemTimeZone];
     NSDate *now = [NSDate date];
@@ -121,70 +229,51 @@ static void handleClockInfo(PhoneCall *call) {
 }
 
 static void handleClockWatch(PhoneCall *call) {
-    __block NSString *lastDay = nil;
-    __block NSString *lastTz = nil;
-    __block BOOL lastUses24 = NO;
+    // Off the main thread, because a new zone takes a moment to go through. One at a time, so the last
+    // reply is also the newest.
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("dev.venule.clock", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_USER_INITIATED, 0));
+    });
+    __block NSString *lastDay = nil, *lastZone = nil;
+    __block NSArray<NSString *> *lastWords = nil;
 
-    void (^emit)(NSString *kind) = ^(NSString *kind) {
-        NSString *day = nil;
-        NSString *tz = nil;
-        BOOL uses24 = NO;
-        NSArray<NSString *> *info = clockInfoValues(&day, &tz, &uses24);
-        lastDay = day;
-        lastTz = tz;
-        lastUses24 = uses24;
-        NSMutableArray<NSString *> *values = [NSMutableArray arrayWithCapacity:5];
-        [values addObject:kind];
-        [values addObjectsFromArray:info];
-        [call sendValues:values body:nil];
+    // Sends a reply if anything changed, or in any case when the clock was set.
+    void (^emit)(BOOL clockWasSet) = ^(BOOL clockWasSet) {
+        dispatch_async(queue, ^{
+            NSString *day = nil, *zone = nil;
+            NSArray<NSString *> *info = clockInfoValues(&day, &zone, NULL);
+            NSArray<NSString *> *words = [@[info[3]] arrayByAddingObjectsFromArray:dateWords()];
+            NSString *why = !lastZone ? @"initial" : ![zone isEqualToString:lastZone] ? @"time_zone"
+                : ![day isEqualToString:lastDay] ? @"day"
+                : clockWasSet || ![words isEqualToArray:lastWords] ? @"clock" : nil;
+            if (!why) return;
+            lastDay = day;
+            lastZone = zone;
+            lastWords = words;
+            NSMutableArray<NSString *> *values = [NSMutableArray arrayWithObjects:why, info[0], info[1], info[2], nil];
+            [values addObjectsFromArray:words];
+            [call sendValues:values body:offsetTable([NSTimeZone systemTimeZone])];
+        });
     };
 
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-    id dayObs = [nc addObserverForName:NSCalendarDayChangedNotification
-                                object:nil
-                                 queue:NSOperationQueue.mainQueue
-                            usingBlock:^(NSNotification *n) {
-        (void)n;
-        NSString *day = nil;
-        (void)clockInfoValues(&day, NULL, NULL);
-        if (![day isEqualToString:lastDay]) emit(@"day");
-    }];
-    id tzObs = [nc addObserverForName:NSSystemTimeZoneDidChangeNotification
-                               object:nil
-                                queue:NSOperationQueue.mainQueue
-                           usingBlock:^(NSNotification *n) {
-        (void)n;
-        emit(@"time_zone");
-    }];
-    id sigObs = [nc addObserverForName:UIApplicationSignificantTimeChangeNotification
-                                object:nil
-                                 queue:NSOperationQueue.mainQueue
-                            usingBlock:^(NSNotification *n) {
-        (void)n;
-        NSString *day = nil;
-        NSString *tz = nil;
-        (void)clockInfoValues(&day, &tz, NULL);
-        if (![tz isEqualToString:lastTz]) emit(@"time_zone");
-        else if (![day isEqualToString:lastDay]) emit(@"day");
-        else emit(@"clock");
-    }];
-    id locObs = [nc addObserverForName:NSCurrentLocaleDidChangeNotification
-                                object:nil
-                                 queue:NSOperationQueue.mainQueue
-                            usingBlock:^(NSNotification *n) {
-        (void)n;
-        BOOL uses24 = phoneUses24Hour();
-        if (uses24 != lastUses24) emit(@"clock");
-    }];
-
-    call.onCancel = ^{
-        [nc removeObserver:dayObs];
-        [nc removeObserver:tzObs];
-        [nc removeObserver:sigObs];
-        [nc removeObserver:locObs];
+    NSMutableArray *observers = [NSMutableArray array];
+    void (^watch)(NSNotificationName, void (^)(void)) = ^(NSNotificationName name, void (^changed)(void)) {
+        [observers addObject:[nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                                         usingBlock:^(__unused NSNotification *n) { changed(); }]];
     };
+    watch(NSCalendarDayChangedNotification, ^{ emit(NO); });
+    watch(NSSystemTimeZoneDidChangeNotification, ^{ emit(NO); });
+    watch(NSCurrentLocaleDidChangeNotification, ^{ emit(NO); });
+    watch(PhoneLocaleDidChange, ^{ emit(NO); });
+    // Nothing is delivered to an app that is asleep, and the person may have landed somewhere else since.
+    watch(UIApplicationWillEnterForegroundNotification, ^{ emit(NO); });
+    watch(UIApplicationSignificantTimeChangeNotification, ^{ emit(YES); });
 
-    emit(@"initial");
+    call.onCancel = ^{ for (id observer in observers) [nc removeObserver:observer]; };
+    emit(NO);
 }
 
 static void handleClockToLocal(PhoneCall *call) {
@@ -212,10 +301,6 @@ static void handleClockToLocal(PhoneCall *call) {
         [NSString stringWithFormat:@"%d", parts.second],
         [NSString stringWithFormat:@"%d", offset],
     ] body:nil];
-}
-
-static int32_t offsetAtSec(NSTimeZone *tz, int64_t epochSec) {
-    return (int32_t)[tz secondsFromGMTForDate:[NSDate dateWithTimeIntervalSince1970:(double)epochSec]];
 }
 
 static void handleClockFromLocal(PhoneCall *call) {
@@ -353,37 +438,12 @@ static void handleClockFormat(PhoneCall *call) {
         return;
     }
     NSDate *date = [NSDate dateWithTimeIntervalSince1970:(double)epochMs / 1000.0];
-    NSDateFormatter *df = [[NSDateFormatter alloc] init];
-    df.locale = [NSLocale autoupdatingCurrentLocale];
-    df.timeZone = tz;
-
-    if ([style isEqualToString:@"day_month"]) {
-        [df setLocalizedDateFormatFromTemplate:@"dMMM"];
-    } else if ([style isEqualToString:@"date_short"]) {
-        df.dateStyle = NSDateFormatterShortStyle;
-        df.timeStyle = NSDateFormatterNoStyle;
-    } else if ([style isEqualToString:@"date_medium"]) {
-        df.dateStyle = NSDateFormatterMediumStyle;
-        df.timeStyle = NSDateFormatterNoStyle;
-    } else if ([style isEqualToString:@"date_full"]) {
-        df.dateStyle = NSDateFormatterFullStyle;
-        df.timeStyle = NSDateFormatterNoStyle;
-    } else if ([style isEqualToString:@"time_short"]) {
-        df.dateStyle = NSDateFormatterNoStyle;
-        df.timeStyle = NSDateFormatterShortStyle;
-    } else if ([style isEqualToString:@"date_time_short"]) {
-        df.dateStyle = NSDateFormatterMediumStyle;
-        df.timeStyle = NSDateFormatterShortStyle;
-    } else if ([style isEqualToString:@"weekday_short"]) {
-        [df setLocalizedDateFormatFromTemplate:@"EEE"];
-    } else if ([style isEqualToString:@"weekday_long"]) {
-        [df setLocalizedDateFormatFromTemplate:@"EEEE"];
-    } else if ([style isEqualToString:@"month_year"]) {
-        [df setLocalizedDateFormatFromTemplate:@"MMMM y"];
-    } else {
+    NSDateFormatter *df = formatterForStyle(style, PhoneLocale(), PhoneLocaleIsPhones());
+    if (!df) {
         [call failWithReason:@"unknown format style"];
         return;
     }
+    df.timeZone = tz;
 
     NSString *formatted = [df stringFromDate:date] ?: @"";
     [call replyWithValues:@[formatted] body:nil];
@@ -409,7 +469,7 @@ static void handleClockFormatRelative(PhoneCall *call) {
     }
     NSDate *target = [NSDate dateWithTimeIntervalSince1970:(double)epochMs / 1000.0];
     NSRelativeDateTimeFormatter *rf = [[NSRelativeDateTimeFormatter alloc] init];
-    rf.locale = [NSLocale autoupdatingCurrentLocale];
+    rf.locale = PhoneLocale();
     rf.unitsStyle = NSRelativeDateTimeFormatterUnitsStyleFull;
     rf.dateTimeStyle = NSRelativeDateTimeFormatterStyleNamed;
     NSString *formatted = [rf localizedStringForDate:target relativeToDate:refDate] ?: @"";

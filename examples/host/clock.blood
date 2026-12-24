@@ -7,8 +7,16 @@
 ///
 /// Native services (implemented in ios/PhoneClock.m and services/Clock.java):
 /// - `clock.info`: args = [], body = [] -> ok [now_ms, time_zone, offset_seconds, uses_24_hour]
-/// - `clock.watch`: args = [], body = [] -> partial replies [kind, now_ms, time_zone, offset_seconds, uses_24_hour]
-///   kind: "initial" | "day" | "time_zone" | "clock"
+/// - `clock.watch`: args = [], body = []
+///   -> partial replies [kind, now_ms, time_zone, offset_seconds, uses_24_hour, zero, am, pm, era, year_shift,
+///      one pattern per `FormatStyle` in the order of `FORMAT_STYLES`, month names, weekday names]
+///   kind: "initial" | "day" | "time_zone" | "clock" (the clock, the 12/24-hour setting or the language)
+///   zero: the digit the language writes 0 with
+///   year_shift: what to add to a Gregorian year, such as "543" where years are counted from the Buddha
+///   patterns: Unicode date patterns, such as "d MMM, HH:mm"
+///   month names: 12 short, 12 long, then the same standing alone; weekday names: the same with 7, from Monday
+///   body: the zone's offsets from 1900 to 2100: the first one as an i32, then for each change the Unix second
+///   it happens at as an i64 and the new offset as an i32, all in seconds and little-endian
 /// - `clock.to_local`: args = [epoch_ms, time_zone], body = []
 ///   time_zone: IANA name or "" for the phone's current local time zone
 ///   -> ok [year, month, day, weekday, hour, minute, second, offset_seconds]
@@ -21,7 +29,7 @@
 ///   kind: "exact" | "gap" (non-existent spring-forward time shifted forward by the gap) | "ambiguous"
 /// - `clock.format`: args = [epoch_ms, style, time_zone], body = [] -> ok [formatted]
 ///   style: "day_month" | "date_short" | "date_medium" | "date_full" | "time_short"
-///        | "date_time_short" | "weekday_short" | "weekday_long" | "month_year"
+///        | "date_time_short" | "weekday_short" | "weekday_long" | "month_year" | "day_month_time"
 /// - `clock.format_relative`: args = [epoch_ms, reference_ms], body = [] -> ok [formatted]
 ///   reference_ms: decimal i64 epoch ms, or "" to use the phone's current time
 namespace venule
@@ -203,6 +211,8 @@ pub enum FormatStyle {
     WeekdayLong
     /// Full month name and year, e.g. "December 2026".
     MonthYear
+    /// Day, short month and short time, e.g. "24 Dec, 14:05".
+    DayMonthTime
 }
 
 // ---- Pure calendar math ---------------------------------------------------------------------------
@@ -325,7 +335,7 @@ pub fn LocalDate.relative_to(d: LocalDate, today: LocalDate) -> DayRelation {
 }
 
 /// Breaks `epoch_ms` into local fields at a fixed UTC offset `offset_seconds`.
-/// For DST-aware conversions across arbitrary dates, use `Phone.to_local_time`.
+/// `LocalClock.local` finds the right offset for each moment.
 pub fn datetime_at_offset(epoch_ms: i64, offset_seconds: i32) -> LocalDateTime {
     let total_secs = std.i64.div_floor(epoch_ms, 1_000i64)
     let local_secs = total_secs + offset_seconds.to_i64()
@@ -353,7 +363,7 @@ pub fn date_at_offset(epoch_ms: i64, offset_seconds: i32) -> LocalDate {
 }
 
 /// Turns a date and time at a fixed UTC offset into epoch milliseconds, or `.None` if invalid.
-/// For DST-aware conversions in an IANA time zone, use `Phone.from_local_time`.
+/// `LocalClock.resolve` finds the right offset for each moment.
 pub fn epoch_ms_at_offset(date: LocalDate, time: LocalTime, offset_seconds: i32) -> Option<i64> {
     if !date.is_valid() || !time.is_valid() { return .None }
     let days = date.days_since_epoch()
@@ -370,6 +380,211 @@ pub fn same_day_at_offset(a_ms: i64, b_ms: i64, offset_seconds: i32) -> bool {
     date_at_offset(a_ms, offset_seconds) == date_at_offset(b_ms, offset_seconds)
 }
 
+// ---- Local time without asking --------------------------------------------------------------------
+
+/// Every `FormatStyle`, in the order `clock.watch` sends their patterns.
+pub const FORMAT_STYLES: [FormatStyle; 10] = [
+    .DayMonth, .DateShort, .DateMedium, .DateFull, .TimeShort,
+    .DateTimeShort, .WeekdayShort, .WeekdayLong, .MonthYear, .DayMonthTime,
+]
+
+priv const ENGLISH: [str; 91] = [
+    "0", "AM", "PM", "AD", "0",
+    "d MMM", "dd/MM/yyyy", "d MMM y", "EEEE, d MMMM y", "HH:mm", "d MMM y, HH:mm", "ccc", "cccc", "LLLL y", "d MMM, HH:mm",
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+    "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun",
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+    "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun",
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+]
+// Where each part of that list starts.
+priv const PATTERNS_AT: u64 = 5u64
+priv const MONTHS_AT: u64 = 15u64
+priv const WEEKDAYS_AT: u64 = 63u64
+
+/// 2100-01-01T00:00:00Z, where the phone's table of offsets ends.
+priv const TABLE_END: i64 = 4_102_444_800i64
+
+/// The phone's time zone and its way of writing dates and times. Keep one in the app's state and replace it
+/// with each reply of `watch_clock`; every other function here can then be called while drawing.
+/// Until the first reply it is in UTC and English.
+///
+///     v.text("at", s.local.format(message.sent_ms, .DayMonthTime), ui.StyleId.none())
+pub struct LocalClock {
+    /// IANA name, such as "Europe/Lisbon".
+    pub time_zone: str = "UTC"
+    pub uses_24_hour: bool = true
+    priv first_offset: i32 = 0
+    priv changes: Vec<i64> = []
+    priv offsets: Vec<i32> = []
+    /// The phone's words in the order of `ENGLISH`.
+    priv words: Vec<str> = english_words()
+}
+
+priv fn english_words() -> Vec<str> {
+    let out: Vec<str> = []
+    for word in ENGLISH { out.push(word.clone()) }
+    out
+}
+
+pub fn LocalClock.new() -> LocalClock { LocalClock {} }
+
+/// Seconds east of UTC at `epoch_ms`.
+pub fn LocalClock.offset_at(c: LocalClock, epoch_ms: i64) -> i32 {
+    let second = std.i64.div_floor(epoch_ms, 1_000i64)
+    if second >= TABLE_END { second = like_before_2100(second) }
+    let low = 0u64
+    let high = c.changes.len()
+    while low < high {
+        let middle = low + (high - low) / 2u64
+        if c.changes[middle] <= second { low = middle + 1u64 } else { high = middle }
+    }
+    if low == 0u64 { c.first_offset } else { c.offsets[low - 1u64] }
+}
+
+/// The same moment in the last year before 2100 that has the same calendar. Clocks change on days such as
+/// "the last Sunday of March", so they change at the same moment in both.
+priv fn like_before_2100(second: i64) -> i64 {
+    let day = std.i64.div_floor(second, 86_400i64)
+    let year = LocalDate.from_days_since_epoch(day).year
+    let start = LocalDate { year, month: 1u8, day: 1u8 }
+    let same = LocalDate { year: 2099, month: 1u8, day: 1u8 }
+    while is_leap_year(same.year) != is_leap_year(year) || same.weekday() != start.weekday() { same.year -= 1 }
+    second - same.days_until(start) * 86_400i64
+}
+
+/// The local date and time at `epoch_ms`.
+pub fn LocalClock.local(c: LocalClock, epoch_ms: i64) -> LocalDateTime {
+    datetime_at_offset(epoch_ms, c.offset_at(epoch_ms))
+}
+
+/// The moment a local date and time stand for, as `Phone.from_local_time` finds it. `.None` if there is no such date.
+pub fn LocalClock.resolve(c: LocalClock, date: LocalDate, time: LocalTime) -> Option<ResolvedTime> {
+    let .Some(wall) = utc_epoch_ms(date, time) else { return .None }
+    let before = c.offset_at(wall - DAY_MS)
+    let after = c.offset_at(wall + DAY_MS)
+    let first = wall - before.to_i64() * 1_000i64
+    let second = wall - after.to_i64() * 1_000i64
+    let first_fits = c.offset_at(first) == before
+    let second_fits = c.offset_at(second) == after
+    let ambiguous = first_fits && second_fits && first != second
+    // A time that was skipped moves on by as much as the clock did.
+    let epoch_ms = if first_fits || !second_fits { first } else { second }
+    let local = c.local(epoch_ms)
+    .Some(ResolvedTime {
+        kind: if ambiguous { .Ambiguous } else if first_fits || second_fits { .Exact } else { .Gap }
+        epoch_ms
+        offset_seconds: local.offset_seconds
+        local
+        later_epoch_ms: if ambiguous { .Some(second) } else { .None }
+        later_offset_seconds: if ambiguous { .Some(after) } else { .None }
+    })
+}
+
+/// Writes `epoch_ms` in local time, the way the phone does.
+pub fn LocalClock.format(c: LocalClock, epoch_ms: i64, style: FormatStyle) -> str {
+    c.format_local(c.local(epoch_ms), style)
+}
+
+/// Writes a calendar date, which has no time zone, such as a birthday.
+pub fn LocalClock.format_date(c: LocalClock, date: LocalDate, style: FormatStyle) -> str {
+    c.format_local(LocalDateTime { date, time: LocalTime { hour: 0u8, minute: 0u8 }, weekday: date.weekday(), offset_seconds: 0 }, style)
+}
+
+/// Writes a time of day, such as an opening hour.
+pub fn LocalClock.format_time_of_day(c: LocalClock, time: LocalTime) -> str {
+    let date = LocalDate { year: 2000, month: 1u8, day: 1u8 }
+    c.format_local(LocalDateTime { date, time, weekday: date.weekday(), offset_seconds: 0 }, .TimeShort)
+}
+
+/// The full name of `month` (1..=12) as a heading, such as "January".
+pub fn LocalClock.month_name(c: LocalClock, month: u8) -> str {
+    if month < 1u8 || month > 12u8 { return "" }
+    c.word(MONTHS_AT + 36u64 + month.to_u64() - 1u64).to_owned()
+}
+
+/// The name of a weekday as a heading, such as "Thursday", or "Thu" if `short`.
+pub fn LocalClock.weekday_name(c: LocalClock, day: Weekday, short: bool) -> str {
+    c.word(WEEKDAYS_AT + (if short { 14u64 } else { 21u64 }) + day.iso_number().to_u64() - 1u64).to_owned()
+}
+
+priv fn LocalClock.word(c: LocalClock, at: u64) -> view str { c.words[at] }
+
+pub fn LocalClock.format_local(c: LocalClock, t: LocalDateTime, style: FormatStyle) -> str {
+    let index = 0u64
+    while index < FORMAT_STYLES.len() && FORMAT_STYLES[index] != style { index += 1u64 }
+    let pattern: view str = c.word(PATTERNS_AT + index)
+    let zero = first_scalar(c.word(0u64))
+    let out: str = ""
+    let quoted = false
+    let at = 0u64
+    while at < pattern.len() {
+        let letter = pattern.byte(at)
+        let end = at + 1u64
+        if letter == '\'' {
+            // Letters between quotes are written as they are, and two quotes stand for one.
+            if end < pattern.len() && pattern.byte(end) == '\'' { out.push("'"); end += 1u64 } else { quoted = !quoted }
+        } else if quoted || !is_letter(letter) {
+            while end < pattern.len() && pattern.byte(end) != '\'' && (quoted || !is_letter(pattern.byte(end))) { end += 1u64 }
+            out.push(pattern[at..end])
+        } else {
+            while end < pattern.len() && pattern.byte(end) == letter { end += 1u64 }
+            c.push_field(mut out, t, letter, end - at, zero)
+        }
+        at = end
+    }
+    out
+}
+
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+priv fn first_scalar(s: str) -> u32 { if s.is_empty() { '0' } else { std.text.decode_char(s, 0u64).c } }
+
+/// Writes one field of a Unicode date pattern, `size` letters long.
+priv fn LocalClock.push_field(c: LocalClock, mut out: str, t: LocalDateTime, letter: u8, size: u64, zero: u32) {
+    let hour = t.time.hour.to_u64()
+    match letter {
+        'y' | 'Y' | 'u' => {
+            let year = t.date.year.to_i64() + (std.num.parse_i64(c.word(4u64)) ?? 0i64)
+            if year < 0i64 { out.push("-") }
+            let written = (if year < 0i64 { 0i64 - year } else { year }).to_u64()
+            push_digits(mut out, if size == 2u64 { written % 100u64 } else { written }, size, zero)
+        }
+        'M' | 'L' => {
+            let month = t.date.month.to_u64()
+            if size <= 2u64 { push_digits(mut out, month, size, zero); return }
+            let alone = if letter == 'L' { 24u64 } else { 0u64 }
+            out.push(c.word(MONTHS_AT + alone + (if size == 4u64 { 12u64 } else { 0u64 }) + month - 1u64))
+        }
+        'E' | 'c' | 'e' => {
+            let alone = if letter == 'c' { 14u64 } else { 0u64 }
+            out.push(c.word(WEEKDAYS_AT + alone + (if size == 4u64 { 7u64 } else { 0u64 }) + t.weekday.iso_number().to_u64() - 1u64))
+        }
+        'd' => push_digits(mut out, t.date.day.to_u64(), size, zero)
+        'H' => push_digits(mut out, hour, size, zero)
+        'k' => push_digits(mut out, if hour == 0u64 { 24u64 } else { hour }, size, zero)
+        'h' => push_digits(mut out, if hour % 12u64 == 0u64 { 12u64 } else { hour % 12u64 }, size, zero)
+        'K' => push_digits(mut out, hour % 12u64, size, zero)
+        'm' => push_digits(mut out, t.time.minute.to_u64(), size, zero)
+        's' => push_digits(mut out, t.time.second.to_u64(), size, zero)
+        'a' | 'b' | 'B' => out.push(c.word(if hour < 12u64 { 1u64 } else { 2u64 }))
+        'G' => out.push(c.word(3u64))
+        _ => ()
+    }
+}
+
+/// Writes `n` in at least `width` digits, counting up from the digit `zero`.
+priv fn push_digits(mut out: str, n: u64, width: u64, zero: u32) {
+    let digits = "${n}"
+    for _i in digits.len()..width { std.text.push_scalar(mut out, zero) }
+    for i in 0u64..digits.len() { std.text.push_scalar(mut out, zero + (digits.byte(i) - '0').to_u32()) }
+}
+
 // ---- Phone requests -------------------------------------------------------------------------------
 
 priv fn format_style_wire(style: FormatStyle) -> str {
@@ -383,6 +598,7 @@ priv fn format_style_wire(style: FormatStyle) -> str {
         .WeekdayShort => "weekday_short"
         .WeekdayLong => "weekday_long"
         .MonthYear => "month_year"
+        .DayMonthTime => "day_month_time"
     }
 }
 
@@ -392,13 +608,15 @@ pub fn Phone.clock_info(mut p: Phone) -> u32 {
 }
 
 /// Reports the current clock settings immediately, and again whenever the calendar day,
-/// time zone, system clock, or 12/24-hour setting changes while the app is open.
+/// time zone, system clock, 12/24-hour setting, or language changes while the app is open.
+/// Keep what `local_clock_reply` makes of each reply to show local times without asking again.
 pub fn Phone.watch_clock(mut p: Phone) -> u32 {
     p.send("clock.watch", [], [])
 }
 
 /// Converts `epoch_ms` into local date/time fields in `time_zone` (pass `""` for the phone's
 /// current time zone), handling daylight saving and historical rules via the phone's tzdb.
+/// For the phone's own zone `LocalClock.local` needs no request.
 pub fn Phone.to_local_time(mut p: Phone, epoch_ms: i64, time_zone: str) -> u32 {
     p.send("clock.to_local", ["${epoch_ms}", time_zone.clone()], [])
 }
@@ -514,6 +732,31 @@ pub fn clock_watch_reply(reply: Reply) -> Result<ClockEvent, str> {
     }
     let info = decode_clock_info(reply.values, 1u64)?
     .Ok(ClockEvent { kind, info: move info })
+}
+
+/// The phone's zone and way of writing dates and times, from a reply of `watch_clock`.
+pub fn local_clock_reply(reply: Reply) -> Result<LocalClock, str> {
+    let event = clock_watch_reply(reply)?
+    if reply.values.len() != 5u64 + ENGLISH.len() { return .Err("malformed local clock reply") }
+    let at = 0u64
+    let .Some(first_offset) = read_u32(reply.body, mut at) else { return .Err("malformed clock offsets") }
+    let changes: Vec<i64> = []
+    let offsets: Vec<i32> = []
+    while at < reply.body.len() {
+        let .Some(low) = read_u32(reply.body, mut at) else { return .Err("malformed clock offsets") }
+        let .Some(high) = read_u32(reply.body, mut at) else { return .Err("malformed clock offsets") }
+        let .Some(offset) = read_u32(reply.body, mut at) else { return .Err("malformed clock offsets") }
+        changes.push((low.to_u64() | (high.to_u64() << 32u64)).to_i64())
+        offsets.push(offset.to_i32())
+    }
+    .Ok(LocalClock {
+        time_zone: event.info.time_zone.clone()
+        uses_24_hour: event.info.uses_24_hour
+        first_offset: first_offset.to_i32()
+        changes: move changes
+        offsets: move offsets
+        words: reply.values.slice(5u64, reply.values.len())
+    })
 }
 
 /// Decodes a reply from `to_local_time`.
