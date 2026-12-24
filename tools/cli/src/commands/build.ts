@@ -1,4 +1,3 @@
-import { homedir } from "node:os";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
@@ -14,7 +13,8 @@ import {
   validateAndroidHost,
   type AndroidSigningKey,
 } from "../android.ts";
-import { isFile, run, which } from "../sys.ts";
+import { fetchPackages, findBlood, missingBlood } from "../blood.ts";
+import { isFile, run } from "../sys.ts";
 
 export interface BuildCommandContext {
   readonly root: string;
@@ -22,12 +22,6 @@ export interface BuildCommandContext {
   readonly projectName: () => Promise<string>;
   readonly optionValue: (args: readonly string[], name: string, fallback: string) => string;
   readonly output: (value: unknown, json: boolean) => void;
-}
-
-/** $BLOOD_BIN, then PATH, then where Blood installs itself, which many shells don't have on PATH. */
-export function bloodCompiler(): string | undefined {
-  if (process.env.BLOOD_BIN) return process.env.BLOOD_BIN;
-  return which("blood") ?? which(join(homedir(), ".blood/bin/blood")) ?? undefined;
 }
 
 function parsedCompilerOutput(value: string): unknown {
@@ -110,9 +104,11 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
     return 1;
   }
 
+  const compiler = await findBlood();
   let staged = null;
   let stageError: string | null = null;
   try {
+    if (compiler !== null) await fetchPackages(root, compiler);
     staged = await stageAndroidCdylibPackage(root, join(outDir, "cdylib-pkg"), config, process.env, release);
   } catch (error) {
     stageError = error instanceof Error ? error.message : String(error);
@@ -138,15 +134,14 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
     return ok ? 0 : 1;
   }
 
-  const compiler = bloodCompiler();
-  if (compiler === undefined) {
+  if (compiler === null) {
     output(
       {
         ok: false,
         command: "build",
         platform: "android",
         code: "E_COMPILER_UNAVAILABLE",
-        message: "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN.",
+        message: await missingBlood(root),
         sdk: toolchain.sdk,
         ndk: toolchain.ndk,
         resources,
@@ -297,14 +292,20 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
 
 async function buildIos(ctx: BuildCommandContext, args: readonly string[], json: boolean): Promise<number> {
   const { root, optionValue, output } = ctx;
-  const compiler = bloodCompiler();
-  if (compiler === undefined || !(await isFile(compiler))) {
-    output({ ok: false, command: "build", platform: "ios", code: "E_COMPILER_UNAVAILABLE", message: "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN." }, json);
+  const compiler = await findBlood();
+  if (compiler === null) {
+    output({ ok: false, command: "build", platform: "ios", code: "E_COMPILER_UNAVAILABLE", message: await missingBlood(root) }, json);
     return 2;
   }
   const device = args.includes("--device");
   const release = args.includes("--release");
   const outDir = resolve(root, optionValue(args, "--out", device ? "build/ios-device" : "build/ios"));
+  try {
+    await fetchPackages(root, compiler);
+  } catch (error) {
+    output({ ok: false, command: "build", platform: "ios", code: "E_PACKAGES", message: error instanceof Error ? error.message : String(error) }, json);
+    return 1;
+  }
   const { stdout, stderr, exitCode } = await run([join(root, "ios/build.sh"), device ? "device" : "app", outDir], {
     cwd: root,
     env: { ...process.env, BLOOD_BIN: compiler, BLOOD_IOS_RELEASE: release ? "1" : "" },
@@ -335,31 +336,29 @@ export async function runBuildCommand(ctx: BuildCommandContext, args: readonly s
   ].find((name) => args.includes(name));
   if (misplaced !== undefined) {
     const message = `${misplaced} requires --platform ${misplaced === "--device" ? "ios" : "android"}`;
-    if (json) output({ ok: false, command: "build", code: "E_USAGE", message }, true);
-    else console.error(`error[E_USAGE]: ${message}`);
+    output({ ok: false, command: "build", code: "E_USAGE", message }, json);
     return 2;
   }
   if (args.includes("--verify-host") && !args.includes("--android") && optionValue(args, "--platform", "") !== "android") {
-    if (json) output({ ok: false, command: "build", code: "E_USAGE", message: "--verify-host requires the android platform" }, true);
-    else console.error("error[E_USAGE]: --verify-host requires the android platform");
+    output({ ok: false, command: "build", code: "E_USAGE", message: "--verify-host requires the android platform" }, json);
     return 2;
   }
   const named = optionValue(args, "--platform", "android");
   if (args.includes("--android") && named !== "android") {
-    if (json) output({ ok: false, command: "build", code: "E_USAGE", message: `--android conflicts with --platform ${named}` }, true);
-    else console.error(`error[E_USAGE]: --android conflicts with --platform ${named}`);
+    output({ ok: false, command: "build", code: "E_USAGE", message: `--android conflicts with --platform ${named}` }, json);
     return 2;
   }
   if (platform === "android") return buildAndroid(ctx, args, json);
   if (platform === "ios") return buildIos(ctx, args, json);
 
-  const compiler = bloodCompiler();
-  if (compiler === undefined || !(await isFile(compiler))) {
+  const compiler = await findBlood();
+  if (compiler === null) {
     output(
       {
         ok: false,
+        command: "build",
         code: "E_COMPILER_UNAVAILABLE",
-        message: "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN.",
+        message: await missingBlood(root),
       },
       json,
     );
@@ -391,21 +390,15 @@ export async function runBuildCommand(ctx: BuildCommandContext, args: readonly s
     compiler_result: parsedCompilerOutput(stdout),
     stderr: stderr.trim() || null,
   };
-  if (json) {
-    output(result, true);
-  } else {
-    if (stdout.trim().length > 0) console.log(stdout.trim());
-    if (stderr.trim().length > 0) console.error(stderr.trim());
-    console.log(result.ok ? `Built ${artifactPath}` : `Blood build failed with exit code ${exitCode}`);
-  }
+  output(result, json);
   return result.ok ? 0 : exitCode || 1;
 }
 
 export async function runHostAppCommand(ctx: BuildCommandContext, args: readonly string[], json: boolean): Promise<number> {
   const { root, output } = ctx;
-  const compiler = bloodCompiler();
-  if (compiler === undefined || !(await isFile(compiler))) {
-    output({ ok: false, command: "run", code: "E_COMPILER_UNAVAILABLE", message: "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN." }, json);
+  const compiler = await findBlood();
+  if (compiler === null) {
+    output({ ok: false, command: "run", code: "E_COMPILER_UNAVAILABLE", message: await missingBlood(root) }, json);
     return 2;
   }
   const artifactPath = await hostExecutable(ctx, args);

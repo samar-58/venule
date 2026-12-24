@@ -34,7 +34,7 @@ describe("bm command contract", () => {
     const json = await bm(["help", "--json"]);
     const names = (JSON.parse(json.stdout) as { commands: Array<{ name: string }> }).commands.map(({ name }) => name);
     expect([text.exitCode, json.exitCode]).toEqual([0, 0]);
-    expect(names).toEqual(["doctor", "init", "guide", "inspect", "codegen", "build", "run", "dev", "bench", "release"]);
+    expect(names).toEqual(["doctor", "init", "upgrade", "guide", "inspect", "codegen", "build", "run", "dev", "bench", "release"]);
     for (const name of names) expect(text.stdout).toContain(`  ${name} `);
   });
 

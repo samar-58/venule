@@ -1,5 +1,7 @@
 import { chmod, lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { parseBloodPackage } from "./manifest.ts";
+import { RECORD, recordOf } from "./record.ts";
 import { isFile, readText } from "./sys.ts";
 
 export const PROJECT_NAME_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
@@ -18,6 +20,8 @@ export interface InitOptions {
   readonly root: string;
   readonly output: string;
   readonly name?: string;
+  /** The CLI's own version, noted in the app for `upgrade`. */
+  readonly version: string;
 }
 
 export interface InitResult {
@@ -28,7 +32,7 @@ export interface InitResult {
   readonly files: readonly string[];
 }
 
-interface TemplateFile {
+export interface TemplateFile {
   readonly path: string;
   readonly content: string;
 }
@@ -71,21 +75,32 @@ async function template(root: string, path: string): Promise<string> {
   return readText(file);
 }
 
-/** Drops this repository's no-documentation rule: an app may well want a README. */
-function appGitignore(source: string): string {
-  return source.replace(/# Keep planning and agent material out of the repository\.\n[\s\S]*?\n\n/, "");
+const GITIGNORE = `.DS_Store
+.env
+.env.*
+build/
+.blood/
+.idea/
+.vscode/
+node_modules/
+`;
+
+/** The Blood version every new app is written for, as this checkout's own package names it. */
+async function pinnedBlood(root: string): Promise<string> {
+  return parseBloodPackage(await template(root, "package.blood")).toolchain ?? "";
 }
 
-async function renderTemplates(root: string, name: string): Promise<TemplateFile[]> {
+/** Every file of a new app called `name`. `upgrade` compares an older app with these. */
+export async function renderTemplates(root: string, name: string): Promise<TemplateFile[]> {
   const identifier = packageIdentifier(name);
   const applicationId = `dev.bloodmobile.${identifier}`;
   const libName = `blood_${identifier}`;
   const displayName = titleCaseName(name);
-  const [attributes, toolchain, lock, gitignore, license, main, android, ios, tests] = await Promise.all([
+  const [attributes, toolchain, lock, blood, license, main, android, ios, tests] = await Promise.all([
     template(root, ".gitattributes"),
     template(root, "blood-toolchain.toml"),
     template(root, "package.lock"),
-    template(root, ".gitignore"),
+    pinnedBlood(root),
     template(root, "LICENSE"),
     template(root, "examples/counter/main.blood"),
     template(root, "examples/counter/android.blood"),
@@ -95,7 +110,7 @@ async function renderTemplates(root: string, name: string): Promise<TemplateFile
 
   const packageBlood = `Package {
     name: "${name}"
-    toolchain: "0.0.20"
+    toolchain: "${blood}"
     src: "examples"
     entry: "blood_mobile.${identifier}.main"
     ffi: .Some {
@@ -285,7 +300,7 @@ abi = ["arm64-v8a"]
 
   return [
     { path: ".gitattributes", content: attributes },
-    { path: ".gitignore", content: appGitignore(gitignore) },
+    { path: ".gitignore", content: GITIGNORE },
     { path: "LICENSE", content: license },
     { path: "blood-toolchain.toml", content: toolchain },
     { path: "blood.mobile.toml", content: mobileManifest },
@@ -326,7 +341,8 @@ export async function scaffoldProject(options: InitOptions): Promise<InitResult>
   validateProjectName(name);
   if (target === "/") throw new InitError("E_INIT_TARGET", "Refusing to initialize the filesystem root");
 
-  const files = await renderTemplates(options.root, name);
+  const rendered = await renderTemplates(options.root, name);
+  const files = [...rendered, { path: RECORD, content: recordOf(options.version, rendered) }];
   const createdTarget = await ensureTarget(target);
   const written: string[] = [];
   try {

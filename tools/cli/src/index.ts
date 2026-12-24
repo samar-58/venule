@@ -2,30 +2,38 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { helpData, helpText, parseInvocation, UsageError, type ParsedOptions } from "./args.ts";
+import { helpData, helpText, parseInvocation, UsageError, type CommandName, type ParsedOptions } from "./args.ts";
 import { validateModuleSchema, type ModuleSchema } from "../../../runtime/bridge/src/index.ts";
 import { generateArtifacts, javaClassName, objcFileName } from "../../codegen/src/index.ts";
 import { probeAndroidToolchain, validateAndroidHost } from "./android.ts";
 import { runBenchCommand, verifyBenchHarness } from "./commands/bench.ts";
-import { bloodCompiler, runBuildCommand, runHostAppCommand } from "./commands/build.ts";
+import { bloodInstallCommand, compilerStatus, findBlood, missingBlood } from "./blood.ts";
+import { runBuildCommand, runHostAppCommand } from "./commands/build.ts";
 import { runDev, type DevEvent } from "./dev.ts";
 import { guide, guideTopics } from "./guide.ts";
 import { InitError, scaffoldProject } from "./init.ts";
 import { loadIosHostConfig, parseMobileManifest, parseToolchainManifest } from "./manifest.ts";
 import { createReleaseManifest, validateIosHost, writeReleaseManifest } from "./release.ts";
-import { isFile, readJson, readText, run, writeText } from "./sys.ts";
+import { checksText, initText, resultText, upgradeText } from "./report.ts";
+import { isFile, readJson, readText, run, which, writeText } from "./sys.ts";
+import { UpgradeError, upgradeProject } from "./upgrade.ts";
 
-/** The Blood Mobile checkout this CLI runs from: scaffold templates and benchmark fixtures. */
-const toolRoot = join(import.meta.dirname, "../../..");
-/** The project being worked on: the nearest directory above the caller with a `blood.mobile.toml`. */
-const root = findProjectRoot(process.cwd()) ?? toolRoot;
-
-function findProjectRoot(start: string): string | null {
+/** The nearest directory at or above `start` that has this file. */
+function findAbove(start: string, file: string): string | null {
   for (let directory = resolve(start); ; directory = dirname(directory)) {
-    if (existsSync(join(directory, "blood.mobile.toml"))) return directory;
+    if (existsSync(join(directory, file))) return directory;
     if (directory === dirname(directory)) return null;
   }
 }
+
+/** The framework files this CLI came with: a Blood Mobile checkout, or the installed package. */
+const toolRoot = findAbove(import.meta.dirname, "blood-toolchain.toml") ?? import.meta.dirname;
+const inCheckout = existsSync(join(toolRoot, "tools/cli"));
+const project = findAbove(process.cwd(), "blood.mobile.toml");
+/** The project being worked on. Inside a checkout that is the checkout itself unless an app is nearer. */
+const root = project ?? (inCheckout ? toolRoot : process.cwd());
+/** Commands that mean nothing without a project. */
+const NEEDS_PROJECT: ReadonlySet<CommandName> = new Set(["upgrade", "inspect", "codegen", "build", "run", "dev"]);
 
 async function projectName(): Promise<string> {
   const manifest = join(root, "blood.mobile.toml");
@@ -38,11 +46,13 @@ async function projectName(): Promise<string> {
 }
 
 function output(value: unknown, json: boolean): void {
-  if (json) {
-    console.log(JSON.stringify(value, null, 2));
-    return;
-  }
-  console.log(value);
+  if (json) console.log(JSON.stringify(value, null, 2));
+  else if ((value as { ok?: boolean }).ok === false) console.error(resultText(value));
+  else console.log(resultText(value));
+}
+
+async function version(): Promise<string> {
+  return ((await readJson(join(toolRoot, "package.json"))) as { version: string }).version;
 }
 
 async function loadModuleSchemas(): Promise<ModuleSchema[]> {
@@ -93,9 +103,51 @@ function forbiddenTrackedFiles(files: readonly string[]): string[] {
   return files.filter((file) => blocked.test(file));
 }
 
+interface DoctorCheck {
+  readonly name: string;
+  readonly ok: boolean;
+  /** Missing tools only matter to someone building for that phone. */
+  readonly optional?: boolean;
+  readonly detail?: string;
+  readonly errors?: readonly string[];
+}
+
+/** What this machine needs before it can build for either phone. */
+async function machineChecks(minSdk: number): Promise<DoctorCheck[]> {
+  const [blood, { sdk, ndk }] = await Promise.all([compilerStatus(project ?? toolRoot), probeAndroidToolchain(minSdk)]);
+  const javac = process.env.JAVA_HOME ? which(join(process.env.JAVA_HOME, "bin/javac")) : null;
+  const java = await run([javac ?? "javac", "-version"]).catch(() => null);
+  const xcode = process.platform === "darwin" ? await run(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"]).catch(() => null) : null;
+  const tool = (name: string, ok: boolean, detail: string): DoctorCheck => ({ name, ok, optional: true, detail });
+  return [
+    tool("blood_compiler", blood.ok, blood.ok
+      ? `${blood.version} at ${blood.path}`
+      : `${blood.path === null ? "missing" : `${blood.version ?? "an unknown version"} at ${blood.path}`}, needs ${blood.wanted}: ${bloodInstallCommand(blood.wanted)}`),
+    tool("xcode", xcode?.exitCode === 0, xcode?.exitCode === 0
+      ? `iOS ${xcode.stdout.trim()} SDK`
+      : process.platform === "darwin" ? "missing, needed for iOS: install Xcode from the App Store" : "iOS apps can only be built on a Mac"),
+    tool("android_sdk", sdk.available, sdk.available
+      ? `API ${sdk.platformApi}, build-tools ${sdk.buildToolsVersion}`
+      : "missing, needed for Android: install it with Android Studio, then set ANDROID_HOME"),
+    tool("android_ndk", ndk.available, ndk.available
+      ? ndk.root ?? ndk.cc ?? ""
+      : `missing, needed for Android: ${ndk.missing.join(", ")}`),
+    tool("java", java?.exitCode === 0, java?.exitCode === 0
+      ? (java.stdout + java.stderr).trim()
+      : "missing, needed for Android: install JDK 17 or newer"),
+  ];
+}
+
 async function doctor(json: boolean): Promise<number> {
+  const finish = (name: string | null, checks: readonly DoctorCheck[]): number => {
+    const result = { ok: checks.every((check) => check.ok || check.optional), project: name, checks };
+    if (json) output(result, true);
+    else console.log(checksText(checks));
+    return result.ok ? 0 : 1;
+  };
+  if (project === null && !inCheckout) return finish(null, await machineChecks(28));
+
   const modules = await loadModuleSchemas();
-  // Keeping documentation out of the tree is this repository's rule, not one for every app.
   const blockedFiles = root === toolRoot ? forbiddenTrackedFiles(await trackedFiles()) : [];
   let toolchainPinOk = false;
   try {
@@ -107,40 +159,18 @@ async function doctor(json: boolean): Promise<number> {
   const generated = modules.every((module) => Object.values(generateArtifacts(module)).every((content) => content.length > 0));
   const iosHost = await validateIosHost(root);
   const androidHost = await validateAndroidHost(root);
-  const androidToolchain = await probeAndroidToolchain(androidHost.config.minSdk);
-  const checks = [
+  return finish(root === toolRoot ? "blood-mobile" : await projectName(), [
     { name: "manifest", ok: await isFile(join(root, "blood.mobile.toml")) },
     { name: "blood_package", ok: await isFile(join(root, "package.blood")) && await isFile(join(root, "package.lock")) },
     { name: "toolchain_pin", ok: toolchainPinOk },
-    { name: "module_schemas", ok: modules.length > 0 || root !== toolRoot, count: modules.length },
+    { name: "module_schemas", ok: modules.length > 0 || root !== toolRoot, detail: `${modules.length}` },
     { name: "codegen", ok: generated },
     { name: "ios_host", ok: iosHost.ok, errors: iosHost.errors },
     { name: "android_host", ok: androidHost.ok, errors: androidHost.errors },
-    {
-      name: "android_sdk",
-      ok: androidToolchain.sdk.available,
-      detail: androidToolchain.sdk.available
-        ? `platform=android-${androidToolchain.sdk.platformApi}, build_tools=${androidToolchain.sdk.buildToolsVersion}`
-        : "optional unless building Android host",
-    },
-    {
-      name: "android_ndk",
-      ok: androidToolchain.ndk.available,
-      detail: androidToolchain.ndk.available
-        ? `source=${androidToolchain.ndk.source}, cc=${androidToolchain.ndk.cc}`
-        : `missing: ${androidToolchain.ndk.missing.join(", ")}`,
-    },
-    { name: "blood_compiler", ok: bloodCompiler() !== undefined, detail: "optional during bootstrap" },
-    { name: "repository_hygiene", ok: blockedFiles.length === 0, blocked_files: blockedFiles },
-  ];
-  const optionalChecks = new Set(["blood_compiler", "android_sdk", "android_ndk"]);
-  const result = {
-    ok: checks.every((check) => check.ok || optionalChecks.has(check.name)),
-    project: root === toolRoot ? "blood-mobile" : await projectName(),
-    checks,
-  };
-  output(result, json);
-  return result.ok ? 0 : 1;
+    // Keeping documentation out of the tree is this repository's rule, not one for every app.
+    ...(root === toolRoot ? [{ name: "repository_hygiene", ok: blockedFiles.length === 0, errors: blockedFiles }] : []),
+    ...(await machineChecks(androidHost.config.minSdk)),
+  ]);
 }
 
 async function inspect(json: boolean): Promise<number> {
@@ -192,14 +222,33 @@ async function init(args: readonly string[], json: boolean): Promise<number> {
   const outputArg = optionValue(args, "--out", ".");
   const nameArg = args.includes("--name") ? optionValue(args, "--name", "") : undefined;
   try {
-    const result = await scaffoldProject({ root: toolRoot, output: resolve(outputArg), ...(nameArg === undefined ? {} : { name: nameArg }) });
-    output(result, json);
+    const result = await scaffoldProject({
+      root: toolRoot,
+      output: resolve(outputArg),
+      version: await version(),
+      ...(nameArg === undefined ? {} : { name: nameArg }),
+    });
+    const blood = await compilerStatus(result.path);
+    if (json) output(result, true);
+    else console.log(initText(result, blood.ok ? null : bloodInstallCommand(blood.wanted)));
     return 0;
   } catch (error) {
     if (!(error instanceof InitError)) throw error;
-    const failure = { ok: false, command: "init", code: error.code, message: error.message };
-    if (json) output(failure, true);
-    else console.error(`error[${error.code}]: ${error.message}`);
+    output({ ok: false, command: "init", code: error.code, message: error.message }, json);
+    return 2;
+  }
+}
+
+async function upgrade(args: readonly string[], json: boolean): Promise<number> {
+  try {
+    if (root === toolRoot) throw new UpgradeError("E_UPGRADE_PROJECT", "This is the framework itself. Run bm upgrade inside an app.");
+    const result = await upgradeProject({ toolRoot, root, version: await version(), dryRun: args.includes("--dry-run") });
+    if (json) output(result, true);
+    else console.log(upgradeText(result));
+    return 0;
+  } catch (error) {
+    if (!(error instanceof UpgradeError)) throw error;
+    output({ ok: false, command: "upgrade", code: error.code, message: error.message }, json);
     return 2;
   }
 }
@@ -211,8 +260,7 @@ async function codegen(args: readonly string[], json: boolean): Promise<number> 
     schema = await loadModuleSchema(modulePath);
   } catch (error) {
     const failure = { ok: false, command: "codegen", code: "E_MODULE_SCHEMA", message: `Cannot load module schema ${modulePath}: ${error instanceof Error ? error.message : String(error)}` };
-    if (json) output(failure, true);
-    else console.error(`error[E_MODULE_SCHEMA]: ${failure.message}`);
+    output(failure, json);
     return 2;
   }
   const artifacts = generateArtifacts(schema);
@@ -357,22 +405,20 @@ async function releaseCheck(args: readonly string[], json: boolean): Promise<num
     manifest_path: manifestPath,
     ...(dryRun || manifestPath !== null ? { manifest } : {}),
   };
-  output(result, json);
+  if (json) output(result, true);
+  else console.log(checksText(checks));
   return result.ok ? 0 : 1;
 }
 
 async function dev(args: readonly string[], json: boolean): Promise<number> {
   const fail = (code: string, message: string): number => {
-    if (json) output({ ok: false, command: "dev", code, message }, true);
-    else console.error(`error[${code}]: ${message}`);
+    output({ ok: false, command: "dev", code, message }, json);
     return 2;
   };
   const platform = optionValue(args, "--platform", "");
   if (platform !== "ios" && platform !== "android") return fail("E_USAGE", "bm dev needs --platform ios or --platform android");
-  const compiler = bloodCompiler();
-  if (compiler === undefined || !(await isFile(compiler))) {
-    return fail("E_COMPILER_UNAVAILABLE", "Blood compiler not found. Install the pinned toolchain or set BLOOD_BIN.");
-  }
+  const compiler = await findBlood();
+  if (compiler === null) return fail("E_COMPILER_UNAVAILABLE", await missingBlood(root));
   // With --json, one event per line so tools can follow along.
   const report = (event: DevEvent): void => {
     if (json) console.log(JSON.stringify(event));
@@ -396,8 +442,10 @@ async function dev(args: readonly string[], json: boolean): Promise<number> {
 
 async function showGuide(args: string[], json: boolean): Promise<number> {
   const asked = optionValue(args, "--topic", "");
-  const topics = await guideTopics(root);
-  const text = await guide(root, asked === "" ? "basics" : asked);
+  // Outside an app, the framework files this CLI came with say the same things.
+  const source = project ?? toolRoot;
+  const topics = await guideTopics(source);
+  const text = await guide(source, asked === "" ? "basics" : asked);
   if (text === null) throw new UsageError("E_USAGE", `No guide called ${asked}. Topics: ${topics.map(({ name }) => name).join(", ")}`, "guide");
   if (json) {
     output({ ok: true, command: "guide", topic: asked === "" ? "basics" : asked, text, ...(asked === "" ? { topics } : {}) }, true);
@@ -420,9 +468,8 @@ async function main(): Promise<number> {
   try {
     const invocation = parseInvocation(argv);
     if (invocation.kind === "version") {
-      const manifest = (await readJson(join(import.meta.dirname, "../package.json"))) as { version: string };
-      if (json) output({ ok: true, command: "version", version: manifest.version }, true);
-      else console.log(manifest.version);
+      if (json) output({ ok: true, command: "version", version: await version() }, true);
+      else console.log(await version());
       return 0;
     }
     if (invocation.kind === "help") return help(invocation.command, json);
@@ -431,6 +478,10 @@ async function main(): Promise<number> {
     const benchCtx = { root, toolRoot, optionValue, output };
     if (invocation.command === "doctor") return doctor(json);
     if (invocation.command === "init") return init(args, json);
+    if (NEEDS_PROJECT.has(invocation.command) && project === null && !inCheckout) {
+      throw new UsageError("E_NO_PROJECT", "There's no app here. Go into an app's folder, or make one with bm init my-app.", invocation.command);
+    }
+    if (invocation.command === "upgrade") return upgrade(args, json);
     if (invocation.command === "guide") return showGuide(args, json);
     if (invocation.command === "inspect") return inspect(json);
     if (invocation.command === "codegen") return codegen(args, json);
@@ -442,8 +493,7 @@ async function main(): Promise<number> {
   } catch (error) {
     if (error instanceof UsageError) {
       const failure = { ok: false, ...(error.command === null ? {} : { command: error.command }), code: error.code, message: error.message };
-      if (json) output(failure, true);
-      else console.error(`error[${error.code}]: ${error.message}`);
+      output(failure, json);
       return 2;
     }
     throw error;

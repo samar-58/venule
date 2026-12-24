@@ -1,0 +1,117 @@
+/**
+ * Moves an app to the framework this CLI ships. Files the framework wrote and nobody edited are replaced.
+ * An edited file is never overwritten: when the framework's version changed too, the new one is put
+ * beside it in build/upgrade/ to merge by hand.
+ */
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import { renderTemplates } from "./init.ts";
+import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
+import { isAppFile, readRecord, RECORD, recordOf, sha256 } from "./record.ts";
+import { isFile, readText, writeText } from "./sys.ts";
+
+export const MERGE_FOLDER = "build/upgrade";
+
+export class UpgradeError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+    this.name = "UpgradeError";
+  }
+}
+
+export interface UpgradeOptions {
+  /** Where the new framework files come from. */
+  readonly toolRoot: string;
+  /** The app. */
+  readonly root: string;
+  /** This CLI's version. */
+  readonly version: string;
+  readonly dryRun: boolean;
+}
+
+export interface UpgradeResult {
+  readonly ok: true;
+  readonly command: "upgrade";
+  readonly project: string;
+  /** Null for an app from before `framework.lock`. */
+  readonly from: string | null;
+  readonly to: string;
+  readonly dry_run: boolean;
+  readonly added: readonly string[];
+  readonly updated: readonly string[];
+  readonly removed: readonly string[];
+  /** Edited or deleted in the app, and changed in the framework too. */
+  readonly merge: readonly string[];
+}
+
+/** Negative when `a` is older. Pre-release parts are ignored. */
+function compareVersions(a: string, b: string): number {
+  const parts = (version: string) => (version.split("-")[0] ?? "").split(".").map(Number);
+  const [left, right] = [parts(a), parts(b)];
+  return [0, 1, 2].map((i) => (left[i] ?? 0) - (right[i] ?? 0)).find((difference) => difference !== 0) ?? 0;
+}
+
+const TOOLCHAIN = /^(\s*toolchain:\s*)"[^"]*"/m;
+
+/** Apps edit package.blood to add packages. Everything they rely on stays, and only the compiler version moves. */
+function mergePackage(current: string, next: string): { readonly content: string; readonly complete: boolean } {
+  const [app, framework] = [parseBloodPackage(current), parseBloodPackage(next)];
+  return {
+    content: current.replace(TOOLCHAIN, `$1"${framework.toolchain}"`),
+    complete:
+      framework.ffiSymbols.every((symbol) => app.ffiSymbols.includes(symbol)) &&
+      framework.deps.every((dep) => app.deps.includes(dep)),
+  };
+}
+
+export async function upgradeProject({ toolRoot, root, version, dryRun }: UpgradeOptions): Promise<UpgradeResult> {
+  const { name } = parseMobileManifest(await readText(join(root, "blood.mobile.toml"))).app;
+  const record = await readRecord(root);
+  if (record !== null && compareVersions(version, record.version) < 0) {
+    throw new UpgradeError("E_UPGRADE_OLDER", `This app is on ${record.version} and this is ${version}. Run the newest one: npx venule@latest upgrade`);
+  }
+
+  const templates = (await renderTemplates(toolRoot, name)).filter(({ path }) => !isAppFile(path));
+  const writes: Array<{ readonly path: string; readonly content: string }> = [];
+  const [added, updated, removed, merge]: [string[], string[], string[], string[]] = [[], [], [], []];
+
+  for (const { path, content } of templates) {
+    const written = record?.files[path];
+    const file = join(root, path);
+    const current = (await isFile(file)) ? await readText(file) : null;
+    if (current === content) continue;
+    if (current === null && written === undefined) {
+      added.push(path);
+      writes.push({ path, content });
+    } else if (current !== null && sha256(current) === written) {
+      updated.push(path);
+      writes.push({ path, content });
+    } else if (sha256(content) !== written) {
+      const merged = path === "package.blood" && current !== null ? mergePackage(current, content) : null;
+      if (merged !== null && merged.content !== current) {
+        updated.push(path);
+        writes.push({ path, content: merged.content });
+      }
+      if (merged?.complete) continue;
+      merge.push(path);
+      writes.push({ path: `${MERGE_FOLDER}/${path}`, content });
+    }
+  }
+
+  const shipped = new Set(templates.map(({ path }) => path));
+  for (const [path, hash] of Object.entries(record?.files ?? {})) {
+    if (shipped.has(path) || !(await isFile(join(root, path)))) continue;
+    if (sha256(await readText(join(root, path))) === hash) removed.push(path);
+  }
+
+  if (!dryRun) {
+    // The record goes last, so an upgrade that was cut short can simply be run again.
+    for (const { path, content } of writes) await writeText(join(root, path), content);
+    for (const path of removed) await rm(join(root, path));
+    await writeText(join(root, RECORD), recordOf(version, templates));
+  }
+  return { ok: true, command: "upgrade", project: name, from: record?.version ?? null, to: version, dry_run: dryRun, added, updated, removed, merge };
+}

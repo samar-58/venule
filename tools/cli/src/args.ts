@@ -31,6 +31,11 @@ export const COMMANDS = [
     ],
   },
   {
+    name: "upgrade",
+    summary: "Move an app to this version of the framework, keeping your changes",
+    options: [{ name: "--dry-run", summary: "Show what would change without changing it" }],
+  },
+  {
     name: "guide",
     summary: "Explain how to write an app, one topic at a time",
     options: [{ name: "--topic", value: "name", summary: "Topic to show, also as `bm guide <topic>` (default: basics and the list)" }],

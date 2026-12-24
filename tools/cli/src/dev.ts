@@ -20,6 +20,7 @@ import {
   signApk,
   stageAndroidCdylibPackage,
 } from "./android.ts";
+import { fetchPackages } from "./blood.ts";
 import { parseAdbDevices, parseSimctlIosDevices, selectAndroidTarget, selectIosSimulator, spawnCommandRunner } from "./capture.ts";
 import { parseBloodPackage } from "./manifest.ts";
 import { readText, run, writeText } from "./sys.ts";
@@ -170,6 +171,7 @@ async function androidSession(options: DevOptions): Promise<DevSession> {
 
 /** Runs until `signal` aborts. Throws if the first build or launch fails. */
 export async function runDev(options: DevOptions): Promise<void> {
+  await fetchPackages(options.root, options.compiler);
   const session = options.platform === "ios" ? await iosSession(options) : await androidSession(options);
   let build = 1;
   let started = performance.now();
