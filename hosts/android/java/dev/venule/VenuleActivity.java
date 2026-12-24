@@ -48,11 +48,13 @@ public final class VenuleActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle saved) {
+        // The old activity of an app opened again at once is only destroyed later, and must then leave this one's alone.
+        if (current != null) endApp();
         current = this;
-        if (saved == null) receive(getIntent());
         Window window = getWindow();
         window.requestFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(saved); // Loads the app.
+        if (saved == null) receive(getIntent()); // Now that an app closed just before no longer listens.
         // NativeActivity draws on the window itself, where Android then can't show views such as text fields.
         // Blood draws on a view of its own instead, behind all others.
         // The manifest turns off hardwareAccelerated, which is only about those views: it would start a second
@@ -97,11 +99,15 @@ public final class VenuleActivity extends NativeActivity {
         super.onDestroy();
         if (current == this) {
             current = null;
-            Typing.forget();
+            endApp();
         }
-        if (isFinishing()) dev.venule.services.Database.closeAll();
         for (int i = 0; i < results.size(); i++) results.valueAt(i).done(RESULT_CANCELED, null);
         for (int i = 0; i < permissions.size(); i++) permissions.valueAt(i).done();
+    }
+
+    private static void endApp() {
+        Typing.forget();
+        dev.venule.services.Database.closeAll();
     }
 
     /** The elements on screen changed. Called from C while a screen reader or test tool is on. */

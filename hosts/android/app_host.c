@@ -879,10 +879,16 @@ static void on_window_focus_changed(ANativeActivity *activity, int focused) {
     redraw_if_insets_changed(activity);
 }
 
+/// The app is closing, or was closed and opened again before Android destroyed its old activity.
+static void end_app(void) {
+    phone_close(g_handle);
+    stop_typing();
+    g_handle = 0u; // Answers still to come must not reach the next app, which numbers its requests from 1 again.
+}
+
 static void on_destroy(ANativeActivity *activity) {
     if (activity == g_activity) {
-        phone_close(g_handle);
-        stop_typing();
+        end_app();
         g_activity = NULL;
         g_window = NULL;
     }
@@ -909,12 +915,11 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     free(stored);
     if (activity->instance == NULL) return; // The host logged why it could not start.
 
-    if (g_activity != NULL) stop_typing(); // The previous activity is still being torn down.
+    if (g_activity != NULL) end_app(); // The previous activity is still being torn down.
     g_activity = activity;
     g_window = NULL;
     g_insets_px = (Edges){ 0 };
     g_insets_handle = 0u;
-    g_handle = 0u;
     g_handles_back = false;
     g_failed = false;
     g_light = false;
