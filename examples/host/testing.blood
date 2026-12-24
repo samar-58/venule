@@ -81,6 +81,8 @@ pub fn TestPhone.set_text_size<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone +
 pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
     let queued: Vec<Request> = MobileApp.requests(mut t.app)
     t.requests.append_move(move queued)
+    // After a message `ui` has drawn the app by itself, at the usual size.
+    if allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) != 1.0 { t.scene.invalidate() }
     let moved: Vec<Scrolled> = []
     for _i in 0u64..8u64 {
         t.touch.place(mut t.scene)

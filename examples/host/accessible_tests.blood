@@ -130,3 +130,48 @@ test "a sheet with more large text than fits can be scrolled" {
     assert range.most > 0.0
     assert opened_on(700.0, 1.0, Page { sheet: venule.Sheet<bool> { route: .Some(true) } }).shows("Line 11")
 }
+
+test "text stays larger after a tap, on the test phone and in the real host" {
+    let phone = opened(3.0, Page {})
+    let tall = height(phone, "Plain")
+    assert phone.tap("Alerts")
+    assert phone.app.tabs.selected == 2u64
+    assert height(phone, "Plain") == tall
+
+    provide { ui.WindowHost, Quiet } {
+        let none: Vec<u8> = []
+        let handle = venule.open_app<Page, Msg>(Page {})
+        let events = [
+            ui.engine.HostEvent { kind: venule.EV_APPEARANCE, mods: 0u32, a: 0, b: 300, t_ns: 1u64 }
+            ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 390 * 16, b: 1400 * 16, t_ns: 2u64 }
+        ]
+        for ev in events { let _ = venule.step_app<Page, Msg>(handle, ev, true, none.view_of()) }
+        let before = size_in(handle)
+        assert before > 0.0
+        for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] { // On the third tab.
+            let _ = venule.step_app<Page, Msg>(handle, ui.engine.HostEvent { kind, mods: 0u32, a: 240 * 16, b: 1375 * 16, t_ns: 3u64 }, true, none.view_of())
+        }
+        assert std.hot.try_with_box_mut<venule.Running<Page, Msg>, u64>(handle, { r => r.root.app.tabs.selected }) == .Some(2u64)
+        assert size_in(handle) == before
+        let usual = ui.engine.HostEvent { kind: venule.EV_APPEARANCE, mods: 0u32, a: 0, b: 100, t_ns: 4u64 }
+        let _ = venule.step_app<Page, Msg>(handle, usual, true, none.view_of())
+        assert std.f32.abs(size_in(handle) * 3.0 - before) < 0.01
+        assert venule.close_app<Page, Msg>(handle)
+    }
+}
+
+layer Quiet: venule.Requests { fn start(_handle: u64, _request: venule.Request) {} }
+
+/// The size of the text "Plain" in a running app.
+fn size_in(handle: u64) -> f32 {
+    std.hot.try_with_box_mut<venule.Running<Page, Msg>, f32>(handle, { r => plain_size(r.surface.window) }) ?? 0.0
+}
+
+fn plain_size(w: ui.Scene<Msg>) -> f32 {
+    let d = w.slab.v.decl
+    for i in 0u64..d.len() {
+        let at = d.text_at[i].to_u64()
+        if d.text_len[i] == 5u32 && std.text.from_utf8_lossy(d.bytes.view_of()[at..at + 5u64]) == "Plain" { return d.font[i].effective_pt() }
+    }
+    0.0
+}
