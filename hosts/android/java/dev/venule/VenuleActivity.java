@@ -17,6 +17,7 @@ import android.view.Window;
 import android.view.WindowInsetsController;
 import android.window.SplashScreenView;
 import dev.venule.services.Crashes;
+import dev.venule.services.Embeds;
 import dev.venule.services.Typing;
 import java.io.File;
 import java.io.IOException;
@@ -93,8 +94,16 @@ public final class VenuleActivity extends NativeActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        Embeds.onScreen(true);
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
+        if (current != this) return; // The app was already opened again.
+        Embeds.onScreen(false);
         for (Lifecycle listener : new ArrayList<>(lifecycle)) listener.onBackground();
     }
 

@@ -160,6 +160,14 @@ public final class Embeds {
         }
     }
 
+    /** Pages would go on playing and working after the app has left the screen. */
+    public static void onScreen(boolean on) {
+        for (Frame frame : open.values()) {
+            if (!(frame.content instanceof WebView)) continue;
+            if (on) ((WebView) frame.content).onResume(); else ((WebView) frame.content).onPause();
+        }
+    }
+
     // ---- Web pages ----
 
     private static final class Bridge {
