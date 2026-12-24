@@ -15,6 +15,7 @@ import { InitError, scaffoldProject } from "./init.ts";
 import { undeclaredFeatures } from "./declare.ts";
 import { addLibrary, addText } from "./libraries.ts";
 import { loadIosHostConfig, parseMobileManifest, parseToolchainManifest } from "./manifest.ts";
+import { runPublishCommand } from "./publish.ts";
 import { createReleaseManifest, validateIosHost, writeReleaseManifest } from "./release.ts";
 import { checksText, initText, resultText, upgradeText } from "./report.ts";
 import { createAndroidKeystore, inspectAndroidKeystore, inspectIosProfile, storeReadinessChecks } from "./signing.ts";
@@ -560,6 +561,7 @@ async function main(): Promise<number> {
     if (invocation.command === "dev") return dev(args, json);
     if (invocation.command === "bench") return runBenchCommand(benchCtx, args, json);
     if (invocation.command === "signing") return signing(args, json);
+    if (invocation.command === "publish") return runPublishCommand({ root, output }, args, json);
     if (invocation.command === "release") return releaseCheck(args, json);
   } catch (error) {
     if (error instanceof UsageError) {

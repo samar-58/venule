@@ -156,6 +156,33 @@ export const COMMANDS = [
     ],
   },
   {
+    name: "publish",
+    summary: "Send a release build to TestFlight or a Google Play test track",
+    options: [
+      { name: "--to", value: "where", choices: ["ios", "android", "setup"], summary: "Also as `venule publish ios`. setup explains the first time, and checks the files it is given" },
+      { name: "--dry-run", summary: "Check everything, and ask the store, without sending anything" },
+      { name: "--yes", summary: "Send without asking, for build machines" },
+      { name: "--bump", summary: "Only set the next number the store has free in venule.toml, for the build after it" },
+      { name: "--file", value: "path", summary: "The AAB or IPA to send (default: the release build under build/)" },
+      { name: "--notes", value: "text", summary: "What's new: the text, a file, or a folder with a file for each language, such as en-US.txt" },
+      { name: "--uploaded", value: "number", summary: "Send no file, use the build with this number that the store already has" },
+      { name: "--track", value: "name", summary: "Android only: internal, closed, open, production, or a closed track's own name (default: internal)" },
+      { name: "--rollout", value: "percent", summary: "Android only: how many people get a production release, such as 10" },
+      { name: "--draft", summary: "Android only: leave the release as a draft in Play Console" },
+      { name: "--cancel-review", summary: "Android only: withdraw changes Google is reviewing, and send them again with this" },
+      { name: "--symbols", value: "path", summary: "Android only: native debug symbols (default: the zip beside the AAB)" },
+      { name: "--mapping", value: "path", summary: "Android only: mapping.txt of shrunk Java code" },
+      { name: "--service-account", value: "path", summary: "Android only: Google's JSON key file (or $VENULE_PLAY_SERVICE_ACCOUNT, a path or the JSON itself)" },
+      { name: "--group", value: "name", summary: "iOS only: TestFlight group that gets the build" },
+      { name: "--no-wait", summary: "iOS only: don't wait until Apple has checked the build" },
+      { name: "--exempt-encryption", summary: "iOS only: you state that the app uses no encryption, or only exempt kinds such as HTTPS" },
+      { name: "--api-key", value: "path", summary: "iOS only: App Store Connect .p8 key file (or $VENULE_APPSTORE_KEY, a path or the key itself)" },
+      { name: "--key-id", value: "id", summary: "iOS only: the key's ID, if the file was renamed (or $VENULE_APPSTORE_KEY_ID)" },
+      { name: "--issuer", value: "id", summary: "iOS only: the issuer ID of a team key (or $VENULE_APPSTORE_ISSUER_ID)" },
+      { name: "--ci", summary: "With setup: print an example for GitHub Actions" },
+    ],
+  },
+  {
     name: "release",
     summary: "Check release metadata and artifact reproducibility",
     options: [
@@ -211,7 +238,7 @@ function parseOptions(spec: CommandSpec & { readonly name: CommandName }, args: 
     const arg = args[index] ?? "";
     if (!arg.startsWith("-")) {
       // `venule init my-app` and `venule guide http` are shorthands. Other commands take options only.
-      const shorthand = spec.name === "init" ? "--out" : spec.name === "guide" ? "--topic" : spec.name === "add" ? "--from" : undefined;
+      const shorthand = { init: "--out", guide: "--topic", add: "--from", publish: "--to" }[spec.name as string];
       if (shorthand !== undefined && !values.has(shorthand)) {
         values.set(shorthand, arg);
         continue;
