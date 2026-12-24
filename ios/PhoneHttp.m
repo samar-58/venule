@@ -65,6 +65,8 @@ static NSString *reasonFor(NSError *error) {
     fetch.body = [NSMutableData data];
     fetch.limit = strtoull([call arg:3].UTF8String, NULL, 10);
     NSURLSessionDataTask *task = [_session dataTaskWithRequest:request];
+    __weak NSURLSessionDataTask *weakTask = task;
+    call.onCancel = ^{ [weakTask cancel]; };
     [_queue addOperationWithBlock:^{
         self->_fetches[@(task.taskIdentifier)] = fetch;
         [task resume];
