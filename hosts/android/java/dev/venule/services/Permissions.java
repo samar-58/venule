@@ -49,12 +49,15 @@ public final class Permissions {
         String permission = call.arg(0);
         String[] names = names(permission);
         if (names == null) { call.fail("unknown permission"); return; }
-        if (names.length == 0 || granted(activity, permission)) {
-            call.reply(describe(activity, permission));
-            return;
-        }
+        ask(activity, permission, () -> call.reply(describe(activity, permission)));
+    }
+
+    /** Asks, unless it is granted already. {@code done} runs once there is an answer; check what was granted then. */
+    static void ask(VenuleActivity activity, String permission, VenuleActivity.Permissions done) {
+        String[] names = names(permission);
+        if (names.length == 0 || granted(activity, permission)) { done.done(); return; }
         asked(activity).edit().putBoolean(permission, true).apply();
-        activity.askFor(names, () -> call.reply(describe(activity, permission)));
+        activity.askFor(names, done);
     }
 
     public static void openSettings(Call call) {

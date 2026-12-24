@@ -52,12 +52,17 @@ public final class Files {
         if (!validName(name)) return null;
         File direct = new File(filesDir(context), name);
         if (direct.isFile()) return direct;
-        byte[] utf8 = name.getBytes(StandardCharsets.UTF_8);
+        File stored = storageFile(context, name);
+        return stored != null && stored.isFile() ? stored : null;
+    }
+
+    /** Where storage.blood keeps what is stored under {@code key}, or null for a key that is too long. */
+    static File storageFile(Context context, String key) {
+        byte[] utf8 = key.getBytes(StandardCharsets.UTF_8);
         if (utf8.length > 120) return null;
         StringBuilder hex = new StringBuilder(1 + utf8.length * 2).append('k');
         for (byte b : utf8) hex.append(String.format("%02x", b & 0xFF));
-        File stored = new File(new File(context.getFilesDir(), "venule-store"), hex.toString());
-        return stored.isFile() ? stored : null;
+        return new File(new File(context.getFilesDir(), "venule-store"), hex.toString());
     }
 
     public static void pick(Call call) {

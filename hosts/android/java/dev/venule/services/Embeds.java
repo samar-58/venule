@@ -97,6 +97,7 @@ public final class Embeds {
 
         void close() {
             if (added) windows.removeViewImmediate(this);
+            added = false; // Two things may close it.
             if (content instanceof WebView) ((WebView) content).destroy();
             if (content instanceof Controls) ((Controls) content).video.stopPlayback();
         }
@@ -125,17 +126,23 @@ public final class Embeds {
         }
     }
 
-    private static void show(Call call, View content) {
+    /**
+     * Shows {@code content} where the app draws the {@code v.surface} numbered by the call's first argument, until
+     * the call is cancelled. A caller with more to stop then sets another {@code onCancel}, which runs the result.
+     */
+    static Runnable show(Call call, View content) {
         int slot = (int) call.number(0);
         Frame old = open.remove(slot);
         if (old != null) old.close();
         Frame frame = new Frame(VenuleActivity.current(), content);
         open.put(slot, frame);
-        call.onCancel(() -> {
+        Runnable close = () -> {
             if (open.get(slot) == frame) open.remove(slot);
             frame.close();
-        });
+        };
+        call.onCancel(close);
         placeAll();
+        return close;
     }
 
     public static void place(Call call) {
@@ -251,6 +258,13 @@ public final class Embeds {
         });
         video.setOnCompletionListener(player -> { call.send("ended"); controls.show(); });
         video.setOnErrorListener((player, what, extra) -> { call.send("failed", "can't play this video"); return true; });
+        if (call.arg(1).startsWith("stored:")) {
+            File file = Files.storedFile(activity, call.arg(1).substring("stored:".length()));
+            if (file == null) { call.fail("missing"); return; }
+            show(call, controls);
+            video.setVideoPath(file.getPath());
+            return;
+        }
         show(call, controls);
         if (!call.arg(1).startsWith("asset:")) {
             video.setVideoURI(Uri.parse(call.arg(1)));
