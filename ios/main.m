@@ -11,14 +11,24 @@
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     (void)session;
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
-    NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
-        inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];
-    self.window.rootViewController =
-        [[VenuleViewController alloc] initWithSnapshotURL:[support URLByAppendingPathComponent:@"venule-state"]];
+    // There is one app, however often iOS takes its window away in the background and makes a new one. Its sound,
+    // location and sockets go on meanwhile, and belong to it.
+    static VenuleViewController *controller;
+    if (!controller) {
+        NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
+            inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];
+        controller = [[VenuleViewController alloc] initWithSnapshotURL:[support URLByAppendingPathComponent:@"venule-state"]];
+    }
+    self.window.rootViewController = controller;
     [self.window makeKeyAndVisible];
     // The link that opened the app comes here, and later ones to the methods below.
     [self scene:scene openURLContexts:options.URLContexts];
     for (NSUserActivity *activity in options.userActivities) [self scene:scene continueUserActivity:activity];
+}
+- (void)sceneDidDisconnect:(UIScene *)scene {
+    (void)scene;
+    self.window.rootViewController = nil;
+    self.window = nil;
 }
 - (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)contexts {
     (void)scene;
