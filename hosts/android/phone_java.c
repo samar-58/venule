@@ -124,11 +124,16 @@ static void native_typing_area(JNIEnv *env, jclass type, jint left, jint top, ji
     g_screen.typing_area(left, top, right, bottom);
 }
 
-static void native_typed(JNIEnv *env, jclass type, jbyteArray text) {
+static void native_give_up_touch(JNIEnv *env, jclass type) {
+    (void)env; (void)type;
+    g_screen.give_up_touch();
+}
+
+static void native_typed(JNIEnv *env, jclass type, jbyteArray text, jint caret_top, jint caret_bottom, jint height) {
     (void)type;
     size_t length = 0u;
     uint8_t *bytes = jni_copy_bytes(env, text, &length);
-    g_screen.typed(bytes, bytes != NULL ? length : 0u);
+    g_screen.typed(bytes, bytes != NULL ? length : 0u, caret_top, caret_bottom, height);
 }
 
 static void native_typed_return(JNIEnv *env, jclass type) {
@@ -163,7 +168,8 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
         { "back", "()Z", (void *)native_back },
         { "insetsChanged", "()V", (void *)native_insets_changed },
         { "typingArea", "(IIII)V", (void *)native_typing_area },
-        { "typed", "([B)V", (void *)native_typed },
+        { "giveUpTouch", "()V", (void *)native_give_up_touch },
+        { "typed", "([BIII)V", (void *)native_typed },
         { "typedReturn", "()V", (void *)native_typed_return },
     };
     if (native != NULL && (*env)->RegisterNatives(env, native, k_methods, sizeof(k_methods) / sizeof(*k_methods)) == JNI_OK) {

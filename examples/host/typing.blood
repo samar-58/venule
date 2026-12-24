@@ -5,16 +5,25 @@
 ///     // in on:
 ///     .Email { change } => { let _ = s.email.apply_change(change) }
 ///
-/// `v.text_field` gives a field for ordinary sentences.
+/// `v.text_field` gives a field for ordinary sentences. For more than one line, `text_area` keeps its text
+/// in a plain `str`, and grows with it:
 ///
-/// Implemented in ios/PhoneTyping.m (UITextField) and services/Typing.java (EditText).
+///     venule.text_area(mut v, "note", "Write something", s.note, venule.Area {}, note_changed)
+///     // in on:
+///     .Note { text } => { s.note = text.clone() }
+///
+/// Implemented in ios/PhoneTyping.m (UITextField, UITextView) and services/Typing.java (EditText).
 ///
 /// Wire format:
 /// - `typing.place`: sent by the host, not by apps, with id 0.
 ///   args = [label, value, "true" when the phone must show `value`, caret in bytes, the field's id]
 ///   body = f32 x, y, w, h of the text, the same for its visible part, text size, then red, green, blue and
-///   alpha of the text and of the caret, and the alpha of the hint; u32 face, alignment, `InputKind`. No args means nothing is being typed in.
-/// - The phone sends `EV_EDIT` with the field's whole text after each change.
+///   alpha of the text and of the caret, and the alpha of the hint; u32 face, alignment, `InputKind`, 1 for a
+///   text area; f32 x, y of the tap that started the typing, from the corner of the text, or -1, -1.
+///   No args means nothing is being typed in.
+/// - The phone sends `EV_EDIT` with the field's whole text after each change. In a text area, a and b are the
+///   top and bottom of the caret from the top of the text, and mods is the text's height. It also sends it when
+///   the text needs more height than it was given.
 namespace venule
 
 /// What a field is for. It picks the keyboard, and what the phone offers to fill in or correct.
@@ -57,6 +66,8 @@ priv fn InputKind.number(kind: InputKind) -> u64 {
 const NOTE_KIND: u64 = 0xB1000000_1D4B1D00u64
 const NOTE_TYPING: u64 = 0xB1000000_7E417E00u64
 const NOTE_STYLE: u64 = 0xB1000000_57413E00u64
+const NOTE_AREA: u64 = 0xB1000000_A2EA0000u64
+const NOTE_TALL: u64 = 0xB1000000_7A110000u64
 
 priv fn note<Msg>(mut v: ui.View<Msg>, about: u64, kind: u64, value: u64) {
     v.decl.lists.push(ui.ListAt { first: about, end: kind, anchor: value, top: 0.0, sticky: .None, count: 0u64 })
@@ -84,9 +95,71 @@ pub fn text_field<Msg>(
     }
 }
 
+/// How a text area looks, and how tall it may get.
+@derive(Copy)
+pub struct Area {
+    w: ui.Sizing = .Fill
+    /// `.Hug` grows with the text. In an area that is too short for its text, the text scrolls while typing.
+    h: ui.Sizing = .Hug
+    min_h: f32 = 96.0
+    /// How tall it grows. 0 is as tall as the text.
+    max_h: f32 = 0.0
+    font: Option<ui.Font> = .None
+    style: ui.StyleId = ui.StyleId.none()
+}
+
+/// A text field of several lines, for notes and messages. Return starts a new line. `changed` makes the
+/// message for a change from the whole new text.
+pub fn text_area<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, value: str, area: Area, changed: |move str| -> Msg,
+) {
+    let id = v.scope_id().child(key).bits
+    note(mut v, id, NOTE_AREA, 1u64)
+    let bytes = std.bytes.of_str(value)
+    // Blood's own fields have one line, and drop line breaks from what is typed. So this one is made anew
+    // from the text each time, and changes are applied here.
+    let f = ui.TextField {
+        value: value.clone(), rev: std.hash.fnv1a_from(std.hash.FNV_BASIS, bytes.view_of())
+        selection: ui.FieldSelection { anchor: value.len, caret: value.len }
+    }
+    v.text_field(key, label, f, ui.FieldSpec { w: area.w, h: area.h, font: area.font, style: area.style }, |move change| changed(edited(value, change)))
+    if v.fields.len() == 0u64 || v.fields[v.fields.len() - 1u64].id.bits != id { return }
+    let last = v.fields.len() - 1u64
+    let node = v.fields[last].node
+    let least = area.min_h
+    if noted(v.decl.lists, id, NOTE_TALL) is .Some(points) {
+        let pad = v.decl.styles[v.decl.style[node.to_u64()].to_u64()].pad
+        let needed = points.to_f32() + (if pad.specified { pad.top + pad.bottom } else { ui.engine.FIELD_PAD_Y * 2.0 })
+        if area.max_h > 0.0 && needed > area.max_h { needed = area.max_h }
+        if needed > least { least = needed }
+    }
+    v.decl.min_h[node.to_u64()] = least
+    v.decl.max_h[node.to_u64()] = area.max_h
+    for mark in mut v.decl.marks { if mark.node == node { mark.multiline_field = true } }
+    // A line that takes no room is never too long, which would keep it from wrapping. Taps put the caret at
+    // the end; the phone knows better where they were.
+    v.fields[last].first_stop = v.field_stops.len().to_u32()
+    v.fields[last].stop_count = 1u32
+    v.field_stops.push(ui.authority.GlyphStop { byte: value.len, x: 0.0 })
+}
+
+/// `value` after a change to it.
+fn edited(value: str, change: ui.FieldChange) -> str {
+    let from = ui.doc.boundary(value, change.selection.start(), .Before)
+    let to = ui.doc.boundary(value, change.selection.end(), .After)
+    if from == to {
+        if change.operation is .Backspace && from > 0u64 { from = ui.doc.boundary(value, from - 1u64, .Before) }
+        if change.operation is .ForwardDelete && to < value.len { to = ui.doc.boundary(value, to + 1u64, .After) }
+    }
+    if change.operation is .Select | .Undo | .Redo { return value.clone() }
+    "${value[0u64..from]}${change.text}${value[to..value.len]}"
+}
+
 /// Says which field the phone is showing, before the app is drawn.
-pub fn note_typing<Msg>(mut v: ui.View<Msg>, typing: ui.Id) {
-    if !typing.is_none() { note(mut v, typing.bits, NOTE_TYPING, 1u64) }
+pub fn note_typing<Msg>(mut v: ui.View<Msg>, typing: Typing) {
+    if typing.field.is_none() { return }
+    note(mut v, typing.field.bits, NOTE_TYPING, 1u64)
+    if typing.taller { note(mut v, typing.field.bits, NOTE_TALL, std.f32.ceil(typing.height).to_u64()) }
 }
 
 /// Fades labels standing in for missing text, and hides Blood's text where the phone shows its own.
@@ -103,11 +176,12 @@ pub fn finish_fields<Msg>(mut v: ui.View<Msg>, typing: ui.Id, theme: ui.tokens.T
         let hidden = field == typing
         if !hidden && !empty { continue }
         if hidden { note(mut v, field.bits, NOTE_STYLE, slot.to_u64()) }
-        let color = if hidden { ui.Color.clear() } else { ink.with_alpha(ink.a * HINT) }
+        // A phone's text area has no hint of its own.
+        let color = if hidden && !(empty && noted(v.decl.lists, field.bits, NOTE_AREA) is .Some(_)) { ui.Color.clear() } else { ink.with_alpha(ink.a * HINT) }
         let changed = if hidden {
             // Blood tints a control with the focus. A phone's fields don't change.
             let fill = style.pressed_bg ?? style.bg ?? ui.Color.clear()
-            ui.Style { color: .Some(color), pressed_color: .Some(color), caret_ink: .Some(color), pressed_bg: .Some(fill), ..style }
+            ui.Style { color: .Some(color), pressed_color: .Some(color), caret_ink: .Some(ui.Color.clear()), pressed_bg: .Some(fill), ..style }
         } else { ui.Style { color: .Some(color), ..style } }
         v.decl.style[node.to_u64()] = v.decl.intern_style(ui.engine.NO_SLOT, changed)
     }
@@ -139,6 +213,16 @@ pub struct Typing {
     /// The field last brought into view, and how tall its list was then.
     seen: ui.Id = ui.Id.none()
     room: f32 = 0.0
+    /// Where a tap started the typing, on the screen.
+    tapped: Option<(f32, f32)> = .None
+    /// The top and bottom of the caret in a text area, from the top of its text.
+    caret: Option<(f32, f32)> = .None
+    /// How tall the phone draws the text of an area, and whether that is more than Blood would give it: not
+    /// all scripts break into the same lines.
+    height: f32 = 0.0
+    taller: bool = false
+    /// The caret may have left the visible part of the list.
+    moved: bool = false
     /// The list on its way there, and where it should end up.
     glide: Option<Glide> = .None
 }
@@ -151,17 +235,36 @@ pub fn typing_field<Msg>(w: ui.Scene<Msg>) -> ui.Id {
     ui.Id.none()
 }
 
-/// Follows the focus. Call it before each frame.
-pub fn Typing.follow<Msg>(mut t: Typing, mut w: ui.Scene<Msg>) {
+/// Follows the focus. Call it before each frame, with where the finger that moved it is.
+pub fn Typing.follow<Msg>(mut t: Typing, mut w: ui.Scene<Msg>, tapped: Option<(f32, f32)>) {
     let field = typing_field(w)
     if field == t.field { return }
     t.field = field
+    t.tapped = tapped
+    t.caret = .None
+    t.height = 0.0
+    t.taller = false
+    if tapped is .Some((_, y)) && noted(w.slab.v.decl.lists, field.bits, NOTE_AREA) is .Some(_) {
+        // An area can be taller than the room above the keyboard. The part that was tapped matters.
+        for f in w.slab.v.fields {
+            if f.id != field || f.node.to_u64() >= w.slab.shown.presented.len() { continue }
+            let line = y - w.slab.shown.presented[f.node.to_u64()].y
+            t.caret = .Some((line - AROUND, line + AROUND))
+        }
+    }
     t.placed = []
     w.invalidate()
 }
 
-/// Applies the text the phone's own field now holds.
-pub fn Typing.edited<A: ui.App<Msg>, Msg: std.Clone>(mut t: Typing, mut w: ui.Scene<Msg>, mut app: A, text: [u8]) {
+/// Applies the text the phone's own field now holds. In a text area, `caret` is where its caret is and
+/// `height` how tall the text is.
+pub fn Typing.edited<A: ui.App<Msg>, Msg: std.Clone>(
+    mut t: Typing, mut w: ui.Scene<Msg>, mut app: A, text: [u8], caret: Option<(f32, f32)>, height: f32,
+) {
+    if t.taller && height != t.height { w.invalidate() }
+    t.height = height
+    t.caret = caret
+    t.moved = caret is .Some(_)
     let found: Option<ui.engine.FieldBinding> = .None
     for field in w.slab.v.fields { if field.id == t.field { found = .Some(field) } }
     let .Some(field) = found else { return }
@@ -183,8 +286,9 @@ struct Glide { list: ui.Id, to: f32 }
 /// Points kept free above and below a field that is brought into view.
 const AROUND: f32 = 16.0
 
-/// Scrolls the list around the field so the keyboard doesn't cover it: when typing starts, and when the
-/// keyboard changes how much of the list is left. Between those it stays where a finger puts it.
+/// Scrolls the list around the field so the keyboard doesn't cover it: when typing starts, when the
+/// keyboard changes how much of the list is left, and when a text area grows past the end of it. Between
+/// those it stays where a finger puts it.
 /// Call it after each frame, with whether a finger is scrolling.
 pub fn Typing.reveal<Msg>(mut t: Typing, mut w: ui.Scene<Msg>, held: bool) {
     if t.field.is_none() || held { t.glide = .None }
@@ -198,17 +302,29 @@ pub fn Typing.reveal<Msg>(mut t: Typing, mut w: ui.Scene<Msg>, held: bool) {
     for field in w.slab.v.fields { if field.id == t.field { node = field.node } }
     let around = node
     while around != ui.NO_NODE && !(w.slab.v.decl.kind[around.to_u64()] is .Scroll) { around = w.slab.v.decl.parent[around.to_u64()] }
+    if !t.taller && t.height > 0.0 && node.to_u64() < w.slab.shown.presented.len() {
+        let most = w.slab.v.decl.max_h[node.to_u64()]
+        let pad = w.slab.v.decl.styles[w.slab.v.decl.style[node.to_u64()].to_u64()].pad
+        let room = w.slab.shown.presented[node.to_u64()].h - (if pad.specified { pad.top + pad.bottom } else { ui.engine.FIELD_PAD_Y * 2.0 })
+        if t.height > room + 4.0 && !(most > 0.0 && w.slab.shown.presented[node.to_u64()].h >= most) {
+            t.taller = true
+            w.invalidate()
+        }
+    }
     if around == ui.NO_NODE || node.to_u64() >= w.slab.shown.presented.len() { return }
     let list = w.slab.shown.presented[around.to_u64()]
-    if t.seen == t.field && t.room == list.h { return }
+    if t.seen == t.field && t.room == list.h && !t.moved { return }
     let id = w.slab.v.decl.id[around.to_u64()]
     let .Some(range) = w.scroll_range_for(id.bits) else { return } // Not on screen yet. Tries again next frame.
     t.seen = t.field
     t.room = list.h
+    t.moved = false
 
     let at = w.slab.shown.presented[node.to_u64()]
-    let above = at.y - AROUND - list.y
-    let below = at.y + at.h + AROUND - (list.y + list.h)
+    let (top, bottom): (f32, f32) = match t.caret { .Some(c) => c, .None => (0.0, at.h) }
+    if bottom > at.h { top -= bottom - at.h; bottom = at.h } // The text scrolls inside its area.
+    let above = at.y + top - AROUND - list.y
+    let below = at.y + bottom + AROUND - (list.y + list.h)
     let by = if below > 0.0 { if below < above { below } else { above } } else if above < 0.0 { above } else { return }
     t.go(mut w, Glide { list: id, to: ui.engine.clamp(w.eph.scroll_at(id, w.now_ns).x + by, range.most) })
 }
@@ -250,18 +366,22 @@ pub fn place_typing<Msg>(handle: u64, w: ui.Scene<Msg>, mut t: Typing, theme: ui
         let pad = style.pad
         let left = if pad.specified { pad.left } else { ui.engine.BUTTON_PAD_X }
         let right = if pad.specified { pad.right } else { ui.engine.BUTTON_PAD_X }
+        let area = noted(decl.lists, field.id.bits, NOTE_AREA) is .Some(_)
+        let top = if !area { 0.0 } else if pad.specified { pad.top } else { ui.engine.FIELD_PAD_Y }
+        let bottom = if !area { 0.0 } else if pad.specified { pad.bottom } else { ui.engine.FIELD_PAD_Y }
         let ink = field_ink(style, theme)
         let caret = style.caret_ink ?? ink
         let font = decl.font[node]
         let kind = noted(decl.lists, field.id.bits, NOTE_KIND) ?? 0u64
         let out = std.bytes.Bytes.new()
         for n in [
-            at.x + left, at.y, at.w - left - right, at.h, part.x, part.y, part.w, part.h, font.effective_pt(),
+            at.x + left, at.y + top, at.w - left - right, at.h - top - bottom, part.x, part.y, part.w, part.h, font.effective_pt(),
             ink.r, ink.g, ink.b, ink.a, caret.r, caret.g, caret.b, caret.a, hint_alpha(ink),
         ] { out.push_u32_le(std.f32.to_bits(n)) }
         out.push_u32_le(font.face.to_u32())
         out.push_u32_le(match style.text_align ?? font.align { .Left => 0u32, .Center => 1u32, .Right => 2u32 })
         out.push_u32_le(kind.to_u32())
+        out.push_u32_le(if area { 1u32 } else { 0u32 })
         let placed = std.bytes.Bytes.into_vec(move out)
 
         let from = decl.text_at[node].to_u64()
@@ -275,11 +395,17 @@ pub fn place_typing<Msg>(handle: u64, w: ui.Scene<Msg>, mut t: Typing, theme: ui
         let caret_at = if kind == InputKind.Password.number() || kind == InputKind.NewPassword.number() {
             field.value_len.to_u64()
         } else if w.eph.caret is .Some(c) && c.field == field.id { c.at.to_u64() } else { field.selection.caret }
-        t.placed = placed.clone()
+        let tap: (f32, f32) = match t.tapped { .Some((x, y)) => (x - at.x - left, y - at.y - top), .None => (-1.0, -1.0) }
+        t.tapped = .None
+        let body = std.bytes.Bytes.new()
+        body.push_bytes(placed.view_of())
+        body.push_u32_le(std.f32.to_bits(tap.0))
+        body.push_u32_le(std.f32.to_bits(tap.1))
+        t.placed = move placed
         t.open = true
         t.shown = value.clone()
         Requests.start(handle, Request {
-            id: 0u32, service: "typing.place", args: [label_of(w, field), move value, move set, "${caret_at}", "${field.id.bits}"], body: move placed
+            id: 0u32, service: "typing.place", args: [label_of(w, field), move value, move set, "${caret_at}", "${field.id.bits}"], body: std.bytes.Bytes.into_vec(move body)
         })
         return
     }

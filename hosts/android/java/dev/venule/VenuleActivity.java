@@ -130,8 +130,10 @@ public final class VenuleActivity extends NativeActivity {
 
     /** Where touches go to views instead of the app, in pixels. */
     public static void setTypingArea(int left, int top, int right, int bottom) { Native.typingArea(left, top, right, bottom); }
-    /** Sends the app everything now in the field, as UTF-8. */
-    public static void typed(byte[] text) { Native.typed(text); }
+    /** Gives the app the rest of a touch that a view has had until now. */
+    public static void giveUpTouch() { Native.giveUpTouch(); }
+    /** Sends the app everything now in the field, as UTF-8, the caret's top and bottom and the text's height, in pixels. */
+    public static void typed(byte[] text, int caretTop, int caretBottom, int height) { Native.typed(text, caretTop, caretBottom, height); }
     public static void typedReturn() { Native.typedReturn(); }
 
     /** The app's own font for {@code face}, or null. */

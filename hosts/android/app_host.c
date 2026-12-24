@@ -76,6 +76,7 @@ static bool g_back_key;      // That event is a Back press the app wants.
 static bool g_editing;       // Blood has a focused text field.
 static Edges g_typing_area;  // Where the EditText is, in pixels. Empty without one.
 static bool g_view_gesture;  // The fingers now down went to the EditText.
+static struct { int32_t finger; float x, y; uint64_t t_ns; } g_view_touch; // How that gesture started.
 
 // ---- Insets -------------------------------------------------------------------------------------
 
@@ -170,6 +171,10 @@ static bool is_for_views(const AInputEvent *event) {
         float x = AMotionEvent_getX(event, 0u), y = AMotionEvent_getY(event, 0u);
         g_view_gesture = x >= (float)g_typing_area.left && x < (float)g_typing_area.right &&
             y >= (float)g_typing_area.top && y < (float)g_typing_area.bottom;
+        g_view_touch.finger = AMotionEvent_getPointerId(event, 0u);
+        g_view_touch.x = x;
+        g_view_touch.y = y;
+        g_view_touch.t_ns = (uint64_t)AMotionEvent_getEventTime(event);
     }
     return g_view_gesture;
 }
@@ -327,7 +332,10 @@ static void queue_edit(AppEvent event) {
 static void typing_area(int32_t left, int32_t top, int32_t right, int32_t bottom) {
     g_typing_area = (Edges){ left, top, right, bottom };
 }
-static void typed(uint8_t *text, size_t length) { queue_edit((AppEvent){ .kind = EV_EDIT, .text = text, .len = length }); }
+static void typed(uint8_t *text, size_t length, int32_t caret_top, int32_t caret_bottom, int32_t height) {
+    queue_edit((AppEvent){ .kind = EV_EDIT, .mods = (uint32_t)fixed16(height), .a = fixed16(caret_top), .b = fixed16(caret_bottom),
+        .text = text, .len = length });
+}
 static void typed_return(void) { queue_edit((AppEvent){ .kind = BLOOD_ANDROID_EV_KEY, .a = UI_KEY_ENTER }); }
 
 static void stop_typing(void) {
@@ -401,6 +409,16 @@ static bool touch(const AInputEvent *event) {
         case AMOTION_EVENT_ACTION_POINTER_DOWN: return true;
         default: return false;
     }
+}
+
+/// The EditText had this touch until it turned out to be scrolling the page.
+static void give_up_touch(void) {
+    if (!g_view_gesture) return;
+    g_view_gesture = false;
+    g_finger = g_view_touch.finger;
+    g_pointer_down = true;
+    queue_event((AppEvent){ .kind = EV_TOUCH, .mods = TOUCH_DOWN, .t_ns = g_view_touch.t_ns,
+        .a = fixed16_exact(g_view_touch.x), .b = fixed16_exact(g_view_touch.y) });
 }
 
 // ---- Light and dark -----------------------------------------------------------------------------
@@ -761,7 +779,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     g_editing = false;
     phone_on_replies(activity, on_replies);
     phone_java_attach(activity, (PhoneScreen){ .press = press_element, .scroll = scroll_screen, .back = go_back,
-        .insets_changed = insets_changed, .typing_area = typing_area, .typed = typed, .typed_return = typed_return });
+        .insets_changed = insets_changed, .typing_area = typing_area, .give_up_touch = give_up_touch, .typed = typed, .typed_return = typed_return });
     g_host = *activity->callbacks;
     activity->callbacks->onResume = on_resume;
     activity->callbacks->onPause = on_pause;

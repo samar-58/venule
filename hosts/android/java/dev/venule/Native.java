@@ -26,8 +26,10 @@ final class Native {
     static native void insetsChanged();
     /** Touches that start in this part of the window, in pixels, are left to Android's views. */
     static native void typingArea(int left, int top, int right, int bottom);
-    /** Everything in the field being typed in, as UTF-8. */
-    static native void typed(byte[] text);
+    /** The app gets the touch now on Android's views, from where it started. */
+    static native void giveUpTouch();
+    /** Everything in the field being typed in, as UTF-8. The caret counts in pixels from the top of the text. */
+    static native void typed(byte[] text, int caretTop, int caretBottom, int height);
     static native void typedReturn();
 
     // ---- Called from C, on the UI thread ----

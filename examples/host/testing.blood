@@ -82,7 +82,16 @@ pub fn TestPhone.tap<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Stora
 
 /// Types into the focused field.
 pub fn TestPhone.type_text<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, text: str) {
-    t.scene.input(mut t.app, .Commit { text: text.clone() })
+    let area: Option<ui.engine.FieldBinding> = .None
+    if text.contains("\n") { for field in t.scene.slab.v.fields { if field.id == typing_field(t.scene) { area = .Some(field) } } }
+    if area is .Some(field) {
+        // Pasted, because `ui` types a space for a line break.
+        let _ = t.scene.edit_field(mut t.app, field.id, ui.FieldChange {
+            operation: .Paste, selection: field.selection, text: text.clone(), basis: .Some(field.text_rev), time_ns: t.now_ns
+        })
+    } else {
+        t.scene.input(mut t.app, .Commit { text: text.clone() })
+    }
     t.settle()
 }
 

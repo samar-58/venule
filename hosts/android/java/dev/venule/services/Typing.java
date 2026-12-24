@@ -1,5 +1,6 @@
 package dev.venule.services;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -9,11 +10,14 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.Layout;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -85,6 +89,8 @@ public final class Typing {
         float[] n = new float[18];
         for (int i = 0; i < n.length; i++) n[i] = in.getFloat();
         int face = in.getInt(), align = in.getInt(), kind = in.getInt();
+        boolean area = in.getInt() == 1;
+        float tapX = in.getFloat(), tapY = in.getFloat();
         float scale = activity.getResources().getDisplayMetrics().density;
 
         if (part == null) {
@@ -96,7 +102,7 @@ public final class Typing {
         if (opened) {
             // A new view each time, so that one field's undo history and suggestions never reach another.
             old = input;
-            input = create(activity, kind);
+            input = create(activity, kind, area);
             field = call.arg(4);
         }
         int[] px = new int[8];
@@ -116,10 +122,10 @@ public final class Typing {
         int ink = color(n, 9), caret = color(n, 13);
         input.setTypeface(typeface(activity, face));
         input.setTextSize(TypedValue.COMPLEX_UNIT_PX, n[8] * scale);
-        input.setGravity(Gravity.CENTER_VERTICAL | (align == 1 ? Gravity.CENTER_HORIZONTAL : align == 2 ? Gravity.RIGHT : Gravity.LEFT));
+        input.setGravity((area ? Gravity.TOP : Gravity.CENTER_VERTICAL) | (align == 1 ? Gravity.CENTER_HORIZONTAL : align == 2 ? Gravity.RIGHT : Gravity.LEFT));
         input.setTextColor(ink);
         input.setHint(call.arg(0));
-        input.setHintTextColor(ink & 0xFFFFFF | Math.round(n[17] * 255) << 24);
+        input.setHintTextColor(area ? 0 : ink & 0xFFFFFF | Math.round(n[17] * 255) << 24); // Blood draws an area's.
         input.setHighlightColor(caret & 0xFFFFFF | 0x40000000);
         if (Build.VERSION.SDK_INT >= 29) {
             GradientDrawable line = new GradientDrawable();
@@ -137,21 +143,39 @@ public final class Typing {
             setting = false;
         }
         if (!opened) return;
-        input.setSelection(unitsBefore(input.getText().toString(), call.number(3)));
+        if (area && tapY >= 0) {
+            input.measure(View.MeasureSpec.makeMeasureSpec(px[2], View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(px[3], View.MeasureSpec.EXACTLY));
+            input.layout(inside.leftMargin, inside.topMargin, inside.leftMargin + px[2], inside.topMargin + px[3]);
+            input.setSelection(input.getOffsetForPosition(tapX * scale, tapY * scale));
+        } else {
+            input.setSelection(unitsBefore(input.getText().toString(), call.number(3)));
+        }
         input.requestFocus();
         if (old != null) part.removeView(old); // After the new one took over, so the keyboard stays up.
         showKeyboard();
     }
 
-    private static EditText create(Context context, int kind) {
-        EditText made = new EditText(context);
+    private static void report() {
+        int top = 0, bottom = 0, height = 0;
+        Layout lines = input instanceof Area ? input.getLayout() : null;
+        if (lines != null) {
+            int line = lines.getLineForOffset(input.getSelectionEnd());
+            top = lines.getLineTop(line);
+            bottom = lines.getLineBottom(line);
+            height = ((Area) input).reported = lines.getHeight();
+        }
+        VenuleActivity.typed(input.getText().toString().getBytes(StandardCharsets.UTF_8), top, bottom, height);
+    }
+
+    private static EditText create(Context context, int kind, boolean area) {
+        EditText made = area ? new Area(context) : new EditText(context);
         made.setBackground(null);
         made.setPadding(0, 0, 0, 0);
         made.setIncludeFontPadding(false);
-        made.setSingleLine(true); // Before the type, which hides passwords. This would show them again.
-        made.setInputType(inputType(kind));
+        if (!area) made.setSingleLine(true); // Before the type, which hides passwords. This would show them again.
+        made.setInputType(inputType(kind) | (area ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
         // The keyboard never covers the app with a text box of its own.
-        made.setImeOptions((kind == SEARCH ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE)
+        made.setImeOptions((area ? EditorInfo.IME_ACTION_NONE : kind == SEARCH ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE)
             | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         String hint = autofill(kind);
         if (hint != null) made.setAutofillHints(hint);
@@ -160,14 +184,56 @@ public final class Typing {
             @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable text) {
-                if (!setting && made == input) VenuleActivity.typed(text.toString().getBytes(StandardCharsets.UTF_8));
+                if (!setting && made == input) report();
             }
         });
-        made.setOnEditorActionListener((view, action, event) -> {
+        if (!area) made.setOnEditorActionListener((view, action, event) -> {
             if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) VenuleActivity.typedReturn();
             return true;
         });
         return made;
+    }
+
+    /** Several lines. Dragging it scrolls what is around it, unless it has more text than it shows. */
+    @SuppressLint("ViewConstructor")
+    private static final class Area extends EditText {
+        private final int slop;
+        private float x, y;
+        private boolean decided;
+        int reported; // The height of the text the app was last told.
+
+        Area(Context context) {
+            super(context);
+            slop = ViewConfiguration.get(context).getScaledTouchSlop();
+            if (Build.VERSION.SDK_INT >= 28) setFallbackLineSpacing(false); // Blood's lines are all the same.
+        }
+
+        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            super.onLayout(changed, left, top, right, bottom);
+            Layout lines = getLayout();
+            if (this == input && lines != null && lines.getHeight() > bottom - top && lines.getHeight() != reported) report();
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                x = event.getX();
+                y = event.getY();
+                decided = canScrollVertically(1) || canScrollVertically(-1);
+            } else if (!decided && event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                float dx = Math.abs(event.getX() - x), dy = Math.abs(event.getY() - y);
+                // A finger that rested first is selecting.
+                if (event.getEventTime() - event.getDownTime() >= ViewConfiguration.getLongPressTimeout()) decided = true;
+                else if (Math.max(dx, dy) > slop) {
+                    decided = true;
+                    if (dy > dx) {
+                        VenuleActivity.giveUpTouch();
+                        event.setAction(MotionEvent.ACTION_CANCEL);
+                    }
+                }
+            }
+            return super.onTouchEvent(event);
+        }
     }
 
     private static int inputType(int kind) {

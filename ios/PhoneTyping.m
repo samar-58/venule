@@ -32,16 +32,18 @@ static UIFont *fontFor(uint32_t face, CGFloat size) {
 @implementation PhoneTyping {
     UIView *_canvas;
     UIView *_part; // The visible part of the field, which may be partly scrolled away.
-    UITextField *_input;
-    void (^_edited)(NSString *);
+    UIView<UITextInput> *_input; // A UITextField, or a UITextView for a text area.
+    UITextView *_area; // `_input`, when it is one.
+    void (^_edited)(NSString *, CGFloat, CGFloat, CGFloat);
     void (^_returned)(void);
     NSArray<NSString *> *_args; // The latest request. Empty when nothing is being typed in.
     NSData *_body;
     BOOL _changed;
+    CGFloat _reported; // The height of the text in `_area` the app was last told.
     uint64_t _shown; // The field `_input` is set up for.
 }
 
-- (instancetype)initOn:(UIView *)canvas edited:(void (^)(NSString *))edited returned:(void (^)(void))returned {
+- (instancetype)initOn:(UIView *)canvas edited:(void (^)(NSString *, CGFloat, CGFloat, CGFloat))edited returned:(void (^)(void))returned {
     if (!(self = [super init])) return nil;
     _canvas = canvas;
     _edited = edited;
@@ -71,16 +73,16 @@ static UIFont *fontFor(uint32_t face, CGFloat size) {
 
 - (void)updateWhileHeld:(BOOL)held light:(BOOL)light {
     if (!_changed) return;
-    float n[18];
-    uint32_t face, align, kind;
-    if (_args.count < 5 || _body.length < sizeof n + 12) {
+    float n[18], tap[2];
+    uint32_t face, align, kind, area;
+    if (_args.count < 5 || _body.length < sizeof n + 16 + sizeof tap) {
         _part.hidden = YES;
         if (held) return; // Comes back here when the finger lifts.
         _changed = NO;
         _shown = 0;
         [_input resignFirstResponder];
         [_input removeFromSuperview];
-        _input = nil;
+        _input = _area = nil;
         return;
     }
     _changed = NO;
@@ -88,14 +90,16 @@ static UIFont *fontFor(uint32_t face, CGFloat size) {
     [_body getBytes:&face range:NSMakeRange(sizeof n, 4)];
     [_body getBytes:&align range:NSMakeRange(sizeof n + 4, 4)];
     [_body getBytes:&kind range:NSMakeRange(sizeof n + 8, 4)];
+    [_body getBytes:&area range:NSMakeRange(sizeof n + 12, 4)];
+    [_body getBytes:tap range:NSMakeRange(sizeof n + 16, sizeof tap)];
 
-    UITextField *old = nil;
+    UIView *old = nil;
     if (_shown != _field || !_input) {
         // A new view each time, so that one field's undo history and suggestions never reach another.
         old = _input;
-        _input = [[UITextField alloc] init];
-        _input.delegate = self;
-        [_input addTarget:self action:@selector(changed) forControlEvents:UIControlEventEditingChanged];
+        _area = area ? [self makeArea] : nil;
+        _input = _area ?: [self makeField];
+        _reported = 0;
         [self setUpFor:kind];
         [_part addSubview:_input];
         _shown = _field;
@@ -104,23 +108,108 @@ static UIFont *fontFor(uint32_t face, CGFloat size) {
     _part.hidden = NO;
     _part.frame = CGRectMake(n[4], n[5], n[6], n[7]);
     _input.frame = CGRectMake(n[0] - n[4], n[1] - n[5], n[2], n[3]);
-    _input.font = fontFor(face, n[8]);
-    _input.textColor = ink;
     _input.tintColor = [self colorAt:n + 13];
-    _input.textAlignment = align == 1 ? NSTextAlignmentCenter : align == 2 ? NSTextAlignmentRight : NSTextAlignmentLeft;
     _input.keyboardAppearance = light ? UIKeyboardAppearanceLight : UIKeyboardAppearanceDark;
     _input.overrideUserInterfaceStyle = light ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
-    _input.attributedPlaceholder = [[NSAttributedString alloc] initWithString:_args[0]
-        attributes:@{NSForegroundColorAttributeName: [ink colorWithAlphaComponent:n[17]]}];
-    if ([_args[2] isEqual:@"true"] && ![_input.text isEqual:_args[1]]) {
-        _input.text = _args[1];
-        [self putCaretAt:(NSUInteger)_args[3].longLongValue];
+    UIFont *font = fontFor(face, n[8]);
+    NSTextAlignment side = align == 1 ? NSTextAlignmentCenter : align == 2 ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    BOOL set = [_args[2] isEqual:@"true"] && ![self.text isEqual:_args[1]];
+    if (_area) {
+        _area.accessibilityLabel = _args[0]; // Blood draws the hint.
+        if (set) _area.text = _args[1];
+        [self drawAreaWith:font color:ink side:side];
+        [self fitArea];
+    } else {
+        UITextField *input = (UITextField *)_input;
+        input.font = font;
+        input.textColor = ink;
+        input.textAlignment = side;
+        input.attributedPlaceholder = [[NSAttributedString alloc] initWithString:_args[0]
+            attributes:@{NSForegroundColorAttributeName: [ink colorWithAlphaComponent:n[17]]}];
+        if (set) input.text = _args[1];
     }
+    if (set) [self putCaretAt:(NSUInteger)_args[3].longLongValue];
     if (!_input.isFirstResponder) {
         [_input becomeFirstResponder];
         [self putCaretAt:(NSUInteger)_args[3].longLongValue];
+        if (_area && tap[1] >= 0) {
+            [_area layoutIfNeeded];
+            UITextPosition *at = [_area closestPositionToPoint:CGPointMake(tap[0], tap[1])];
+            if (at) _area.selectedTextRange = [_area textRangeFromPosition:at toPosition:at];
+        }
     }
     [old removeFromSuperview]; // After the new one took over, so the keyboard stays up.
+}
+
+- (UITextField *)makeField {
+    UITextField *made = [[UITextField alloc] init];
+    made.delegate = self;
+    [made addTarget:self action:@selector(changed) forControlEvents:UIControlEventEditingChanged];
+    return made;
+}
+
+// ---- Text areas ----
+
+- (UITextView *)makeArea {
+    UITextView *made = [[UITextView alloc] init];
+    made.delegate = self;
+    made.backgroundColor = UIColor.clearColor;
+    made.textContainerInset = UIEdgeInsetsZero;
+    made.textContainer.lineFragmentPadding = 0;
+    made.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    made.scrollsToTop = NO;
+    UIPanGestureRecognizer *drag = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)];
+    drag.delegate = self;
+    drag.maximumNumberOfTouches = 1;
+    [made addGestureRecognizer:drag];
+    return made;
+}
+
+/// Gives the text the lines Blood gives it, which emoji and other scripts don't make taller.
+- (void)drawAreaWith:(UIFont *)font color:(UIColor *)color side:(NSTextAlignment)side {
+    CTFontRef metrics = (__bridge CTFontRef)font;
+    CGFloat height = CTFontGetAscent(metrics) + CTFontGetDescent(metrics) + CTFontGetLeading(metrics);
+    NSMutableParagraphStyle *lines = [[NSMutableParagraphStyle alloc] init];
+    lines.minimumLineHeight = lines.maximumLineHeight = height;
+    lines.alignment = side;
+    NSDictionary *look = @{NSFontAttributeName: font, NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: lines};
+    if (![_area.typingAttributes isEqual:look]) _area.typingAttributes = look;
+    NSTextStorage *text = _area.textStorage;
+    if (!text.length || _area.markedTextRange) return;
+    NSRange all = NSMakeRange(0, text.length), same;
+    NSDictionary *now = [text attributesAtIndex:0 longestEffectiveRange:&same inRange:all];
+    if (NSEqualRanges(same, all) && [now[NSParagraphStyleAttributeName] isEqual:lines] && [now[NSForegroundColorAttributeName] isEqual:color] &&
+        [now[NSFontAttributeName] isEqual:font]) return;
+    [text addAttributes:look range:all];
+}
+
+- (BOOL)areaScrolls { return _area.contentSize.height > _area.bounds.size.height + 1; }
+
+/// The box grows just after the text does. Until then the text view has scrolled to keep the caret in it.
+- (void)fitArea {
+    [_area layoutIfNeeded];
+    if (![self areaScrolls] && _area.contentOffset.y != 0) _area.contentOffset = CGPointZero;
+    if ([self areaScrolls] && _area.contentSize.height != _reported) {
+        __weak PhoneTyping *weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf changed]; });
+    }
+}
+
+- (void)textViewDidChange:(UITextView *)area { [self changed]; }
+
+- (BOOL)gestureRecognizerShouldBegin:(UIPanGestureRecognizer *)drag {
+    CGPoint by = [drag translationInView:_canvas];
+    if (fabs(by.x) > fabs(by.y)) return [drag locationInView:_canvas].x - by.x < 24; // Swiping back.
+    return ![self areaScrolls];
+}
+
+- (void)drag:(UIPanGestureRecognizer *)drag {
+    CGPoint at = [drag locationInView:_canvas];
+    if (drag.state == UIGestureRecognizerStateBegan) {
+        CGPoint by = [drag translationInView:_canvas];
+        _dragged(UIGestureRecognizerStateBegan, CGPointMake(at.x - by.x, at.y - by.y));
+        _dragged(UIGestureRecognizerStateChanged, at);
+    } else _dragged(drag.state, at);
 }
 
 /// Colors arrive as light, which is what Metal mixes.
@@ -135,7 +224,7 @@ static UIFont *fontFor(uint32_t face, CGFloat size) {
 }
 
 - (void)putCaretAt:(NSUInteger)bytes {
-    NSString *text = _input.text ?: @"";
+    NSString *text = self.text;
     NSUInteger units = 0;
     while (units < text.length && bytesIn(text, units) < bytes) units = NSMaxRange([text rangeOfComposedCharacterSequenceAtIndex:units]);
     UITextPosition *at = [_input positionFromPosition:_input.beginningOfDocument offset:(NSInteger)units];
@@ -144,7 +233,7 @@ static UIFont *fontFor(uint32_t face, CGFloat size) {
 
 - (void)setUpFor:(uint32_t)kind {
     BOOL words = kind == Text || kind == Search;
-    _input.returnKeyType = kind == Search ? UIReturnKeySearch : UIReturnKeyDone;
+    _input.returnKeyType = _area ? UIReturnKeyDefault : kind == Search ? UIReturnKeySearch : UIReturnKeyDone;
     _input.secureTextEntry = kind == Password || kind == NewPassword;
     _input.autocorrectionType = words ? UITextAutocorrectionTypeDefault : UITextAutocorrectionTypeNo;
     _input.spellCheckingType = words ? UITextSpellCheckingTypeDefault : UITextSpellCheckingTypeNo;
@@ -172,7 +261,16 @@ static UIFont *fontFor(uint32_t face, CGFloat size) {
     }
 }
 
-- (void)changed { _edited(_input.text ?: @""); }
+- (NSString *)text { return (_area ? _area.text : ((UITextField *)_input).text) ?: @""; }
+
+- (void)changed {
+    if (!_input) return;
+    if (!_area) { _edited(self.text, 0, 0, 0); return; }
+    [_area layoutIfNeeded];
+    CGRect caret = [_area caretRectForPosition:_area.selectedTextRange.end];
+    _reported = _area.contentSize.height;
+    _edited(self.text, CGRectGetMinY(caret), CGRectGetMaxY(caret), _reported);
+}
 
 - (void)finish { if (_input.markedTextRange) [_input unmarkText]; }
 

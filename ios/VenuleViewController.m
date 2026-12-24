@@ -413,11 +413,12 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         [surface sendAppearance];
     }];
     __weak VenuleSurface *weakSelf = self;
-    _typing = [[PhoneTyping alloc] initOn:self edited:^(NSString *text) {
-        [weakSelf typed:text];
+    _typing = [[PhoneTyping alloc] initOn:self edited:^(NSString *text, CGFloat top, CGFloat bottom, CGFloat height) {
+        [weakSelf typed:text caretFrom:top to:bottom height:height];
     } returned:^{
         [weakSelf send:Key mods:0 a:UI_KEY_ENTER b:0 text:nil];
     }];
+    _typing.dragged = ^(UIGestureRecognizerState state, CGPoint at) { [weakSelf dragged:state at:at]; };
     _waiting = [NSMutableArray array];
     [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -639,10 +640,18 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     UIAccessibilityPostNotification(UIAccessibilityPageScrolledNotification, nil);
     return YES;
 }
-- (void)typed:(NSString *)text {
-    if ([self send:PhoneEdit mods:0 a:0 b:0 text:[text dataUsingEncoding:NSUTF8StringEncoding]] || _suspended) return;
+/// A finger that started on the field being typed in, but moves what is around it.
+- (void)dragged:(UIGestureRecognizerState)state at:(CGPoint)p {
+    if (_finger) return;
+    uint32_t phase = state == UIGestureRecognizerStateBegan ? TouchDown : state == UIGestureRecognizerStateChanged ? TouchMove
+        : state == UIGestureRecognizerStateEnded ? TouchUp : TouchCancel;
+    if (phase == TouchDown && _handlesBack && p.x < 24) phase |= TouchEdge;
+    [self send:PhoneTouch mods:phase a:fixed(p.x) b:fixed(p.y) text:nil];
+}
+- (void)typed:(NSString *)text caretFrom:(CGFloat)top to:(CGFloat)bottom height:(CGFloat)height {
+    if ([self send:PhoneEdit mods:(uint32_t)fixed(height) a:fixed(top) b:fixed(bottom) text:[text dataUsingEncoding:NSUTF8StringEncoding]] || _suspended) return;
     __weak VenuleSurface *weakSelf = self; // The app is in the middle of an event. Tell it after that.
-    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf typed:text]; });
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf typed:text caretFrom:top to:bottom height:height]; });
 }
 - (void)placeTyping:(PhoneCall *)call {
     [_typing place:call.args body:call.body];

@@ -61,7 +61,7 @@ test "what the phone's field holds becomes the app's text" {
     let typing = venule.Typing { field: venule.typing_field(phone.scene) }
     for text in ["Ann", "Anna", "Joanna", "你好", ""] {
         let bytes = std.bytes.of_str(text)
-        typing.edited(mut phone.scene, mut phone.app, bytes.view_of())
+        typing.edited(mut phone.scene, mut phone.app, bytes.view_of(), .None, 0.0)
         phone.settle()
         assert phone.app.name.value == text
     }
@@ -138,4 +138,125 @@ test "a keyboard that covers the field scrolls it into view" {
     phone.wait(1000u64)
     let .Some(at) = phone.find("Your name") else { assert false }
     assert at.y + at.h <= 460.0 - 15.0
+}
+
+pub struct Note { above: f32 = 0.0, text: str = "", most: f32 = 0.0, typing: venule.Typing = venule.Typing {} }
+
+pub enum NoteMsg { Text { text: str } }
+
+fn note_changed(move text: str) -> NoteMsg { .Text { text: move text } }
+
+impl venule.MobileApp<NoteMsg> for Note {
+    fn save(_s: Note) -> Vec<u8> { [] }
+    fn requests(mut _s: Note) -> Vec<venule.Request> { [] }
+    fn receive(_s: Note, _event: venule.PhoneEvent) -> Option<NoteMsg> { .None }
+}
+
+impl ui.App<NoteMsg> for Note {
+    fn draw(s: Note, mut v: ui.View<NoteMsg>) {
+        venule.note_typing(mut v, s.typing) // As the host does.
+        v.scroll("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("above", .Fill, .Fixed(s.above))
+            venule.text_area(mut v, "note", "Write something", s.text, venule.Area { max_h: s.most }, note_changed)
+            v.spacer("more", .Fill, .Fixed(2000.0))
+        }
+    }
+
+    fn on(mut s: Note, msg: NoteMsg, mut _cmds: ui.Cmds<NoteMsg>) {
+        match msg { .Text { text } => { s.text = text.clone() } }
+    }
+}
+
+const LINES: str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourteen"
+
+test "a text area keeps line breaks, whoever makes them" {
+    let phone = venule.TestPhone.start<Note, NoteMsg>(Note {}, 390.0, 844.0)
+    assert phone.tap("Write something")
+    phone.type_text("one\ntwo")
+    assert phone.app.text == "one\ntwo"
+
+    let typing = venule.Typing { field: venule.typing_field(phone.scene) }
+    for text in ["one\ntwo\n", "one\n\ntwo\n", "你好\ntwo", "你", ""] {
+        let bytes = std.bytes.of_str(text)
+        typing.edited(mut phone.scene, mut phone.app, bytes.view_of(), .None, 0.0)
+        phone.settle()
+        assert phone.app.text == text
+    }
+}
+
+test "deleting without a selection takes one whole character" {
+    let phone = venule.TestPhone.start<Note, NoteMsg>(Note { text: "a你" }, 390.0, 844.0)
+    assert phone.tap("Write something")
+    phone.press(.Backspace)
+    assert phone.app.text == "a"
+    phone.press(.Backspace)
+    phone.press(.Backspace)
+    assert phone.app.text == ""
+}
+
+fn height_of(text: str, most: f32) -> f32 {
+    let phone = venule.TestPhone.start<Note, NoteMsg>(Note { text: text.clone(), most }, 390.0, 844.0)
+    let .Some(at) = phone.find("Write something") else { return 0.0 }
+    at.h
+}
+
+test "a text area grows with its text, between its limits" {
+    assert height_of("", 0.0) == 96.0
+    assert height_of("one", 0.0) == 96.0
+    let tall = height_of(LINES, 0.0)
+    assert tall > 200.0
+    assert height_of(LINES, 150.0) == 150.0
+    // One long line wraps instead of running out of the area.
+    let long: str = ""
+    for _i in 0u64..120u64 { long.push("word ") }
+    assert height_of(long, 0.0) > 200.0
+}
+
+test "text in an area is drawn wrapped, not on one wide line" {
+    let long: str = ""
+    for _i in 0u64..120u64 { long.push("word ") }
+    let phone = venule.TestPhone.start<Note, NoteMsg>(Note { text: move long }, 390.0, 844.0)
+    assert phone.scene.slab.shown.field_slides.len() == 1u64
+    assert phone.scene.slab.shown.field_slides[0].min_w == 0.0
+}
+
+test "the line being typed stays above the keyboard" {
+    let phone = venule.TestPhone.start<Note, NoteMsg>(Note { above: 100.0 }, 390.0, 300.0)
+    assert phone.tap("Write something")
+    let typing = venule.Typing {}
+    typing.follow(mut phone.scene, .Some((100.0, 120.0)))
+    typing.reveal(mut phone.scene, false)
+    phone.wait(1000u64)
+    let .Some(start) = phone.find("Write something") else { assert false }
+    assert start.y == 100.0 // The tapped line was visible already.
+
+    let bytes = std.bytes.of_str(LINES)
+    typing.edited(mut phone.scene, mut phone.app, bytes.view_of(), .Some((210.0, 230.0)), 0.0)
+    phone.settle()
+    typing.reveal(mut phone.scene, false)
+    phone.wait(1000u64)
+    let .Some(range) = phone.scene.scroll_range(100.0, 100.0) else { assert false }
+    let scrolled = phone.scene.eph.scroll_at(ui.Id { bits: range.key }, phone.scene.now_ns).x
+    assert std.f32.abs(100.0 - scrolled + 230.0 + 16.0 - 300.0) < 0.5
+}
+
+/// The area's height once the phone has said that its text is `height` points tall.
+fn height_told(height: f32, most: f32) -> f32 {
+    let phone = venule.TestPhone.start<Note, NoteMsg>(Note { most }, 390.0, 844.0)
+    let _ = phone.tap("Write something")
+    let typing = std.mem.replace(mut phone.app.typing, venule.Typing {})
+    typing.follow(mut phone.scene, .None)
+    let bytes = std.bytes.of_str("one")
+    typing.edited(mut phone.scene, mut phone.app, bytes.view_of(), .Some((0.0, 20.0)), height)
+    typing.reveal(mut phone.scene, false)
+    phone.app.typing = move typing
+    phone.settle()
+    let .Some(at) = phone.find("Write something") else { return 0.0 }
+    at.h
+}
+
+test "an area makes room for text the phone draws taller" {
+    assert height_told(60.0, 0.0) == 96.0
+    assert height_told(140.0, 0.0) == 158.0
+    assert height_told(140.0, 120.0) == 120.0
 }

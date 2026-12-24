@@ -9,7 +9,7 @@ pub const EV_BACK: u32 = 101u32
 pub const EV_FOREGROUND: u32 = 102u32
 pub const EV_BACKGROUND: u32 = 103u32
 pub const EV_APPEARANCE: u32 = 105u32 // a = 1 for dark, b = text size in percent
-pub const EV_EDIT: u32 = 106u32 // text = everything now in the field being typed in. See typing.blood.
+pub const EV_EDIT: u32 = 106u32 // text = everything now in the field being typed in, a, b = the caret, mods = the text's height. See typing.blood.
 
 /// Set in the returned request bits while another frame is needed. `ui.ios.Surface.requests` uses it too.
 pub const REQ_WANTS_FRAME: u32 = 1u32
@@ -56,7 +56,7 @@ pub struct Padded<A> {
 impl<A: ui.App<Msg>, Msg> ui.App<Msg> for Padded<A> {
     fn draw(s: Padded<A>, mut v: ui.View<Msg>) {
         note_offsets(mut v, s.scrolled)
-        note_typing(mut v, s.typing.field)
+        note_typing(mut v, s.typing)
         note_pulled(mut v, s.pulled)
         let paper: Option<ui.Color> = if s.theme is .Light { .Some(ui.Theme.light().bg) } else { .None } // Dark is black.
         let page = v.style(ui.Style { bg: paper })
@@ -102,7 +102,8 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     deliver(mut r, ev, text)
     let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
     follow_scrolling(mut r.surface.window, mut r.root.scrolled)
-    r.root.typing.follow(mut r.surface.window)
+    let finger: Option<(f32, f32)> = if ev.kind == EV_TOUCH { .Some((ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)) } else { .None }
+    r.root.typing.follow(mut r.surface.window, finger)
     let pulled = r.touch.pulled(r.surface.window.now_ns)
     if pulled != r.root.pulled {
         r.root.pulled = pulled
@@ -132,8 +133,9 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         EV_REPLY => .Reply { reply: unpack_reply(ev.a.to_u32(), ev.b != 0, ev.b == 2, text) }
         EV_EDIT => {
             // Taken out while the app, which it is stored beside, handles the change.
-            let typing = std.mem.replace(mut r.root.typing, Typing { field: r.root.typing.field })
-            typing.edited(mut r.surface.window, mut r.root, text)
+            let typing = std.mem.replace(mut r.root.typing, Typing { field: r.root.typing.field, height: r.root.typing.height, taller: r.root.typing.taller })
+            let caret: Option<(f32, f32)> = if ev.b > ev.a { .Some((ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)) } else { .None }
+            typing.edited(mut r.surface.window, mut r.root, text, caret, ev.mods.to_f32() / 16.0)
             r.root.typing = move typing
             return
         }
