@@ -249,7 +249,7 @@ static void give_up_on(uint64_t handle, uint32_t request) {
     while (call != NULL && (call->handle != handle || call->request != request || call->java_owned)) call = call->next;
     if (call != NULL) call->request = 0u; // Those get no answer.
     pthread_mutex_unlock(&g_lock);
-    if (call != NULL && request != 0u) phone_fail(answered, "cancelled"); else free(answered);
+    if (call != NULL) phone_fail(answered, "cancelled"); else free(answered);
 }
 
 /// Delivers a reply for `call` with `g_lock` already held; unlocks `g_lock` before returning.
@@ -510,8 +510,10 @@ void phone_start(uint64_t handle, uint32_t request, const uint8_t *service, size
     }
     if (strcmp(name, "cancel") == 0) {
         uint32_t unwanted = (uint32_t)strtoul(phone_arg(call, 0u), NULL, 10);
-        cancel_calls(handle, unwanted);
-        give_up_on(handle, unwanted);
+        if (unwanted != 0u) { // An app that has nothing to cancel holds a 0, which below means everything.
+            cancel_calls(handle, unwanted);
+            give_up_on(handle, unwanted);
+        }
         phone_reply(call, NULL, 0u, NULL, 0u);
     } else if (run != NULL) {
         run(call);
