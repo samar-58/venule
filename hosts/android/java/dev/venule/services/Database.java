@@ -3,6 +3,7 @@ package dev.venule.services;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.CursorWindow;
+import android.database.SQLException;
 import android.database.sqlite.SQLiteCursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteProgram;
@@ -283,6 +284,17 @@ public final class Database {
         });
     }
 
+    /**
+     * Undoes a transaction that couldn't be saved. SQLite keeps it open, for example when a deferred foreign key is
+     * missing, and everything written later would be lost with it. Android thinks it ended and refuses a ROLLBACK.
+     */
+    private static void undo(SQLiteDatabase db) {
+        try {
+            db.execSQL("CREATE TEMP TABLE IF NOT EXISTS venule_undo (x CHECK (x))");
+            db.execSQL("INSERT OR ROLLBACK INTO venule_undo VALUES (0)"); // Always fails, and that undoes it.
+        } catch (SQLException ignored) {}
+    }
+
     public static void batch(Call call) {
         DbHandle handle = lookup(call);
         if (handle == null) return;
@@ -319,6 +331,7 @@ public final class Database {
                 }
                 call.reply(String.valueOf(totalChanges));
             } catch (Exception e) {
+                if (!db.inTransaction()) undo(db);
                 call.fail(e);
             }
         });
