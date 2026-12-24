@@ -1,0 +1,192 @@
+/// Sound playback and AAC/m4a microphone recording, with interruption handling.
+/// Implemented in ios/PhoneSound.m (AVAudioPlayer / AVAudioRecorder / AVAudioSession)
+/// and Sound.java (MediaPlayer / MediaRecorder / AudioManager focus).
+///
+/// Wire formats:
+/// - `sound.play`: args = [stored_name, loop, volume], body = audio bytes when `stored_name` is empty
+///   -> partial (`more = true`):  ["started", sound_id, duration_ms]
+///   -> partial (`more = true`):  ["position", position_ms, duration_ms]  (every 250 ms while playing)
+///   -> partial (`more = true`):  ["paused", position_ms, duration_ms]
+///   -> partial (`more = true`):  ["resumed", position_ms, duration_ms]
+///   -> final   (`more = false`): ["finished", duration_ms] | ["stopped", position_ms]
+/// - `sound.pause`: args = [sound_id] -> ok []
+/// - `sound.resume`: args = [sound_id] -> ok []
+/// - `sound.seek`: args = [sound_id, position_ms] -> ok []
+/// - `sound.stop`: args = [sound_id] -> ok []
+/// - `sound.record`: args = [limit_seconds], body = []
+///   Requires `.Microphone` permission (see permissions.blood).
+///   -> partial (`more = true`):  ["started", record_id]
+///   -> partial (`more = true`):  ["level", linear_level_0_to_1, elapsed_ms]
+///   -> final   (`more = false`): ["finished", duration_ms, "audio/mp4"], body = AAC m4a bytes
+/// - `sound.record_stop`: args = [record_id] -> ok [] (finishes the recording early)
+namespace blood_mobile_host
+
+@derive(Eq, Show, Copy)
+pub struct SoundId {
+    pub raw: u32
+}
+
+@derive(Eq, Show)
+pub enum SoundSource {
+    Bytes { data: Vec<u8> }
+    File { name: str }
+}
+
+@derive(Eq, Show, Copy)
+pub enum PlayEvent {
+    Started { sound: SoundId, duration_ms: u64 }
+    Position { position_ms: u64, duration_ms: u64 }
+    Paused { position_ms: u64, duration_ms: u64 }
+    Resumed { position_ms: u64, duration_ms: u64 }
+    Finished { duration_ms: u64 }
+    Stopped { position_ms: u64 }
+}
+
+@derive(Eq, Show)
+pub struct Recording {
+    pub duration_ms: u64
+    pub mime_type: str
+    pub bytes: Vec<u8>
+}
+
+@derive(Eq, Show)
+pub enum RecordEvent {
+    Started { sound: SoundId }
+    Level { level: f32, elapsed_ms: u64 }
+    Finished { recording: Recording }
+}
+
+/// Plays audio from raw bytes or a stored file name, with volume clamped to [0.0, 1.0].
+pub fn Phone.play_sound(mut p: Phone, move source: SoundSource, loop_sound: bool, volume: f32) -> u32 {
+    let clamped = std.f32.clamp(volume, 0.0, 1.0)
+    let loop_flag: str = if loop_sound { "true" } else { "false" }
+    match source {
+        .Bytes { data } => p.send("sound.play", ["", loop_flag, "${clamped}"], move data)
+        .File { name } => p.send("sound.play", [move name, loop_flag, "${clamped}"], [])
+    }
+}
+
+pub fn Phone.play_sound_bytes(mut p: Phone, move data: Vec<u8>, loop_sound: bool, volume: f32) -> u32 {
+    p.play_sound(.Bytes { data: move data }, loop_sound, volume)
+}
+
+pub fn Phone.play_sound_file(mut p: Phone, name: str, loop_sound: bool, volume: f32) -> u32 {
+    p.play_sound(.File { name: name.clone() }, loop_sound, volume)
+}
+
+pub fn Phone.pause_sound(mut p: Phone, sound: SoundId) -> u32 {
+    p.send("sound.pause", ["${sound.raw}"], [])
+}
+
+pub fn Phone.resume_sound(mut p: Phone, sound: SoundId) -> u32 {
+    p.send("sound.resume", ["${sound.raw}"], [])
+}
+
+pub fn Phone.seek_sound(mut p: Phone, sound: SoundId, position_ms: u64) -> u32 {
+    p.send("sound.seek", ["${sound.raw}", "${position_ms}"], [])
+}
+
+pub fn Phone.stop_sound(mut p: Phone, sound: SoundId) -> u32 {
+    p.send("sound.stop", ["${sound.raw}"], [])
+}
+
+/// Records AAC audio in an m4a container for up to `limit_seconds` (`0` uses 60s).
+/// Request `.Microphone` with `permission_request` first.
+pub fn Phone.record_sound(mut p: Phone, limit_seconds: u32) -> u32 {
+    p.send("sound.record", ["${limit_seconds}"], [])
+}
+
+/// Finishes an active recording early, delivering its m4a bytes on the `record_sound` call.
+pub fn Phone.stop_recording(mut p: Phone, sound: SoundId) -> u32 {
+    p.send("sound.record_stop", ["${sound.raw}"], [])
+}
+
+priv fn sound_error(reply: Reply) -> str {
+    if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+        reply.values[0u64].clone()
+    } else {
+        "failed"
+    }
+}
+
+/// Decodes a reply from `play_sound`, `play_sound_bytes` or `play_sound_file`.
+pub fn play_sound_reply(reply: Reply) -> Result<PlayEvent, str> {
+    if !reply.ok { return .Err(sound_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err("malformed sound reply") }
+    match reply.values[0u64] {
+        "started" => {
+            if reply.values.len() < 3u64 { return .Err("malformed sound reply") }
+            let id_opt: Option<u32> = try std.num.parse_u32(reply.values[1u64])
+            let dur_opt: Option<u64> = try std.num.parse_u64(reply.values[2u64])
+            match (id_opt, dur_opt) {
+                (.Some(raw), .Some(duration_ms)) => .Ok(.Started { sound: SoundId { raw }, duration_ms })
+                _ => .Err("malformed sound reply")
+            }
+        }
+        "position" | "paused" | "resumed" => {
+            if reply.values.len() < 3u64 { return .Err("malformed sound reply") }
+            let pos_opt: Option<u64> = try std.num.parse_u64(reply.values[1u64])
+            let dur_opt: Option<u64> = try std.num.parse_u64(reply.values[2u64])
+            let (.Some(position_ms), .Some(duration_ms)) = (pos_opt, dur_opt) else {
+                return .Err("malformed sound reply")
+            }
+            match reply.values[0u64] {
+                "position" => .Ok(.Position { position_ms, duration_ms })
+                "paused" => .Ok(.Paused { position_ms, duration_ms })
+                _ => .Ok(.Resumed { position_ms, duration_ms })
+            }
+        }
+        "finished" => {
+            let dur_opt: Option<u64> = try std.num.parse_u64(reply.values[1u64])
+            let .Some(duration_ms) = dur_opt else { return .Err("malformed sound reply") }
+            .Ok(.Finished { duration_ms })
+        }
+        "stopped" => {
+            let pos_opt: Option<u64> = try std.num.parse_u64(reply.values[1u64])
+            let .Some(position_ms) = pos_opt else { return .Err("malformed sound reply") }
+            .Ok(.Stopped { position_ms })
+        }
+        _ => .Err("malformed sound reply")
+    }
+}
+
+/// Decodes a reply from `record_sound`.
+pub fn record_sound_reply(reply: Reply) -> Result<RecordEvent, str> {
+    if !reply.ok { return .Err(sound_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err("malformed recording reply") }
+    match reply.values[0u64] {
+        "started" => {
+            let id_opt: Option<u32> = try std.num.parse_u32(reply.values[1u64])
+            let .Some(raw) = id_opt else { return .Err("malformed recording reply") }
+            .Ok(.Started { sound: SoundId { raw } })
+        }
+        "level" => {
+            if reply.values.len() < 3u64 { return .Err("malformed recording reply") }
+            let .Ok(level_f64) = try std.num.parse_f64(reply.values[1u64]) else {
+                return .Err("malformed recording reply")
+            }
+            let elapsed_opt: Option<u64> = try std.num.parse_u64(reply.values[2u64])
+            let .Some(elapsed_ms) = elapsed_opt else { return .Err("malformed recording reply") }
+            if level_f64 != level_f64 || level_f64 < 0.0 { return .Err("malformed recording reply") }
+            let level = std.f32.clamp(level_f64.to_f32(), 0.0, 1.0)
+            .Ok(.Level { level, elapsed_ms })
+        }
+        "finished" => {
+            if reply.values.len() < 3u64 { return .Err("malformed recording reply") }
+            let dur_opt: Option<u64> = try std.num.parse_u64(reply.values[1u64])
+            let .Some(duration_ms) = dur_opt else { return .Err("malformed recording reply") }
+            .Ok(.Finished { recording: Recording {
+                duration_ms
+                mime_type: reply.values[2u64].clone()
+                bytes: reply.body.clone()
+            } })
+        }
+        _ => .Err("malformed recording reply")
+    }
+}
+
+/// Decodes replies from `pause_sound`, `resume_sound`, `seek_sound`, `stop_sound`, and `stop_recording`.
+pub fn sound_ack_reply(reply: Reply) -> Result<(), str> {
+    if !reply.ok { return .Err(sound_error(reply)) }
+    .Ok(())
+}

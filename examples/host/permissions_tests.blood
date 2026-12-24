@@ -20,6 +20,7 @@ impl ui.App<PermMsg> for PermHarness {
             v.button("cam-status", "Camera Status", .Status { perm: .Camera })
             v.button("loc-req", "Location Request", .Request { perm: .Location })
             v.button("notif-req", "Notif Request", .Request { perm: .Notifications })
+            v.button("mic-req", "Mic Request", .Request { perm: .Microphone })
             v.button("settings", "Settings", .OpenSettings)
             v.text("status", s.status, ui.StyleId.none())
         })
@@ -81,10 +82,16 @@ test "permission wrappers round-trip through TestPhone" {
     assert phone.reply(phone.requests[2u64].id, true, ["denied"], [])
     assert phone.shows("perm:denied")
 
+    assert phone.tap("Mic Request")
+    assert phone.requests[3u64].service == "permissions.request"
+    assert phone.requests[3u64].args == ["microphone"]
+    assert phone.reply(phone.requests[3u64].id, true, ["granted"], [])
+    assert phone.shows("perm:granted")
+
     assert phone.tap("Settings")
-    assert phone.requests[3u64].service == "permissions.open_settings"
-    assert phone.requests[3u64].args == []
-    assert phone.reply(phone.requests[3u64].id, true, [], [])
+    assert phone.requests[4u64].service == "permissions.open_settings"
+    assert phone.requests[4u64].args == []
+    assert phone.reply(phone.requests[4u64].id, true, [], [])
     assert phone.shows("settings:ok")
 }
 

@@ -1,0 +1,323 @@
+/// SQLite database with typed parameters, typed rows and transactions.
+/// Implemented in ios/PhoneDatabase.m (libsqlite3) and Database.java (android.database.sqlite).
+/// Each open database runs its calls in order on its own serial background queue.
+///
+/// Binary value format (little-endian):
+///   tag 0: null
+///   tag 1: i64   (8 bytes LE)
+///   tag 2: f64   (8 bytes IEEE 754 bits LE)
+///   tag 3: text  (u32 byte length LE + UTF-8 bytes)
+///   tag 4: bytes (u32 byte length LE + raw bytes)
+///
+/// Wire formats:
+/// - `database.open`:  args = [name], body = [] -> ok [db_id]
+/// - `database.close`: args = [db_id], body = [] -> ok []
+/// - `database.run`:   args = [db_id, sql], body = u32 count + encoded values -> ok [changes, last_insert_rowid]
+/// - `database.query`: args = [db_id, sql], body = u32 count + encoded values
+///               -> ok [col0, col1, ...], body = u32 row_count + u32 col_count + row_count * col_count encoded values
+/// - `database.batch`: args = [db_id], body = u32 stmt_count + (u32 sql_len + sql_utf8 + u32 val_count + encoded values)*
+///               -> ok [total_changes]  (runs atomically in a transaction; rolls back on error)
+namespace blood_mobile_host
+
+@derive(Eq, Show, Copy)
+pub struct Db {
+    pub id: u32
+}
+
+@derive(Eq, Show)
+pub enum DbValue {
+    Null
+    Int { value: i64 }
+    Float { value: f64 }
+    Text { value: str }
+    Bytes { value: Vec<u8> }
+}
+
+@derive(Eq, Show)
+pub struct DbStatement {
+    pub sql: str
+    pub values: Vec<DbValue> = []
+}
+
+@derive(Eq, Show, Copy)
+pub struct DbRunResult {
+    pub changes: i64
+    pub last_insert_rowid: i64
+}
+
+@derive(Eq, Show)
+pub struct DbRow {
+    pub columns: Vec<str>
+    pub values: Vec<DbValue>
+}
+
+@derive(Eq, Show)
+pub struct DbTable {
+    pub columns: Vec<str>
+    pub rows: Vec<Vec<DbValue>>
+}
+
+// ---- Value constructors and accessors -----------------------------------------------------------
+
+pub fn DbValue.null() -> DbValue { .Null }
+pub fn DbValue.int(value: i64) -> DbValue { .Int { value } }
+pub fn DbValue.float(value: f64) -> DbValue { .Float { value } }
+pub fn DbValue.text(value: str) -> DbValue { .Text { value: value.clone() } }
+pub fn DbValue.bytes(move value: Vec<u8>) -> DbValue { .Bytes { value: move value } }
+
+pub fn DbValue.is_null(v: DbValue) -> bool { v is .Null }
+
+pub fn DbValue.as_int(v: DbValue) -> Option<i64> {
+    match v {
+        .Int { value } => .Some(value)
+        _ => .None
+    }
+}
+
+pub fn DbValue.as_float(v: DbValue) -> Option<f64> {
+    match v {
+        .Float { value } => .Some(value)
+        .Int { value } => .Some(value.to_f64())
+        _ => .None
+    }
+}
+
+pub fn DbValue.as_text(v: DbValue) -> Option<str> {
+    match v {
+        .Text { value } => .Some(value.clone())
+        _ => .None
+    }
+}
+
+pub fn DbValue.as_bytes(v: DbValue) -> Option<Vec<u8>> {
+    match v {
+        .Bytes { value } => .Some(value.clone())
+        _ => .None
+    }
+}
+
+pub fn DbTable.len(t: DbTable) -> u64 { t.rows.len() }
+pub fn DbTable.is_empty(t: DbTable) -> bool { t.rows.is_empty() }
+
+/// Returns row `index`, or `.None` if out of range.
+pub fn DbTable.row(t: DbTable, index: u64) -> Option<DbRow> {
+    if index >= t.rows.len() { return .None }
+    .Some(DbRow { columns: t.columns.clone(), values: t.rows[index].clone() })
+}
+
+/// Finds the value in column `name`, or `.None` if no column has that name.
+pub fn DbRow.get(r: DbRow, name: str) -> Option<DbValue> {
+    for i in 0u64..r.columns.len() {
+        if r.columns[i] == name && i < r.values.len() { return .Some(r.values[i].clone()) }
+    }
+    .None
+}
+
+pub fn DbRow.int(r: DbRow, name: str) -> Option<i64> {
+    let .Some(v) = r.get(name) else { return .None }
+    v.as_int()
+}
+
+pub fn DbRow.float(r: DbRow, name: str) -> Option<f64> {
+    let .Some(v) = r.get(name) else { return .None }
+    v.as_float()
+}
+
+pub fn DbRow.text(r: DbRow, name: str) -> Option<str> {
+    let .Some(v) = r.get(name) else { return .None }
+    v.as_text()
+}
+
+pub fn DbRow.bytes(r: DbRow, name: str) -> Option<Vec<u8>> {
+    let .Some(v) = r.get(name) else { return .None }
+    v.as_bytes()
+}
+
+// ---- Requests -----------------------------------------------------------------------------------
+
+/// Opens (or creates) a named database in the app's private folder, or `":memory:"`.
+pub fn Phone.db_open(mut p: Phone, name: str) -> u32 {
+    p.send("database.open", [name.clone()], [])
+}
+
+pub fn Phone.db_close(mut p: Phone, db: Db) -> u32 {
+    p.send("database.close", ["${db.id}"], [])
+}
+
+/// Runs a statement (INSERT, UPDATE, DELETE, CREATE TABLE, ...) with typed bind values.
+pub fn Phone.db_run(mut p: Phone, db: Db, sql: str, values: [DbValue]) -> u32 {
+    p.send("database.run", ["${db.id}", sql.clone()], encode_db_values(values))
+}
+
+/// Queries rows with typed bind values and typed values back.
+pub fn Phone.db_query(mut p: Phone, db: Db, sql: str, values: [DbValue]) -> u32 {
+    p.send("database.query", ["${db.id}", sql.clone()], encode_db_values(values))
+}
+
+/// Runs `statements` atomically in a single transaction, rolling back all of them on any error.
+pub fn Phone.db_batch(mut p: Phone, db: Db, statements: [DbStatement]) -> u32 {
+    p.send("database.batch", ["${db.id}"], encode_db_batch(statements))
+}
+
+// ---- Wire encoding and decoding -----------------------------------------------------------------
+
+priv fn push_value(mut out: std.bytes.Bytes, value: DbValue) {
+    match value {
+        .Null => { out.push_byte(0u8) }
+        .Int { value } => {
+            out.push_byte(1u8)
+            out.push_u64_le(value.to_u64())
+        }
+        .Float { value } => {
+            out.push_byte(2u8)
+            out.push_u64_le(std.f64.to_bits(value))
+        }
+        .Text { value } => {
+            out.push_byte(3u8)
+            out.push_u32_le(value.len().to_u32())
+            out.push_str(value)
+        }
+        .Bytes { value } => {
+            out.push_byte(4u8)
+            out.push_u32_le(value.len().to_u32())
+            out.push_bytes(value.view_of())
+        }
+    }
+}
+
+pub fn encode_db_values(values: [DbValue]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(values.len().to_u32())
+    for v in values { push_value(mut out, v) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn encode_db_batch(statements: [DbStatement]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(statements.len().to_u32())
+    for stmt in statements {
+        out.push_u32_le(stmt.sql.len().to_u32())
+        out.push_str(stmt.sql)
+        out.push_u32_le(stmt.values.len().to_u32())
+        for v in stmt.values { push_value(mut out, v) }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn db_read_u32(bytes: [u8], mut at: u64) -> Option<u32> {
+    if at + 4u64 > bytes.len() { return .None }
+    let v = bytes[at].to_u32()
+        | (bytes[at + 1u64].to_u32() << 8u32)
+        | (bytes[at + 2u64].to_u32() << 16u32)
+        | (bytes[at + 3u64].to_u32() << 24u32)
+    at += 4u64
+    .Some(v)
+}
+
+priv fn db_read_u64(bytes: [u8], mut at: u64) -> Option<u64> {
+    let .Some(lo) = db_read_u32(bytes, mut at) else { return .None }
+    let .Some(hi) = db_read_u32(bytes, mut at) else { return .None }
+    .Some(lo.to_u64() | (hi.to_u64() << 32u64))
+}
+
+priv fn decode_value(bytes: [u8], mut at: u64) -> Option<DbValue> {
+    if at >= bytes.len() { return .None }
+    let tag = bytes[at]
+    at += 1u64
+    match tag {
+        0u8 => .Some(.Null)
+        1u8 => {
+            let .Some(bits) = db_read_u64(bytes, mut at) else { return .None }
+            .Some(.Int { value: bits.to_i64() })
+        }
+        2u8 => {
+            let .Some(bits) = db_read_u64(bytes, mut at) else { return .None }
+            .Some(.Float { value: std.f64.from_bits(bits) })
+        }
+        3u8 => {
+            let .Some(size) = db_read_u32(bytes, mut at) else { return .None }
+            let end = at + size.to_u64()
+            if end > bytes.len() { return .None }
+            let text = std.text.from_utf8_lossy(bytes[at..end])
+            at = end
+            .Some(.Text { value: move text })
+        }
+        4u8 => {
+            let .Some(size) = db_read_u32(bytes, mut at) else { return .None }
+            let end = at + size.to_u64()
+            if end > bytes.len() { return .None }
+            let data: Vec<u8> = []
+            for b in bytes[at..end] { data.push(b) }
+            at = end
+            .Some(.Bytes { value: move data })
+        }
+        _ => .None
+    }
+}
+
+pub fn decode_db_rows(bytes: [u8]) -> Option<Vec<Vec<DbValue>>> {
+    let at = 0u64
+    let .Some(row_count) = db_read_u32(bytes, mut at) else { return .None }
+    let .Some(col_count) = db_read_u32(bytes, mut at) else { return .None }
+    let rows: Vec<Vec<DbValue>> = []
+    for _r in 0u32..row_count {
+        let row: Vec<DbValue> = []
+        for _c in 0u32..col_count {
+            let .Some(val) = decode_value(bytes, mut at) else { return .None }
+            row.push(move val)
+        }
+        rows.push(move row)
+    }
+    if at != bytes.len() { return .None }
+    .Some(move rows)
+}
+
+// ---- Reply decoders -----------------------------------------------------------------------------
+
+priv fn db_error(reply: Reply) -> str {
+    if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+        reply.values[0u64].clone()
+    } else {
+        "failed"
+    }
+}
+
+pub fn db_open_reply(reply: Reply) -> Result<Db, str> {
+    if !reply.ok { return .Err(db_error(reply)) }
+    if reply.values.len() < 1u64 { return .Err("malformed db open reply") }
+    let id_opt: Option<u32> = try std.num.parse_u32(reply.values[0u64])
+    let .Some(id) = id_opt else { return .Err("malformed db open reply") }
+    .Ok(Db { id })
+}
+
+pub fn db_run_reply(reply: Reply) -> Result<DbRunResult, str> {
+    if !reply.ok { return .Err(db_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err("malformed db run reply") }
+    let ch_opt: Option<i64> = try std.num.parse_i64(reply.values[0u64])
+    let row_opt: Option<i64> = try std.num.parse_i64(reply.values[1u64])
+    match (ch_opt, row_opt) {
+        (.Some(changes), .Some(last_insert_rowid)) => .Ok(DbRunResult { changes, last_insert_rowid })
+        _ => .Err("malformed db run reply")
+    }
+}
+
+pub fn db_query_reply(reply: Reply) -> Result<DbTable, str> {
+    if !reply.ok { return .Err(db_error(reply)) }
+    let .Some(rows) = decode_db_rows(reply.body.view_of()) else {
+        return .Err("malformed db query reply")
+    }
+    .Ok(DbTable { columns: reply.values.clone(), rows: move rows })
+}
+
+pub fn db_batch_reply(reply: Reply) -> Result<i64, str> {
+    if !reply.ok { return .Err(db_error(reply)) }
+    if reply.values.len() < 1u64 { return .Err("malformed db batch reply") }
+    let ch_opt: Option<i64> = try std.num.parse_i64(reply.values[0u64])
+    let .Some(changes) = ch_opt else { return .Err("malformed db batch reply") }
+    .Ok(changes)
+}
+
+pub fn db_ack_reply(reply: Reply) -> Result<(), str> {
+    if !reply.ok { return .Err(db_error(reply)) }
+    .Ok(())
+}

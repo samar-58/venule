@@ -1,0 +1,34 @@
+import { expect, test } from "bun:test";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+
+const root = join(import.meta.dir, "../../..");
+
+async function sources(folder: string, pattern: RegExp): Promise<string[]> {
+  const names = (await readdir(join(root, folder), { recursive: true })).filter((name) => pattern.test(name));
+  return Promise.all(names.map((name) => Bun.file(join(root, folder, name)).text()));
+}
+
+const camel = (name: string) => name.replace(/_(.)/g, (_, letter: string) => letter.toUpperCase());
+
+test("every service an app can ask for exists on both platforms", async () => {
+  const wanted = new Set<string>();
+  for (const source of await sources("examples/host", /(?<!_tests)\.blood$/)) {
+    for (const [, name] of source.matchAll(/\bsend\(\s*"([^"]+)"/g)) wanted.add(name!);
+  }
+  wanted.delete("cancel"); // Every host handles it before looking for a service.
+  expect(wanted.size).toBeGreaterThan(20);
+
+  const ios = (await sources("ios", /\.m$/)).join("\n");
+  const c = (await sources("hosts/android", /^[^/]+\.c$/)).join("\n");
+  const missing: string[] = [];
+  for (const name of wanted) {
+    const [module, method] = name.split(".") as [string, string];
+    if (!ios.includes(`PhoneRegister(@"${name}"`)) missing.push(`ios ${name}`);
+    const type = camel(`_${module}`);
+    const java = Bun.file(join(root, `hosts/android/java/dev/bloodmobile/services/${type}.java`));
+    const inJava = (await java.exists()) && (await java.text()).includes(`public static void ${camel(method)}(Call call)`);
+    if (!inJava && !c.includes(`"${name}"`)) missing.push(`android ${name}`);
+  }
+  expect(missing).toEqual([]);
+});

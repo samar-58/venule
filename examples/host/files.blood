@@ -1,0 +1,86 @@
+/// Picking documents, sharing files and saving photos to the photo library.
+/// Implemented in ios/PhoneFiles.m and Files.java.
+///
+/// Wire formats:
+/// - `files.pick`: args = [max_bytes, mime_type, ...], body = [] -> ok [name, mime_type], body = bytes
+///   max_bytes: decimal u64 byte limit ("0" uses the default of 16 MiB)
+///   Failure reasons: "cancelled", "too-large", "unavailable"
+/// - `files.share`: args = [name, mime_type], body = bytes -> ok []
+///   Failure reasons: "invalid file name", "unavailable"
+/// - `files.save_photo`: args = [], body = JPEG bytes -> ok []
+///   Failure reasons: "not an image", "permission denied", "permission restricted"
+namespace blood_mobile_host
+
+pub const DEFAULT_PICK_LIMIT: u64 = 16_777_216u64
+
+@derive(Eq, Show)
+pub struct PickedFile {
+    pub name: str
+    pub mime_type: str
+    pub bytes: Vec<u8>
+}
+
+@derive(Eq, Show)
+pub enum FileError {
+    Cancelled
+    TooLarge
+    Unavailable { reason: str }
+    PermissionDenied { reason: str }
+    Failed { reason: str }
+}
+
+/// Opens the system document picker for `types` (MIME types; empty allows any file), up to 16 MiB.
+pub fn Phone.pick_file(mut p: Phone, types: [str]) -> u32 {
+    p.pick_file_limited(types, DEFAULT_PICK_LIMIT)
+}
+
+/// Like `pick_file`, with a custom byte limit (`0` uses the default of 16 MiB).
+pub fn Phone.pick_file_limited(mut p: Phone, types: [str], max_bytes: u64) -> u32 {
+    let args: Vec<str> = ["${max_bytes}"]
+    for mime in types { args.push(mime.clone()) }
+    p.send("files.pick", move args, [])
+}
+
+/// Opens the system share sheet for a file with the given `name`, `mime_type` and `bytes`.
+pub fn Phone.share_file(mut p: Phone, name: str, mime_type: str, move bytes: Vec<u8>) -> u32 {
+    p.send("files.share", [name.clone(), mime_type.clone()], move bytes)
+}
+
+/// Saves a JPEG photo to the phone's photo library.
+pub fn Phone.save_photo(mut p: Phone, move jpeg: Vec<u8>) -> u32 {
+    p.send("files.save_photo", [], move jpeg)
+}
+
+priv fn decode_file_error(reply: Reply) -> FileError {
+    let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+        reply.values[0u64].clone()
+    } else {
+        "failed"
+    }
+    if reason == "cancelled" { return .Cancelled }
+    if reason == "too-large" { return .TooLarge }
+    if reason == "unavailable" || reason.starts_with("unavailable") {
+        return .Unavailable { reason: move reason }
+    }
+    if reason.starts_with("permission") {
+        return .PermissionDenied { reason: move reason }
+    }
+    .Failed { reason: move reason }
+}
+
+/// Decodes a reply from `pick_file` or `pick_file_limited`.
+pub fn picked_file_reply(reply: Reply) -> Result<PickedFile, FileError> {
+    if !reply.ok { return .Err(decode_file_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err(.Failed { reason: "malformed file reply" }) }
+    .Ok(PickedFile {
+        name: reply.values[0u64].clone()
+        mime_type: reply.values[1u64].clone()
+        bytes: reply.body.clone()
+    })
+}
+
+/// Decodes a reply from `share_file` or `save_photo`.
+pub fn file_ack_reply(reply: Reply) -> Result<(), FileError> {
+    if !reply.ok { return .Err(decode_file_error(reply)) }
+    .Ok(())
+}

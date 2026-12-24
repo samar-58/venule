@@ -78,6 +78,11 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <tr><td>Choose a photo</td><td><code>pick_photo</code></td><td>Yes</td><td>Yes</td></tr>
 <tr><td>Location, once or as it changes</td><td><code>current_location</code>, <code>watch_location</code></td><td>Yes</td><td>Yes</td></tr>
 <tr><td>Notification, now or later</td><td><code>schedule_notification</code></td><td>Yes</td><td>Yes, sometimes a little late</td></tr>
+<tr><td>Database (SQLite)</td><td><code>db_open</code>, <code>db_run</code>, <code>db_query</code>, <code>db_batch</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Large downloads and uploads</td><td><code>download</code>, <code>upload</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Play and record sound</td><td><code>play_sound</code>, <code>record_sound</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Choose or share a file, save a photo</td><td><code>pick_file</code>, <code>share_file</code>, <code>save_photo</code></td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Choose a contact, add a calendar event</td><td><code>pick_contact</code>, <code>add_event</code></td><td>Yes</td><td>Yes; the chosen number only, unless the app may read contacts</td></tr>
 <tr><td>Links that open the app</td><td><code>watch_links</code></td><td>Yes</td><td>Yes</td></tr>
 <tr><td>Haptics, clipboard, links, sharing, keep awake, device details</td><td>See <code>device.blood</code></td><td>Yes</td><td>Yes</td></tr>
 <tr><td>Screen readers</td><td>Automatic</td><td>VoiceOver</td><td>TalkBack</td></tr>
@@ -86,7 +91,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <h2>Add your own native code</h2>
 <p>A request names a service, such as <code>camera.take</code>. On iOS, register it with <code>PhoneRegister</code> in any <code>ios/Phone*.m</code> file. On Android, write the method <code>take(Call call)</code> in a class <code>dev.bloodmobile.services.Camera</code> under <code>hosts/android/java</code>, or register it from C. Adding the file is enough on both.</p>
 <h2>Permissions</h2>
-<p>Ask with <code>permission_request</code> before using the camera, location or notifications. On Android, first uncomment the camera and location lines in <code>hosts/android/AndroidManifest.xml</code>. On iOS, write your own reasons for <code>NSCameraUsageDescription</code> and <code>NSLocationWhenInUseUsageDescription</code> in <code>ios/Info.plist</code>. Both phones refuse plain <code>http://</code> addresses.</p>
+<p>Ask with <code>permission_request</code> before using the camera, location or notifications. On Android, first uncomment the camera, location and microphone lines in <code>hosts/android/AndroidManifest.xml</code>. On iOS, write your own reasons for <code>NSCameraUsageDescription</code> and <code>NSLocationWhenInUseUsageDescription</code> in <code>ios/Info.plist</code>. Both phones refuse plain <code>http://</code> addresses.</p>
 <h2>Moving between screens</h2>
 <p><code>navigation.blood</code> has <code>Stack</code>, <code>Tabs</code> and <code>Sheet</code>, which are plain values in your state. <code>nav_back</code> handles the Android Back button and the iOS edge swipe. Use <code>tappable</code> to turn a row or card into one button with a name screen readers can announce.</p>
 <h2>Long lists</h2>

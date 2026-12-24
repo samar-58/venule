@@ -18,10 +18,12 @@ public final class BloodActivity extends NativeActivity {
     public interface Result { void done(int code, Intent data); }
     public interface Permissions { void done(); }
     public interface Links { void opened(String url); }
+    public interface Lifecycle { void onBackground(); }
 
     private static BloodActivity current;
     private static String unread;
     private static final List<Links> links = new ArrayList<>();
+    private static final List<Lifecycle> lifecycle = new ArrayList<>();
 
     private final SparseArray<Result> results = new SparseArray<>();
     private final SparseArray<Permissions> permissions = new SparseArray<>();
@@ -44,9 +46,16 @@ public final class BloodActivity extends NativeActivity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        for (Lifecycle listener : new ArrayList<>(lifecycle)) listener.onBackground();
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
         if (current == this) current = null;
+        if (isFinishing()) dev.bloodmobile.services.Database.closeAll();
         for (int i = 0; i < results.size(); i++) results.valueAt(i).done(RESULT_CANCELED, null);
         for (int i = 0; i < permissions.size(); i++) permissions.valueAt(i).done();
     }
@@ -109,4 +118,7 @@ public final class BloodActivity extends NativeActivity {
     }
 
     public static void removeLinks(Links listener) { links.remove(listener); }
+
+    public static void addLifecycle(Lifecycle listener) { lifecycle.add(listener); }
+    public static void removeLifecycle(Lifecycle listener) { lifecycle.remove(listener); }
 }

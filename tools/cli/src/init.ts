@@ -188,10 +188,11 @@ abi = ["arm64-v8a"]
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Uncomment what the app uses. Without these, requests for the camera or location are denied.
+    <!-- Uncomment what the app uses. Without these, requests for the camera, location or microphone are denied.
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     -->
 
     <uses-feature
@@ -241,6 +242,11 @@ abi = ["arm64-v8a"]
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <provider
+            android:name="dev.bloodmobile.FileShareProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
 `;

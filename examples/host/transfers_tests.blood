@@ -1,0 +1,52 @@
+namespace blood_mobile_host_tests
+
+test "transfers wrappers format download and upload requests" {
+    let phone = blood_mobile_host.Phone.new()
+    let _ = phone.download("https://example.com/big.bin", "big.bin")
+    let _ = phone.upload(
+        "https://example.com/up",
+        [blood_mobile_host.Header { name: "Authorization", value: "Bearer tok" }],
+        "big.bin",
+    )
+    let sent = phone.take()
+    assert sent[0u64].service == "transfers.download"
+    assert sent[0u64].args == ["https://example.com/big.bin", "big.bin", "30000", "268435456"]
+    assert sent[1u64].service == "transfers.upload"
+    assert sent[1u64].args == [
+        "POST", "https://example.com/up", "big.bin", "30000", "16777216", "Authorization", "Bearer tok",
+    ]
+}
+
+test "download_reply decodes progress, unknown length, completion and errors" {
+    let prog = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["progress", "4096", "8192"], body: [], more: true }
+    assert blood_mobile_host.download_reply(prog) == .Ok(.Progress { received: 4096u64, total: .Some(8192u64) })
+
+    let unk = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["progress", "1024", "-1"], body: [], more: true }
+    assert blood_mobile_host.download_reply(unk) == .Ok(.Progress { received: 1024u64, total: .None })
+
+    let done = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["done", "200", "8192", "big.bin"], body: [] }
+    assert blood_mobile_host.download_reply(done) == .Ok(.Done { status: 200u32, bytes: 8192u64, name: "big.bin" })
+
+    assert blood_mobile_host.download_reply(blood_mobile_host.Reply { id: 2u32, ok: false, values: ["too-large"], body: [] }) is .Err(.TooLarge)
+    assert blood_mobile_host.download_reply(blood_mobile_host.Reply { id: 2u32, ok: false, values: ["cancelled"], body: [] }) is .Err(.Cancelled)
+    assert blood_mobile_host.download_reply(blood_mobile_host.Reply { id: 2u32, ok: false, values: ["tls"], body: [] }) is .Err(.Insecure)
+    assert blood_mobile_host.download_reply(blood_mobile_host.Reply { id: 2u32, ok: false, values: ["bad-url"], body: [] }) is .Err(.BadUrl)
+    assert blood_mobile_host.download_reply(blood_mobile_host.Reply { id: 2u32, ok: false, values: ["timeout"], body: [] }) is .Err(.Timeout)
+    assert blood_mobile_host.download_reply(blood_mobile_host.Reply { id: 2u32, ok: false, values: ["unreachable"], body: [] }) is .Err(.Unreachable)
+}
+
+test "upload_reply decodes progress, final http response and missing file" {
+    let prog = blood_mobile_host.Reply { id: 1u32, ok: true, values: ["progress", "512", "1024"], body: [], more: true }
+    assert blood_mobile_host.upload_reply(prog) == .Ok(.Progress { sent: 512u64, total: 1024u64 })
+
+    let done = blood_mobile_host.Reply {
+        id: 1u32, ok: true, values: ["done", "201", "ETag", "\"abc\""], body: std.bytes.of_str("ok"),
+    }
+    let .Ok(.Done { response }) = blood_mobile_host.upload_reply(done) else { assert false; return }
+    assert response.status == 201u32
+    assert response.header("etag") == .Some("\"abc\"")
+    assert response.text() == "ok"
+
+    let missing = blood_mobile_host.Reply { id: 2u32, ok: false, values: ["missing"], body: [] }
+    assert blood_mobile_host.upload_reply(missing) is .Err(.Missing)
+}

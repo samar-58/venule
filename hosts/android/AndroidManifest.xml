@@ -63,5 +63,10 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <provider
+            android:name="dev.bloodmobile.FileShareProvider"
+            android:authorities="dev.bloodmobile.counter.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

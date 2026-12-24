@@ -181,6 +181,9 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
   if (!manifestXml.includes(`android:name="${config.activityClass}"`)) {
     errors.push(`AndroidManifest.xml activity does not reference ${config.activityClass}`);
   }
+  if (manifestXml.includes("FileShareProvider") && !manifestXml.includes(`android:authorities="${config.applicationId}.files"`)) {
+    errors.push(`AndroidManifest.xml FileShareProvider authority does not match ${config.applicationId}.files`);
+  }
   if (!manifestXml.includes(`android:value="${config.libName}"`)) {
     errors.push(`AndroidManifest.xml android.app.lib_name does not match ${config.libName}`);
   }

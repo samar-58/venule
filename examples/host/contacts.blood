@@ -1,0 +1,74 @@
+/// System contact picker and calendar event screen (neither requires runtime permissions).
+/// Implemented in ios/PhoneContacts.m (CNContactPickerViewController / EKEventEditViewController)
+/// and Contacts.java / Calendar.java (ContactsContract / CalendarContract intents).
+///
+/// Wire formats:
+/// - `contacts.pick`: args = [], body = []
+///   -> ok [name, phone_count, phone_0, ..., email_0, ...]
+///   Failure reasons: "cancelled", "unavailable"
+///   Android lists contacts with a phone number and gives the chosen number only, unless the app holds
+///   READ_CONTACTS. iOS always gives every number and email.
+/// - `calendar.add_event`: args = [title, start_ms, end_ms, place, notes], body = []
+///   start_ms, end_ms: decimal i64 Unix epoch milliseconds ("0" leaves the time unset)
+///   -> ok []
+///   Failure reasons: "invalid time range", "unavailable"
+namespace blood_mobile_host
+
+@derive(Eq, Show)
+pub struct Contact {
+    pub name: str
+    pub phones: Vec<str>
+    pub emails: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct CalendarEvent {
+    pub title: str
+    pub start_ms: i64
+    pub end_ms: i64
+    pub place: str = ""
+    pub notes: str = ""
+}
+
+/// Opens the system contact picker (no permission required).
+pub fn Phone.pick_contact(mut p: Phone) -> u32 {
+    p.send("contacts.pick", [], [])
+}
+
+/// Opens the system calendar screen pre-filled with an event (no permission required).
+pub fn Phone.add_event(mut p: Phone, title: str, start_ms: i64, end_ms: i64, place: str, notes: str) -> u32 {
+    p.send("calendar.add_event", [title.clone(), "${start_ms}", "${end_ms}", place.clone(), notes.clone()], [])
+}
+
+pub fn Phone.add_calendar_event(mut p: Phone, event: CalendarEvent) -> u32 {
+    p.add_event(event.title, event.start_ms, event.end_ms, event.place, event.notes)
+}
+
+priv fn contact_error(reply: Reply) -> str {
+    if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+        reply.values[0u64].clone()
+    } else {
+        "failed"
+    }
+}
+
+/// Decodes a reply from `pick_contact`.
+pub fn contact_reply(reply: Reply) -> Result<Contact, str> {
+    if !reply.ok { return .Err(contact_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err("malformed contact reply") }
+    let phone_count_opt: Option<u64> = try std.num.parse_u64(reply.values[1u64])
+    let .Some(phone_count) = phone_count_opt else { return .Err("malformed contact reply") }
+    let email_start = 2u64 + phone_count
+    if email_start > reply.values.len() { return .Err("malformed contact reply") }
+    let phones: Vec<str> = []
+    for i in 2u64..email_start { phones.push(reply.values[i].clone()) }
+    let emails: Vec<str> = []
+    for i in email_start..reply.values.len() { emails.push(reply.values[i].clone()) }
+    .Ok(Contact { name: reply.values[0u64].clone(), phones: move phones, emails: move emails })
+}
+
+/// Decodes a reply from `add_event` or `add_calendar_event`.
+pub fn add_event_reply(reply: Reply) -> Result<(), str> {
+    if !reply.ok { return .Err(contact_error(reply)) }
+    .Ok(())
+}

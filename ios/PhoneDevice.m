@@ -220,6 +220,9 @@ static void handlePermissionStatus(PhoneCall *call) {
     if ([perm isEqualToString:@"camera"]) {
         AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
         [call replyWithValues:@[cameraStatusString(status)] body:nil];
+    } else if ([perm isEqualToString:@"microphone"]) {
+        AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+        [call replyWithValues:@[cameraStatusString(status)] body:nil];
     } else if ([perm isEqualToString:@"location"]) {
         CLLocationManager *manager = [[CLLocationManager alloc] init];
         [call replyWithValues:@[locationStatusString(manager.authorizationStatus)] body:nil];
@@ -242,6 +245,15 @@ static void handlePermissionRequest(PhoneCall *call) {
             return;
         }
         [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
+            [call replyWithValues:@[granted ? @"granted" : @"denied"] body:nil];
+        }];
+    } else if ([perm isEqualToString:@"microphone"]) {
+        AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+        if (status != AVAuthorizationStatusNotDetermined) {
+            [call replyWithValues:@[cameraStatusString(status)] body:nil];
+            return;
+        }
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
             [call replyWithValues:@[granted ? @"granted" : @"denied"] body:nil];
         }];
     } else if ([perm isEqualToString:@"location"]) {

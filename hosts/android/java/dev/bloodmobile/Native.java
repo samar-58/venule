@@ -20,7 +20,10 @@ final class Native {
     // ---- Called from C, on the UI thread ----
 
     /** The library was loaded, perhaps in place of an older build. */
-    static void loaded() { Call.abandonAll(); }
+    static void loaded() {
+        Call.abandonAll();
+        dev.bloodmobile.services.Database.closeAll();
+    }
 
     /**
      * Runs the service {@code camera.take_photo} as {@code services.Camera.takePhoto(call)}, so adding a

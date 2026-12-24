@@ -20,6 +20,7 @@ public final class Permissions {
     private static String[] names(String permission) {
         switch (permission) {
             case "camera": return new String[] {Manifest.permission.CAMERA};
+            case "microphone": return new String[] {Manifest.permission.RECORD_AUDIO};
             case "location":
                 return new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION};
             case "notifications":
