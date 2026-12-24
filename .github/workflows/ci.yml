@@ -56,12 +56,12 @@ jobs:
       - name: Install locked Blood compiler
         shell: bash
         run: |
-          archive="$RUNNER_TEMP/blood-0.0.19-macos-arm64.tar.gz"
+          archive="$RUNNER_TEMP/blood-0.0.20-macos-arm64.tar.gz"
           curl --fail --silent --show-error --location \
-            https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-macos-arm64.tar.gz \
+            https://github.com/anomalyco/blood/releases/download/v0.0.20/blood-0.0.20-macos-arm64.tar.gz \
             --output "$archive"
           printf '%s  %s\n' \
-            7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128 "$archive" \
+            37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92 "$archive" \
             | shasum -a 256 --check
           mkdir -p .blood-toolchain
           tar -xzf "$archive" -C .blood-toolchain

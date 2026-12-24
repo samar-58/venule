@@ -79,7 +79,7 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <ul>
   <li>The CLI reports the boundary as <code>typed-c-abi</code>. Native code owns the view or surface while Blood owns the app state and event routing.</li>
   <li>The renderer is selected from the locked Blood package. The project manifest names <code>owned-native-gpu</code> and the CLI reports <code>blood.pkg.ui</code>.</li>
-  <li>Android's NDK compiler shim only patches missing scalar rotate declarations emitted by Blood 0.0.19 before invoking the real NDK compiler.</li>
+  <li>Blood 0.0.20 declares scalar rotate intrinsics directly, so Android builds invoke the NDK compiler via <code>BLOOD_CC</code> with no wrapper shim.</li>
 </ul>
 
 </main>

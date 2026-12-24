@@ -1,5 +1,4 @@
-import { constants } from "node:fs";
-import { chmod, access, cp, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
@@ -74,16 +73,12 @@ export interface PackagedAndroidResources {
   readonly stderr: string | null;
 }
 
-/** Compiler shim that supplies the intrinsic declarations Blood 0.0.19 omits. */
-const NDK_CC_SHIM = "hosts/android/ndk-cc.sh";
-
-/** Environment for the Android cdylib build: Blood runs the shim, which runs `ndkCc`. */
+/** Environment for the Android cdylib build: Blood 0.0.20+ invokes the NDK compiler directly. */
 export function androidBuildEnv(
-  root: string,
   ndkCc: string,
   env: Record<string, string | undefined> = Bun.env,
 ): Record<string, string | undefined> {
-  return { ...env, BLOOD_CC: join(root, NDK_CC_SHIM), BLOOD_MOBILE_NDK_CC: ndkCc };
+  return { ...env, BLOOD_CC: ndkCc };
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -201,12 +196,6 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
     if (!pkg.ffiSymbols.includes(symbol)) {
       errors.push(`package.blood ffi.symbols is missing required AndroidApp.h export ${symbol}`);
     }
-  }
-
-  try {
-    await access(join(root, NDK_CC_SHIM), constants.X_OK);
-  } catch {
-    errors.push(`${NDK_CC_SHIM} is missing or not executable`);
   }
 
   return { ok: errors.length === 0, config, errors };
@@ -553,7 +542,7 @@ export async function copyAndroidAppSources(
       await cp(join(root, sourceRoot, directory, source), join(stageDir, "src", directory, source));
     }
   }
-  return { entry, toolchain: pkg.toolchain ?? "0.0.19" };
+  return { entry, toolchain: pkg.toolchain ?? "0.0.20" };
 }
 
 /** Compiles everything in hosts/android/java into `outDir`/classes.dex. */

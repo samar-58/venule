@@ -136,7 +136,7 @@ async function androidSession(options: DevOptions): Promise<DevSession> {
       await copyAndroidAppSources(root, stage);
       await must(
         [compiler, "build", "--dev", "--emit", "cdylib", "--target", config.bloodTarget, "-o", library],
-        androidBuildEnv(root, cc),
+        androidBuildEnv(cc),
         stage,
       );
       return library;

@@ -1,6 +1,6 @@
 [blood]
 repository = "https://github.com/anomalyco/blood.git"
-revision = "39f26323d945771e326f3aac4af6aa6faf2be27d"
+revision = "aca318dd3399d2e5fd63f1c4ac201eb34419c615"
 
 [ui]
 package = "pkg/ui"

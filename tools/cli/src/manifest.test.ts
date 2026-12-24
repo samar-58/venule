@@ -58,7 +58,7 @@ describe("structured manifest parsers", () => {
       // Commented out: entry: "blood_mobile.wrong.main"
       Package {
           name: "demo" // trailing comment
-          toolchain: "0.0.19"
+          toolchain: "0.0.20"
           src: "examples"
           entry: "blood_mobile.demo.main"
           ffi: .Some {
@@ -78,7 +78,7 @@ describe("structured manifest parsers", () => {
     `);
 
     expect(pkg.name).toBe("demo");
-    expect(pkg.toolchain).toBe("0.0.19");
+    expect(pkg.toolchain).toBe("0.0.20");
     expect(pkg.src).toBe("examples");
     expect(pkg.entry).toBe("blood_mobile.demo.main");
     expect(pkg.ffiSymbols).toEqual(["blood_ios_open", "blood_mobile_request"]);

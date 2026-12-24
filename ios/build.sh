@@ -182,7 +182,7 @@ EOF_CHECK
         trap 'rm -rf "$tmp"' EXIT HUP INT TERM
         cat > "$tmp/android_stub.c" <<'EOF_STUB'
 #include <stdint.h>
-/* Blood 0.0.19 emits the Android loader export in a multi-platform archive. */
+/* Blood emits the Android loader export in a multi-platform archive. */
 void blood_android_native_activity_on_create(uint8_t *activity, uint8_t *saved_state, uint64_t saved_state_size) {
     (void)activity; (void)saved_state; (void)saved_state_size;
 }

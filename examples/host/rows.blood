@@ -23,7 +23,7 @@ pub struct Scrolled {
 
 /// A scrolling list of `count` rows, each `height` points tall. `row` draws the content of one, inside
 /// a box of its own. Give it a function rather than nesting rows and columns in the closure, which Blood
-/// 0.0.19 refuses.
+/// refuses.
 pub fn rows<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, count: u64, height: f32, row: |mut ui.View<Msg>, u64| -> ()) {
     rows_under(mut v, key, b, 0.0, |mut _v| {}, count, height, row)
 }

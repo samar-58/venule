@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, mkdir, readdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,82 +13,13 @@ import {
 } from "./android.ts";
 
 const root = join(import.meta.dir, "../../..");
-const ndk = (await probeAndroidToolchain((await loadAndroidHostConfig(root)).minSdk)).ndk;
 
-// Blood 0.0.19 output shape: rotate calls with only some of their declarations.
-const rotateIr = [
-  "define i64 @rotate(i64 %a, i32 %b) {",
-  "  %r = call i64 @llvm.fshl.i64(i64 %a, i64 %a, i64 13)",
-  "  %s = call i64 @llvm.fshl.i64(i64 %r, i64 %r, i64 17)",
-  "  %t = call i32 @llvm.fshr.i32(i32 %b, i32 %b, i32 7)",
-  "  %u = zext i32 %t to i64",
-  "  %v = add i64 %s, %u",
-  "  ret i64 %v",
-  "}",
-  "declare i32 @llvm.fshr.i32(i32, i32, i32) nounwind readnone",
-  "",
-].join("\n");
-const fshlDeclaration = "declare i64 @llvm.fshl.i64(i64, i64, i64) nounwind readnone";
-
-async function runShim(cc: string, args: readonly string[]) {
-  const env = androidBuildEnv(root, cc);
-  const child = Bun.spawn([env.BLOOD_CC!, ...args], { env, stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  return { stdout, stderr, exitCode };
-}
-
-describe("Android NDK compiler shim", () => {
-  test("declares only undeclared scalar rotates and leaves Blood's IR untouched", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood ndk cc "));
-    try {
-      const input = join(temp, "shard.ll");
-      await Bun.write(input, rotateIr);
-
-      const patched = await runShim("/bin/cat", [input]);
-      expect(patched.exitCode).toBe(0);
-      expect(patched.stdout).toBe(`${rotateIr}\n${fshlDeclaration}\n`);
-      expect(await Bun.file(input).text()).toBe(rotateIr);
-
-      // IR from a compiler that declares its rotates reaches clang by its own path.
-      await Bun.write(input, `${rotateIr}${fshlDeclaration}\n`);
-      const args = ["-c", "-o", join(temp, "out dir/a.o"), "--", input];
-      expect((await runShim("/bin/echo", args)).stdout).toBe(`${args.join(" ")}\n`);
-    } finally {
-      await rm(temp, { recursive: true, force: true });
-    }
-  });
-
-  test("propagates compiler failure for patched IR", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood-ndk-cc-"));
-    try {
-      const input = join(temp, "shard.ll");
-      const cc = join(temp, "cc");
-      await Bun.write(input, rotateIr);
-      await Bun.write(cc, "#!/bin/sh\necho refused >&2\nexit 3\n");
-      await chmod(cc, 0o755);
-      const result = await runShim(cc, ["-c", input]);
-      expect([result.exitCode, result.stderr]).toEqual([3, "refused\n"]);
-    } finally {
-      await rm(temp, { recursive: true, force: true });
-    }
-  });
-
-  test.skipIf(!ndk.available)("compiles undeclared scalar rotates with the installed NDK clang", async () => {
-    const temp = await mkdtemp(join(tmpdir(), "blood-ndk-cc-"));
-    try {
-      const input = join(temp, "shard.ll");
-      const object = join(temp, "shard.o");
-      await Bun.write(input, rotateIr);
-      const result = await runShim(ndk.cc!, ["-c", "-O3", "-Wno-override-module", "-o", object, "--", input]);
-      expect([result.exitCode, result.stderr]).toEqual([0, ""]);
-      expect(await Bun.file(object).exists()).toBe(true);
-    } finally {
-      await rm(temp, { recursive: true, force: true });
-    }
+describe("Android NDK compiler env", () => {
+  test("passes the NDK clang binary directly via BLOOD_CC without a wrapper shim", () => {
+    const ndkCc = "/opt/android-ndk/bin/aarch64-linux-android28-clang";
+    const env = androidBuildEnv(ndkCc, { PATH: "/usr/bin" });
+    expect(env.BLOOD_CC).toBe(ndkCc);
+    expect(env.PATH).toBe("/usr/bin");
   });
 });
 
@@ -272,7 +203,7 @@ describe("Android host integration", () => {
     const temp = await mkdtemp(join(tmpdir(), "blood-sources-"));
     try {
       const app = join(temp, "examples/shop");
-      await Bun.write(join(temp, "package.blood"), 'Package {\n    toolchain: "0.0.19"\n    src: "examples"\n    entry: "blood_mobile.shop.main"\n}\n');
+      await Bun.write(join(temp, "package.blood"), 'Package {\n    toolchain: "0.0.20"\n    src: "examples"\n    entry: "blood_mobile.shop.main"\n}\n');
       for (const name of ["main.blood", "android.blood", "ios.blood", "cart.blood", "cart_tests.blood", "views/list.blood"]) {
         await Bun.write(join(app, name), name);
       }
@@ -280,7 +211,7 @@ describe("Android host integration", () => {
       const stage = join(temp, "stage");
       await Bun.write(join(stage, "src/shop/removed.blood"), "left over from an earlier build");
 
-      expect(await copyAndroidAppSources(temp, stage)).toEqual({ entry: "blood_mobile.shop.main", toolchain: "0.0.19" });
+      expect(await copyAndroidAppSources(temp, stage)).toEqual({ entry: "blood_mobile.shop.main", toolchain: "0.0.20" });
       const staged = (await readdir(join(stage, "src"), { recursive: true })).filter((name) => name.endsWith(".blood"));
       expect(staged.sort()).toEqual(["host/app.blood", "shop/android.blood", "shop/cart.blood", "shop/main.blood", "shop/views/list.blood"]);
     } finally {

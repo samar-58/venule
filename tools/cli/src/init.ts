@@ -91,7 +91,7 @@ async function renderTemplates(root: string, name: string): Promise<TemplateFile
 
   const packageBlood = `Package {
     name: "${name}"
-    toolchain: "0.0.19"
+    toolchain: "0.0.20"
     src: "examples"
     entry: "blood_mobile.${identifier}.main"
     ffi: .Some {
@@ -330,7 +330,7 @@ export async function scaffoldProject(options: InitOptions): Promise<InitResult>
       const path = join(target, file.path);
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, file.content, { encoding: "utf8", flag: "wx" });
-      if (file.path === "hosts/android/ndk-cc.sh" || file.path === "ios/build.sh") await chmod(path, 0o755);
+      if (file.path === "ios/build.sh") await chmod(path, 0o755);
       written.push(file.path);
     }
   } catch (error) {

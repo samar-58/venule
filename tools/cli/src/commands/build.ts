@@ -226,7 +226,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
     [compiler, "--json", "build", "--frozen", ...(release ? ["--release"] : []), "--emit", "cdylib", "--target", config.bloodTarget, "-o", soPath],
     {
       cwd: staged.stageDir,
-      env: androidBuildEnv(root, ndkCc),
+      env: androidBuildEnv(ndkCc),
       stdout: "pipe",
       stderr: "pipe",
     },

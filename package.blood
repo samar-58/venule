@@ -1,6 +1,6 @@
 Package {
     name: "blood-mobile"
-    toolchain: "0.0.19"
+    toolchain: "0.0.20"
     src: "examples"
     entry: "blood_mobile.counter.main"
     ffi: .Some {
