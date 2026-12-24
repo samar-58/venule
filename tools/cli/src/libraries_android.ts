@@ -23,6 +23,8 @@ export interface AndroidLibraries {
   compile(stage: string): Promise<readonly string[]>;
   /** For the build's result. */
   readonly names: readonly string[];
+  /** What the libraries ask the phone for that the app itself doesn't. */
+  readonly permissions: readonly string[];
 }
 
 export interface AndroidLibraryOptions {
@@ -144,16 +146,30 @@ async function unpack(name: string, file: string): Promise<Layer> {
   };
 }
 
+/**
+ * Adds what the merger wants to know, and nobody should have to write down: whose manifest it is, and for which
+ * Android. Without that it takes it for one from Android 1, and asks for the phone's state and storage on its behalf.
+ */
+export function completeManifest(source: string, name: string, minSdk: number): string {
+  const open = /<manifest\b[^>]*?(\/?)>/.exec(source);
+  if (open === null) return source;
+  let tag = open[0];
+  if (!/\bpackage=/.test(tag)) tag = tag.replace("<manifest", `<manifest package="dev.venule.${name}"`);
+  if (!/<uses-sdk\b/.test(source)) {
+    if (!tag.includes("xmlns:android=")) tag = tag.replace("<manifest", '<manifest xmlns:android="http://schemas.android.com/apk/res/android"');
+    const sdk = `<uses-sdk android:minSdkVersion="${minSdk}" android:targetSdkVersion="${minSdk}" />`;
+    tag = open[1] ? `${tag.replace(/\/>$/, ">")}${sdk}</manifest>` : `${tag}${sdk}`;
+  }
+  return source.replace(open[0], () => tag);
+}
+
 /** The app's own native/android, or the android folder of a Venule library. */
-async function ownLayer(name: string, folder: string, outDir: string): Promise<Layer> {
+async function ownLayer(name: string, folder: string, minSdk: number, outDir: string): Promise<Layer> {
   let manifest = orNull(join(folder, "AndroidManifest.xml"));
   if (manifest !== null) {
     const source = await readText(manifest);
-    if (!/<manifest\b[^>]*\bpackage=/.test(source)) {
-      // The merger wants to know whose manifest it is, which nobody has to write down.
-      manifest = join(outDir, "manifests", `${name}.xml`);
-      await writeText(manifest, source.replace(/<manifest\b/, `<manifest package="dev.venule.${name}"`));
-    }
+    manifest = join(outDir, "manifests", `${name}.xml`);
+    await writeText(manifest, completeManifest(source, name, minSdk));
   }
   return {
     name, folder, manifest,
@@ -355,7 +371,7 @@ export async function prepareAndroidLibraries(options: AndroidLibraryOptions): P
   const downloads = await eachOf(locked, async (item) => ({ name: `${item.name}:${item.version}`, file: await cached(item.url, item.sha256) }));
   const outside = await eachOf([...downloads, ...files.map((file) => ({ name: basename(file), file }))], ({ name, file }) => unpack(name, file));
   // The app first, then its libraries, then theirs: whoever is nearer to the app wins.
-  const layers = [...(await eachOf(own, ({ name, path }) => ownLayer(name, path, outDir))), ...outside.reverse()];
+  const layers = [...(await eachOf(own, ({ name, path }) => ownLayer(name, path, minSdk, outDir))), ...outside.reverse()];
 
   let desugared = false;
   for (const layer of layers) {
@@ -368,6 +384,11 @@ export async function prepareAndroidLibraries(options: AndroidLibraryOptions): P
   }
 
   const manifestPath = await mergeManifests({ ...options, outDir }, layers, placeholders);
+
+  const permissionsIn = async (path: string) =>
+    [...(await readText(path)).matchAll(/<uses-permission\b[^>]*\bandroid:name="([^"]+)"/g)].map((match) => match[1]!);
+  const already = new Set(await permissionsIn(options.staged.manifestPath));
+  const permissions = (await permissionsIn(manifestPath)).filter((name) => !already.has(name));
 
   const compileResources = async (folder: string, output: string): Promise<string> => {
     await must([aapt2, "compile", "--legacy", "--dir", folder, "-o", output]);
@@ -497,7 +518,7 @@ export async function prepareAndroidLibraries(options: AndroidLibraryOptions): P
     return [...new Set([...out, ...plain, ...(await copyNatives(layers, abis, stage))])];
   };
 
-  return { staged: { ...options.staged, manifestPath, linkArgs }, compile, names: layers.map(({ name }) => name) };
+  return { staged: { ...options.staged, manifestPath, linkArgs }, compile, names: layers.map(({ name }) => name), permissions };
 }
 
 /** Puts what `compile` returned where an app bundle keeps it. */

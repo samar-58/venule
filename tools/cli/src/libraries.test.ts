@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copyAndroidAppSources } from "./android.ts";
 import { addLibrary, cached, loadLibraries, parseOrigin, readLock, writeLock } from "./libraries.ts";
-import { embeddedRules, lockAndroid, parseSymbols, renderR } from "./libraries_android.ts";
+import { completeManifest, embeddedRules, lockAndroid, parseSymbols, renderR } from "./libraries_android.ts";
 import { buildErrors, mergePlists, renderPackage } from "./libraries_ios.ts";
 import { CENTRAL, sha256Of } from "./maven.ts";
 
@@ -212,6 +212,16 @@ public final class R {
     }
 }
 `);
+  });
+
+  test("says which Android the app's own manifest is for, so that merging adds no old permissions", () => {
+    const sdk = '<uses-sdk android:minSdkVersion="28" android:targetSdkVersion="28" />';
+    const space = 'xmlns:android="http://schemas.android.com/apk/res/android"';
+    expect(completeManifest(`<?xml version="1.0"?>\n<manifest ${space}>\n<application/></manifest>`, "app", 28))
+      .toBe(`<?xml version="1.0"?>\n<manifest package="dev.venule.app" ${space}>${sdk}\n<application/></manifest>`);
+    expect(completeManifest("<manifest/>", "qr", 28)).toBe(`<manifest ${space} package="dev.venule.qr">${sdk}</manifest>`);
+    const complete = `<manifest ${space} package="a.b"><uses-sdk android:minSdkVersion="30"/></manifest>`;
+    expect(completeManifest(complete, "app", 28)).toBe(complete);
   });
 
   test("uses the shrinking rules meant for this R8, or the general ones", () => {

@@ -393,7 +393,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
       library: soPath,
       artifact: finalArtifact,
       ...(debugSymbols === null ? {} : { debug_symbols: debugSymbols }),
-      ...(libraries === null ? {} : { libraries: libraries.names }),
+      ...(libraries === null ? {} : { libraries: libraries.names, library_permissions: libraries.permissions }),
       mode: release ? "release" : "debug",
       signing,
       branding: {

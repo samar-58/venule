@@ -45,14 +45,16 @@ interface Built {
   readonly signed?: boolean;
   readonly debug_symbols?: string | null;
   readonly dsym?: string | null;
+  readonly library_permissions?: readonly string[];
 }
 
-function builtText({ artifact, platform, target, mode, signing, signed, debug_symbols, dsym }: Built): string {
+function builtText({ artifact, platform, target, mode, signing, signed, debug_symbols, dsym, library_permissions = [] }: Built): string {
   const unsignedAndroid = platform === "android" && signing === null;
   const unsignedIos = platform === "ios" && target === "device" && signed === false;
   const extras = [
     ...(debug_symbols ? [`Debug symbols: ${relative(process.cwd(), debug_symbols)}`] : []),
     ...(dsym ? [`dSYM: ${relative(process.cwd(), dsym)}`] : []),
+    ...(library_permissions.length > 0 ? [`Its libraries also ask for ${library_permissions.join(", ")}`] : []),
     ...(unsignedAndroid ? ["It isn't signed, so a store or phone won't accept it. Add --keystore to sign it."] : []),
     ...(unsignedIos ? ["It isn't signed, so App Store Connect / TestFlight won't accept it. Set VENULE_IOS_SIGN_IDENTITY and VENULE_IOS_PROFILE to sign it."] : []),
   ];
