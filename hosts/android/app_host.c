@@ -46,7 +46,7 @@
 #define VENULE_BENCH_PROPERTY "debug.venule.bench"
 
 // Venule's own events and request bit, numbered as in examples/host/app.blood.
-enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE, EV_EDIT };
+enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE, EV_EDIT, EV_CLOCK };
 enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL, TOUCH_SECOND = 512 };
 #define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
 #define REQ_HANDLES_BACK 8u
@@ -67,6 +67,8 @@ static ANativeWindow *g_window;
 static float g_scale = 1.0f;
 static Edges g_insets_px;
 static uint64_t g_insets_handle; // Handle that last received g_insets_px; 0 forces delivery.
+static uint64_t g_clock_handle;
+static int64_t g_clock_offset_ms;
 static uint64_t g_frame_start_us;
 static uint64_t g_handle;    // The running app, once it has handled an event.
 static bool g_handles_back;
@@ -496,10 +498,24 @@ static uint32_t send_events(uint64_t handle, uint64_t now_ns, bool reduce_motion
     return requests;
 }
 
+static void sync_clock(uint64_t handle, uint64_t now_ns, bool reduce_motion) {
+    if (handle == 0u) return;
+    struct timespec wall;
+    if (clock_gettime(CLOCK_REALTIME, &wall) != 0) return;
+    int64_t wall_ms = (int64_t)wall.tv_sec * 1000 + wall.tv_nsec / 1000000;
+    int64_t offset_ms = wall_ms - (int64_t)(now_ns / 1000000uLL);
+    if (g_clock_handle == handle && llabs(offset_ms - g_clock_offset_ms) <= 500) return;
+    (void)blood_android_event(handle, EV_CLOCK, 0u, (int32_t)(uint32_t)wall_ms,
+        (int32_t)(uint32_t)((uint64_t)wall_ms >> 32), now_ns, reduce_motion, NULL, 0u);
+    g_clock_handle = handle;
+    g_clock_offset_ms = offset_ms;
+}
+
 uint32_t venule_android_event(
     uint64_t handle, uint32_t kind, uint32_t mods, int32_t a, int32_t b, uint64_t now_ns,
     bool reduce_motion, const uint8_t *text, size_t text_len) {
     g_handle = handle;
+    sync_clock(handle, now_ns, reduce_motion);
     if (handle != 0u && (g_insets_handle != handle || kind == BLOOD_ANDROID_EV_RESIZE)) {
         (void)blood_android_set_insets(
             handle, fixed16(g_insets_px.left), fixed16(g_insets_px.top),

@@ -145,6 +145,9 @@ pub trait MobileApp<Msg> {
     /// The message an event should become, or `.None` to ignore it. Returning `.None` for `Back`
     /// lets the system close the app.
     fn receive(s: Self, event: PhoneEvent) -> Option<Msg>
+    /// Called by the host before each event and draw with the current UTC time in Unix epoch
+    /// milliseconds. Apps that don't read the clock can ignore it.
+    fn clock(mut _s: Self, _now_ms: i64) {}
 }
 
 // ---- Wire format ----------------------------------------------------------------------------------

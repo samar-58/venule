@@ -1,0 +1,357 @@
+namespace venule_tests
+
+struct ClockApp {
+    phone: venule.Phone = venule.Phone.new()
+    now_ms: i64 = 0i64
+    stamped_ms: i64 = 0i64
+    last_id: u32 = 0u32
+    status: str = "idle"
+}
+
+enum ClockMsg {
+    Stamp
+    AskInfo
+    Watch
+    ToLocal
+    FromLocal
+    FormatDayMonth
+    FormatRelative
+    Replied { reply: venule.Reply }
+}
+
+impl ui.App<ClockMsg> for ClockApp {
+    fn draw(s: ClockApp, mut v: ui.View<ClockMsg>) {
+        v.vstack(4.0, |mut v| {
+            v.button("stamp", "Stamp", .Stamp)
+            v.button("info", "Info", .AskInfo)
+            v.button("watch", "Watch", .Watch)
+            v.button("tolocal", "ToLocal", .ToLocal)
+            v.button("fromlocal", "FromLocal", .FromLocal)
+            v.button("fmt", "Format", .FormatDayMonth)
+            v.button("rel", "Relative", .FormatRelative)
+            v.text("now", "now:${s.now_ms}", ui.StyleId.none())
+            v.text("stamped", "stamped:${s.stamped_ms}", ui.StyleId.none())
+            v.text("status", s.status, ui.StyleId.none())
+        })
+    }
+
+    fn on(mut s: ClockApp, msg: ClockMsg, mut _cmds: ui.Cmds<ClockMsg>) {
+        match msg {
+            .Stamp => { s.stamped_ms = s.now_ms }
+            .AskInfo => { s.last_id = s.phone.clock_info() }
+            .Watch => { s.last_id = s.phone.watch_clock() }
+            .ToLocal => { s.last_id = s.phone.to_local_time(1_766_577_900_000i64, "America/Havana") }
+            .FromLocal => {
+                s.last_id = s.phone.from_local_time(
+                    venule.LocalDate { year: 2026, month: 3u8, day: 8u8 },
+                    venule.LocalTime { hour: 0u8, minute: 30u8, second: 0u8 },
+                    "America/Havana",
+                )
+            }
+            .FormatDayMonth => { s.last_id = s.phone.format_time(1_766_577_900_000i64, .DayMonth, "") }
+            .FormatRelative => { s.last_id = s.phone.format_relative_time(1_766_577_720_000i64, .Some(1_766_577_900_000i64)) }
+            .Replied { reply } => {
+                if reply.ok {
+                    s.status = "ok:${reply.values.len()}"
+                } else {
+                    s.status = "err:${reply.error()}"
+                }
+            }
+        }
+    }
+}
+
+impl venule.MobileApp<ClockMsg> for ClockApp {
+    fn save(s: ClockApp) -> Vec<u8> { std.bytes.of_str("${s.now_ms}:${s.stamped_ms}") }
+    fn requests(mut s: ClockApp) -> Vec<venule.Request> { s.phone.take() }
+    fn receive(s: ClockApp, event: venule.PhoneEvent) -> Option<ClockMsg> {
+        match event {
+            .Reply { reply } => if reply.id == s.last_id { .Some(.Replied { reply: reply.clone() }) } else { .None }
+            _ => .None
+        }
+    }
+    fn clock(mut s: ClockApp, now_ms: i64) { s.now_ms = now_ms }
+}
+
+layer SilentRequests: venule.Requests {
+    fn start(_handle: u64, _request: venule.Request) {}
+}
+
+test "TestPhone provides a fixed settable clock synchronously to on and draw" {
+    let phone = venule.TestPhone.start<ClockApp, ClockMsg>(ClockApp {}, 390.0, 844.0)
+    assert phone.now_ms() == venule.TEST_EPOCH_MS
+    assert phone.shows("now:${venule.TEST_EPOCH_MS}")
+
+    assert phone.tap("Stamp")
+    assert phone.shows("stamped:${venule.TEST_EPOCH_MS}")
+
+    let target = 1_766_577_900_000i64
+    phone.set_time(target)
+    assert phone.now_ms() == target
+    assert phone.shows("now:${target}")
+    assert phone.tap("Stamp")
+    assert phone.shows("stamped:${target}")
+
+    phone.wait(65_000u64)
+    assert phone.now_ms() == target + 65_000i64
+    assert phone.shows("now:${target + 65_000i64}")
+}
+
+test "EV_CLOCK anchors wall clock in step_app and advances with monotonic timestamps" {
+    provide { ui.WindowHost, SilentRequests } {
+        let empty: Vec<u8> = []
+        let handle = venule.open_app<ClockApp, ClockMsg>(ClockApp {})
+        assert handle != 0u64
+
+        let wall_ms = 1_798_113_900_000i64 // 2026-12-24T12:05:00Z
+        let lo = (wall_ms.to_u64() & 0xFFFF_FFFFu64).to_u32().to_i32()
+        let hi = (wall_ms.to_u64() >> 32u64).to_u32().to_i32()
+        let ev_clock = ui.engine.HostEvent { kind: venule.EV_CLOCK, mods: 0u32, a: lo, b: hi, t_ns: 1_000_000_000u64 }
+        let _ = venule.step_app<ClockApp, ClockMsg>(handle, ev_clock, true, empty.view_of())
+
+        // 2.5 seconds later monotonically, resize event must hand wall_ms + 2500 to MobileApp.clock.
+        let resize = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 390 * 16, b: 844 * 16, t_ns: 3_500_000_000u64 }
+        let _ = venule.step_app<ClockApp, ClockMsg>(handle, resize, true, empty.view_of())
+
+        let room: Vec<u8> = []
+        for _i in 0u64..64u64 { room.push(0u8) }
+        let n = venule.save_app<ClockApp, ClockMsg>(handle, mut room.slice_mut(0u64, 64u64))
+        assert std.text.from_utf8_lossy(room.view_of()[0u64..n]) == "${wall_ms + 2_500i64}:0"
+
+        // Pre-1970 negative timestamps unpack cleanly too.
+        let neg = -86_400_000i64
+        let neg_lo = (neg.to_u64() & 0xFFFF_FFFFu64).to_u32().to_i32()
+        let neg_hi = (neg.to_u64() >> 32u64).to_u32().to_i32()
+        let anchor = venule.ClockAnchor.from_event(neg_lo, neg_hi, 5_000_000_000u64)
+        assert anchor.wall_ms == neg
+        assert anchor.now_ms(6_500_000_000u64) == neg + 1_500i64
+        assert anchor.now_ms(4_500_000_000u64) == neg - 500i64
+
+        assert venule.close_app<ClockApp, ClockMsg>(handle)
+    }
+}
+
+test "leap years, month lengths, validation, and epoch day round-trips" {
+    assert !venule.is_leap_year(1900)
+    assert venule.is_leap_year(2000)
+    assert venule.is_leap_year(2024)
+    assert !venule.is_leap_year(2025)
+    assert !venule.is_leap_year(2026)
+    assert !venule.is_leap_year(2100)
+    assert venule.is_leap_year(2400)
+
+    assert venule.days_in_month(2024, 2u8) == 29u8
+    assert venule.days_in_month(2025, 2u8) == 28u8
+    assert venule.days_in_month(2026, 4u8) == 30u8
+    assert venule.days_in_month(2026, 12u8) == 31u8
+    assert venule.days_in_month(2026, 0u8) == 0u8
+    assert venule.days_in_month(2026, 13u8) == 0u8
+
+    assert venule.LocalDate.new(2024, 2u8, 29u8) is .Some(_)
+    assert venule.LocalDate.new(2025, 2u8, 29u8) is .None
+    assert venule.LocalDate.new(2026, 4u8, 31u8) is .None
+    assert venule.LocalDate.new(2026, 1u8, 0u8) is .None
+    assert venule.LocalTime.new(23u8, 59u8, 59u8) is .Some(_)
+    assert venule.LocalTime.new(24u8, 0u8, 0u8) is .None
+    assert venule.LocalTime.new(12u8, 60u8, 0u8) is .None
+
+    let epoch = venule.LocalDate { year: 1970, month: 1u8, day: 1u8 }
+    assert epoch.days_since_epoch() == 0i64
+    assert epoch.weekday() == .Thu
+    assert venule.LocalDate.from_days_since_epoch(0i64) == epoch
+
+    let before = venule.LocalDate { year: 1969, month: 12u8, day: 31u8 }
+    assert before.days_since_epoch() == -1i64
+    assert before.weekday() == .Wed
+    assert venule.LocalDate.from_days_since_epoch(-1i64) == before
+
+    let xmas_eve = venule.LocalDate { year: 2026, month: 12u8, day: 24u8 }
+    assert xmas_eve.weekday() == .Thu
+    assert venule.LocalDate.from_days_since_epoch(xmas_eve.days_since_epoch()) == xmas_eve
+
+    let leap_day = venule.LocalDate { year: 2024, month: 2u8, day: 29u8 }
+    assert leap_day.weekday() == .Thu
+    assert venule.LocalDate.from_days_since_epoch(leap_day.days_since_epoch()) == leap_day
+}
+
+test "adding days, months, years, and comparing days handles 28 to 31 day months" {
+    let jan31_25 = venule.LocalDate { year: 2025, month: 1u8, day: 31u8 }
+    assert jan31_25.add_months(1i64) == venule.LocalDate { year: 2025, month: 2u8, day: 28u8 }
+    assert jan31_25.add_months(3i64) == venule.LocalDate { year: 2025, month: 4u8, day: 30u8 }
+    assert jan31_25.add_months(-1i64) == venule.LocalDate { year: 2024, month: 12u8, day: 31u8 }
+
+    let jan31_24 = venule.LocalDate { year: 2024, month: 1u8, day: 31u8 }
+    assert jan31_24.add_months(1i64) == venule.LocalDate { year: 2024, month: 2u8, day: 29u8 }
+
+    let mar31_25 = venule.LocalDate { year: 2025, month: 3u8, day: 31u8 }
+    assert mar31_25.add_months(-1i64) == venule.LocalDate { year: 2025, month: 2u8, day: 28u8 }
+
+    let mar31_24 = venule.LocalDate { year: 2024, month: 3u8, day: 31u8 }
+    assert mar31_24.add_months(-1i64) == venule.LocalDate { year: 2024, month: 2u8, day: 29u8 }
+
+    let may31 = venule.LocalDate { year: 2026, month: 5u8, day: 31u8 }
+    assert may31.add_months(-1i64) == venule.LocalDate { year: 2026, month: 4u8, day: 30u8 }
+
+    let feb29 = venule.LocalDate { year: 2024, month: 2u8, day: 29u8 }
+    assert feb29.add_years(1) == venule.LocalDate { year: 2025, month: 2u8, day: 28u8 }
+    assert feb29.add_years(4) == venule.LocalDate { year: 2028, month: 2u8, day: 29u8 }
+    assert feb29.add_days(1i64) == venule.LocalDate { year: 2024, month: 3u8, day: 1u8 }
+    assert feb29.add_days(-1i64) == venule.LocalDate { year: 2024, month: 2u8, day: 28u8 }
+
+    let today = venule.LocalDate { year: 2026, month: 12u8, day: 24u8 }
+    let yest = today.add_days(-1i64)
+    let tmrw = today.add_days(1i64)
+    assert today.is_today(today)
+    assert yest.is_yesterday(today)
+    assert tmrw.is_tomorrow(today)
+    assert today.same_day(today)
+    assert !yest.same_day(today)
+    assert today.relative_to(today) == .Today
+    assert yest.relative_to(today) == .Yesterday
+    assert tmrw.relative_to(today) == .Tomorrow
+    assert today.add_days(-5i64).relative_to(today) == .DaysAgo { days: 5i64 }
+    assert today.add_days(3i64).relative_to(today) == .InDays { days: 3i64 }
+}
+
+test "fixed-offset conversions handle half-hour zones, midnight crossings, and pre-1970" {
+    // 2026-12-24 20:30:00 UTC is 2026-12-25 02:00:00 in Asia/Kolkata (+05:30 = +19800s)
+    // and 2026-12-24 15:30:00 in America/New_York (-05:00 = -18000s).
+    let d = venule.LocalDate { year: 2026, month: 12u8, day: 24u8 }
+    let t = venule.LocalTime { hour: 20u8, minute: 30u8, second: 0u8 }
+    let .Some(ms) = venule.utc_epoch_ms(d, t) else { assert false; return }
+
+    let utc = venule.utc_datetime(ms)
+    assert utc.date == d
+    assert utc.time == t
+    assert utc.weekday == .Thu
+
+    let ist = venule.datetime_at_offset(ms, 19_800)
+    assert ist.date == venule.LocalDate { year: 2026, month: 12u8, day: 25u8 }
+    assert ist.time == venule.LocalTime { hour: 2u8, minute: 0u8, second: 0u8 }
+    assert ist.weekday == .Fri
+
+    let est = venule.datetime_at_offset(ms, -18_000)
+    assert est.date == d
+    assert est.time == venule.LocalTime { hour: 15u8, minute: 30u8, second: 0u8 }
+
+    // Same day comparison respects offset: ms + 2h (22:30 UTC) is still Dec 24 in EST, Dec 25 in IST.
+    assert venule.same_day_at_offset(ms, ms + 2i64 * venule.HOUR_MS, -18_000)
+    assert !venule.same_day_at_offset(ms - 3i64 * venule.HOUR_MS, ms, 19_800)
+
+    // Pre-1970 negative ms (-1ms = 1969-12-31 23:59:59 UTC).
+    let pre = venule.utc_datetime(-1i64)
+    assert pre.date == venule.LocalDate { year: 1969, month: 12u8, day: 31u8 }
+    assert pre.time == venule.LocalTime { hour: 23u8, minute: 59u8, second: 59u8 }
+
+    // Invalid date returns None.
+    assert venule.utc_epoch_ms(venule.LocalDate { year: 2025, month: 2u8, day: 29u8 }, t) is .None
+}
+
+test "clock requests and reply decoders cover info, watch, DST gap/ambiguous, and formatting" {
+    let phone = venule.TestPhone.start<ClockApp, ClockMsg>(ClockApp {}, 390.0, 844.0)
+
+    assert phone.tap("Info")
+    assert phone.requests[0u64].service == "clock.info"
+    assert phone.requests[0u64].args == []
+
+    assert phone.tap("Watch")
+    assert phone.requests[1u64].service == "clock.watch"
+    assert phone.requests[1u64].args == []
+
+    assert phone.tap("ToLocal")
+    assert phone.requests[2u64].service == "clock.to_local"
+    assert phone.requests[2u64].args == ["1766577900000", "America/Havana"]
+
+    assert phone.tap("FromLocal")
+    assert phone.requests[3u64].service == "clock.from_local"
+    assert phone.requests[3u64].args == ["2026", "3", "8", "0", "30", "0", "America/Havana"]
+
+    assert phone.tap("Format")
+    assert phone.requests[4u64].service == "clock.format"
+    assert phone.requests[4u64].args == ["1766577900000", "day_month", ""]
+
+    assert phone.tap("Relative")
+    assert phone.requests[5u64].service == "clock.format_relative"
+    assert phone.requests[5u64].args == ["1766577720000", "1766577900000"]
+
+    // Decode clock_info_reply
+    let info_ok = venule.clock_info_reply(venule.Reply {
+        id: 1u32, ok: true, values: ["1766577900000", "Asia/Kolkata", "19800", "true"], body: [],
+    })
+    assert info_ok == .Ok(venule.ClockInfo {
+        now_ms: 1_766_577_900_000i64, time_zone: "Asia/Kolkata", offset_seconds: 19_800, uses_24_hour: true,
+    })
+    assert venule.clock_info_reply(venule.Reply { id: 1u32, ok: true, values: ["bad", "UTC", "0", "true"], body: [] }) is .Err(_)
+
+    // Decode clock_watch_reply
+    let watch_day = venule.clock_watch_reply(venule.Reply {
+        id: 2u32, ok: true, values: ["day", "1766620800000", "UTC", "0", "false"], body: [], more: true,
+    })
+    assert watch_day == .Ok(venule.ClockEvent {
+        kind: .Day,
+        info: venule.ClockInfo { now_ms: 1_766_620_800_000i64, time_zone: "UTC", offset_seconds: 0, uses_24_hour: false },
+    })
+    assert venule.clock_watch_reply(venule.Reply { id: 2u32, ok: true, values: ["bogus", "0", "UTC", "0", "true"], body: [] }) is .Err(_)
+
+    // Decode local_time_reply
+    let loc_ok = venule.local_time_reply(venule.Reply {
+        id: 3u32, ok: true, values: ["2026", "12", "24", "4", "14", "5", "0", "19800"], body: [],
+    })
+    assert loc_ok == .Ok(venule.LocalDateTime {
+        date: venule.LocalDate { year: 2026, month: 12u8, day: 24u8 },
+        time: venule.LocalTime { hour: 14u8, minute: 5u8, second: 0u8 },
+        weekday: .Thu,
+        offset_seconds: 19_800,
+    })
+    assert venule.local_time_reply(venule.Reply { id: 3u32, ok: false, values: ["unknown time zone"], body: [] }) == .Err("unknown time zone")
+
+    // Decode resolved_time_reply: spring-forward gap at midnight in America/Havana (00:30 -> 01:30 CDT).
+    let gap_ok = venule.resolved_time_reply(venule.Reply {
+        id: 4u32, ok: true,
+        values: ["gap", "1772947800000", "-14400", "2026", "3", "8", "7", "1", "30", "0"],
+        body: [],
+    })
+    assert gap_ok == .Ok(venule.ResolvedTime {
+        kind: .Gap,
+        epoch_ms: 1_772_947_800_000i64,
+        offset_seconds: -14_400,
+        local: venule.LocalDateTime {
+            date: venule.LocalDate { year: 2026, month: 3u8, day: 8u8 },
+            time: venule.LocalTime { hour: 1u8, minute: 30u8, second: 0u8 },
+            weekday: .Sun,
+            offset_seconds: -14_400,
+        },
+    })
+
+    // Decode resolved_time_reply: fall-back ambiguous time (01:30 EDT and 01:30 EST).
+    let amb_ok = venule.resolved_time_reply(venule.Reply {
+        id: 5u32, ok: true,
+        values: ["ambiguous", "1793511000000", "-14400", "2026", "11", "1", "7", "1", "30", "0", "1793514600000", "-18000"],
+        body: [],
+    })
+    assert amb_ok == .Ok(venule.ResolvedTime {
+        kind: .Ambiguous,
+        epoch_ms: 1_793_511_000_000i64,
+        offset_seconds: -14_400,
+        local: venule.LocalDateTime {
+            date: venule.LocalDate { year: 2026, month: 11u8, day: 1u8 },
+            time: venule.LocalTime { hour: 1u8, minute: 30u8, second: 0u8 },
+            weekday: .Sun,
+            offset_seconds: -14_400,
+        },
+        later_epoch_ms: .Some(1_793_514_600_000i64),
+        later_offset_seconds: .Some(-18_000),
+    })
+
+    // Ambiguous missing later fields fails.
+    assert venule.resolved_time_reply(venule.Reply {
+        id: 6u32, ok: true,
+        values: ["ambiguous", "1793511000000", "-14400", "2026", "11", "1", "7", "1", "30", "0"],
+        body: [],
+    }) is .Err(_)
+
+    // Decode formatted_time_reply.
+    assert venule.formatted_time_reply(venule.Reply { id: 7u32, ok: true, values: ["24 Dec"], body: [] }) == .Ok("24 Dec")
+    assert venule.formatted_time_reply(venule.Reply { id: 8u32, ok: true, values: ["3 minutes ago"], body: [] }) == .Ok("3 minutes ago")
+    assert venule.formatted_time_reply(venule.Reply { id: 9u32, ok: false, values: ["unknown format style"], body: [] }) == .Err("unknown format style")
+}

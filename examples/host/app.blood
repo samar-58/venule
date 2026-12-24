@@ -10,6 +10,7 @@ pub const EV_FOREGROUND: u32 = 102u32
 pub const EV_BACKGROUND: u32 = 103u32
 pub const EV_APPEARANCE: u32 = 105u32 // a = 1 for dark, b = text size in percent
 pub const EV_EDIT: u32 = 106u32 // text = everything now in the field being typed in, a, b = the caret, mods = the text's height. See typing.blood.
+pub const EV_CLOCK: u32 = 107u32 // a = low 32 bits, b = high 32 bits of UTC epoch ms at ev.t_ns. See clock.blood.
 
 /// Set in the returned request bits while another frame is needed. `ui.ios.Surface.requests` uses it too.
 pub const REQ_WANTS_FRAME: u32 = 1u32
@@ -80,6 +81,8 @@ pub struct Running<A, Msg> {
     pub touch: Touch = Touch.new()
     /// Where web pages and videos were last put. See embeds.blood.
     pub placed: Vec<ui.engine.SurfacePlacement> = []
+    /// Wall-clock anchor sent by the host. See clock.blood.
+    pub clock_anchor: Option<ClockAnchor> = .None
 }
 
 /// Puts a new app on a surface and returns its handle, or 0 if it couldn't start.
@@ -101,6 +104,14 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     text: [u8],
 ) -> u32 needs { ui.WindowHost, Requests } {
     let .Some(r) = std.hot.try_box_take<Running<A, Msg>>(handle) else { return 0u32 }
+    if ev.kind == EV_CLOCK {
+        let anchor = ClockAnchor.from_event(ev.a, ev.b, ev.t_ns)
+        r.clock_anchor = .Some(anchor)
+        MobileApp.clock(mut r.root.app, anchor.wall_ms)
+        std.hot.box_put<Running<A, Msg>>(handle, move r)
+        return 0u32
+    }
+    if r.clock_anchor is .Some(anchor) { MobileApp.clock(mut r.root.app, anchor.now_ms(ev.t_ns)) }
     r.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
     deliver(mut r, ev, text)
     let requests: Vec<Request> = MobileApp.requests(mut r.root.app)

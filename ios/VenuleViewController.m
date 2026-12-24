@@ -18,7 +18,7 @@
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 // Venule's own events, numbered as in examples/host/app.blood.
-enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit };
+enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
 enum { WantsFrame = 1, Snapshot = 4, HandlesBack = 8, Light = 16 };
 
@@ -108,7 +108,8 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) NSDictionary<NSNumber *, UIAccessibilityElement *> *elements;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic, weak) UITouch *secondFinger; // For making pictures larger.
-@property(nonatomic) BOOL suspended, retry, inFlight;
+@property(nonatomic) BOOL suspended, retry, inFlight, clockSynced;
+@property(nonatomic) int64_t clockOffsetMs;
 @property(nonatomic) CGSize size;
 @property(nonatomic) CGFloat scale;
 @property(nonatomic) BOOL traceEnabled, traceToLog, traceLaunched, traceResumed;
@@ -538,6 +539,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (!_handle) NSLog(@"Cannot reopen the app: %s", blood_last_trap_msg());
     _size = CGSizeZero; // Forces the next layout to send a resize.
     _newApp = YES;
+    _clockSynced = NO;
     [self setNeedsLayout];
 }
 
@@ -571,8 +573,17 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_traceEnabled) _traceEventStartUs = venuleBenchNowUs();
     _inFlight = YES;
     [active setObject:self forKey:key];
-    uint32_t requests = blood_ios_event(handle, kind, mods, a, b, (uint64_t)(CACurrentMediaTime() * 1e9),
-                                        UIAccessibilityIsReduceMotionEnabled(), text.bytes, text.length);
+    uint64_t nowNs = (uint64_t)(CACurrentMediaTime() * 1e9);
+    bool reduceMotion = UIAccessibilityIsReduceMotionEnabled();
+    int64_t wallMs = (int64_t)llround(NSDate.date.timeIntervalSince1970 * 1000.0);
+    int64_t offsetMs = wallMs - (int64_t)(nowNs / 1000000uLL);
+    if (!_clockSynced || llabs(offsetMs - _clockOffsetMs) > 500) {
+        blood_ios_event(handle, PhoneClock, 0, (int32_t)(uint32_t)wallMs,
+                        (int32_t)(uint32_t)((uint64_t)wallMs >> 32), nowNs, reduceMotion, NULL, 0);
+        _clockSynced = YES;
+        _clockOffsetMs = offsetMs;
+    }
+    uint32_t requests = blood_ios_event(handle, kind, mods, a, b, nowNs, reduceMotion, text.bytes, text.length);
     if ([active objectForKey:key] == self) [active removeObjectForKey:key];
     _inFlight = NO;
     if (blood_last_trap_code()) { NSLog(@"Blood frame failed: %s", blood_last_trap_msg()); _link.paused = YES; return NO; }

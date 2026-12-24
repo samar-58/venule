@@ -1,0 +1,572 @@
+/// Date, time, time zones, calendar math, localized formatting, and clock-change notifications.
+///
+/// Immediate "now" in `on` and `draw`:
+/// Implement `MobileApp.clock(mut s, now_ms)` to store the host-provided UTC epoch milliseconds
+/// on your app state (e.g. `s.now_ms = now_ms`). The host updates it before every event and draw;
+/// `TestPhone` supplies a fixed clock (`TEST_EPOCH_MS`) that tests control with `set_time` and `wait`.
+///
+/// Native services (implemented in ios/PhoneClock.m and services/Clock.java):
+/// - `clock.info`: args = [], body = [] -> ok [now_ms, time_zone, offset_seconds, uses_24_hour]
+/// - `clock.watch`: args = [], body = [] -> partial replies [kind, now_ms, time_zone, offset_seconds, uses_24_hour]
+///   kind: "initial" | "day" | "time_zone" | "clock"
+/// - `clock.to_local`: args = [epoch_ms, time_zone], body = []
+///   time_zone: IANA name or "" for the phone's current local time zone
+///   -> ok [year, month, day, weekday, hour, minute, second, offset_seconds]
+///   weekday: ISO-8601 "1" (Mon) .. "7" (Sun)
+/// - `clock.from_local`: args = [year, month, day, hour, minute, second, time_zone], body = []
+///   time_zone: IANA name or "" for the phone's current local time zone
+///   -> ok [kind, epoch_ms, offset_seconds, actual_year, actual_month, actual_day, actual_weekday,
+///          actual_hour, actual_minute, actual_second]
+///   or for kind == "ambiguous", two extra values: [..., later_epoch_ms, later_offset_seconds]
+///   kind: "exact" | "gap" (non-existent spring-forward time shifted forward by the gap) | "ambiguous"
+/// - `clock.format`: args = [epoch_ms, style, time_zone], body = [] -> ok [formatted]
+///   style: "day_month" | "date_short" | "date_medium" | "date_full" | "time_short"
+///        | "date_time_short" | "weekday_short" | "weekday_long" | "month_year"
+/// - `clock.format_relative`: args = [epoch_ms, reference_ms], body = [] -> ok [formatted]
+///   reference_ms: decimal i64 epoch ms, or "" to use the phone's current time
+namespace venule
+
+pub const SECOND_MS: i64 = 1_000i64
+pub const MINUTE_MS: i64 = 60_000i64
+pub const HOUR_MS: i64 = 3_600_000i64
+pub const DAY_MS: i64 = 86_400_000i64
+
+/// Default fixed wall-clock UTC time used by `TestPhone` (2025-01-01T00:00:00Z).
+pub const TEST_EPOCH_MS: i64 = 1_735_689_600_000i64
+
+/// Host-internal anchor pairing a wall-clock UTC reading with the host's monotonic timestamp,
+/// so `step_app` computes exact UTC milliseconds on every event with zero extra host calls.
+@derive(Eq, Show, Copy)
+pub struct ClockAnchor {
+    pub wall_ms: i64
+    pub mono_ns: u64
+}
+
+pub fn ClockAnchor.from_event(lo: i32, hi: i32, mono_ns: u64) -> ClockAnchor {
+    let wall_ms = (lo.to_u32().to_u64() | (hi.to_u32().to_u64() << 32u64)).to_i64()
+    ClockAnchor { wall_ms, mono_ns }
+}
+
+pub fn ClockAnchor.now_ms(a: ClockAnchor, mono_ns: u64) -> i64 {
+    if mono_ns >= a.mono_ns {
+        a.wall_ms + ((mono_ns - a.mono_ns) / 1_000_000u64).to_i64()
+    } else {
+        a.wall_ms - ((a.mono_ns - mono_ns) / 1_000_000u64).to_i64()
+    }
+}
+
+/// Day of the week, ordered Monday through Sunday (ISO-8601: 1 = Mon .. 7 = Sun).
+@derive(Eq, Ord, Hash, Show, Copy, std.Json)
+pub enum Weekday {
+    Mon
+    Tue
+    Wed
+    Thu
+    Fri
+    Sat
+    Sun
+}
+
+pub fn Weekday.iso_number(w: Weekday) -> u8 {
+    match w {
+        .Mon => 1u8
+        .Tue => 2u8
+        .Wed => 3u8
+        .Thu => 4u8
+        .Fri => 5u8
+        .Sat => 6u8
+        .Sun => 7u8
+    }
+}
+
+pub fn Weekday.from_iso(n: u8) -> Option<Weekday> {
+    match n {
+        1u8 => .Some(.Mon)
+        2u8 => .Some(.Tue)
+        3u8 => .Some(.Wed)
+        4u8 => .Some(.Thu)
+        5u8 => .Some(.Fri)
+        6u8 => .Some(.Sat)
+        7u8 => .Some(.Sun)
+        _ => .None
+    }
+}
+
+/// A calendar date in the proleptic Gregorian calendar (`month` 1..=12, `day` 1..=31).
+@derive(Eq, Ord, Hash, Show, Copy, std.Json)
+pub struct LocalDate {
+    pub year: i32
+    pub month: u8
+    pub day: u8
+}
+
+/// A wall-clock time of day (`hour` 0..=23, `minute` 0..=59, `second` 0..=59).
+@derive(Eq, Ord, Hash, Show, Copy, std.Json)
+pub struct LocalTime {
+    pub hour: u8
+    pub minute: u8
+    pub second: u8 = 0u8
+}
+
+/// A moment broken down into local calendar fields and its UTC offset.
+@derive(Eq, Ord, Hash, Show, Copy)
+pub struct LocalDateTime {
+    pub date: LocalDate
+    pub time: LocalTime
+    pub weekday: Weekday
+    /// Offset east of UTC in seconds (e.g. -18000 for UTC-5, 19800 for UTC+5:30).
+    pub offset_seconds: i32
+}
+
+/// Relationship between two calendar days (e.g. an entry's date relative to today).
+@derive(Eq, Show, Copy)
+pub enum DayRelation {
+    Today
+    Yesterday
+    Tomorrow
+    /// Strictly more than 1 day before the reference date (`days >= 2`).
+    DaysAgo { days: i64 }
+    /// Strictly more than 1 day after the reference date (`days >= 2`).
+    InDays { days: i64 }
+}
+
+/// How a local wall-clock time mapped to a UTC moment on clock-change days.
+@derive(Eq, Show, Copy)
+pub enum ResolvedKind {
+    /// Normal time: existed once.
+    Exact
+    /// Spring-forward gap: did not exist, shifted forward by the gap duration to `local` / `epoch_ms`.
+    Gap
+    /// Fall-back overlap: occurred twice; `epoch_ms` is the earlier occurrence and `later_epoch_ms` is the later one.
+    Ambiguous
+}
+
+/// Result of turning a local date and time into a UTC moment in a time zone.
+@derive(Eq, Show, Copy)
+pub struct ResolvedTime {
+    pub kind: ResolvedKind
+    /// Primary UTC epoch milliseconds (exact, shifted-forward for gap, or earlier occurrence for ambiguous).
+    pub epoch_ms: i64
+    /// Offset east of UTC in seconds at `epoch_ms`.
+    pub offset_seconds: i32
+    /// Actual local date/time at `epoch_ms` (shifted forward for `.Gap`).
+    pub local: LocalDateTime
+    /// Later occurrence's UTC epoch milliseconds when `kind == .Ambiguous`.
+    pub later_epoch_ms: Option<i64> = .None
+    /// Later occurrence's UTC offset in seconds when `kind == .Ambiguous`.
+    pub later_offset_seconds: Option<i32> = .None
+}
+
+/// Snapshot of the phone's clock settings.
+@derive(Eq, Show)
+pub struct ClockInfo {
+    pub now_ms: i64
+    pub time_zone: str
+    pub offset_seconds: i32
+    pub uses_24_hour: bool
+}
+
+/// Why `watch_clock` sent an update.
+@derive(Eq, Show, Copy)
+pub enum ClockChange {
+    Initial
+    Day
+    TimeZone
+    Clock
+}
+
+/// One update from `watch_clock`.
+@derive(Eq, Show)
+pub struct ClockEvent {
+    pub kind: ClockChange
+    pub info: ClockInfo
+}
+
+/// Localized format styles rendered by the phone's own date/time formatters.
+@derive(Eq, Show, Copy)
+pub enum FormatStyle {
+    /// Day and short month without year, e.g. "24 Dec" or "Dec 24".
+    DayMonth
+    /// Short numeric date, e.g. "24/12/2026" or "12/24/26".
+    DateShort
+    /// Medium date, e.g. "24 Dec 2026" or "Dec 24, 2026".
+    DateMedium
+    /// Full date with weekday, e.g. "Thursday, 24 December 2026".
+    DateFull
+    /// Short time respecting the phone's 12/24-hour setting, e.g. "14:05" or "2:05 PM".
+    TimeShort
+    /// Medium date with short time.
+    DateTimeShort
+    /// Short weekday name, e.g. "Thu".
+    WeekdayShort
+    /// Full weekday name, e.g. "Thursday".
+    WeekdayLong
+    /// Full month name and year, e.g. "December 2026".
+    MonthYear
+}
+
+// ---- Pure calendar math ---------------------------------------------------------------------------
+
+pub fn is_leap_year(year: i32) -> bool {
+    let y = year.to_i64()
+    (y % 4i64 == 0i64 && y % 100i64 != 0i64) || y % 400i64 == 0i64
+}
+
+/// Number of days in `month` (1..=12) of `year`, or 0 if `month` is out of range.
+pub fn days_in_month(year: i32, month: u8) -> u8 {
+    match month {
+        1u8 | 3u8 | 5u8 | 7u8 | 8u8 | 10u8 | 12u8 => 31u8
+        4u8 | 6u8 | 9u8 | 11u8 => 30u8
+        2u8 => if is_leap_year(year) { 29u8 } else { 28u8 }
+        _ => 0u8
+    }
+}
+
+pub fn LocalDate.new(year: i32, month: u8, day: u8) -> Option<LocalDate> {
+    let max_day = days_in_month(year, month)
+    if max_day == 0u8 || day < 1u8 || day > max_day { return .None }
+    .Some(LocalDate { year, month, day })
+}
+
+pub fn LocalDate.is_valid(d: LocalDate) -> bool {
+    let max_day = days_in_month(d.year, d.month)
+    max_day > 0u8 && d.day >= 1u8 && d.day <= max_day
+}
+
+pub fn LocalTime.new(hour: u8, minute: u8, second: u8) -> Option<LocalTime> {
+    if hour > 23u8 || minute > 59u8 || second > 59u8 { return .None }
+    .Some(LocalTime { hour, minute, second })
+}
+
+pub fn LocalTime.is_valid(t: LocalTime) -> bool {
+    t.hour <= 23u8 && t.minute <= 59u8 && t.second <= 59u8
+}
+
+/// Days since 1970-01-01 (negative before it), using Howard Hinnant's civil-date algorithm.
+pub fn LocalDate.days_since_epoch(d: LocalDate) -> i64 {
+    let y = d.year.to_i64() - if d.month <= 2u8 { 1i64 } else { 0i64 }
+    let era = std.i64.div_floor(y, 400i64)
+    let yoe = y - era * 400i64
+    let m = d.month.to_i64()
+    let doy = (153i64 * (m + if m > 2i64 { -3i64 } else { 9i64 }) + 2i64) / 5i64 + d.day.to_i64() - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146_097i64 + doe - 719_468i64
+}
+
+/// Civil date from days since 1970-01-01.
+pub fn LocalDate.from_days_since_epoch(days: i64) -> LocalDate {
+    let z = days + 719_468i64
+    let era = std.i64.div_floor(z, 146_097i64)
+    let doe = z - era * 146_097i64
+    let yoe = (doe - doe / 1_460i64 + doe / 36_524i64 - doe / 146_096i64) / 365i64
+    let y = yoe + era * 400i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let day = (doy - (153i64 * mp + 2i64) / 5i64 + 1i64).to_u8()
+    let month = (mp + if mp < 10i64 { 3i64 } else { -9i64 }).to_u8()
+    let year = (y + if month <= 2u8 { 1i64 } else { 0i64 }).to_i32()
+    LocalDate { year, month, day }
+}
+
+pub fn LocalDate.weekday(d: LocalDate) -> Weekday {
+    // 1970-01-01 (day 0) was Thursday (ISO 4, 0-based index 3 from Monday).
+    let days = d.days_since_epoch()
+    let idx = days + 3i64 - std.i64.div_floor(days + 3i64, 7i64) * 7i64
+    match idx {
+        0i64 => .Mon
+        1i64 => .Tue
+        2i64 => .Wed
+        3i64 => .Thu
+        4i64 => .Fri
+        5i64 => .Sat
+        _ => .Sun
+    }
+}
+
+/// Adds `days` (positive or negative) to `d`.
+pub fn LocalDate.add_days(d: LocalDate, days: i64) -> LocalDate {
+    LocalDate.from_days_since_epoch(d.days_since_epoch() + days)
+}
+
+/// Adds `months` (positive or negative) to `d`, clamping the day to the target month's length
+/// (for example, Jan 31 + 1 month is Feb 28, or Feb 29 in a leap year).
+pub fn LocalDate.add_months(d: LocalDate, months: i64) -> LocalDate {
+    let total = d.year.to_i64() * 12i64 + (d.month.to_i64() - 1i64) + months
+    let y = std.i64.div_floor(total, 12i64)
+    let month = (total - y * 12i64 + 1i64).to_u8()
+    let year = y.to_i32()
+    let max_day = days_in_month(year, month)
+    let day = if d.day > max_day { max_day } else { d.day }
+    LocalDate { year, month, day }
+}
+
+/// Adds `years` (positive or negative) to `d`, clamping Feb 29 to Feb 28 in non-leap years.
+pub fn LocalDate.add_years(d: LocalDate, years: i32) -> LocalDate {
+    d.add_months(years.to_i64() * 12i64)
+}
+
+/// Signed calendar days from `from` to `to` (positive when `to` is after `from`).
+pub fn LocalDate.days_until(from: LocalDate, to: LocalDate) -> i64 {
+    to.days_since_epoch() - from.days_since_epoch()
+}
+
+pub fn LocalDate.same_day(a: LocalDate, b: LocalDate) -> bool { a == b }
+pub fn LocalDate.is_today(d: LocalDate, today: LocalDate) -> bool { d == today }
+pub fn LocalDate.is_yesterday(d: LocalDate, today: LocalDate) -> bool { d.days_until(today) == 1i64 }
+pub fn LocalDate.is_tomorrow(d: LocalDate, today: LocalDate) -> bool { today.days_until(d) == 1i64 }
+
+pub fn LocalDate.relative_to(d: LocalDate, today: LocalDate) -> DayRelation {
+    let diff = today.days_until(d)
+    if diff == 0i64 { .Today }
+    else if diff == -1i64 { .Yesterday }
+    else if diff == 1i64 { .Tomorrow }
+    else if diff < 0i64 { .DaysAgo { days: 0i64 - diff } }
+    else { .InDays { days: diff } }
+}
+
+/// Breaks `epoch_ms` into local fields at a fixed UTC offset `offset_seconds`.
+/// For DST-aware conversions across arbitrary dates, use `Phone.to_local_time`.
+pub fn datetime_at_offset(epoch_ms: i64, offset_seconds: i32) -> LocalDateTime {
+    let total_secs = std.i64.div_floor(epoch_ms, 1_000i64)
+    let local_secs = total_secs + offset_seconds.to_i64()
+    let days = std.i64.div_floor(local_secs, 86_400i64)
+    let sec_of_day = local_secs - days * 86_400i64
+    let hour = (sec_of_day / 3_600i64).to_u8()
+    let rem = sec_of_day % 3_600i64
+    let minute = (rem / 60i64).to_u8()
+    let second = (rem % 60i64).to_u8()
+    let date = LocalDate.from_days_since_epoch(days)
+    LocalDateTime {
+        date
+        time: LocalTime { hour, minute, second }
+        weekday: date.weekday()
+        offset_seconds
+    }
+}
+
+pub fn utc_datetime(epoch_ms: i64) -> LocalDateTime {
+    datetime_at_offset(epoch_ms, 0)
+}
+
+pub fn date_at_offset(epoch_ms: i64, offset_seconds: i32) -> LocalDate {
+    datetime_at_offset(epoch_ms, offset_seconds).date
+}
+
+/// Turns a date and time at a fixed UTC offset into epoch milliseconds, or `.None` if invalid.
+/// For DST-aware conversions in an IANA time zone, use `Phone.from_local_time`.
+pub fn epoch_ms_at_offset(date: LocalDate, time: LocalTime, offset_seconds: i32) -> Option<i64> {
+    if !date.is_valid() || !time.is_valid() { return .None }
+    let days = date.days_since_epoch()
+    let sec_of_day = time.hour.to_i64() * 3_600i64 + time.minute.to_i64() * 60i64 + time.second.to_i64()
+    let utc_secs = days * 86_400i64 + sec_of_day - offset_seconds.to_i64()
+    .Some(utc_secs * 1_000i64)
+}
+
+pub fn utc_epoch_ms(date: LocalDate, time: LocalTime) -> Option<i64> {
+    epoch_ms_at_offset(date, time, 0)
+}
+
+pub fn same_day_at_offset(a_ms: i64, b_ms: i64, offset_seconds: i32) -> bool {
+    date_at_offset(a_ms, offset_seconds) == date_at_offset(b_ms, offset_seconds)
+}
+
+// ---- Phone requests -------------------------------------------------------------------------------
+
+priv fn format_style_wire(style: FormatStyle) -> str {
+    match style {
+        .DayMonth => "day_month"
+        .DateShort => "date_short"
+        .DateMedium => "date_medium"
+        .DateFull => "date_full"
+        .TimeShort => "time_short"
+        .DateTimeShort => "date_time_short"
+        .WeekdayShort => "weekday_short"
+        .WeekdayLong => "weekday_long"
+        .MonthYear => "month_year"
+    }
+}
+
+/// Reads the phone's current moment, IANA time zone, UTC offset, and 24-hour setting.
+pub fn Phone.clock_info(mut p: Phone) -> u32 {
+    p.send("clock.info", [], [])
+}
+
+/// Reports the current clock settings immediately, and again whenever the calendar day,
+/// time zone, system clock, or 12/24-hour setting changes while the app is open.
+pub fn Phone.watch_clock(mut p: Phone) -> u32 {
+    p.send("clock.watch", [], [])
+}
+
+/// Converts `epoch_ms` into local date/time fields in `time_zone` (pass `""` for the phone's
+/// current time zone), handling daylight saving and historical rules via the phone's tzdb.
+pub fn Phone.to_local_time(mut p: Phone, epoch_ms: i64, time_zone: str) -> u32 {
+    p.send("clock.to_local", ["${epoch_ms}", time_zone.clone()], [])
+}
+
+/// Resolves a local `date` and `time` in `time_zone` (pass `""` for the phone's current time zone)
+/// to a UTC moment, identifying spring-forward gaps and fall-back overlaps.
+pub fn Phone.from_local_time(mut p: Phone, date: LocalDate, time: LocalTime, time_zone: str) -> u32 {
+    p.send(
+        "clock.from_local",
+        [
+            "${date.year}",
+            "${date.month}",
+            "${date.day}",
+            "${time.hour}",
+            "${time.minute}",
+            "${time.second}",
+            time_zone.clone(),
+        ],
+        [],
+    )
+}
+
+/// Formats `epoch_ms` in the person's language and locale preferences using the phone's formatter.
+/// Pass `""` for `time_zone` to use the phone's current time zone.
+pub fn Phone.format_time(mut p: Phone, epoch_ms: i64, style: FormatStyle, time_zone: str) -> u32 {
+    p.send("clock.format", ["${epoch_ms}", format_style_wire(style), time_zone.clone()], [])
+}
+
+/// Formats `epoch_ms` relative to `reference_ms` (or the phone's current clock when `.None`),
+/// e.g. "3 minutes ago", "yesterday", "in 2 hours", in the person's own language.
+pub fn Phone.format_relative_time(mut p: Phone, epoch_ms: i64, reference_ms: Option<i64>) -> u32 {
+    let ref_arg: str = match reference_ms {
+        .Some(ms) => "${ms}"
+        .None => ""
+    }
+    p.send("clock.format_relative", ["${epoch_ms}", move ref_arg], [])
+}
+
+// ---- Reply decoders -------------------------------------------------------------------------------
+
+priv fn parse_bool_str(s: str) -> Option<bool> {
+    match s {
+        "true" => .Some(true)
+        "false" => .Some(false)
+        _ => .None
+    }
+}
+
+priv fn parse_i32_str(s: str) -> Option<i32> {
+    let parsed: Option<i64> = try std.num.parse_i64(s)
+    let .Some(v) = parsed else { return .None }
+    if v < -2_147_483_648i64 || v > 2_147_483_647i64 { return .None }
+    .Some(v.to_i32())
+}
+
+priv fn parse_u8_range(s: str, lo: u8, hi: u8) -> Option<u8> {
+    let parsed: Option<u64> = try std.num.parse_u64(s)
+    let .Some(v) = parsed else { return .None }
+    if v < lo.to_u64() || v > hi.to_u64() { return .None }
+    .Some(v.to_u8())
+}
+
+priv fn decode_clock_info(values: Vec<str>, offset: u64) -> Result<ClockInfo, str> {
+    if values.len() < offset + 4u64 { return .Err("malformed clock info reply") }
+    let now_opt: Option<i64> = try std.num.parse_i64(values[offset])
+    let .Some(now_ms) = now_opt else { return .Err("malformed clock now_ms") }
+    let time_zone = values[offset + 1u64].clone()
+    if time_zone.is_empty() { return .Err("malformed clock time_zone") }
+    let .Some(offset_seconds) = parse_i32_str(values[offset + 2u64]) else {
+        return .Err("malformed clock offset_seconds")
+    }
+    let .Some(uses_24_hour) = parse_bool_str(values[offset + 3u64]) else {
+        return .Err("malformed clock uses_24_hour")
+    }
+    .Ok(ClockInfo { now_ms, time_zone: move time_zone, offset_seconds, uses_24_hour })
+}
+
+priv fn decode_local_datetime(values: Vec<str>, offset: u64, offset_seconds: i32) -> Result<LocalDateTime, str> {
+    if values.len() < offset + 7u64 { return .Err("malformed local time reply") }
+    let .Some(year) = parse_i32_str(values[offset]) else { return .Err("malformed year") }
+    let .Some(month) = parse_u8_range(values[offset + 1u64], 1u8, 12u8) else { return .Err("malformed month") }
+    let .Some(day) = parse_u8_range(values[offset + 2u64], 1u8, 31u8) else { return .Err("malformed day") }
+    let .Some(date) = LocalDate.new(year, month, day) else { return .Err("invalid calendar date") }
+    let .Some(wd_num) = parse_u8_range(values[offset + 3u64], 1u8, 7u8) else { return .Err("malformed weekday") }
+    let .Some(weekday) = Weekday.from_iso(wd_num) else { return .Err("malformed weekday") }
+    let .Some(hour) = parse_u8_range(values[offset + 4u64], 0u8, 23u8) else { return .Err("malformed hour") }
+    let .Some(minute) = parse_u8_range(values[offset + 5u64], 0u8, 59u8) else { return .Err("malformed minute") }
+    let .Some(second) = parse_u8_range(values[offset + 6u64], 0u8, 59u8) else { return .Err("malformed second") }
+    .Ok(LocalDateTime {
+        date
+        time: LocalTime { hour, minute, second }
+        weekday
+        offset_seconds
+    })
+}
+
+/// Decodes a reply from `clock_info`.
+pub fn clock_info_reply(reply: Reply) -> Result<ClockInfo, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    decode_clock_info(reply.values, 0u64)
+}
+
+/// Decodes a reply from `watch_clock`.
+pub fn clock_watch_reply(reply: Reply) -> Result<ClockEvent, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() < 5u64 { return .Err("malformed clock watch reply") }
+    let kind: ClockChange = match reply.values[0u64] {
+        "initial" => .Initial
+        "day" => .Day
+        "time_zone" => .TimeZone
+        "clock" => .Clock
+        _ => { return .Err("malformed clock change kind") }
+    }
+    let info = decode_clock_info(reply.values, 1u64)?
+    .Ok(ClockEvent { kind, info: move info })
+}
+
+/// Decodes a reply from `to_local_time`.
+pub fn local_time_reply(reply: Reply) -> Result<LocalDateTime, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() < 8u64 { return .Err("malformed local time reply") }
+    let .Some(offset_seconds) = parse_i32_str(reply.values[7u64]) else {
+        return .Err("malformed offset_seconds")
+    }
+    decode_local_datetime(reply.values, 0u64, offset_seconds)
+}
+
+/// Decodes a reply from `from_local_time`.
+pub fn resolved_time_reply(reply: Reply) -> Result<ResolvedTime, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() < 10u64 { return .Err("malformed resolved time reply") }
+    let kind: ResolvedKind = match reply.values[0u64] {
+        "exact" => .Exact
+        "gap" => .Gap
+        "ambiguous" => .Ambiguous
+        _ => { return .Err("malformed resolved time kind") }
+    }
+    let epoch_opt: Option<i64> = try std.num.parse_i64(reply.values[1u64])
+    let .Some(epoch_ms) = epoch_opt else { return .Err("malformed resolved epoch_ms") }
+    let .Some(offset_seconds) = parse_i32_str(reply.values[2u64]) else {
+        return .Err("malformed resolved offset_seconds")
+    }
+    let local = decode_local_datetime(reply.values, 3u64, offset_seconds)?
+    let later_epoch_ms: Option<i64> = .None
+    let later_offset_seconds: Option<i32> = .None
+    if kind is .Ambiguous {
+        if reply.values.len() < 12u64 { return .Err("malformed ambiguous resolved time reply") }
+        let later_opt: Option<i64> = try std.num.parse_i64(reply.values[10u64])
+        let .Some(l_ms) = later_opt else { return .Err("malformed later_epoch_ms") }
+        let .Some(l_off) = parse_i32_str(reply.values[11u64]) else {
+            return .Err("malformed later_offset_seconds")
+        }
+        later_epoch_ms = .Some(l_ms)
+        later_offset_seconds = .Some(l_off)
+    }
+    .Ok(ResolvedTime {
+        kind
+        epoch_ms
+        offset_seconds
+        local
+        later_epoch_ms
+        later_offset_seconds
+    })
+}
+
+/// Decodes a reply from `format_time` or `format_relative_time`.
+pub fn formatted_time_reply(reply: Reply) -> Result<str, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() < 1u64 { return .Err("malformed formatted time reply") }
+    .Ok(reply.values[0u64].clone())
+}

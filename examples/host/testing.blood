@@ -16,10 +16,11 @@ pub struct TestPhone<A, Msg> {
     shell: ui.Window
     now_ns: u64 = 0u64
     priv touch: Touch = Touch.new()
+    wall_ms: i64 = TEST_EPOCH_MS
 }
 
 /// Opens `app` on a screen `width` by `height` points and draws it once. Motion is reduced, so
-/// transitions finish at once.
+/// transitions finish at once. Starts with a fixed wall clock (`TEST_EPOCH_MS`); change it with `set_time`.
 pub fn TestPhone.start<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(
     move app: A, width: f32, height: f32,
 ) -> TestPhone<A, Msg> {
@@ -29,8 +30,22 @@ pub fn TestPhone.start<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Sto
         shell: ui.Window.headless(.Dark)
     }
     phone.scene.prefer(.Reduced)
+    MobileApp.clock(mut phone.app, phone.wall_ms)
     phone.settle()
     phone
+}
+
+/// The test phone's current wall-clock UTC time in Unix epoch milliseconds.
+pub fn TestPhone.now_ms<A, Msg>(t: TestPhone<A, Msg>) -> i64 { t.wall_ms }
+
+/// Sets the test phone's wall-clock UTC time (Unix epoch milliseconds), hands it to the app, and redraws.
+pub fn TestPhone.set_time<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(
+    mut t: TestPhone<A, Msg>, wall_ms: i64,
+) {
+    t.wall_ms = wall_ms
+    MobileApp.clock(mut t.app, t.wall_ms)
+    t.scene.invalidate()
+    t.settle()
 }
 
 /// Collects new requests and draws until nothing is pending.
@@ -46,9 +61,12 @@ pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.St
     }
 }
 
-/// Lets `ms` milliseconds pass, firing any `Effect.After` that comes due.
+/// Lets `ms` milliseconds pass, advancing both wall-clock time and `Effect.After` timers.
 pub fn TestPhone.wait<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, ms: u64) {
     t.now_ns += ms * 1_000_000u64
+    t.wall_ms += ms.to_i64()
+    MobileApp.clock(mut t.app, t.wall_ms)
+    t.scene.invalidate()
     t.scene.input(mut t.app, .Tick { now_ns: t.now_ns })
     t.settle()
 }
