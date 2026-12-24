@@ -206,6 +206,17 @@ static NSString *bgReasonForError(NSError *error) {
             NSURL *url = [NSURL URLWithString:cfg[@"url"] ?: @""];
             if (!bgIsHttpUrl(url)) continue;
 
+            NSDictionary *prevMeta = nil;
+            NSData *prevData = [NSData dataWithContentsOfURL:[self resultMetaURLForId:tid]];
+            if (prevData.length) {
+                id parsed = [NSJSONSerialization JSONObjectWithData:prevData options:0 error:nil];
+                if ([parsed isKindOfClass:[NSDictionary class]]) prevMeta = parsed;
+            }
+            // One request to the system serves all of them, so it comes as often as the most frequent one asks.
+            int64_t since = nowMs - [prevMeta[@"fetchedAtMs"] longLongValue];
+            int64_t interval = MAX((int64_t)kMinRefreshMinutes, [cfg[@"intervalMinutes"] longLongValue]) * 60000;
+            if (since >= 0 && since < interval - 60000) continue; // The fetch itself took a moment last time.
+
             uint64_t maxBytes = [cfg[@"maxBytes"] unsignedLongLongValue];
             if (maxBytes == 0 || maxBytes > kHardMaxRefreshBytes) maxBytes = kDefaultMaxRefreshBytes;
 
@@ -229,12 +240,6 @@ static NSString *bgReasonForError(NSError *error) {
                         [req addValue:headers[i + 1] forHTTPHeaderField:headers[i]];
                     }
                 }
-            }
-            NSDictionary *prevMeta = nil;
-            NSData *prevData = [NSData dataWithContentsOfURL:[self resultMetaURLForId:tid]];
-            if (prevData.length) {
-                id parsed = [NSJSONSerialization JSONObjectWithData:prevData options:0 error:nil];
-                if ([parsed isKindOfClass:[NSDictionary class]]) prevMeta = parsed;
             }
             NSString *etag = prevMeta[@"etag"];
             if ([etag isKindOfClass:[NSString class]] && etag.length) {
@@ -316,7 +321,6 @@ static NSString *bgReasonForError(NSError *error) {
                     if (mj) [mj writeToURL:[self resultMetaURLForId:tid] atomically:YES];
                 }
             }
-            (void)nowMs;
         }
 
         [lock lock];
