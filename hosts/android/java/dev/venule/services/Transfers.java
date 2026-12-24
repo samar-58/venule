@@ -911,7 +911,7 @@ public final class Transfers {
                         wantsReschedule = executeBgDownload(app, tid, snapshot, job, false);
                     }
                 } finally {
-                    synchronized (bgLock) { activeJobs.remove(tid); }
+                    synchronized (bgLock) { activeJobs.remove(tid, job); } // Android may have started it again by now.
                     jobFinished(params, wantsReschedule);
                 }
             });
