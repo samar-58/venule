@@ -245,7 +245,8 @@ public final class Embeds {
         video.setOnPreparedListener(player -> {
             player.setLooping(call.arg(2).equals("true"));
             call.send("ready", String.valueOf(player.getDuration()));
-            video.start();
+            if (controls.leftAt > 0) video.seekTo(controls.leftAt);
+            if (controls.plays) video.start();
             controls.show();
         });
         video.setOnCompletionListener(player -> { call.send("ended"); controls.show(); });
@@ -270,6 +271,8 @@ public final class Embeds {
         private final ImageButton play;
         private final SeekBar position;
         private final Runnable update = this::update, hide;
+        int leftAt;           // Where it was when it went off screen, in milliseconds,
+        boolean plays = true; // and whether it was playing.
 
         Controls(Context context, VideoView video) {
             super(context);
@@ -297,6 +300,15 @@ public final class Embeds {
             addView(bar, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
             hide = () -> bar.setVisibility(GONE);
             setOnClickListener(view -> { if (bar.getVisibility() == VISIBLE) hide.run(); else show(); });
+        }
+
+        /** Off screen, VideoView closes the video, and later opens it again from the start. This hears of it first. */
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            if (visibility == VISIBLE || video.getDuration() <= 0) return; // Not open.
+            leftAt = video.getCurrentPosition();
+            plays = video.isPlaying();
         }
 
         void show() {
