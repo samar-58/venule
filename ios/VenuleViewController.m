@@ -672,8 +672,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)saveState {
     NSError *error = nil;
     NSMutableData *data = [NSMutableData dataWithLength:blood_ios_snapshot(_handle, NULL, 0)];
+    if (data.length && !blood_last_trap_code()) blood_ios_snapshot(_handle, data.mutableBytes, data.length);
+    // The app's `save` can fail as well. That isn't the same as having nothing to save.
+    if (blood_last_trap_code()) { [self fail]; return; }
     if (data.length) {
-        blood_ios_snapshot(_handle, data.mutableBytes, data.length);
         if (![data writeToURL:_snapshotURL options:NSDataWritingAtomic error:&error]) NSLog(@"Cannot save app state: %@", error);
     } else {
         [NSFileManager.defaultManager removeItemAtURL:_snapshotURL error:nil];
