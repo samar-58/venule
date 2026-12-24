@@ -30,6 +30,11 @@ export const COMMANDS = [
       { name: "--name", value: "name", summary: "Project name (defaults to the output directory name)" },
     ],
   },
+  {
+    name: "guide",
+    summary: "Explain how to write an app, one topic at a time",
+    options: [{ name: "--topic", value: "name", summary: "Topic to show, also as `bm guide <topic>` (default: basics and the list)" }],
+  },
   { name: "inspect", summary: "Describe the renderer, hosts, and native modules", options: [] },
   {
     name: "codegen",
@@ -176,10 +181,10 @@ function parseOptions(spec: CommandSpec & { readonly name: CommandName }, args: 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? "";
     if (!arg.startsWith("-")) {
-      // `bm init my-app` is a convenient shorthand for `bm init --out my-app`.
-      // Other commands remain strictly option-only, as they were before init.
-      if (spec.name === "init" && !values.has("--out")) {
-        values.set("--out", arg);
+      // `bm init my-app` and `bm guide http` are shorthands. Other commands take options only.
+      const shorthand = spec.name === "init" ? "--out" : spec.name === "guide" ? "--topic" : undefined;
+      if (shorthand !== undefined && !values.has(shorthand)) {
+        values.set(shorthand, arg);
         continue;
       }
       return fail(`Unexpected argument for ${spec.name}: ${arg}`);

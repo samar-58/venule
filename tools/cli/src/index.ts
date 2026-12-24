@@ -41,6 +41,7 @@ import {
   stageAndroidCdylibPackage,
   validateAndroidHost,
 } from "./android.ts";
+import { guide, guideTopics } from "./guide.ts";
 import { runDev, type DevEvent } from "./dev.ts";
 import { captureHostTrace, type CaptureTargetInfo } from "./capture.ts";
 import {
@@ -1203,6 +1204,20 @@ async function dev(args: readonly string[], json: boolean): Promise<number> {
   }
 }
 
+async function showGuide(args: string[], json: boolean): Promise<number> {
+  const asked = optionValue(args, "--topic", "");
+  const topics = await guideTopics(root);
+  const text = await guide(root, asked === "" ? "basics" : asked);
+  if (text === null) throw new UsageError("E_USAGE", `No guide called ${asked}. Topics: ${topics.map(({ name }) => name).join(", ")}`, "guide");
+  if (json) {
+    output({ ok: true, command: "guide", topic: asked === "" ? "basics" : asked, text, ...(asked === "" ? { topics } : {}) }, true);
+  } else {
+    console.log(text);
+    if (asked === "") console.log(`## More\n${topics.map(({ name, summary }) => `  bm guide ${name.padEnd(14)} ${summary}`).join("\n")}`);
+  }
+  return 0;
+}
+
 async function help(command: Parameters<typeof helpData>[0], json: boolean): Promise<number> {
   if (json) output({ ok: true, command: "help", commands: helpData(command) }, true);
   else console.log(helpText(command));
@@ -1224,6 +1239,7 @@ async function main(): Promise<number> {
     const args = optionArgs(invocation.options);
     if (invocation.command === "doctor") return doctor(json);
     if (invocation.command === "init") return init(args, json);
+    if (invocation.command === "guide") return showGuide(args, json);
     if (invocation.command === "inspect") return inspect(json);
     if (invocation.command === "codegen") return codegen(args, json);
     if (invocation.command === "build") return build(args, json);

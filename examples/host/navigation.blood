@@ -8,8 +8,7 @@
 /// - Route Android Back and iOS edge-swipe through `nav_back(mut stack, mut sheet)` (closes the sheet
 ///   first, then pops the stack; returns `false` at root so the host can exit the activity).
 ///
-/// Safe-area insets are padded by the platform host (`Safe*` wrappers); headers and tab bars do not
-/// add their own inset padding.
+/// The host already keeps the app clear of the system bars, so headers and tab bars add no padding for them.
 namespace blood_mobile_host
 
 /// Minimum phone touch target size in logical points.
