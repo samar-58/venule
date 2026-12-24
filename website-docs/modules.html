@@ -54,22 +54,21 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
 <main class="shell">
   <div class="eyebrow">Extensibility</div>
 
-<h1>Schema-first native modules and a small host bridge.</h1>
-<p class="lede">Native modules are described as JSON schemas, validated by the runtime bridge, and expanded into deterministic language/native artifacts by codegen. The repository currently contains one module schema.</p>
-<h2>Implemented module</h2>
-<table><thead><tr><th>Module</th><th>Version</th><th>Operation</th><th>Platform implementation names</th></tr></thead><tbody>
-<tr><td><code>Haptics</code></td><td>1</td><td><code>impact</code> → <code>ImpactRequest</code> / <code>Unit</code>, error <code>Unavailable</code></td><td>iOS <code>UIImpactFeedbackGenerator</code>, Android <code>VibrationEffect</code></td></tr>
+<h1>Schema-first native modules on the real RPC bus.</h1>
+<p class="lede">Native modules are described as JSON schemas, validated by <code>runtime/bridge</code>, and expanded into deterministic Blood, Objective-C, Java, C header, and <code>TestPhone</code> artifacts that target the exact <code>blood_mobile_request</code> RPC bus used by both native hosts.</p>
+<h2>Implemented module schema</h2>
+<table><thead><tr><th>Module</th><th>Version</th><th>RPC service</th><th>Operation</th><th>Platform implementation names</th></tr></thead><tbody>
+<tr><td><code>Haptics</code></td><td>1</td><td><code>device.haptic</code></td><td><code>haptic(kind)</code> → <code>Unit</code>, error <code>unknown haptic kind</code></td><td>iOS <code>UIImpactFeedbackGenerator</code>, Android <code>VibrationEffect</code></td></tr>
 </tbody></table>
-<p>The schema lives at <code>modules/haptics/module.json</code>. Its package manifest is private and versioned at 0.0.1. The schema is the implemented contract. This documentation does not claim that every generated binding is wired into the counter sample's UI.</p>
+<p>The schema lives at <code>modules/haptics/module.json</code> and aligns directly with the live <code>device.haptic</code> handler in <code>ios/PhoneDevice.m</code> and <code>hosts/android/java/dev/bloodmobile/services/Device.java</code>.</p>
 <h2>Generate bindings</h2>
-<pre><code>bun run codegen --   --module modules/haptics/module.json   --out build/generated</code></pre>
-<p>The generator emits five artifacts for a valid schema: <code>Haptics.blood</code>, <code>Haptics.h</code>, <code>Haptics.swift</code>, <code>Haptics.kt</code>, and <code>Haptics.fake.blood</code>. Without <code>--out</code>, the CLI returns artifact contents and byte counts as JSON when <code>--json</code> is set.</p>
-<h2>Bridge protocol</h2>
+<pre><code>bun run codegen -- --module modules/haptics/module.json --out build/generated</code></pre>
+<p>The generator emits five deterministic artifacts for a valid schema: <code>Haptics.blood</code> (<code>Phone</code> senders + reply decoders), <code>Haptics.h</code> (C23 wire constants), <code>PhoneHaptics.m</code> (Objective-C <code>PhoneRegister</code> skeleton verified with <code>clang -Werror</code>), <code>Device.java</code> (Android <code>dev.bloodmobile.services</code> handler), and <code>Haptics.fake.blood</code> (headless <code>TestPhone</code> responders). Without <code>--out</code>, the CLI returns artifact contents and byte counts as JSON when <code>--json</code> is set.</p>
+<h2>Bridge protocol &amp; wire format</h2>
 <table><thead><tr><th>Type</th><th>Implemented values</th></tr></thead><tbody>
-<tr><td>UI events</td><td><code>press</code>, <code>text_change</code>, <code>focus</code>, <code>scroll</code>, <code>app_resume</code>, <code>app_suspend</code></td></tr>
-<tr><td>Host commands</td><td><code>wake</code>, <code>complete</code>, <code>fail</code></td></tr>
-<tr><td>Host messages</td><td><code>event</code>, <code>module_result</code>, <code>module_error</code></td></tr>
-<tr><td>Lifecycle</td><td><code>created</code> → <code>resumed</code> / <code>suspended</code> → <code>closed</code>, with frame and pending-request checks.</td></tr>
+<tr><td>Host events</td><td><code>EV_REPLY (100)</code>, <code>EV_BACK (101)</code>, <code>EV_FOREGROUND (102)</code>, <code>EV_BACKGROUND (103)</code>, <code>EV_TOUCH (104)</code>, <code>EV_APPEARANCE (105)</code></td></tr>
+<tr><td>Wire framing</td><td>Little-endian <code>u32</code> count + length-prefixed UTF-8 strings + optional raw binary body (<code>packStrings</code> / <code>unpackStrings</code> / <code>packReply</code> / <code>unpackReply</code>)</td></tr>
+<tr><td>Host bridge state</td><td><code>created</code> → <code>resumed</code> / <code>suspended</code> → <code>closed</code>, with frame and pending-request validation.</td></tr>
 </tbody></table>
 <p>Request IDs accept letters, numbers, dots, underscores, and hyphens. Node IDs must be non-negative safe integers. Duplicate requests, unknown completions, closed hosts, and invalid module errors raise typed <code>HostBridgeError</code> codes.</p>
 

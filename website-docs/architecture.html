@@ -55,24 +55,25 @@ footer { border-top: 1px solid var(--line); padding: 24px 0 48px; color: var(--m
   <div class="eyebrow">System design</div>
 
 <h1>One Blood app, two native host boundaries.</h1>
-<p class="lede">The checked-in counter keeps app state and rendering logic in Blood. Platform adapters translate native lifecycle and input into the Blood entrypoints exposed through a typed C ABI.</p>
+<p class="lede">App state, gestures, navigation, and GPU frame generation stay in Blood. Thin native adapters translate OS lifecycle, input, and platform services across a typed C ABI.</p>
 <div class="grid">
-  <article class="card"><h3>Blood application</h3><p><code>examples/counter/main.blood</code> defines <code>Counter</code>, the <code>ui.App</code> drawing function, and the increment message.</p></article>
-  <article class="card"><h3>Platform entrypoints</h3><p><code>ios.blood</code> and <code>android.blood</code> retain a surface and expose open, close, event, and snapshot functions.</p></article>
-  <article class="card"><h3>Native adapters</h3><p>iOS uses <code>BloodViewController</code> with UIKit/Metal. Android uses NativeActivity and a Vulkan renderer contract.</p></article>
-  <article class="card"><h3>Bridge types</h3><p><code>runtime/bridge</code> models UI events, host messages, lifecycle state, frames, and module requests in TypeScript.</p></article>
+  <article class="card"><h3>Blood application</h3><p>Apps implement <code>ui.App</code> and <code>MobileApp</code>, queuing native calls on <code>Phone</code> and correlating replies with <code>Pending&lt;Tag&gt;</code>.</p></article>
+  <article class="card"><h3>Shared host core</h3><p><code>examples/host/app.blood</code> unifies safe-area insets, touch/fling physics, navigation, virtualized lists, and snapshot save/restore.</p></article>
+  <article class="card"><h3>Native adapters</h3><p>iOS uses <code>BloodViewController</code> with UIKit/Metal and weak handle guards. Android uses <code>BloodActivity</code>/Vulkan with opaque JNI call handles and a bounded worker pool.</p></article>
+  <article class="card"><h3>Bridge &amp; codegen</h3><p><code>runtime/bridge</code> implements the canonical wire format and schema validation; <code>tools/codegen</code> emits real Blood, Objective-C, Java, C header, and <code>TestPhone</code> bindings.</p></article>
 </div>
 <h2>Runtime path</h2>
 <ol>
-  <li>A native host opens the retained Blood surface with an optional snapshot.</li>
-  <li>Native lifecycle, resize, touch, and text events call the platform's <code>*_event</code> entrypoint.</li>
-  <li>The Blood surface routes the event, updates app state, and submits a frame through the selected <code>ui</code> package.</li>
-  <li>The host can request a serialized snapshot. Android uses a 12-byte <code>BMC</code> header plus little-endian <code>u64</code> count. iOS returns an 8-byte little-endian count for the counter sample.</li>
+  <li>A native host opens the retained Blood surface with an optional saved snapshot byte buffer.</li>
+  <li>Native lifecycle, resize, touch, appearance, and text events call the platform's <code>*_event</code> entrypoint.</li>
+  <li>Blood routes the event, updates app state, submits GPU draw commands directly to Metal or Vulkan, and drains queued <code>Request</code> values to <code>blood_mobile_request</code>.</li>
+  <li>Async native results return via <code>EV_REPLY</code> (single or streaming <code>more: true</code>) and route cleanly through <code>Pending&lt;Tag&gt;</code>.</li>
+  <li>Snapshots use one shared format per app via <code>MobileApp.save</code> / <code>App.open</code> on both platforms.</li>
 </ol>
 <h2>Native contracts</h2>
 <table><thead><tr><th>Host</th><th>Contract in the repository</th><th>Current target</th></tr></thead><tbody>
-<tr><td>iOS</td><td>UIKit controller, Metal UI package inputs, exported <code>blood_ios_*</code> functions, and a host contract test.</td><td>Simulator target <code>arm64-apple-ios17.0-simulator</code>, deployment floor 17.0.</td></tr>
-<tr><td>Android</td><td>NativeActivity manifest, <code>AndroidApp.h</code> ABI name, Vulkan host metadata, and checked-in host validation.</td><td>API 28 minimum, API 35 target, <code>arm64-v8a</code>, <code>android-arm64</code>.</td></tr>
+<tr><td>iOS</td><td>UIKit controller, Metal UI package inputs, exported <code>blood_ios_*</code> functions, weak handle map, and host contract tests.</td><td>Simulator target <code>arm64-apple-ios17.0-simulator</code>, deployment floor 17.0.</td></tr>
+<tr><td>Android</td><td><code>BloodActivity</code> + NativeActivity manifest, <code>AndroidApp.h</code> ABI, Vulkan renderer, opaque monotonic JNI call IDs, bounded JNI worker pool, and checked-in host validation.</td><td>API 28 minimum, API 35 target, <code>arm64-v8a</code>, <code>android-arm64</code>.</td></tr>
 </tbody></table>
 <h2>Boundary decisions</h2>
 <ul>

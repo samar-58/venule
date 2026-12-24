@@ -65,23 +65,42 @@ describe("bm CLI", () => {
     }
   });
 
-  test("has a machine-readable entry point", async () => {
+  test("has a machine-readable entry point with symmetric iOS and Android host metadata", async () => {
     const result = await Bun.$`bun ${import.meta.dir}/index.ts inspect --json`.text();
-    const payload = JSON.parse(result) as { protocol: number; renderer: string };
+    const payload = JSON.parse(result) as {
+      protocol: number;
+      renderer: string;
+      hosts: {
+        ios: { bundleIdentifier: string; deploymentTarget: string; renderer: string };
+        android: { applicationId: string; renderer: string };
+      };
+    };
     expect(payload.protocol).toBe(1);
     expect(payload.renderer).toBe("blood.pkg.ui");
+    expect(payload.hosts.ios.bundleIdentifier).toBe("dev.bloodmobile.counter");
+    expect(payload.hosts.ios.deploymentTarget).toBe("17.0");
+    expect(payload.hosts.ios.renderer).toBe("blood.pkg.ui.ios.metal");
+    expect(payload.hosts.android.applicationId).toBe("dev.bloodmobile.counter");
   });
 
-  test("exposes deterministic module artifacts", async () => {
+  test("exposes deterministic module artifacts targeting Blood, Objective-C, Java, and TestPhone", async () => {
     const result = await Bun.$`bun ${import.meta.dir}/index.ts codegen --json`.text();
     const payload = JSON.parse(result) as {
       ok: boolean;
       module: string;
-      artifacts: { blood: { content: string } };
+      artifacts: {
+        blood: { content: string };
+        objc: { content: string };
+        java: { content: string };
+        fake: { content: string };
+      };
     };
     expect(payload.ok).toBe(true);
     expect(payload.module).toBe("Haptics");
-    expect(payload.artifacts.blood.content).toContain("service Haptics");
+    expect(payload.artifacts.blood.content).toContain("pub fn Phone.haptic");
+    expect(payload.artifacts.objc.content).toContain('PhoneRegister(@"device.haptic"');
+    expect(payload.artifacts.java.content).toContain("public static void haptic(Call call)");
+    expect(payload.artifacts.fake.content).toContain("pub fn answer_haptic");
   });
 
   test("checks public release metadata", async () => {
