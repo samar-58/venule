@@ -67,6 +67,8 @@ pub struct Running<A, Msg> {
     pub surface: ui.ios.Surface<Msg>
     pub root: Padded<A>
     pub touch: Touch = Touch.new()
+    /// Where web pages and videos were last put. See embeds.blood.
+    pub placed: Vec<ui.engine.SurfacePlacement> = []
 }
 
 /// Puts a new app on a surface and returns its handle, or 0 if it couldn't start.
@@ -93,6 +95,7 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
     follow_scrolling(mut r.surface.window, mut r.root.scrolled)
     r.surface.frame(r.root, handle)
+    place_embeds(handle, r.surface.window.slab.shown.surfaces.view_of(), mut r.placed)
     let back = if MobileApp.receive(r.root.app, .Back) is .Some(_) { REQ_HANDLES_BACK } else { 0u32 }
     let bits = r.surface.requests(editor_bytes(r.surface.window), r.root.changed) | back
         | (if r.root.theme is .Light { REQ_LIGHT } else { 0u32 })

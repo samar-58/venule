@@ -1,0 +1,29 @@
+namespace blood_mobile_host_tests
+
+fn embed_event(ok: bool, move values: Vec<str>) -> blood_mobile_host.EmbedEvent {
+    blood_mobile_host.embed_reply(blood_mobile_host.Reply { id: 1u32, ok, values: move values, body: [], more: ok })
+}
+
+test "what a page or video reports is understood" {
+    assert embed_event(true, ["loading", "https://a.example"]) == .Loading { url: "https://a.example" }
+    assert embed_event(true, ["loaded", "https://a.example", "A"]) == .Loaded { url: "https://a.example", title: "A" }
+    assert embed_event(true, ["message", "hi"]) == .Message { text: "hi" }
+    assert embed_event(true, ["ready", "4000"]) == .Ready { duration_ms: 4000u64 }
+    assert embed_event(true, ["ended"]) == .Ended
+    assert embed_event(true, ["failed", "offline"]) == .Failed { why: "offline" }
+    assert embed_event(false, ["cancelled"]) == .Closed
+    assert embed_event(true, []) is .Failed { .. }
+}
+
+test "an app asks for pages and videos by the number it draws them with" {
+    let phone = blood_mobile_host.Phone.new()
+    let page = phone.open_html(1u32, "<p>Hi</p>")
+    phone.open_video(2u32, "asset:clip.mp4", true)
+    phone.cancel(page)
+    let asked = phone.take()
+    assert asked[0u64].service == "embeds.web"
+    assert asked[0u64].args == ["1", ""]
+    assert std.text.from_utf8_lossy(asked[0u64].body.view_of()) == "<p>Hi</p>"
+    assert asked[1u64].args == ["2", "asset:clip.mp4", "true"]
+    assert asked[2u64].args == ["${page}"]
+}

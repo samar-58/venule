@@ -113,6 +113,7 @@ static BOOL bloodBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) BloodInput *input;
 @property(nonatomic, copy) NSString *typed; // The part of `input` already sent to Blood.
 @property(nonatomic) BOOL composing, wantsKeyboard;
+@property(nonatomic) NSArray *drawnElements; // What Blood drew, in reading order.
 @property(nonatomic) BOOL handlesBack, newApp;
 @property(nonatomic) BOOL light; // The app is drawn in light mode.
 @property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies that arrived while suspended.
@@ -248,7 +249,7 @@ uint64_t blood_ui_a11y_update(uint64_t h, const UiA11yNode *nodes, uint64_t coun
     BloodSurface *s = surface(h);
     // ui.ios.Surface.frame submits the full clipped visible() snapshot, so removed IDs are already absent from nodes.
     if (!s || count > UINT32_MAX || (count && !nodes) || (removedCount && !removed) || (n && !p)) return 0;
-    NSArray *prevOrdered = s.accessibilityElements;
+    NSArray *prevOrdered = s.drawnElements;
     BOOL layoutChanged = (prevOrdered == nil && count > 0) || (prevOrdered.count != count);
     NSMutableArray *ordered = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
     NSMutableDictionary *next = [NSMutableDictionary dictionaryWithCapacity:(NSUInteger)count];
@@ -271,7 +272,11 @@ uint64_t blood_ui_a11y_update(uint64_t h, const UiA11yNode *nodes, uint64_t coun
         [ordered addObject:e];
     }
     s.elements = next;
-    s.accessibilityElements = ordered;
+    s.drawnElements = ordered;
+    // Web pages and videos sit on the surface as views and speak for themselves.
+    NSMutableArray *all = [ordered mutableCopy];
+    for (UIView *view in s.subviews) if (view != s.input && !view.hidden) [all addObject:view];
+    s.accessibilityElements = all;
     if (layoutChanged) {
         UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
     }

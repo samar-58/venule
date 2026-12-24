@@ -1,0 +1,96 @@
+/// Web pages and video inside the app. Open one with a number of your choice, then draw it where you want it:
+/// Implemented in ios/PhoneEmbeds.m (WKWebView, AVPlayerViewController) and services/Embeds.java (WebView, VideoView).
+///
+///     .Open => { s.page = s.phone.open_web(1u32, "https://example.com") }
+///     // in draw:
+///     v.surface("page", 1u32, .Fill, .Fill)
+///
+/// The phone draws these itself, on top of everything the app draws. Leave the `v.surface` out while a sheet
+/// or dialog should cover it: it keeps running, hidden. `s.phone.cancel(s.page)` closes it.
+///
+/// Wire formats:
+/// - `embeds.web`: args = [slot, url], body = HTML to show instead when `url` is empty
+///   -> ["loading", url], ["loaded", url, title], ["failed", why] and ["message", text], until cancelled
+///   A page sends a message with `blood.postMessage("text")`.
+/// - `embeds.video`: args = [slot, url, "true" | "false" to repeat], body = []
+///   -> ["ready", milliseconds], ["ended"] and ["failed", why], until cancelled
+///   `url` is https, or "asset:" and the name of a file in assets/.
+/// - `embeds.run`: args = [slot, script] -> ok [the script's result as text]
+/// - `embeds.place`: sent by the host, not by apps. body = for each embed on screen: u32 slot, then f32 x, y, w, h
+///   and the visible part's x, y, w, h, in points. An embed that isn't listed is hidden.
+namespace blood_mobile_host
+
+/// What an open web page or video reports.
+@derive(Eq, Show)
+pub enum EmbedEvent {
+    Loading { url: str }
+    Loaded { url: str, title: str }
+    /// The page called `blood.postMessage`.
+    Message { text: str }
+    Ready { duration_ms: u64 }
+    Ended
+    Failed { why: str }
+    Closed
+}
+
+/// Opens a web page to draw in `v.surface` number `slot`.
+pub fn Phone.open_web(mut p: Phone, slot: u32, url: str) -> u32 { p.send("embeds.web", ["${slot}", url.clone()], []) }
+
+/// Like `open_web`, for a page the app wrote itself.
+pub fn Phone.open_html(mut p: Phone, slot: u32, html: str) -> u32 { p.send("embeds.web", ["${slot}", ""], std.bytes.of_str(html)) }
+
+/// Runs a script in the page in `slot`. Decode the reply with `script_reply`.
+pub fn Phone.run_script(mut p: Phone, slot: u32, script: str) -> u32 { p.send("embeds.run", ["${slot}", script.clone()], []) }
+
+/// Plays a video, with the phone's own controls, in `v.surface` number `slot`.
+pub fn Phone.open_video(mut p: Phone, slot: u32, url: str, repeat: bool) -> u32 {
+    let again: str = if repeat { "true" } else { "false" }
+    p.send("embeds.video", ["${slot}", url.clone(), again], [])
+}
+
+/// Decodes a reply from `open_web`, `open_html` or `open_video`.
+pub fn embed_reply(reply: Reply) -> EmbedEvent {
+    let first: str = if reply.values.len() > 1u64 { reply.values[1u64].clone() } else { "" }
+    if !reply.ok {
+        let why: str = if reply.values.len() > 0u64 { reply.values[0u64].clone() } else { "failed" }
+        return if why == "cancelled" { .Closed } else { .Failed { why: move why } }
+    }
+    if reply.values.len() == 0u64 { return .Failed { why: "malformed reply" } }
+    match reply.values[0u64] {
+        "loading" => .Loading { url: move first }
+        "loaded" => .Loaded { url: move first, title: if reply.values.len() > 2u64 { reply.values[2u64].clone() } else { "" } }
+        "message" => .Message { text: move first }
+        "ready" => .Ready { duration_ms: std.num.parse_u64(first) catch { _ => 0u64 } }
+        "ended" => .Ended
+        "failed" => .Failed { why: move first }
+        _ => .Failed { why: "malformed reply" }
+    }
+}
+
+/// Decodes a reply from `run_script`.
+pub fn script_reply(reply: Reply) -> Result<str, str> {
+    let text: str = if reply.values.len() > 0u64 { reply.values[0u64].clone() } else { "" }
+    if reply.ok { .Ok(move text) } else { .Err(move text) }
+}
+
+/// Where the embeds are now, for `embeds.place`.
+priv fn pack_places(places: [ui.engine.SurfacePlacement]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for p in places {
+        if !p.visible { continue }
+        let part = if p.clip == ui.Rect.zero() { p.rect } else { ui.engine.clip_to(p.clip, p.rect) }
+        out.push_u32_le(p.slot_id)
+        for n in [p.rect.x, p.rect.y, p.rect.w, p.rect.h, part.x, part.y, part.w, part.h] { out.push_u32_le(std.f32.to_bits(n)) }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Tells the phone to move the embeds when the frame just drawn moved them.
+pub fn place_embeds(handle: u64, shown: [ui.engine.SurfacePlacement], mut placed: Vec<ui.engine.SurfacePlacement>) needs { Requests } {
+    let same = shown.len() == placed.len()
+    if same { for i in 0u64..shown.len() { if shown[i] != placed[i] { same = false } } }
+    if same { return }
+    placed.clear()
+    for p in shown { placed.push(p) }
+    Requests.start(handle, Request { id: 0u32, service: "embeds.place", args: [], body: pack_places(shown) })
+}

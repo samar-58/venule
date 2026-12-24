@@ -19,6 +19,8 @@ typedef NS_ENUM(uint32_t, PhoneState) { PhoneFailed = 0, PhoneDone = 1, PhoneMor
 @property(nonatomic, copy) void (^onCancel)(void);
 /// For services that show system UI. Main thread only.
 - (UIViewController *)presenter;
+/// The view the app draws in, for native views to sit on. Main thread only.
+- (UIView *)canvas;
 /// Hands pixels (RGBA, 8 bits a channel, straight alpha) to the renderer and returns the image's id,
 /// or 0. Main thread only.
 - (uint32_t)uploadImage:(NSData *)rgba width:(uint32_t)width height:(uint32_t)height;

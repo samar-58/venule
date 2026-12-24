@@ -20,6 +20,9 @@ final class Native {
     /** Moves the content under the point down by {@code amount}, all in pixels. */
     static native void scroll(float x, float y, float amount);
 
+    /** Sends the app Back. False when it has nothing to go back from. */
+    static native boolean back();
+
     // ---- Called from C, on the UI thread ----
 
     /** The library was loaded, perhaps in place of an older build. */

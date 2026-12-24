@@ -299,6 +299,13 @@ static void press_element(uint64_t element) {
     flush_events();
 }
 
+static bool go_back(void) {
+    if (!g_handles_back) return false;
+    queue_event((AppEvent){ .kind = EV_BACK });
+    flush_events();
+    return true;
+}
+
 static void scroll_screen(float x, float y, float amount) {
     queue_event((AppEvent){ .kind = BLOOD_ANDROID_EV_MOVE, .a = fixed16_exact(x), .b = fixed16_exact(y) });
     queue_event((AppEvent){ .kind = BLOOD_ANDROID_EV_SCROLL, .b = fixed16_exact(amount) });
@@ -1017,7 +1024,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     g_editing = false;
     g_typed_len = 0u;
     phone_on_replies(activity, on_replies);
-    phone_java_attach(activity, (PhoneScreen){ .press = press_element, .scroll = scroll_screen });
+    phone_java_attach(activity, (PhoneScreen){ .press = press_element, .scroll = scroll_screen, .back = go_back });
     g_host = *activity->callbacks;
     activity->callbacks->onResume = on_resume;
     activity->callbacks->onPause = on_pause;

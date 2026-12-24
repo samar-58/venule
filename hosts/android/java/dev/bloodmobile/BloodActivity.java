@@ -90,6 +90,9 @@ public final class BloodActivity extends NativeActivity {
         }
     }
 
+    /** Does what the Back button does, for a window of ours that has the focus instead. */
+    public void goBack() { if (!Native.back()) finish(); }
+
     // ---- Other apps' screens ----
 
     /** Opens another app's screen. {@code done} gets RESULT_CANCELED if this activity goes away first. */

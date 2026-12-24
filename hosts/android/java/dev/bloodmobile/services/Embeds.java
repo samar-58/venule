@@ -1,0 +1,308 @@
+package dev.bloodmobile.services;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.VideoView;
+import dev.bloodmobile.BloodActivity;
+import dev.bloodmobile.Call;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONException;
+
+/** Web pages and video inside the app. Wire formats: examples/host/embeds.blood. */
+public final class Embeds {
+    private static final Map<Integer, Frame> open = new HashMap<>();
+    private static ByteBuffer places = ByteBuffer.allocate(0);
+
+    private Embeds() {}
+
+    /**
+     * One embed, in a window of its own just above the app's. Blood draws straight to the app's window, so
+     * Android never draws the views inside that one.
+     */
+    @SuppressLint("ViewConstructor")
+    private static final class Frame extends FrameLayout {
+        final View content;
+        final WindowManager windows;
+        final WindowManager.LayoutParams window = new WindowManager.LayoutParams();
+        boolean added;
+
+        Frame(Activity activity, View content) {
+            super(activity);
+            this.content = content;
+            windows = activity.getWindowManager();
+            window.type = WindowManager.LayoutParams.TYPE_APPLICATION_PANEL;
+            window.token = activity.getWindow().getDecorView().getWindowToken();
+            window.format = PixelFormat.TRANSLUCENT;
+            window.gravity = Gravity.TOP | Gravity.LEFT;
+            // Typing goes to the app until the embed is touched.
+            window.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
+            addView(content);
+        }
+
+        /** Shows the part of the embed at {@code part}, both in points from the app's corner. */
+        void place(float[] at) {
+            float scale = getResources().getDisplayMetrics().density;
+            int[] px = new int[8];
+            for (int i = 0; i < 8; i++) px[i] = Math.round(at[i] * scale);
+            LayoutParams inside = new LayoutParams(px[2], px[3]);
+            inside.leftMargin = px[0] - px[4];
+            inside.topMargin = px[1] - px[5];
+            content.setLayoutParams(inside);
+            window.x = px[4];
+            window.y = px[5];
+            window.width = px[6];
+            window.height = px[7];
+            setVisibility(VISIBLE);
+            if (added) windows.updateViewLayout(this, window);
+            else windows.addView(this, window);
+            added = true;
+        }
+
+        void close() {
+            if (added) windows.removeViewImmediate(this);
+            if (content instanceof WebView) ((WebView) content).destroy();
+            if (content instanceof Controls) ((Controls) content).video.stopPlayback();
+        }
+
+        private void focus(boolean on) {
+            int flag = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+            if (!added || (window.flags & flag) == 0 == on) return;
+            window.flags = on ? window.flags & ~flag : window.flags | flag;
+            windows.updateViewLayout(this, window);
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) focus(true);
+            if (event.getActionMasked() == MotionEvent.ACTION_OUTSIDE) focus(false);
+            return super.dispatchTouchEvent(event);
+        }
+
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            if (event.getKeyCode() != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event);
+            if (event.getAction() != KeyEvent.ACTION_UP) return true;
+            if (content instanceof WebView && ((WebView) content).canGoBack()) ((WebView) content).goBack();
+            else BloodActivity.current().goBack();
+            return true;
+        }
+    }
+
+    private static void show(Call call, View content) {
+        int slot = (int) call.number(0);
+        Frame old = open.remove(slot);
+        if (old != null) old.close();
+        Frame frame = new Frame(BloodActivity.current(), content);
+        open.put(slot, frame);
+        call.onCancel(() -> {
+            if (open.get(slot) == frame) open.remove(slot);
+            frame.close();
+        });
+        placeAll();
+    }
+
+    public static void place(Call call) {
+        places = ByteBuffer.wrap(call.body).order(ByteOrder.LITTLE_ENDIAN);
+        placeAll();
+        call.reply();
+    }
+
+    private static void placeAll() {
+        Set<Integer> shown = new HashSet<>();
+        for (int at = 0; at + 36 <= places.capacity(); at += 36) {
+            int slot = places.getInt(at);
+            Frame frame = open.get(slot);
+            if (frame == null) continue;
+            float[] numbers = new float[8];
+            for (int i = 0; i < 8; i++) numbers[i] = places.getFloat(at + 4 + i * 4);
+            frame.place(numbers);
+            shown.add(slot);
+        }
+        for (Map.Entry<Integer, Frame> entry : open.entrySet()) {
+            if (!shown.contains(entry.getKey())) entry.getValue().setVisibility(View.GONE);
+        }
+    }
+
+    // ---- Web pages ----
+
+    private static final class Bridge {
+        private final Call call;
+        Bridge(Call call) { this.call = call; }
+        @JavascriptInterface public void postMessage(String text) { call.send("message", text); }
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    public static void web(Call call) {
+        BloodActivity activity = BloodActivity.current();
+        WebView web = new WebView(activity);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        web.addJavascriptInterface(new Bridge(call), "blood");
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String scheme = String.valueOf(request.getUrl().getScheme());
+                if (scheme.equals("http") || scheme.equals("https") || scheme.equals("about")) return false;
+                if (scheme.equals("tel") || scheme.equals("mailto") || scheme.equals("sms")) {
+                    try {
+                        activity.startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
+                    } catch (ActivityNotFoundException ignored) { } // Nothing on this phone opens it.
+                }
+                return true;
+            }
+            @Override public void onPageStarted(WebView view, String url, Bitmap icon) { call.send("loading", url); }
+            @Override public void onPageFinished(WebView view, String url) { call.send("loaded", url, view.getTitle()); }
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) call.send("failed", String.valueOf(error.getDescription()));
+            }
+        });
+        if (call.arg(1).isEmpty()) {
+            web.loadDataWithBaseURL(null, new String(call.body, StandardCharsets.UTF_8), "text/html", "UTF-8", null);
+        } else {
+            web.loadUrl(call.arg(1));
+        }
+        show(call, web);
+    }
+
+    public static void run(Call call) {
+        Frame frame = open.get((int) call.number(0));
+        if (frame == null || !(frame.content instanceof WebView)) { call.fail("no page"); return; }
+        ((WebView) frame.content).evaluateJavascript(call.arg(1), result -> {
+            try {
+                call.reply(new JSONArray("[" + result + "]").getString(0)); // A result arrives as JSON.
+            } catch (JSONException e) {
+                call.reply(result);
+            }
+        });
+    }
+
+    // ---- Video ----
+
+    public static void video(Call call) {
+        BloodActivity activity = BloodActivity.current();
+        VideoView video = new VideoView(activity);
+        Controls controls = new Controls(activity, video);
+        video.setOnPreparedListener(player -> {
+            player.setLooping(call.arg(2).equals("true"));
+            call.send("ready", String.valueOf(player.getDuration()));
+            video.start();
+            controls.show();
+        });
+        video.setOnCompletionListener(player -> { call.send("ended"); controls.show(); });
+        video.setOnErrorListener((player, what, extra) -> { call.send("failed", "can't play this video"); return true; });
+        show(call, controls);
+        if (!call.arg(1).startsWith("asset:")) {
+            video.setVideoURI(Uri.parse(call.arg(1)));
+            return;
+        }
+        String name = call.arg(1).substring("asset:".length());
+        call.inBackground(() -> {
+            File file = unpack(activity, name);
+            new Handler(Looper.getMainLooper()).post(() -> video.setVideoPath(file.getPath()));
+        });
+    }
+
+    /** A video with a play button and a position bar. MediaController opens a window, which an embed's can't. */
+    @SuppressLint("ViewConstructor")
+    private static final class Controls extends FrameLayout {
+        private final VideoView video;
+        private final LinearLayout bar;
+        private final ImageButton play;
+        private final SeekBar position;
+        private final Runnable update = this::update, hide;
+
+        Controls(Context context, VideoView video) {
+            super(context);
+            this.video = video;
+            setBackgroundColor(Color.BLACK);
+            addView(video, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
+            play = new ImageButton(context);
+            play.setBackground(null);
+            play.setOnClickListener(view -> {
+                if (video.isPlaying()) video.pause(); else video.start();
+                show();
+            });
+            position = new SeekBar(context);
+            position.setContentDescription("Position");
+            position.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar bar, int to, boolean byUser) { if (byUser) video.seekTo(to); }
+                @Override public void onStartTrackingTouch(SeekBar bar) { removeCallbacks(hide); }
+                @Override public void onStopTrackingTouch(SeekBar bar) { show(); }
+            });
+            bar = new LinearLayout(context);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setBackgroundColor(0x99000000);
+            bar.addView(play);
+            bar.addView(position, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+            addView(bar, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+            hide = () -> bar.setVisibility(GONE);
+            setOnClickListener(view -> { if (bar.getVisibility() == VISIBLE) hide.run(); else show(); });
+        }
+
+        void show() {
+            bar.setVisibility(VISIBLE);
+            update();
+            removeCallbacks(hide);
+            if (video.isPlaying()) postDelayed(hide, 3000);
+        }
+
+        private void update() {
+            removeCallbacks(update);
+            boolean playing = video.isPlaying();
+            play.setImageResource(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
+            play.setContentDescription(playing ? "Pause" : "Play");
+            position.setMax(video.getDuration());
+            position.setProgress(video.getCurrentPosition());
+            if (bar.getVisibility() == VISIBLE && isAttachedToWindow()) postDelayed(update, 250);
+        }
+    }
+
+    /** VideoView only plays files, and an asset is a part of the app's own. */
+    private static File unpack(Context context, String name) throws IOException {
+        File file = new File(context.getCacheDir(), "asset-" + name.replace('/', '-'));
+        try (InputStream in = context.getAssets().open(name); FileOutputStream out = new FileOutputStream(file)) {
+            byte[] chunk = new byte[65536];
+            for (int n; (n = in.read(chunk)) > 0; ) out.write(chunk, 0, n);
+        }
+        return file;
+    }
+}

@@ -49,7 +49,7 @@ static NSData *packReply(NSArray<NSString *> *values, NSData *body) {
     return out;
 }
 
-/// Calls that aren't finished. Main thread only.
+/// Calls that aren't finished. The host's own have the id 0 and get no answer. Main thread only.
 static NSMutableArray<PhoneCall *> *openCalls(void) {
     static NSMutableArray<PhoneCall *> *calls;
     static dispatch_once_t once;
@@ -84,7 +84,7 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (![openCalls() containsObject:self]) return; // Already finished, cancelled or closed.
         if (state != PhoneMore) [openCalls() removeObject:self];
-        [self->_surface deliverReply:self->_request state:state bytes:bytes];
+        if (self->_request) [self->_surface deliverReply:self->_request state:state bytes:bytes];
     });
 }
 
@@ -92,6 +92,7 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
 - (void)sendValues:(NSArray<NSString *> *)values body:(NSData *)body { [self answer:PhoneMore bytes:packReply(values, body)]; }
 - (void)failWithReason:(NSString *)reason { [self answer:PhoneFailed bytes:packReply(@[reason ?: @"failed"], nil)]; }
 - (UIViewController *)presenter { return [_surface presenter]; }
+- (UIView *)canvas { return (UIView *)_surface; }
 - (uint32_t)uploadImage:(NSData *)rgba width:(uint32_t)width height:(uint32_t)height {
     return [_surface setImage:0 rgba:rgba width:width height:height];
 }

@@ -109,6 +109,11 @@ static void native_scroll(JNIEnv *env, jclass type, jfloat x, jfloat y, jfloat a
     g_screen.scroll(x, y, amount);
 }
 
+static jboolean native_back(JNIEnv *env, jclass type) {
+    (void)env; (void)type;
+    return g_screen.back();
+}
+
 // ---- Services -----------------------------------------------------------------------------------
 
 void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
@@ -126,6 +131,7 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
         { "watch", "(Z)V", (void *)native_watch },
         { "press", "(J)V", (void *)native_press },
         { "scroll", "(FFF)V", (void *)native_scroll },
+        { "back", "()Z", (void *)native_back },
     };
     if (native != NULL && (*env)->RegisterNatives(env, native, k_methods, sizeof(k_methods) / sizeof(*k_methods)) == JNI_OK) {
         g_start = (*env)->GetStaticMethodID(env, native, "start", "(JLjava/lang/String;[B[B)V");

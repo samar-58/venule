@@ -160,7 +160,8 @@ void phone_reply_packed(PhoneCall *call, PhoneState state, uint8_t *bytes, size_
     else *done = (Finished){ .handle = call->handle, .request = call->request, .state = state, .bytes = bytes, .length = length };
 
     pthread_mutex_lock(&g_lock);
-    if (done != NULL && bytes != NULL) {
+    bool wanted = call->request != 0u; // The host's own requests have the id 0 and get no answer.
+    if (done != NULL && bytes != NULL && wanted) {
         if (g_last != NULL) g_last->next = done; else g_first = done;
         g_last = done;
         wake_ui_thread();
@@ -171,7 +172,7 @@ void phone_reply_packed(PhoneCall *call, PhoneState state, uint8_t *bytes, size_
         }
     }
     pthread_mutex_unlock(&g_lock);
-    if (done == NULL || bytes == NULL) { free(done); free(bytes); }
+    if (done == NULL || bytes == NULL || !wanted) { free(done); free(bytes); }
     if (state != PHONE_MORE) free_call(call);
 }
 
