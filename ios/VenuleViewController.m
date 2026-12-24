@@ -532,9 +532,18 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 /// Whether the app can't be told anything yet: `layoutSubviews` first has to tell it that it is back.
 - (BOOL)paused { return _suspended || _wasSuspended || !_renderer; }
 
+/// A picker or dialog is on its way out. iOS shows nothing that is opened before it has gone, so the app hears
+/// about what was picked after that.
+- (BOOL)screenLeaving { return self.presenter.isBeingDismissed; }
+
 /// Tells the app everything that arrived while it was paused, in the order it came.
 - (void)deliverWaiting {
     if (self.paused) return;
+    if (self.screenLeaving) {
+        __weak VenuleSurface *weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [weakSelf deliverWaiting]; });
+        return;
+    }
     NSArray<void (^)(void)> *waiting = [_waiting copy];
     [_waiting removeAllObjects];
     for (void (^tell)(void) in waiting) {
@@ -560,9 +569,11 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 
 - (void)deliverReply:(uint32_t)request state:(PhoneState)state bytes:(NSData *)bytes {
-    if (self.paused) {
+    // Once one waits, so do the ones after it.
+    if (self.paused || self.screenLeaving || _waiting.count) {
         __weak VenuleSurface *weakSelf = self;
         [_waiting addObject:^{ [weakSelf deliverReply:request state:state bytes:bytes]; }];
+        if (_waiting.count == 1) [self deliverWaiting];
         return;
     }
     [self send:PhoneReply mods:_catchingUp a:(int32_t)request b:(int32_t)state text:bytes];
