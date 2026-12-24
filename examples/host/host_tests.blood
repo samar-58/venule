@@ -169,3 +169,127 @@ test "Pending routes one-shot and streaming replies and supports forget" {
     assert err.error() == "denied"
     assert empty_err.error() == "failed"
 }
+
+/// Three screens deep. Its saved state is how deep it is now.
+struct Deep { stack: venule.Stack<u64>, sheet: venule.Sheet<bool> = venule.Sheet.closed<bool>() }
+
+enum DeepMsg { Back }
+
+impl venule.MobileApp<DeepMsg> for Deep {
+    fn save(s: Deep) -> Vec<u8> { std.bytes.of_str("${s.stack.depth()}${s.sheet.is_open()}") }
+    fn requests(mut _s: Deep) -> Vec<venule.Request> { [] }
+    fn receive(s: Deep, event: venule.PhoneEvent) -> Option<DeepMsg> {
+        if event is .Back && (s.sheet.is_open() || s.stack.can_pop()) { .Some(.Back) } else { .None }
+    }
+}
+
+impl ui.App<DeepMsg> for Deep {
+    fn draw(s: Deep, mut v: ui.View<DeepMsg>) {
+        v.stack("root", ui.Box.fill()) { mut v =>
+            venule.nav_stack(mut v, "deep", s.stack, .Back, .Dark, { depth => "Screen ${depth}" }) { mut v, depth => v.label("This is ${depth}") }
+            venule.nav_sheet(mut v, "sheet", s.sheet, .Back, .Dark, { _open => "Sheet" }) { mut v, _open => v.label("In the sheet") }
+        }
+    }
+    fn on(mut s: Deep, _msg: DeepMsg, mut _cmds: ui.Cmds<DeepMsg>) { let _ = venule.nav_back(mut s.stack, mut s.sheet) }
+}
+
+fn deep(sheet: bool) -> Deep {
+    let app = Deep { stack: venule.Stack.new<u64>(1u64) }
+    app.stack.push(2u64)
+    app.stack.push(3u64)
+    if sheet { app.sheet.open(true) }
+    app
+}
+
+/// Sends one event at `ms`, and returns what the host asks for.
+fn deep_step(handle: u64, kind: u32, mods: u32, x: i32, y: i32, ms: u64) -> u32 needs { ui.WindowHost, venule.Requests } {
+    let empty: Vec<u8> = []
+    let ev = ui.engine.HostEvent { kind, mods, a: x * 16, b: y * 16, t_ns: ms * 1_000_000u64 }
+    venule.step_app<Deep, DeepMsg>(handle, ev, false, empty.view_of())
+}
+
+/// Swipes from the left edge to each `x`, 16 ms apart, waits `hold` ms and lifts. Returns the time.
+fn deep_swipe(handle: u64, from_ms: u64, to: [i32], hold: u64) -> u64 needs { ui.WindowHost, venule.Requests } {
+    let ms = from_ms
+    let _ = deep_step(handle, venule.EV_TOUCH, venule.TOUCH_DOWN | venule.TOUCH_EDGE, 5, 300, ms)
+    let last = 5
+    for x in to {
+        ms += 16u64
+        last = x
+        let _ = deep_step(handle, venule.EV_TOUCH, venule.TOUCH_MOVE, x, 300, ms)
+    }
+    ms += hold
+    let _ = deep_step(handle, venule.EV_TOUCH, venule.TOUCH_UP, last, 300, ms)
+    ms
+}
+
+/// Draws for a second and a half. Returns whether it came to rest.
+fn deep_rest(handle: u64, from_ms: u64) -> bool needs { ui.WindowHost, venule.Requests } {
+    let bits = 0u32
+    for i in 1u64..96u64 { bits = deep_step(handle, ui.engine.EV_TICK, 0u32, 0, 0, from_ms + i * 16u64) }
+    (bits & venule.REQ_WANTS_FRAME) == 0u32
+}
+
+fn deep_state(handle: u64) -> str {
+    let room: Vec<u8> = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let size = venule.save_app<Deep, DeepMsg>(handle, mut room.slice_mut(0u64, 6u64))
+    std.text.from_utf8_lossy(room.view_of()[0u64..size])
+}
+
+test "a screen follows the finger, and goes back only when it is pulled far or fast enough" {
+    provide { ui.WindowHost, Recorder } {
+        let handle = venule.open_app<Deep, DeepMsg>(deep(false))
+        let _ = deep_step(handle, ui.engine.EV_RESIZE, 0u32, 400, 800, 1u64)
+        assert deep_rest(handle, 1u64)
+
+        // A little way, then held still: it settles back.
+        let ms = deep_swipe(handle, 2_000u64, [40, 80, 120], 200u64)
+        assert deep_state(handle) == "3false"
+        assert deep_rest(handle, ms)
+        assert deep_state(handle) == "3false"
+
+        // Most of the way: the app hears of it once the screen has left, and not before.
+        ms = deep_swipe(handle, 5_000u64, [60, 140, 220, 300], 200u64)
+        assert deep_state(handle) == "3false"
+        assert deep_rest(handle, ms)
+        assert deep_state(handle) == "2false"
+
+        // A short flick is enough.
+        ms = deep_swipe(handle, 8_000u64, [40, 90, 140], 4u64)
+        assert deep_rest(handle, ms)
+        assert deep_state(handle) == "1false"
+
+        // The first screen has nowhere to go.
+        ms = deep_swipe(handle, 11_000u64, [60, 200, 380], 4u64)
+        assert deep_rest(handle, ms)
+        assert deep_state(handle) == "1false"
+        assert venule.close_app<Deep, DeepMsg>(handle)
+    }
+}
+
+test "touching the screen before the old one has left still goes back, once" {
+    provide { ui.WindowHost, Recorder } {
+        let handle = venule.open_app<Deep, DeepMsg>(deep(false))
+        let _ = deep_step(handle, ui.engine.EV_RESIZE, 0u32, 400, 800, 1u64)
+        let ms = deep_swipe(handle, 2_000u64, [60, 140, 220, 300], 4u64)
+        let _ = deep_step(handle, venule.EV_TOUCH, venule.TOUCH_DOWN, 200, 400, ms + 20u64)
+        assert deep_state(handle) == "2false"
+        let _ = deep_step(handle, venule.EV_TOUCH, venule.TOUCH_UP, 200, 400, ms + 60u64)
+        assert deep_rest(handle, ms + 60u64)
+        assert deep_state(handle) == "2false"
+        assert venule.close_app<Deep, DeepMsg>(handle)
+    }
+}
+
+test "with a sheet open, the swipe closes the sheet and leaves the screens alone" {
+    provide { ui.WindowHost, Recorder } {
+        let handle = venule.open_app<Deep, DeepMsg>(deep(true))
+        let _ = deep_step(handle, ui.engine.EV_RESIZE, 0u32, 400, 800, 1u64)
+        assert deep_state(handle) == "3true"
+        let ms = deep_swipe(handle, 2_000u64, [60, 140, 220], 4u64)
+        assert deep_state(handle) == "3false"
+        assert deep_rest(handle, ms)
+        assert deep_state(handle) == "3false"
+        assert venule.close_app<Deep, DeepMsg>(handle)
+    }
+}

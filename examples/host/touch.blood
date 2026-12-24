@@ -53,6 +53,11 @@ pub struct Touch {
     priv offset: f32 = 0.0
     priv speed: f32 = 0.0
     priv fling: Option<Fling> = .None
+    /// How far the top screen is pulled aside, and whether it is on its way out.
+    priv pull: Option<ui.engine.Sprung> = .None
+    priv going_back: bool = false
+    /// It has left, and stays out of sight until the next touch.
+    priv gone: bool = false
     /// The field being typed in when the finger came down.
     priv field: Option<Typed> = .None
 }
@@ -67,10 +72,23 @@ struct Typed {
 pub fn Touch.new() -> Touch { Touch {} }
 
 /// Whether frames are needed even if nothing else asks for them.
-pub fn Touch.moving(t: Touch) -> bool { t.fling is .Some(_) }
+pub fn Touch.moving(t: Touch) -> bool { t.fling is .Some(_) || (t.pull is .Some(_) && !t.gone && !(t.finger is .SwipingBack)) }
 
 /// Whether a finger is moving a list, or let go of one that still moves.
-pub fn Touch.scrolling(t: Touch) -> bool { t.finger is .Scrolling || t.moving() }
+pub fn Touch.scrolling(t: Touch) -> bool { t.finger is .Scrolling || t.fling is .Some(_) }
+
+/// How many points the top screen is pulled aside, for `note_pulled`.
+pub fn Touch.pulled(t: Touch, now_ns: u64) -> Option<f32> {
+    if t.pull is .Some(pulled) { .Some(pulled.at(now_ns).x) } else { .None }
+}
+
+/// True once, when a screen that was let go of has left. The app should then go back.
+pub fn Touch.went_back(mut t: Touch, now_ns: u64) -> bool {
+    if !t.going_back || (t.pull is .Some(pulled) && pulled.busy(now_ns)) { return false }
+    t.going_back = false
+    t.gone = true
+    true
+}
 
 /// Handles `EV_TOUCH`. Returns an event for the app when the gesture means more than a tap or scroll.
 pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
@@ -80,7 +98,16 @@ pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
     let x = ev.a.to_f32() / 16.0
     let y = ev.b.to_f32() / 16.0
     match ev.mods & 3u32 {
-        TOUCH_DOWN => t.down(mut w, mut app, x, y, (ev.mods & TOUCH_EDGE) != 0u32)
+        TOUCH_DOWN => {
+            if t.going_back {
+                // Too quick to wait for the screen that is still leaving.
+                t.going_back = false
+                t.gone = true
+                t.finger = .Spent
+                return .Some(.Back)
+            }
+            t.down(mut w, mut app, x, y, (ev.mods & TOUCH_EDGE) != 0u32)
+        }
         TOUCH_MOVE => t.move_to(mut w, mut app, x, y, ev.t_ns)
         TOUCH_UP => {
             // Lifting usually repeats the last place, which says nothing about the finger's speed.
@@ -93,6 +120,8 @@ pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
 }
 
 fn Touch.down<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, x: f32, y: f32, edge: bool) {
+    t.pull = .None
+    t.gone = false
     let caught = t.fling is .Some(_) || w.eph.scroll_busy(w.now_ns)
     t.start_x = x
     t.start_y = y
@@ -116,6 +145,14 @@ fn Touch.move_to<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<M
     if t.finger is .Pressing { t.decide(mut w, mut app, x, y) }
     match t.finger {
         .Dragging => w.input(mut app, .Move { x, y })
+        .SwipingBack => if t.pull is .Some(was) && now_ns > t.at_ns {
+            let to = if x - t.start_x - SLOP > 0.0 { x - t.start_x - SLOP } else { 0.0 } // Starts without a jump.
+            if to == was.at(now_ns).x { return } // Lifting usually repeats the last place.
+            let seconds = (now_ns - t.at_ns).to_f32() / 1.0e9
+            t.speed += ((to - was.at(now_ns).x) / seconds - t.speed) * (if seconds > 0.04 { 1.0 } else { seconds / 0.04 })
+            t.at_ns = now_ns
+            t.pull = .Some(ui.engine.Sprung.rest(to))
+        }
         .Scrolling => {
             let moved = t.y - y
             t.y = y
@@ -146,6 +183,8 @@ fn Touch.decide<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Ms
     if t.edge && sideways && dx > 0.0 {
         let_go_of_press(mut w, mut app)
         t.finger = .SwipingBack
+        if can_pull_back(w) { t.pull = .Some(ui.engine.Sprung.rest(0.0)) }
+        t.at_ns = w.now_ns
     } else if list is .Some(range) && (range.most > 0.0 || !w.is_dragging()) {
         let_go_of_press(mut w, mut app)
         if t.field is .Some(before) {
@@ -187,7 +226,19 @@ fn Touch.lift<A: ui.App<Msg>, Msg: std.Clone>(
     match was {
         .Pressing => w.input(mut app, .Up { x, y })
         .Dragging => w.input(mut app, .Up { x, y })
-        .SwipingBack => if x - t.start_x > 60.0 { return .Some(.Back) }
+        .SwipingBack => {
+            let .Some(pulled) = t.pull else {
+                return if x - t.start_x > 60.0 { .Some(.Back) } else { .None } // Nothing to pull, such as a sheet.
+            }
+            // Where it would end up if it went on for a moment says what was meant.
+            if now_ns > t.at_ns + 60_000_000u64 { t.speed = 0.0 }
+            let from = pulled.at(now_ns).x
+            t.going_back = from + t.speed * 0.15 > w.slab.v.vw * 0.5
+            let to = if t.going_back { w.slab.v.vw } else { 0.0 }
+            // Without motion it is there at once.
+            let spring: Option<ui.motion.Spring> = if w.motion.spring(.Scroll) is .Some(_) { .Some(SLIDE.enter) } else { .None }
+            t.pull = .Some(ui.engine.Sprung.from(spring, ui.motion.Pose { x: from, v: t.speed }, to, w.now_ns, 0.5))
+        }
         .Scrolling => {
             // A finger that stopped before lifting lets go of a still list.
             if now_ns > t.at_ns + 60_000_000u64 { t.speed = 0.0 }
@@ -205,6 +256,7 @@ pub fn Touch.cancel<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scen
     let was = std.mem.replace(mut t.finger, Finger.Up)
     t.speed = 0.0
     if was is .Scrolling { t.let_go(mut w) }
+    if was is .SwipingBack { t.pull = .None }
     let_go_of_press(mut w, mut app)
 }
 
@@ -223,6 +275,7 @@ fn Touch.let_go<Msg>(mut t: Touch, mut w: ui.Scene<Msg>) {
 
 /// Moves a flung list. Call after each tick.
 pub fn Touch.tick<Msg>(mut t: Touch, mut w: ui.Scene<Msg>) {
+    if !t.going_back && !t.gone && t.pull is .Some(pulled) && !(t.finger is .SwipingBack) && !pulled.busy(w.now_ns) { t.pull = .None }
     let .Some(fling) = t.fling else { return }
     let .Some(range) = t.range(w) else { t.fling = .None; return }
     if w.now_ns <= fling.start_ns { return }

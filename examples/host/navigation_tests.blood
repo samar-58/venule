@@ -289,6 +289,11 @@ priv fn feed_stack_id() -> ui.Id {
     ui.key("root").child("tabs").child("content").child("feed-stack")
 }
 
+/// Each screen has a header of its own, which moves with it.
+priv fn back_button_id(stack: ui.Id, screen: u64) -> ui.Id {
+    stack.child("lane").index(screen).child("screen").child("header").child("bar").child("back").child("action")
+}
+
 priv fn settings_stack_id() -> ui.Id {
     ui.key("root").child("tabs").child("content").child("settings-stack")
 }
@@ -404,20 +409,20 @@ test "tabs state enforces bounds and reports selection changes" {
 test "typed route data renders in header and body, and back button tap pops the screen" {
     let (w, sh, app) = open_demo(.Instant)
     let fstack = feed_stack_id()
-    let back_id = fstack.child("header").child("bar").child("back").child("action")
 
     // Root screen has no back button and renders its title.
-    assert w.slab.v.decl.find(back_id) is .None
+    assert w.slab.v.decl.find(back_button_id(fstack, app.feed.top_id())) is .None
     assert has_text_run(w, sh, "Feed")
 
     // Tap Article #3 to push a typed route carrying id=3 and title="Story 3".
-    let root_screen = fstack.child("stage").child("screen").index(app.feed.top_id())
+    let root_screen = fstack.child("lane").index(app.feed.top_id()).child("screen").child("body")
     tap_id(mut w, mut app, mut sh, root_screen.child("list").child("article-3"))
     assert app.feed.depth() == 2u64
     assert app.feed.top() == .Article { id: 3u64, title: "Story 3" }
     assert has_text_run(w, sh, "Story 3")
     assert has_text_run(w, sh, "Reading Story 3 (id=3)")
 
+    let back_id = back_button_id(fstack, app.feed.top_id())
     // Back button appears with symbol "chevron.left", >= 44x44 touch target, and Role.Button.
     assert has_icon_symbol(w, sh, "chevron.left")
     let .Some(back_rect) = w.rect_of(back_id) else { assert false; return }
@@ -431,13 +436,14 @@ test "typed route data renders in header and body, and back button tap pops the 
     assert app.feed.depth() == 1u64
     assert app.feed.top() == .Home
     assert w.slab.v.decl.find(back_id) is .None
+    assert w.slab.v.decl.find(back_button_id(fstack, app.feed.top_id())) is .None
 }
 
 test "only the top screen is laid out and receives taps" {
     let (w, sh, app) = open_demo(.Instant)
     let fstack = feed_stack_id()
     let root_id = app.feed.top_id()
-    let root_btn = fstack.child("stage").child("screen").index(root_id).child("list").child("root-action")
+    let root_btn = fstack.child("lane").index(root_id).child("screen").child("body").child("list").child("root-action")
     let .Some(root_rect) = w.rect_of(root_btn) else { assert false; return }
     assert root_rect.h >= 44.0
 
@@ -446,13 +452,13 @@ test "only the top screen is laid out and receives taps" {
     assert app.hits.len() == 1u64 && app.hits[0u64] == "root"
 
     // Push Article #5 (its top button sits in the exact same coordinates as root-action).
-    tap_id(mut w, mut app, mut sh, fstack.child("stage").child("screen").index(root_id).child("list").child("article-5"))
+    tap_id(mut w, mut app, mut sh, fstack.child("lane").index(root_id).child("screen").child("body").child("list").child("article-5"))
     let detail_id = app.feed.top_id()
     assert detail_id != root_id
 
     // Hidden root screen is NOT declared or laid out.
-    assert w.slab.v.decl.find(fstack.child("stage").child("screen").index(root_id)) is .None
-    assert w.slab.v.decl.find(fstack.child("stage").child("screen").index(detail_id)) is .Some(_)
+    assert w.slab.v.decl.find(fstack.child("lane").index(root_id).child("screen").child("body")) is .None
+    assert w.slab.v.decl.find(fstack.child("lane").index(detail_id).child("screen").child("body")) is .Some(_)
 
     // Tapping the exact coordinates of root-action now hits ONLY the top screen's detail-action.
     tap_xy(mut w, mut app, mut sh, root_rect.x + root_rect.w * 0.5, root_rect.y + root_rect.h * 0.5)
@@ -466,14 +472,14 @@ test "sheet blocks taps behind it, closes on backdrop tap, and has an accessible
     let sheet_id = ui.key("root").child("sheet")
     let panel_id = sheet_id.child("anchor").child("panel")
     let close_id = panel_id.child("header").child("close")
-    let root_btn = fstack.child("stage").child("screen").index(app.feed.top_id()).child("list").child("root-action")
+    let root_btn = fstack.child("lane").index(app.feed.top_id()).child("screen").child("body").child("list").child("root-action")
     let .Some(root_rect) = w.rect_of(root_btn) else { assert false; return }
 
     // Closed sheet emits zero nodes.
     assert w.slab.v.decl.find(sheet_id) is .None
 
     // Open sheet via the header's trailing "About" button.
-    tap_id(mut w, mut app, mut sh, fstack.child("header").child("bar").child("trailing").child("about"))
+    tap_id(mut w, mut app, mut sh, fstack.child("lane").index(app.feed.top_id()).child("screen").child("header").child("bar").child("trailing").child("about"))
     assert app.sheet.is_open()
     assert has_text_run(w, sh, "About")
     assert has_text_run(w, sh, "Venule Navigation Demo")
@@ -500,8 +506,8 @@ test "sheet blocks taps behind it, closes on backdrop tap, and has an accessible
     assert w.slab.v.decl.find(sheet_id) is .None
 
     // Open a typed Share sheet and verify both an in-sheet action and the Close button work.
-    tap_id(mut w, mut app, mut sh, fstack.child("stage").child("screen").index(app.feed.top_id()).child("list").child("article-2"))
-    tap_id(mut w, mut app, mut sh, fstack.child("header").child("bar").child("trailing").child("share"))
+    tap_id(mut w, mut app, mut sh, fstack.child("lane").index(app.feed.top_id()).child("screen").child("body").child("list").child("article-2"))
+    tap_id(mut w, mut app, mut sh, fstack.child("lane").index(app.feed.top_id()).child("screen").child("header").child("bar").child("trailing").child("share"))
     assert app.sheet.is_open()
     assert has_text_run(w, sh, "Share Story 2")
 
@@ -547,8 +553,8 @@ test "tab switching preserves each tab's stack and exposes >= 44 pt accessible t
 
     // Push deep on Tab 0 (Feed: Home -> Article #4 -> Author).
     let fstack = feed_stack_id()
-    tap_id(mut w, mut app, mut sh, fstack.child("stage").child("screen").index(app.feed.top_id()).child("list").child("article-4"))
-    tap_id(mut w, mut app, mut sh, fstack.child("stage").child("screen").index(app.feed.top_id()).child("list").child("author"))
+    tap_id(mut w, mut app, mut sh, fstack.child("lane").index(app.feed.top_id()).child("screen").child("body").child("list").child("article-4"))
+    tap_id(mut w, mut app, mut sh, fstack.child("lane").index(app.feed.top_id()).child("screen").child("body").child("list").child("author"))
     assert app.feed.depth() == 3u64
     assert app.feed.top() == .Author { name: "Ada #4" }
 
@@ -565,7 +571,7 @@ test "tab switching preserves each tab's stack and exposes >= 44 pt accessible t
     assert s1b.flags == (ui.SELECTABLE | ui.SELECTED)
 
     // Push on Tab 1 (Settings: Menu -> Detail("Display")).
-    tap_id(mut w, mut app, mut sh, sstack.child("stage").child("screen").index(app.settings.top_id()).child("menu").child("open-display"))
+    tap_id(mut w, mut app, mut sh, sstack.child("lane").index(app.settings.top_id()).child("screen").child("body").child("menu").child("open-display"))
     assert app.settings.depth() == 2u64
     assert app.settings.top() == .Detail { section: "Display" }
 
@@ -587,7 +593,7 @@ test "scroll position survives push then pop and does not leak to a fresh push a
     let (w, sh, app) = open_demo(.Instant)
     let fstack = feed_stack_id()
     let root_id = app.feed.top_id()
-    let root_scroll = fstack.child("stage").child("screen").index(root_id).child("list")
+    let root_scroll = fstack.child("lane").index(root_id).child("screen").child("body").child("list")
     let .Some(sr) = w.rect_of(root_scroll) else { assert false; return }
 
     // Scroll root list down by 180 pt.
@@ -601,7 +607,7 @@ test "scroll position survives push then pop and does not leak to a fresh push a
     w.invalidate()
     let _ = w.step(app, mut sh, ui.OutlineText {})
     let first_detail_id = app.feed.top_id()
-    let first_detail_scroll = fstack.child("stage").child("screen").index(first_detail_id).child("list")
+    let first_detail_scroll = fstack.child("lane").index(first_detail_id).child("screen").child("body").child("list")
     assert w.scroll_of(first_detail_scroll) == 0.0
 
     // Scroll the pushed screen to a distinct offset.
@@ -621,7 +627,7 @@ test "scroll position survives push then pop and does not leak to a fresh push a
     let _ = w.step(app, mut sh, ui.OutlineText {})
     let second_detail_id = app.feed.top_id()
     assert second_detail_id != first_detail_id
-    let second_detail_scroll = fstack.child("stage").child("screen").index(second_detail_id).child("list")
+    let second_detail_scroll = fstack.child("lane").index(second_detail_id).child("screen").child("body").child("list")
     assert w.scroll_of(second_detail_scroll) == 0.0
 
     // Scroll second detail, then replace it in place -> fresh entry id starts at scroll 0.
@@ -631,25 +637,25 @@ test "scroll position survives push then pop and does not leak to a fresh push a
     app.feed.replace(.Article { id: 8u64, title: "Story 8" })
     w.invalidate()
     let _ = w.step(app, mut sh, ui.OutlineText {})
-    let replaced_scroll = fstack.child("stage").child("screen").index(app.feed.top_id()).child("list")
+    let replaced_scroll = fstack.child("lane").index(app.feed.top_id()).child("screen").child("body").child("list")
     assert app.feed.top_id() != second_detail_id
     assert w.scroll_of(replaced_scroll) == 0.0
 }
 
 test "push transition slides horizontally under Full motion and snaps cleanly under Reduced and Instant" {
-    // Full motion: push starts shifted right by 24 pt and slides smoothly to stage.x.
+    // Full motion: a pushed screen comes in from the right edge, over the one before it.
     let (wf, shf, appf) = open_demo(.Full)
     let _ = step_at(mut wf, mut appf, mut shf, FRAME_NS)
     let fstack = feed_stack_id()
-    let stage = fstack.child("stage")
-    let .Some(stage_rect) = wf.rect_of(stage) else { assert false; return }
+    let .Some(stage_rect) = wf.rect_of(fstack) else { assert false; return }
 
     appf.feed.push(.Article { id: 10u64, title: "Sliding" })
     wf.invalidate()
     let _ = step_at(mut wf, mut appf, mut shf, FRAME_NS)
-    let pushed_screen = stage.child("screen").index(appf.feed.top_id())
+    let pushed_screen = fstack.child("lane").index(appf.feed.top_id()).child("screen")
     let .Some(r_start) = wf.rect_of(pushed_screen) else { assert false; return }
-    assert r_start.x > stage_rect.x + 20.0
+    assert r_start.x > stage_rect.x + stage_rect.w * 0.8
+    assert r_start.w == stage_rect.w // It slides in whole, and isn't squeezed.
     assert wf.wants_frame_now()
 
     // Mid-flight: moves left toward stage.x.
@@ -657,10 +663,24 @@ test "push transition slides horizontally under Full motion and snaps cleanly un
     let .Some(r_mid) = wf.rect_of(pushed_screen) else { assert false; return }
     assert r_mid.x < r_start.x && r_mid.x > stage_rect.x
 
-    // Leaving screen ghost exists out of hit testing during fade_exit, then settles cleanly.
+    // Then only the new one is left.
     let _ = step_at(mut wf, mut appf, mut shf, 3_000_000_000u64)
     let .Some(r_end) = wf.rect_of(pushed_screen) else { assert false; return }
     assert r_end.x == stage_rect.x && r_end.w == stage_rect.w
+    assert !wf.wants_frame_now()
+
+    // A popped screen slides back out, over the one it uncovers.
+    let gone = pushed_screen
+    let _ = appf.feed.pop()
+    wf.invalidate()
+    let _ = step_at(mut wf, mut appf, mut shf, 3_000_000_000u64 + FRAME_NS)
+    let .Some(r_first) = wf.rect_of(gone) else { assert false; return } // There from the first frame, without a flash.
+    assert r_first.x < stage_rect.x + 1.0
+    let _ = step_at(mut wf, mut appf, mut shf, 3_000_000_000u64 + FRAME_NS * 8u64)
+    let .Some(r_out) = wf.rect_of(gone) else { assert false; return }
+    assert r_out.x > stage_rect.x + 10.0 && r_out.w == stage_rect.w
+    let _ = step_at(mut wf, mut appf, mut shf, 6_000_000_000u64)
+    assert wf.slab.v.decl.find(gone) is .None
     assert !wf.wants_frame_now()
 
     // Reduced motion: horizontal slide snaps immediately to stage.x on frame 0 (zero spatial slide).
@@ -669,10 +689,9 @@ test "push transition slides horizontally under Full motion and snaps cleanly un
     appr.feed.push(.Article { id: 10u64, title: "Reduced" })
     wr.invalidate()
     let _ = step_at(mut wr, mut appr, mut shr, FRAME_NS)
-    let r_pushed = stage.child("screen").index(appr.feed.top_id())
+    let r_pushed = fstack.child("lane").index(appr.feed.top_id()).child("screen")
     let .Some(rr) = wr.rect_of(r_pushed) else { assert false; return }
     assert rr.x == stage_rect.x && rr.w == stage_rect.w
-    assert wr.slab.v.decl.find(stage.child("slide-lead")) is .None
 
     // Instant motion: snaps both geometry and fade immediately with zero ghosts.
     let (wi, shi, appi) = open_demo(.Instant)
@@ -680,7 +699,7 @@ test "push transition slides horizontally under Full motion and snaps cleanly un
     appi.feed.push(.Article { id: 10u64, title: "Instant" })
     wi.invalidate()
     let _ = step_at(mut wi, mut appi, mut shi, FRAME_NS)
-    let i_pushed = stage.child("screen").index(appi.feed.top_id())
+    let i_pushed = fstack.child("lane").index(appi.feed.top_id()).child("screen")
     let .Some(ri) = wi.rect_of(i_pushed) else { assert false; return }
     assert ri.x == stage_rect.x && ri.w == stage_rect.w
     assert !wi.wants_frame_now()
@@ -707,7 +726,7 @@ test "complete reference app end-to-end flow: tabs, stack, sheet, scroll, and ho
     let (w, sh, app) = open_demo(.Instant)
     let fstack = feed_stack_id()
     let root_id = app.feed.top_id()
-    let root_scroll = fstack.child("stage").child("screen").index(root_id).child("list")
+    let root_scroll = fstack.child("lane").index(root_id).child("screen").child("body").child("list")
     let .Some(sr) = w.rect_of(root_scroll) else { assert false; return }
 
     // 1. Scroll Feed, push Article #2, open Share sheet from trailing header button.
@@ -719,7 +738,7 @@ test "complete reference app end-to-end flow: tabs, stack, sheet, scroll, and ho
     app.feed.push(.Article { id: 2u64, title: "Story 2" })
     w.invalidate()
     let _ = w.step(app, mut sh, ui.OutlineText {})
-    tap_id(mut w, mut app, mut sh, fstack.child("header").child("bar").child("trailing").child("share"))
+    tap_id(mut w, mut app, mut sh, fstack.child("lane").index(app.feed.top_id()).child("screen").child("header").child("bar").child("trailing").child("share"))
     assert app.sheet.is_open()
 
     // 2. Host Back closes the sheet first without popping the Article screen.
@@ -731,7 +750,7 @@ test "complete reference app end-to-end flow: tabs, stack, sheet, scroll, and ho
     // 3. Switch to Settings tab, push Display, host Back pops Settings back to Menu.
     tap_id(mut w, mut app, mut sh, tab_item_id(1u64))
     let sstack = settings_stack_id()
-    tap_id(mut w, mut app, mut sh, sstack.child("stage").child("screen").index(app.settings.top_id()).child("menu").child("open-display"))
+    tap_id(mut w, mut app, mut sh, sstack.child("lane").index(app.settings.top_id()).child("screen").child("body").child("menu").child("open-display"))
     assert app.settings.depth() == 2u64
     assert app.handle_back()
     assert app.settings.depth() == 1u64

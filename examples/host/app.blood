@@ -49,12 +49,15 @@ pub struct Padded<A> {
     pub scrolled: Vec<Scrolled> = []
     /// The field the phone is showing instead of Blood. See typing.blood.
     pub typing: Typing = Typing {}
+    /// How far a finger has pulled the top screen aside. See navigation.blood.
+    pub pulled: Option<f32> = .None
 }
 
 impl<A: ui.App<Msg>, Msg> ui.App<Msg> for Padded<A> {
     fn draw(s: Padded<A>, mut v: ui.View<Msg>) {
         note_offsets(mut v, s.scrolled)
         note_typing(mut v, s.typing.field)
+        note_pulled(mut v, s.pulled)
         let paper: Option<ui.Color> = if s.theme is .Light { .Some(ui.Theme.light().bg) } else { .None } // Dark is black.
         let page = v.style(ui.Style { bg: paper })
         v.col("safe-area", ui.Box { h: .Fill, pad: s.insets, style: page }, |mut v| { ui.App.draw(s.app, mut v) })
@@ -100,6 +103,11 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
     follow_scrolling(mut r.surface.window, mut r.root.scrolled)
     r.root.typing.follow(mut r.surface.window)
+    let pulled = r.touch.pulled(r.surface.window.now_ns)
+    if pulled != r.root.pulled {
+        r.root.pulled = pulled
+        r.surface.window.invalidate()
+    }
     r.surface.frame(r.root, handle)
     r.root.typing.reveal(mut r.surface.window, r.touch.scrolling())
     place_typing(handle, r.surface.window, mut r.root.typing, r.root.theme)
@@ -137,7 +145,8 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
             if ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_BLUR { r.touch.cancel(mut r.surface.window, mut r.root) }
             ui.ios.route(mut r.surface.window, mut r.root, ev)
             r.touch.tick(mut r.surface.window)
-            return
+            if !r.touch.went_back(r.surface.window.now_ns) { return }
+            .Back
         }
     }
     if MobileApp.receive(r.root.app, event) is .Some(msg) {

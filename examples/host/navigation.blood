@@ -23,7 +23,35 @@ pub const TAB_BAR_HEIGHT: f32 = 56.0
 priv const BODY_FONT_PT: f32 = 17.0
 priv const TITLE_FONT_PT: f32 = 17.0
 priv const TAB_LABEL_PT: f32 = 12.0
-priv const SLIDE_OFFSET_PT: f32 = 24.0
+/// How a screen slides in and out. A finger that lets go of one uses it too: see touch.blood.
+const SLIDE: ui.motion.Token = ui.motion.Token {
+    enter: ui.motion.Spring { duration: 0.35, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.35, bounce: 0.0 }
+}
+
+/// Notes left in a frame's declaration, like the ones in rows.blood. The host says how far a finger has
+/// pulled the top screen; the app's drawing says whether there is one under it, and whether a sheet is open.
+const NOTE_PULLED: u64 = 0xB1000000_5B1D3000u64
+const NOTE_STACK: u64 = 0xB1000000_57AC4000u64
+const NOTE_SHEET: u64 = 0xB1000000_54EE7000u64
+
+priv fn leave_note<Msg>(mut v: ui.View<Msg>, kind: u64, x: f32) {
+    v.decl.lists.push(ui.ListAt { first: 0u64, end: kind, anchor: 0u64, top: x, sticky: .None, count: 0u64 })
+}
+
+priv fn find_note(notes: Vec<ui.ListAt>, kind: u64) -> Option<f32> {
+    for at in notes { if at.end == kind { return .Some(at.top) } }
+    .None
+}
+
+/// Says how many points the top screen is pulled aside, before the app is drawn.
+pub fn note_pulled<Msg>(mut v: ui.View<Msg>, pulled: Option<f32>) {
+    if pulled is .Some(x) { leave_note(mut v, NOTE_PULLED, x) }
+}
+
+/// Whether the app shows a screen that a finger can pull aside to go back.
+pub fn can_pull_back<Msg>(w: ui.Scene<Msg>) -> bool {
+    find_note(w.slab.v.decl.lists, NOTE_STACK) is .Some(_) && find_note(w.slab.v.decl.lists, NOTE_SHEET) is .None
+}
 priv const SHEET_RADIUS: f32 = 16.0
 
 @budget(max_heap_allocs: 0)
@@ -48,37 +76,48 @@ priv struct StackEntry<Route> {
 pub struct Stack<Route> {
     priv entries: Vec<StackEntry<Route>>
     priv next_id: u64 = 2u64
-    priv push_seq: u64 = 0u64
+    /// Counts pushes and pops, each of which slides a screen.
+    priv steps: u64 = 0u64
+    /// The last entry was popped, and is only drawn while it slides away.
+    priv leaving: bool = false
 }
 
 /// Creates a navigation stack rooted at `root`.
 pub fn Stack.new<Route>(move root: Route) -> Stack<Route> {
     let entries: Vec<StackEntry<Route>> = []
     entries.push(StackEntry { id: 1u64, route: move root })
-    Stack { entries: move entries, next_id: 2u64, push_seq: 0u64 }
+    Stack { entries: move entries, next_id: 2u64 }
 }
 
-/// Pushes `route` onto the stack with a fresh entry identity and advances the push transition counter.
+/// Pushes `route` onto the stack with a fresh entry identity. It slides in from the right.
 pub fn Stack.push<Route>(mut s: Stack<Route>, move route: Route) {
     let id = s.next_id
     s.next_id += 1u64
-    s.push_seq += 1u64
+    s.steps += 1u64
+    s.forget_popped()
     s.entries.push(StackEntry { id, route: move route })
 }
 
 /// Pops the top route and returns `true`. At the root screen (`depth == 1`), does nothing and
 /// returns `false` so hosts can let Android close the app.
 pub fn Stack.pop<Route>(mut s: Stack<Route>) -> bool {
-    let n = s.entries.len()
-    if n <= 1u64 { return false }
-    s.entries.truncate(n - 1u64)
+    s.forget_popped()
+    if s.entries.len() <= 1u64 { return false }
+    s.leaving = true
+    s.steps += 1u64
     true
+}
+
+priv fn Stack.forget_popped<Route>(mut s: Stack<Route>) {
+    if s.leaving { s.entries.truncate(s.entries.len() - 1u64) }
+    s.leaving = false
 }
 
 /// Replaces the current top route in place with a fresh entry identity (resetting its scroll state).
 pub fn Stack.replace<Route>(mut s: Stack<Route>, move route: Route) {
     let id = s.next_id
     s.next_id += 1u64
+    s.forget_popped()
     let n = s.entries.len()
     if n > 0u64 { s.entries.truncate(n - 1u64) }
     s.entries.push(StackEntry { id, route: move route })
@@ -88,6 +127,7 @@ pub fn Stack.replace<Route>(mut s: Stack<Route>, move route: Route) {
 pub fn Stack.reset<Route>(mut s: Stack<Route>, move root: Route) {
     let id = s.next_id
     s.next_id += 1u64
+    s.leaving = false
     s.entries.clear()
     s.entries.push(StackEntry { id, route: move root })
 }
@@ -95,25 +135,25 @@ pub fn Stack.reset<Route>(mut s: Stack<Route>, move root: Route) {
 /// Borrows the current top route.
 @budget(max_heap_allocs: 0)
 pub fn Stack.top<Route>(s: Stack<Route>) -> view Route from { s } {
-    s.entries[s.entries.len() - 1u64].route
+    s.entries[s.depth() - 1u64].route
 }
 
 /// Stable unique identity of the current top stack entry (distinct across visits at the same depth).
 @budget(max_heap_allocs: 0)
 pub fn Stack.top_id<Route>(s: Stack<Route>) -> u64 {
-    s.entries[s.entries.len() - 1u64].id
+    s.entries[s.depth() - 1u64].id
 }
 
 /// Number of screens currently on the stack (always >= 1).
 @budget(max_heap_allocs: 0)
 pub fn Stack.depth<Route>(s: Stack<Route>) -> u64 {
-    s.entries.len()
+    if s.leaving { s.entries.len() - 1u64 } else { s.entries.len() }
 }
 
 /// True when `pop` will navigate back (`depth > 1`).
 @budget(max_heap_allocs: 0)
 pub fn Stack.can_pop<Route>(s: Stack<Route>) -> bool {
-    s.entries.len() > 1u64
+    s.depth() > 1u64
 }
 
 /// Handles a system Back action for a stack with no sheet: pops when possible and returns `true`,
@@ -276,17 +316,15 @@ pub fn nav_header<Msg>(
     }
 }
 
-/// Draws a navigation stack with header (title, automatic back button when `stack.can_pop()`,
-/// optional trailing header content) and only the visible top screen's body.
+/// Draws a navigation stack: the top screen under a header with its title, a back button when there is a
+/// screen to go back to, and optional trailing content.
 ///
-/// Transition notes (engine constraints):
-/// - Push slides the entering screen in from the right by 24 pt via `View.spring` (`ui.motion.SWIFT`),
-///   which snaps immediately to rest under `MotionPref.Reduced` and `MotionPref.Instant`.
-/// - Leaving screens dissolve via `Style.fade_exit` ghosts (excluded from layout and hit testing).
-///   `ui` has no paint-time `enter_dx` and exit ghosts cannot translate horizontally, so pop and
-///   replace use a clean fade rather than a glitchy negative-offset layout hack.
+/// A pushed screen slides in from the right over the one before it, and a popped one slides back out. On iOS
+/// a finger can pull the top screen aside from the left edge, showing the one under it. While two screens
+/// are visible both are drawn, so draw each from the route it is given and not from `stack.top()`.
+/// `MotionPref.Reduced` and `.Instant` skip the slide, but the screen still follows a finger.
 @inline
-pub fn nav_stack_with_trailing<Route, Msg>(
+pub fn nav_stack_with_trailing<Route, Msg: std.Clone>(
     mut v: ui.View<Msg>,
     key: str,
     stack: Stack<Route>,
@@ -296,38 +334,90 @@ pub fn nav_stack_with_trailing<Route, Msg>(
     draw_trailing: (mut ui.View<Msg>, Route) -> (),
     draw_body: (mut ui.View<Msg>, Route) -> (),
 ) {
-    let t = nav_theme(theme)
-    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
-    let stage_st = v.style(ui.Style { bg: .Some(t.bg), clip_children: true })
-    let screen_st = v.style(ui.Style { bg: .Some(t.bg), fade_exit: true })
-    let back_opt: Option<Msg> = if stack.can_pop() { .Some(move on_back) } else { .None }
-    let top_id = stack.top_id()
-    let title = title_of(stack.top())
-
-    v.col(key, ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
-        nav_header(mut v, "header", title, move back_opt, theme) { mut v =>
-            draw_trailing(mut v, stack.top())
+    let shape = stack.shape()
+    let page = nav_theme(theme).bg
+    slide_screens(mut v, key, shape, page) { mut v, i =>
+        let back: Option<Msg> = if i > 0u64 { .Some(on_back.clone()) } else { .None }
+        nav_header(mut v, "header", title_of(stack.entries[i].route), move back, theme) { mut v =>
+            draw_trailing(mut v, stack.entries[i].route)
         }
-        let target = stack.push_seq.to_f32()
-        let pos = v.spring("slide", target, ui.motion.SWIFT)
-        let rem = target - pos
-        let clamped = if rem < 0.0 { 0.0 } else if rem > 1.0 { 1.0 } else { rem }
-        let dx = clamped * SLIDE_OFFSET_PT
-        v.row("stage", ui.Box { w: .Fill, h: .Fill, style: stage_st }) { mut v =>
-            if dx > 0.01 {
-                v.spacer("slide-lead", .Fixed(dx), .Fill)
+        v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_body(mut v, stack.entries[i].route) }
+    }
+}
+
+/// What `slide_screens` needs to know about a stack.
+@derive(Copy)
+priv struct StackShape {
+    depth: u64
+    steps: u64
+    leaving: bool
+    /// The entry just popped, the top one and the one before it.
+    popped_id: u64
+    top_id: u64
+    under_id: u64
+}
+
+priv fn Stack.shape<Route>(s: Stack<Route>) -> StackShape {
+    let depth = s.depth()
+    StackShape {
+        depth, steps: s.steps, leaving: s.leaving
+        popped_id: if s.leaving { s.entries[depth].id } else { 0u64 }
+        top_id: s.top_id()
+        under_id: if depth > 1u64 { s.entries[depth - 2u64].id } else { 0u64 }
+    }
+}
+
+/// Places the one or two visible screens of `stack`. `draw_screen` draws the one at an index.
+@inline
+priv fn slide_screens<Msg>(
+    mut v: ui.View<Msg>, key: str, stack: StackShape, page: ui.Color, draw_screen: (mut ui.View<Msg>, u64) -> (),
+) {
+    let width = v.width()
+    let pulled = find_note(v.decl.lists, NOTE_PULLED)
+    let depth = stack.depth
+    if depth > 1u64 { leave_note(mut v, NOTE_STACK, 0.0) }
+
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(page), clip_children: true }) }) { mut v =>
+        let steps = stack.steps.to_f32()
+        let left = steps - v.spring("slide", steps, SLIDE)
+        let sliding = if left < 0.001 { 0.0 } else if left > 1.0 { 1.0 } else { left }
+        // How far aside the upper of two screens is, or 0 when only the top one is visible.
+        let aside = if stack.leaving {
+            let from = pulled ?? 0.0 // Where a finger let go of it.
+            // It starts out covering the other one completely, which is still two screens.
+            if sliding > 0.0 && from < width { from + (width - from) * (1.0 - sliding) + 0.01 } else { 0.0 }
+        } else if depth > 1u64 {
+            // Pulled all the way out and still there: the app chose to stay.
+            if pulled is .Some(x) && x < width { x } else { width * sliding }
+        } else { 0.0 }
+
+        let upper = if stack.leaving && aside > 0.0 { depth } else { depth - 1u64 }
+        let lower = if aside > 0.0 { upper - 1u64 } else { upper }
+        for i in lower..upper + 1u64 {
+            let moved = if i == upper { aside } else { 0.0 }
+            if moved > 0.0 {
+                let shade = ui.Color.srgb(0u8, 0u8, 0u8, 0.16 * (1.0 - moved / width))
+                v.rect("shade", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(shade) }) })
             }
-            v.col_at("screen", top_id, ui.Box { w: .Fill, h: .Fill, style: screen_st }) { mut v =>
-                draw_body(mut v, stack.top())
+            let id = if i == depth { stack.popped_id } else if i + 1u64 == depth { stack.top_id } else { stack.under_id }
+            // The containers are the same wherever a screen is, so that its lists stay where they were scrolled.
+            v.row_at("lane", id, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if moved > 0.0 { v.spacer("aside", .Fixed(moved), .Fill) }
+                let screen_st = v.style(ui.Style {
+                    bg: .Some(page), clip_children: true
+                    shadow_blur: if moved > 0.0 { 20.0 } else { 0.0 }, shadow_alpha: if moved > 0.0 { 0.18 } else { 0.0 }
+                })
+                v.col("screen", ui.Box { w: if aside > 0.0 { .Fixed(width) } else { .Fill }, h: .Fill, style: screen_st }) { mut v =>
+                    draw_screen(mut v, i)
+                }
             }
         }
     }
 }
 
-/// Draws a navigation stack with header (title and automatic back button) and the visible top
-/// screen's body, with no trailing header controls.
+/// Like `nav_stack_with_trailing`, without anything after the title.
 @inline
-pub fn nav_stack<Route, Msg>(
+pub fn nav_stack<Route, Msg: std.Clone>(
     mut v: ui.View<Msg>,
     key: str,
     stack: Stack<Route>,
@@ -336,29 +426,12 @@ pub fn nav_stack<Route, Msg>(
     title_of: Route -> str,
     draw_body: (mut ui.View<Msg>, Route) -> (),
 ) {
-    let t = nav_theme(theme)
-    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
-    let stage_st = v.style(ui.Style { bg: .Some(t.bg), clip_children: true })
-    let screen_st = v.style(ui.Style { bg: .Some(t.bg), fade_exit: true })
-    let back_opt: Option<Msg> = if stack.can_pop() { .Some(move on_back) } else { .None }
-    let top_id = stack.top_id()
-    let title = title_of(stack.top())
-
-    v.col(key, ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
-        nav_header(mut v, "header", title, move back_opt, theme) { mut _v => }
-        let target = stack.push_seq.to_f32()
-        let pos = v.spring("slide", target, ui.motion.SWIFT)
-        let rem = target - pos
-        let clamped = if rem < 0.0 { 0.0 } else if rem > 1.0 { 1.0 } else { rem }
-        let dx = clamped * SLIDE_OFFSET_PT
-        v.row("stage", ui.Box { w: .Fill, h: .Fill, style: stage_st }) { mut v =>
-            if dx > 0.01 {
-                v.spacer("slide-lead", .Fixed(dx), .Fill)
-            }
-            v.col_at("screen", top_id, ui.Box { w: .Fill, h: .Fill, style: screen_st }) { mut v =>
-                draw_body(mut v, stack.top())
-            }
-        }
+    let shape = stack.shape()
+    let page = nav_theme(theme).bg
+    slide_screens(mut v, key, shape, page) { mut v, i =>
+        let back: Option<Msg> = if i > 0u64 { .Some(on_back.clone()) } else { .None }
+        nav_header(mut v, "header", title_of(stack.entries[i].route), move back, theme) { mut _v => }
+        v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_body(mut v, stack.entries[i].route) }
     }
 }
 
@@ -449,6 +522,7 @@ pub fn nav_sheet<Route, Msg: std.Clone>(
         let _ = move on_close
         return
     }
+    leave_note(mut v, NOTE_SHEET, 0.0)
     let t = nav_theme(theme)
     let scrim_alpha: f32 = if theme is .Dark { 0.56 } else { 0.36 }
     let scrim_base = if theme is .Dark { t.bg } else { t.text }
