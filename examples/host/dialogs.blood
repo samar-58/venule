@@ -1,0 +1,123 @@
+/// Native system dialogs: alerts, action sheets and date/time pickers.
+/// Implemented in ios/PhoneDialogs.m (UIAlertController / UIDatePicker) and Dialogs.java (AlertDialog / DatePickerDialog / TimePickerDialog).
+///
+/// Wire formats:
+/// - `dialogs.alert`: args = [title, message, style0, label0, style1, label1, ...], body = [] -> ok [index]
+///   style: "default" | "cancel" | "destructive"
+///   index: decimal u32 0-based index of the button pressed
+/// - `dialogs.action_sheet`: args = [title, style0, label0, style1, label1, ...], body = [] -> ok [index]
+///   Dismissing the sheet picks the cancel button if one was given, or fails with "cancelled".
+/// - `dialogs.pick_date`: args = [kind] or [kind, year, month, day, hour, minute], body = []
+///   -> ok [year, month, day, hour, minute], or fails with "cancelled"
+///   kind: "date" | "time" | "date_time"
+///   month: 1..=12, day: 1..=31, hour: 0..=23, minute: 0..=59 (all local time)
+namespace blood_mobile_host
+
+@derive(Eq, Show, Copy)
+pub enum DialogButtonStyle {
+    Default
+    Cancel
+    Destructive
+}
+
+@derive(Eq, Show)
+pub struct DialogButton {
+    pub label: str
+    pub style: DialogButtonStyle = .Default
+}
+
+@derive(Eq, Show, Copy)
+pub enum DatePickerKind {
+    Date
+    Time
+    DateTime
+}
+
+@derive(Eq, Show, Copy)
+pub struct DateTime {
+    pub year: i32
+    pub month: u8
+    pub day: u8
+    pub hour: u8 = 0u8
+    pub minute: u8 = 0u8
+}
+
+priv fn button_style_wire(style: DialogButtonStyle) -> str {
+    match style {
+        .Default => "default"
+        .Cancel => "cancel"
+        .Destructive => "destructive"
+    }
+}
+
+priv fn date_kind_wire(kind: DatePickerKind) -> str {
+    match kind {
+        .Date => "date"
+        .Time => "time"
+        .DateTime => "date_time"
+    }
+}
+
+priv fn dialog_error(reply: Reply) -> str {
+    if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+        reply.values[0u64].clone()
+    } else {
+        "failed"
+    }
+}
+
+/// Shows a native alert dialog and replies with the 0-based index of the button pressed.
+pub fn Phone.alert(mut p: Phone, title: str, message: str, buttons: [DialogButton]) -> u32 {
+    let args: Vec<str> = [title.clone(), message.clone()]
+    for button in buttons {
+        args.push(button_style_wire(button.style))
+        args.push(button.label.clone())
+    }
+    p.send("dialogs.alert", move args, [])
+}
+
+/// Shows a native action sheet and replies with the 0-based index of the button pressed.
+pub fn Phone.action_sheet(mut p: Phone, title: str, buttons: [DialogButton]) -> u32 {
+    let args: Vec<str> = [title.clone()]
+    for button in buttons {
+        args.push(button_style_wire(button.style))
+        args.push(button.label.clone())
+    }
+    p.send("dialogs.action_sheet", move args, [])
+}
+
+/// Shows a native date, time or date-and-time picker. `.None` starts at the current local date and time.
+pub fn Phone.pick_date(mut p: Phone, kind: DatePickerKind, start: Option<DateTime>) -> u32 {
+    let args: Vec<str> = match start {
+        .None => [date_kind_wire(kind)]
+        .Some(dt) => [date_kind_wire(kind), "${dt.year}", "${dt.month}", "${dt.day}", "${dt.hour}", "${dt.minute}"]
+    }
+    p.send("dialogs.pick_date", move args, [])
+}
+
+/// Decodes a reply from `alert` or `action_sheet`.
+pub fn dialog_reply(reply: Reply) -> Result<u32, str> {
+    if !reply.ok { return .Err(dialog_error(reply)) }
+    if reply.values.len() < 1u64 { return .Err("malformed dialog reply") }
+    let idx: Option<u32> = try std.num.parse_u32(reply.values[0u64])
+    let .Some(index) = idx else { return .Err("malformed dialog index") }
+    .Ok(index)
+}
+
+/// Decodes a reply from `pick_date`.
+pub fn date_reply(reply: Reply) -> Result<DateTime, str> {
+    if !reply.ok { return .Err(dialog_error(reply)) }
+    if reply.values.len() < 5u64 { return .Err("malformed date reply") }
+    let y_opt: Option<i64> = try std.num.parse_i64(reply.values[0u64])
+    let m_opt: Option<u64> = try std.num.parse_u64(reply.values[1u64])
+    let d_opt: Option<u64> = try std.num.parse_u64(reply.values[2u64])
+    let h_opt: Option<u64> = try std.num.parse_u64(reply.values[3u64])
+    let min_opt: Option<u64> = try std.num.parse_u64(reply.values[4u64])
+    let (.Some(y), .Some(m), .Some(d), .Some(h), .Some(min)) = (y_opt, m_opt, d_opt, h_opt, min_opt) else {
+        return .Err("malformed date reply")
+    }
+    if y < -9999i64 || y > 9999i64 || m < 1u64 || m > 12u64 || d < 1u64 || d > 31u64 || h > 23u64 || min > 59u64 {
+        return .Err("malformed date values")
+    }
+    .Ok(DateTime { year: y.to_i32(), month: m.to_u8(), day: d.to_u8(), hour: h.to_u8(), minute: min.to_u8() })
+}

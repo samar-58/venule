@@ -1,0 +1,40 @@
+/// Biometric and device passcode authentication.
+/// Implemented in ios/PhoneBiometrics.m (LocalAuthentication) and Biometrics.java (BiometricPrompt / KeyguardManager).
+///
+/// Wire format:
+/// - `biometrics.authenticate`: args = [reason], body = [] -> ok []
+///   Failure reasons:
+///   - "cancelled" when the user cancels or leaves the prompt
+///   - "not set up" when neither biometrics nor a device passcode is configured
+///   - "unavailable" when authentication hardware is missing, unavailable or locked out
+///   - "failed: ..." for any other failure
+namespace blood_mobile_host
+
+@derive(Eq, Show)
+pub enum BiometricError {
+    Cancelled
+    NotSetUp
+    Unavailable
+    Failed { reason: str }
+}
+
+/// Asks the user to confirm their identity with Face ID, Touch ID, fingerprint, face or the phone's passcode.
+pub fn Phone.authenticate(mut p: Phone, reason: str) -> u32 {
+    p.send("biometrics.authenticate", [reason.clone()], [])
+}
+
+/// Decodes a reply from `authenticate`.
+pub fn authenticate_reply(reply: Reply) -> Result<(), BiometricError> {
+    if reply.ok { return .Ok(()) }
+    let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+        reply.values[0u64].clone()
+    } else {
+        "failed"
+    }
+    match reason {
+        "cancelled" => .Err(.Cancelled)
+        "not set up" => .Err(.NotSetUp)
+        "unavailable" => .Err(.Unavailable)
+        _ => .Err(.Failed { reason: move reason })
+    }
+}

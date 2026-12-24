@@ -1,0 +1,90 @@
+/// Live system status: network connection and battery. Light, dark and text size arrive as `PhoneEvent.Appearance`.
+/// Implemented in ios/PhoneSystem.m and SystemState.java.
+///
+/// Wire formats:
+/// - `system_state.watch_network`: args = [], body = [] -> partial replies [online, kind] until cancelled
+///   online: "true" | "false"
+///   kind: "wifi" | "cellular" | "other" | "none" ("none" when offline)
+/// - `system_state.watch_battery`: args = [], body = [] -> partial replies [level, charging] until cancelled
+///   level: decimal f32 in [0.0, 1.0], or "-1" when unavailable (for example on the iOS simulator)
+///   charging: "true" | "false"
+namespace blood_mobile_host
+
+@derive(Eq, Show, Copy)
+pub enum NetworkKind {
+    None
+    Wifi
+    Cellular
+    Other
+}
+
+@derive(Eq, Show, Copy)
+pub struct NetworkStatus {
+    pub online: bool
+    pub kind: NetworkKind
+}
+
+@derive(Eq, Show, Copy)
+pub struct BatteryStatus {
+    /// Charge fraction from 0.0 to 1.0, or `.None` when the device doesn't report it.
+    pub level: Option<f32>
+    pub charging: bool
+}
+
+priv fn system_error(reply: Reply) -> str {
+    if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+        reply.values[0u64].clone()
+    } else {
+        "failed"
+    }
+}
+
+/// Reports the current network status and every change until cancelled.
+pub fn Phone.watch_network(mut p: Phone) -> u32 {
+    p.send("system_state.watch_network", [], [])
+}
+
+/// Reports the current battery level and charging state, and every change until cancelled.
+pub fn Phone.watch_battery(mut p: Phone) -> u32 {
+    p.send("system_state.watch_battery", [], [])
+}
+
+/// Decodes a reply from `watch_network`.
+pub fn network_reply(reply: Reply) -> Result<NetworkStatus, str> {
+    if !reply.ok { return .Err(system_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err("malformed network reply") }
+    let online = match reply.values[0u64] {
+        "true" => true
+        "false" => false
+        _ => { return .Err("malformed network online") }
+    }
+    let kind: NetworkKind = match reply.values[1u64] {
+        "none" => .None
+        "wifi" => .Wifi
+        "cellular" => .Cellular
+        "other" => .Other
+        _ => { return .Err("malformed network kind") }
+    }
+    .Ok(NetworkStatus { online, kind })
+}
+
+/// Decodes a reply from `watch_battery`.
+pub fn battery_reply(reply: Reply) -> Result<BatteryStatus, str> {
+    if !reply.ok { return .Err(system_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err("malformed battery reply") }
+    let level: Option<f32> = if reply.values[0u64] == "-1" {
+        .None
+    } else {
+        let .Ok(v) = try std.num.parse_f64(reply.values[0u64]) else {
+            return .Err("malformed battery level")
+        }
+        if v != v || v < 0.0 || v > 1.0 { return .Err("malformed battery level") }
+        .Some(v.to_f32())
+    }
+    let charging = match reply.values[1u64] {
+        "true" => true
+        "false" => false
+        _ => { return .Err("malformed battery charging") }
+    }
+    .Ok(BatteryStatus { level, charging })
+}

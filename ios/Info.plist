@@ -13,6 +13,7 @@
     <key>UILaunchScreen</key><dict/>
     <key>NSCameraUsageDescription</key><string>This app uses the camera to take photos.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>This app uses your location when requested.</string>
+    <key>NSFaceIDUsageDescription</key><string>This app uses Face ID to confirm your identity.</string>
     <key>NSMicrophoneUsageDescription</key><string>This app uses the microphone to record audio.</string>
     <key>NSPhotoLibraryAddUsageDescription</key><string>This app saves photos to your photo library.</string>
     <key>NSCalendarsWriteOnlyAccessUsageDescription</key><string>This app adds events to your calendar when requested.</string>

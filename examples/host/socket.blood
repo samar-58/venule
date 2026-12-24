@@ -1,0 +1,108 @@
+/// WebSocket client.
+/// Implemented in ios/PhoneSocket.m (NSURLSessionWebSocketTask) and Socket.java (RFC 6455 over SSLSocket).
+///
+/// Wire formats:
+/// - `socket.open`: args = [id, url, name, value, name, value, ...], body = []
+///   Stays open and sends partial replies (`more = true`):
+///   - ok ["opened"]
+///   - ok ["text", message]
+///   - ok ["binary"], body = bytes
+///   Finishes with (`more = false`):
+///   - ok ["closed", code, reason] when the peer closes cleanly
+///   - err [reason] on failure or cancellation ("bad-url", "tls", "unreachable", "timeout",
+///     "too-large", "cancelled", or "failed: ...")
+/// - `socket.send_text`: args = [id, text], body = [] -> ok []
+/// - `socket.send_bytes`: args = [id], body = bytes -> ok []
+/// - Close by calling `Phone.cancel(id)`.
+///
+/// Both phones refuse plain ws:// unless the app opts in (`usesCleartextTraffic` in AndroidManifest.xml,
+/// `NSAppTransportSecurity` in Info.plist), matching http.blood. Messages are capped at 16 MiB.
+namespace blood_mobile_host
+
+@derive(Eq, Show)
+pub enum SocketEvent {
+    Opened
+    Text { text: str }
+    Binary { data: Vec<u8> }
+    Closed { code: u16, reason: str }
+}
+
+@derive(Eq, Show)
+pub enum SocketError {
+    Unreachable
+    Timeout
+    BadUrl
+    /// Plain ws:// was refused, or the server's certificate can't be trusted.
+    Insecure
+    TooLarge
+    Cancelled
+    Failed { reason: str }
+}
+
+/// Opens a WebSocket connection. Returns the socket id, used for sending, cancelling and matching replies.
+pub fn Phone.socket_open(mut p: Phone, url: str, headers: [Header]) -> u32 {
+    let id = p.last_id + 1u32
+    let args: Vec<str> = ["${id}", url.clone()]
+    for header in headers {
+        args.push(header.name.clone())
+        args.push(header.value.clone())
+    }
+    p.send("socket.open", move args, [])
+}
+
+/// Sends a UTF-8 text message on an open socket.
+pub fn Phone.socket_send_text(mut p: Phone, socket: u32, text: str) -> u32 {
+    p.send("socket.send_text", ["${socket}", text.clone()], [])
+}
+
+/// Sends a binary message on an open socket.
+pub fn Phone.socket_send_bytes(mut p: Phone, socket: u32, move data: Vec<u8>) -> u32 {
+    p.send("socket.send_bytes", ["${socket}"], move data)
+}
+
+/// Decodes a reply from `socket_open`.
+pub fn socket_reply(reply: Reply) -> Result<SocketEvent, SocketError> {
+    let first: str = if reply.values.len() > 0u64 { reply.values[0u64].clone() } else { "" }
+    if !reply.ok {
+        return .Err(match first {
+            "unreachable" => .Unreachable
+            "timeout" => .Timeout
+            "bad-url" => .BadUrl
+            "tls" => .Insecure
+            "too-large" => .TooLarge
+            "cancelled" => .Cancelled
+            _ => .Failed { reason: if first.is_empty() { "failed" } else { move first } }
+        })
+    }
+    match first {
+        "opened" => .Ok(.Opened)
+        "text" => {
+            if reply.values.len() < 2u64 { return .Err(.Failed { reason: "malformed socket text reply" }) }
+            .Ok(.Text { text: reply.values[1u64].clone() })
+        }
+        "binary" => .Ok(.Binary { data: reply.body.clone() })
+        "closed" => {
+            if reply.values.len() < 3u64 { return .Err(.Failed { reason: "malformed socket close reply" }) }
+            let code_opt: Option<u64> = try std.num.parse_u64(reply.values[1u64])
+            let .Some(code) = code_opt else {
+                return .Err(.Failed { reason: "malformed socket close code" })
+            }
+            if code > 65535u64 { return .Err(.Failed { reason: "malformed socket close code" }) }
+            .Ok(.Closed { code: code.to_u16(), reason: reply.values[2u64].clone() })
+        }
+        _ => .Err(.Failed { reason: "malformed socket reply" })
+    }
+}
+
+/// Decodes a reply from `socket_send_text` or `socket_send_bytes`.
+pub fn socket_send_reply(reply: Reply) -> Result<(), str> {
+    if !reply.ok {
+        let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+            reply.values[0u64].clone()
+        } else {
+            "failed"
+        }
+        return .Err(move reason)
+    }
+    .Ok(())
+}

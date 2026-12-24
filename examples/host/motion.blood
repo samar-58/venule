@@ -1,0 +1,94 @@
+/// Motion sensors: accelerometer, gyroscope and magnetic heading.
+/// Implemented in ios/PhoneMotion.m (CoreMotion / CLLocationManager) and Motion.java (SensorManager).
+///
+/// Wire format:
+/// - `motion.watch`: args = [kind, interval_ms], body = [] -> partial replies until cancelled
+///   kind: "accelerometer" | "gyroscope" | "heading"
+///   interval_ms: decimal u32 milliseconds ("0" uses 100 ms; values below 16 are clamped to 16)
+///   Replies:
+///   - accelerometer: ["accelerometer", x, y, z, timestamp_ms]
+///     Units: g (+x right, +y top, +z out of screen; flat face up is z = -1.0, upright is y = -1.0)
+///   - gyroscope: ["gyroscope", x, y, z, timestamp_ms]
+///     Units: rad/s (right-hand rule around +x right, +y top, +z out of screen)
+///   - heading: ["heading", degrees, timestamp_ms]
+///     Units: degrees clockwise from magnetic north, in [0, 360)
+///   Fails with "unavailable" when the device has no such sensor. Pauses while the app is backgrounded.
+namespace blood_mobile_host
+
+@derive(Eq, Show, Copy)
+pub enum MotionKind {
+    Accelerometer
+    Gyroscope
+    Heading
+}
+
+@derive(Eq, Show, Copy)
+pub enum MotionSample {
+    /// Acceleration in g (+x right, +y up, +z out of screen; flat face up is z = -1.0).
+    Accelerometer { x: f64, y: f64, z: f64, timestamp_ms: i64 }
+    /// Rotation rate in rad/s around +x right, +y up, +z out of screen.
+    Gyroscope { x: f64, y: f64, z: f64, timestamp_ms: i64 }
+    /// Magnetic heading in degrees clockwise from north, in [0, 360).
+    Heading { degrees: f64, timestamp_ms: i64 }
+}
+
+priv fn motion_kind_wire(kind: MotionKind) -> str {
+    match kind {
+        .Accelerometer => "accelerometer"
+        .Gyroscope => "gyroscope"
+        .Heading => "heading"
+    }
+}
+
+/// Streams readings from a motion sensor at roughly `interval_ms` milliseconds. Stop with `cancel`.
+pub fn Phone.watch_motion(mut p: Phone, kind: MotionKind, interval_ms: u32) -> u32 {
+    p.send("motion.watch", [motion_kind_wire(kind), "${interval_ms}"], [])
+}
+
+priv fn parse_finite(s: str) -> Option<f64> {
+    let .Ok(v) = try std.num.parse_f64(s) else { return .None }
+    if v != v || v == std.f64.INFINITY || v == -std.f64.INFINITY { return .None }
+    .Some(v)
+}
+
+/// Decodes a reply from `watch_motion`.
+pub fn motion_reply(reply: Reply) -> Result<MotionSample, str> {
+    if !reply.ok {
+        let reason: str = if reply.values.len() > 0u64 && !reply.values[0u64].is_empty() {
+            reply.values[0u64].clone()
+        } else {
+            "failed"
+        }
+        return .Err(move reason)
+    }
+    if reply.values.len() < 1u64 { return .Err("malformed motion reply") }
+    match reply.values[0u64] {
+        "accelerometer" => {
+            if reply.values.len() < 5u64 { return .Err("malformed motion reply") }
+            let .Some(x) = parse_finite(reply.values[1u64]) else { return .Err("malformed motion x") }
+            let .Some(y) = parse_finite(reply.values[2u64]) else { return .Err("malformed motion y") }
+            let .Some(z) = parse_finite(reply.values[3u64]) else { return .Err("malformed motion z") }
+            let ts_opt: Option<i64> = try std.num.parse_i64(reply.values[4u64])
+            let .Some(timestamp_ms) = ts_opt else { return .Err("malformed motion timestamp") }
+            .Ok(.Accelerometer { x, y, z, timestamp_ms })
+        }
+        "gyroscope" => {
+            if reply.values.len() < 5u64 { return .Err("malformed motion reply") }
+            let .Some(x) = parse_finite(reply.values[1u64]) else { return .Err("malformed motion x") }
+            let .Some(y) = parse_finite(reply.values[2u64]) else { return .Err("malformed motion y") }
+            let .Some(z) = parse_finite(reply.values[3u64]) else { return .Err("malformed motion z") }
+            let ts_opt: Option<i64> = try std.num.parse_i64(reply.values[4u64])
+            let .Some(timestamp_ms) = ts_opt else { return .Err("malformed motion timestamp") }
+            .Ok(.Gyroscope { x, y, z, timestamp_ms })
+        }
+        "heading" => {
+            if reply.values.len() < 3u64 { return .Err("malformed motion reply") }
+            let .Some(degrees) = parse_finite(reply.values[1u64]) else { return .Err("malformed motion heading") }
+            if degrees < 0.0 || degrees >= 360.0 { return .Err("malformed motion heading") }
+            let ts_opt: Option<i64> = try std.num.parse_i64(reply.values[2u64])
+            let .Some(timestamp_ms) = ts_opt else { return .Err("malformed motion timestamp") }
+            .Ok(.Heading { degrees, timestamp_ms })
+        }
+        _ => .Err("malformed motion kind")
+    }
+}

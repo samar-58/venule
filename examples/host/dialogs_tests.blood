@@ -1,0 +1,39 @@
+namespace blood_mobile_host_tests
+
+test "dialogs encode alert, action sheet and date picker requests and decode replies" {
+    let phone = blood_mobile_host.Phone.new()
+    let buttons: Vec<blood_mobile_host.DialogButton> = [
+        blood_mobile_host.DialogButton { label: "Cancel", style: .Cancel },
+        blood_mobile_host.DialogButton { label: "Delete", style: .Destructive },
+    ]
+    let alert_id = phone.alert("Delete item?", "This cannot be undone.", buttons.view_of())
+    let sheet_id = phone.action_sheet("Choose", buttons.view_of())
+    let date_id = phone.pick_date(.DateTime, .Some(blood_mobile_host.DateTime {
+        year: 2026, month: 5u8, day: 15u8, hour: 9u8, minute: 30u8,
+    }))
+    let now_id = phone.pick_date(.Date, .None)
+
+    let reqs = phone.take()
+    assert reqs[0u64].service == "dialogs.alert"
+    assert reqs[0u64].args == ["Delete item?", "This cannot be undone.", "cancel", "Cancel", "destructive", "Delete"]
+    assert reqs[1u64].service == "dialogs.action_sheet"
+    assert reqs[1u64].args == ["Choose", "cancel", "Cancel", "destructive", "Delete"]
+    assert reqs[2u64].service == "dialogs.pick_date"
+    assert reqs[2u64].args == ["date_time", "2026", "5", "15", "9", "30"]
+    assert reqs[3u64].service == "dialogs.pick_date"
+    assert reqs[3u64].args == ["date"]
+
+    assert blood_mobile_host.dialog_reply(blood_mobile_host.Reply { id: alert_id, ok: true, values: ["1"], body: [] }) == .Ok(1u32)
+    assert blood_mobile_host.dialog_reply(blood_mobile_host.Reply { id: sheet_id, ok: false, values: ["cancelled"], body: [] }) == .Err("cancelled")
+    assert blood_mobile_host.dialog_reply(blood_mobile_host.Reply { id: alert_id, ok: true, values: ["nope"], body: [] }) is .Err(_)
+
+    assert blood_mobile_host.date_reply(blood_mobile_host.Reply {
+        id: date_id, ok: true, values: ["2026", "5", "15", "9", "30"], body: [],
+    }) == .Ok(blood_mobile_host.DateTime { year: 2026, month: 5u8, day: 15u8, hour: 9u8, minute: 30u8 })
+    assert blood_mobile_host.date_reply(blood_mobile_host.Reply {
+        id: now_id, ok: true, values: ["2026", "13", "1", "0", "0"], body: [],
+    }) is .Err(_)
+    assert blood_mobile_host.date_reply(blood_mobile_host.Reply {
+        id: now_id, ok: false, values: ["cancelled"], body: [],
+    }) == .Err("cancelled")
+}

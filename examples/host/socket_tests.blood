@@ -1,0 +1,125 @@
+namespace blood_mobile_host_tests
+
+struct SocketHarness {
+    phone: blood_mobile_host.Phone = blood_mobile_host.Phone.new()
+    socket_id: u32 = 0u32
+    send_id: u32 = 0u32
+    status: str = "idle"
+}
+
+enum SocketMsg {
+    Open
+    SendText
+    SendBytes
+    Close
+    Replied { reply: blood_mobile_host.Reply }
+}
+
+impl ui.App<SocketMsg> for SocketHarness {
+    fn draw(s: SocketHarness, mut v: ui.View<SocketMsg>) {
+        v.vstack(4.0, |mut v| {
+            v.button("open", "Open", .Open)
+            v.button("text", "Send Text", .SendText)
+            v.button("bytes", "Send Bytes", .SendBytes)
+            v.button("close", "Close", .Close)
+            v.text("status", s.status, ui.StyleId.none())
+        })
+    }
+
+    fn on(mut s: SocketHarness, msg: SocketMsg, mut _cmds: ui.Cmds<SocketMsg>) {
+        match msg {
+            .Open => {
+                let hdrs: Vec<blood_mobile_host.Header> = [blood_mobile_host.Header { name: "X-Token", value: "abc" }]
+                s.socket_id = s.phone.socket_open("wss://echo.example/ws", hdrs.view_of())
+            }
+            .SendText => { s.send_id = s.phone.socket_send_text(s.socket_id, "hello") }
+            .SendBytes => { s.send_id = s.phone.socket_send_bytes(s.socket_id, [1u8, 2u8, 3u8]) }
+            .Close => { s.phone.cancel(s.socket_id) }
+            .Replied { reply } => {
+                if reply.id == s.socket_id {
+                    s.status = match blood_mobile_host.socket_reply(reply) {
+                        .Ok(.Opened) => "ws:opened"
+                        .Ok(.Text { text }) => "ws:text:${text}"
+                        .Ok(.Binary { data }) => "ws:bin:${data.len()}"
+                        .Ok(.Closed { code, reason }) => "ws:closed:${code}:${reason}"
+                        .Err(.Insecure) => "ws:err:tls"
+                        .Err(.Cancelled) => "ws:err:cancelled"
+                        .Err(_) => "ws:err"
+                    }
+                } else if reply.id == s.send_id {
+                    s.status = match blood_mobile_host.socket_send_reply(reply) {
+                        .Ok(()) => "ws:sent"
+                        .Err(e) => "ws:send-err:${e}"
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl blood_mobile_host.MobileApp<SocketMsg> for SocketHarness {
+    fn save(_s: SocketHarness) -> Vec<u8> { [] }
+    fn requests(mut s: SocketHarness) -> Vec<blood_mobile_host.Request> { s.phone.take() }
+    fn receive(s: SocketHarness, event: blood_mobile_host.PhoneEvent) -> Option<SocketMsg> {
+        match event {
+            .Reply { reply } => {
+                if reply.id == s.socket_id || reply.id == s.send_id {
+                    .Some(.Replied { reply: reply.clone() })
+                } else {
+                    .None
+                }
+            }
+            _ => .None
+        }
+    }
+}
+
+test "socket opens, sends text and bytes, receives messages and closes through TestPhone" {
+    let phone = blood_mobile_host.TestPhone.start<SocketHarness, SocketMsg>(SocketHarness {}, 390.0, 844.0)
+    assert phone.tap("Open")
+    let open_id = phone.requests[0u64].id
+    assert phone.requests[0u64].service == "socket.open"
+    assert phone.requests[0u64].args == ["${open_id}", "wss://echo.example/ws", "X-Token", "abc"]
+
+    assert phone.reply(open_id, true, ["opened"], [])
+    assert phone.shows("ws:opened")
+
+    assert phone.tap("Send Text")
+    let text_id = phone.requests[1u64].id
+    assert phone.requests[1u64].service == "socket.send_text"
+    assert phone.requests[1u64].args == ["${open_id}", "hello"]
+    assert phone.reply(text_id, true, [], [])
+    assert phone.shows("ws:sent")
+
+    assert phone.tap("Send Bytes")
+    assert phone.requests[2u64].service == "socket.send_bytes"
+    assert phone.requests[2u64].args == ["${open_id}"]
+    assert phone.requests[2u64].body == [1u8, 2u8, 3u8]
+
+    assert phone.reply(open_id, true, ["text", "echo"], [])
+    assert phone.shows("ws:text:echo")
+    assert phone.reply(open_id, true, ["binary"], [9u8, 8u8])
+    assert phone.shows("ws:bin:2")
+    assert phone.reply(open_id, true, ["closed", "1000", "bye"], [])
+    assert phone.shows("ws:closed:1000:bye")
+
+    assert phone.tap("Close")
+    assert phone.requests[3u64].service == "cancel"
+    assert phone.requests[3u64].args == ["${open_id}"]
+}
+
+test "socket_reply decodes errors and rejects malformed frames" {
+    assert blood_mobile_host.socket_reply(blood_mobile_host.Reply { id: 1u32, ok: false, values: ["bad-url"], body: [] }) is .Err(.BadUrl)
+    assert blood_mobile_host.socket_reply(blood_mobile_host.Reply { id: 1u32, ok: false, values: ["tls"], body: [] }) is .Err(.Insecure)
+    assert blood_mobile_host.socket_reply(blood_mobile_host.Reply { id: 1u32, ok: false, values: ["unreachable"], body: [] }) is .Err(.Unreachable)
+    assert blood_mobile_host.socket_reply(blood_mobile_host.Reply { id: 1u32, ok: false, values: ["timeout"], body: [] }) is .Err(.Timeout)
+    assert blood_mobile_host.socket_reply(blood_mobile_host.Reply { id: 1u32, ok: false, values: ["too-large"], body: [] }) is .Err(.TooLarge)
+    assert blood_mobile_host.socket_reply(blood_mobile_host.Reply { id: 1u32, ok: false, values: ["cancelled"], body: [] }) is .Err(.Cancelled)
+    assert blood_mobile_host.socket_reply(blood_mobile_host.Reply { id: 1u32, ok: true, values: ["text"], body: [] }) is .Err(.Failed { .. })
+    assert blood_mobile_host.socket_reply(blood_mobile_host.Reply { id: 1u32, ok: true, values: ["closed", "99999", ""], body: [] }) is .Err(.Failed { .. })
+    assert blood_mobile_host.socket_send_reply(blood_mobile_host.Reply { id: 1u32, ok: true, values: [], body: [] }) is .Ok(())
+    let .Err(send_err) = blood_mobile_host.socket_send_reply(blood_mobile_host.Reply { id: 1u32, ok: false, values: ["closed"], body: [] }) else {
+        assert false; return
+    }
+    assert send_err == "closed"
+}
