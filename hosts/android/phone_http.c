@@ -97,8 +97,10 @@ static void fetch(JNIEnv *env, PhoneCall *call) {
     }
     size_t sent_length = 0u;
     const uint8_t *sent = phone_body(call, &sent_length);
-    if (sent_length > 0u) {
+    if (sent_length > 0u || strcmp(phone_arg(call, 0u), "POST") == 0) {
         jni_void(env, connection, "setDoOutput", "(Z)V", (jint)JNI_TRUE);
+        // Otherwise Android sends a request again by itself when a connection drops, and an order is placed twice.
+        jni_void(env, connection, "setFixedLengthStreamingMode", "(J)V", (jlong)sent_length);
         jobject out = jni_object(env, connection, "getOutputStream", "()Ljava/io/OutputStream;");
         jni_void(env, out, "write", "([B)V", jni_bytes(env, sent, sent_length));
         jni_void(env, out, "close", "()V");
