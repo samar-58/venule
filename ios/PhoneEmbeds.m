@@ -63,10 +63,12 @@ void PhoneShowEmbed(PhoneCall *call, UIView *content, UIViewController *controll
     embed.shown = shown;
     embed.content = content;
     embed.controller = controller;
-    if (controller) [call.presenter addChildViewController:controller];
+    // Not `presenter`, which may be a dialog: iOS ends an app that puts a view inside another controller's.
+    UIViewController *parent = call.canvas.window.rootViewController;
+    if (controller) [parent addChildViewController:controller];
     [embed addSubview:content];
     [call.canvas addSubview:embed];
-    [controller didMoveToParentViewController:call.presenter];
+    [controller didMoveToParentViewController:parent];
     openEmbeds()[slot] = embed;
     call.onCancel = ^{
         stop();
