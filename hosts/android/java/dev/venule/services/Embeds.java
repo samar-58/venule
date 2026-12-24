@@ -17,6 +17,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -193,6 +194,18 @@ public final class Embeds {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) call.send("failed", String.valueOf(error.getDescription()));
+            }
+            /** The page crashed, or the phone needed its memory. Its view can't be used again, and unless it goes the app ends. */
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                int slot = (int) call.number(0);
+                Frame frame = open.get(slot);
+                if (frame != null && frame.content == view) {
+                    open.remove(slot);
+                    frame.close();
+                }
+                call.fail("the page stopped");
+                return true;
             }
         });
         if (call.arg(1).isEmpty()) {
