@@ -18,9 +18,14 @@
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 // Venule's own events, numbered as in examples/host/app.blood.
-enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock };
+enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
 enum { WantsFrame = 1, Snapshot = 4, HandlesBack = 8, Light = 16 };
+// What a screen reader can ask for, and what it is told: see examples/host/accessible.blood.
+enum { AskElements, AskPress, AskReveal, AskForward, AskBack, AskMore, AskLess, AskAction = 16 };
+enum { RoleText, RoleHeading, RoleButton, RoleLink, RoleImage, RoleSwitch, RoleTab, RoleField, RoleAdjustable, RoleList, RolePages, RoleSheet };
+enum { CanPress = 1, Disabled = 2, Selected = 4, CanBeOn = 8, IsOn = 16, CanOpen = 32, IsOpen = 64, ReadOnly = 128, Secret = 256,
+    SeveralLines = 512, CanAdjust = 1024, Seen = 2048, Sideways = 4096, CanGoForward = 8192, CanGoBack = 16384 };
 
 static uint64_t venuleBenchNowUs(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000uLL;
@@ -100,12 +105,10 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) NSURL *snapshotURL;
 @property(nonatomic) CADisplayLink *link;
 @property(nonatomic) PhoneTyping *typing;
-@property(nonatomic) NSArray *drawnElements; // What Blood drew, in reading order.
 @property(nonatomic) BOOL handlesBack, newApp;
 @property(nonatomic) BOOL light; // The app is drawn in light mode.
 @property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies that arrived while suspended.
 @property(nonatomic) BOOL wasSuspended;
-@property(nonatomic) NSDictionary<NSNumber *, UIAccessibilityElement *> *elements;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic, weak) UITouch *secondFinger; // For making pictures larger.
 @property(nonatomic) BOOL suspended, retry, inFlight, clockSynced, failed;
@@ -120,34 +123,71 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text;
 - (void)reopenAppAfter:(void (^)(void))swap;
 - (void)traceRecordFrameStartUs:(uint64_t)startUs endUs:(uint64_t)endUs;
+- (BOOL)ask:(uint32_t)what of:(uint64_t)element;
+- (void)elementsChanged;
+- (void)focused:(uint64_t)element;
+- (BOOL)scroll:(UIAccessibilityScrollDirection)direction from:(uint64_t)list;
 @end
 
+/// Something Blood drew, as VoiceOver knows it. Lists and sheets are kept too, but not shown to it.
 @interface VenuleElement : UIAccessibilityElement
-@property(nonatomic) uint64_t node;
+@property(nonatomic) uint64_t node, list;
+@property(nonatomic) uint32_t role, bits;
+@property(nonatomic) NSArray<NSString *> *actions;
 @end
 
-static UIAccessibilityTraits a11yTraitsForNode(const UiA11yNode *node) {
-    UIAccessibilityTraits traits = UIAccessibilityTraitStaticText;
-    if (node->role == UI_A11Y_ROLE_BUTTON || node->role == UI_A11Y_ROLE_SWITCH) {
-        traits = UIAccessibilityTraitButton;
-        if (node->role == UI_A11Y_ROLE_SWITCH) {
-            if (@available(iOS 17.0, *)) {
-                traits |= UIAccessibilityTraitToggleButton;
-            }
-        }
+/// The traits of a real text field, which make VoiceOver call it one. There is no public name for them.
+static UIAccessibilityTraits fieldTraits(BOOL secret) {
+    static UIAccessibilityTraits plain, hidden;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        UITextField *field = [[UITextField alloc] init];
+        plain = field.accessibilityTraits;
+        field.secureTextEntry = YES;
+        hidden = field.accessibilityTraits;
+    });
+    return secret ? hidden : plain;
+}
+
+static UIAccessibilityTraits traitsFor(uint32_t role, uint32_t bits) {
+    UIAccessibilityTraits traits = UIAccessibilityTraitNone;
+    switch (role) {
+        case RoleText: traits = bits & CanPress ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText; break;
+        case RoleHeading: traits = UIAccessibilityTraitHeader; break;
+        case RoleButton: case RoleTab: traits = UIAccessibilityTraitButton; break;
+        case RoleLink: traits = UIAccessibilityTraitLink; break;
+        case RoleImage: traits = UIAccessibilityTraitImage; break;
+        case RoleSwitch: traits = UIAccessibilityTraitButton | UIAccessibilityTraitToggleButton; break;
+        case RoleField: traits = fieldTraits((bits & Secret) != 0); break;
+        default: break;
     }
-    if (node->flags & UI_A11Y_FLAG_DISABLED) traits |= UIAccessibilityTraitNotEnabled;
-    if (node->flags & (UI_A11Y_FLAG_SELECTED | UI_A11Y_FLAG_CHECKED)) traits |= UIAccessibilityTraitSelected;
+    if (role != RoleText && role != RoleField && role != RoleSwitch && bits & CanPress) traits |= UIAccessibilityTraitButton;
+    if (bits & CanAdjust || role == RolePages) traits |= UIAccessibilityTraitAdjustable;
+    if (bits & Disabled) traits |= UIAccessibilityTraitNotEnabled;
+    if (bits & Selected) traits |= UIAccessibilityTraitSelected;
     return traits;
 }
 
 @implementation VenuleElement
-- (BOOL)accessibilityActivate {
-    if (!(self.accessibilityTraits & UIAccessibilityTraitButton) ||
-        (self.accessibilityTraits & UIAccessibilityTraitNotEnabled)) return NO;
-    VenuleSurface *surface = self.accessibilityContainer;
-    if (surface.elements[@(_node)] != self) return NO;
-    return [surface send:UI_EV_A11Y_ACTION mods:UI_A11Y_ACT_PRESS a:(int32_t)_node b:(int32_t)(_node >> 32) text:nil];
+- (VenuleSurface *)surface { return self.accessibilityContainer; }
+- (BOOL)accessibilityActivate { return _bits & CanPress && [self.surface ask:AskPress of:_node]; }
+- (void)accessibilityIncrement { [self.surface ask:_role == RolePages ? AskForward : AskMore of:_node]; }
+- (void)accessibilityDecrement { [self.surface ask:_role == RolePages ? AskBack : AskLess of:_node]; }
+- (void)accessibilityElementDidBecomeFocused { [self.surface focused:_node]; }
+- (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)direction {
+    return [self.surface scroll:direction from:_role == RolePages ? _node : _list];
+}
+- (NSArray<UIAccessibilityCustomAction *> *)accessibilityCustomActions {
+    NSMutableArray *all = [NSMutableArray array];
+    __weak VenuleElement *weakSelf = self;
+    for (NSUInteger i = 0; i < _actions.count; i++) {
+        [all addObject:[[UIAccessibilityCustomAction alloc] initWithName:_actions[i] actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
+            (void)action;
+            VenuleElement *element = weakSelf;
+            return element && [element.surface ask:AskAction + (uint32_t)i of:element.node];
+        }]];
+    }
+    return all;
 }
 @end
 
@@ -233,70 +273,52 @@ void venule_request(uint64_t h, uint32_t request, const uint8_t *service, size_t
                [NSData dataWithBytes:args length:args_len], [NSData dataWithBytes:body length:body_len]);
 }
 
-static NSString *span(const uint8_t *p, uint64_t n, uint32_t start, uint32_t size) {
-    if (!size || start > n || size > n - start) return nil;
-    return [[NSString alloc] initWithBytes:p + start length:size encoding:NSUTF8StringEncoding];
-}
-
+/// Called after every frame that changed something. What is on the screen is only looked at when it is asked for.
 uint64_t blood_ui_a11y_update(uint64_t h, const UiA11yNode *nodes, uint64_t count,
     const uint64_t *removed, uint64_t removedCount, const uint8_t *p, uint64_t n, uint64_t focus, uint64_t focusChanged) {
-    (void)removed; (void)focus; (void)focusChanged;
-    VenuleSurface *s = surface(h);
-    // ui.ios.Surface.frame submits the full clipped visible() snapshot, so removed IDs are already absent from nodes.
-    if (!s || count > UINT32_MAX || (count && !nodes) || (removedCount && !removed) || (n && !p)) return 0;
-    NSArray *prevOrdered = s.drawnElements;
-    BOOL layoutChanged = (prevOrdered == nil && count > 0) || (prevOrdered.count != count);
-    NSMutableArray *ordered = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
-    NSMutableDictionary *next = [NSMutableDictionary dictionaryWithCapacity:(NSUInteger)count];
-    for (uint64_t i = 0; i < count; i++) {
-        const UiA11yNode *node = &nodes[i];
-        NSNumber *key = @(node->id);
-        VenuleElement *existing = (VenuleElement *)s.elements[key];
-        VenuleElement *e = existing ?: [[VenuleElement alloc] initWithAccessibilityContainer:s];
-        CGRect frame = CGRectMake(node->x, node->y, node->w, node->h);
-        if (!layoutChanged && (!existing || prevOrdered[(NSUInteger)i] != e ||
-            !CGRectEqualToRect(e.accessibilityFrameInContainerSpace, frame))) {
-            layoutChanged = YES;
-        }
-        e.node = node->id;
-        e.accessibilityLabel = span(p, n, node->label_at, node->label_len);
-        e.accessibilityValue = span(p, n, node->value_at, node->value_len);
-        e.accessibilityTraits = a11yTraitsForNode(node);
-        e.accessibilityFrameInContainerSpace = frame;
-        next[key] = e;
-        [ordered addObject:e];
-    }
-    s.elements = next;
-    s.drawnElements = ordered;
-    // Web pages and videos sit on the surface as views and speak for themselves.
-    NSMutableArray *all = [ordered mutableCopy];
-    UIView *field = s.typing.view;
-    for (NSUInteger i = 0; field && i < all.count; i++) {
-        if (((VenuleElement *)all[i]).node == s.typing.field) all[i] = field; // The system's own field knows more.
-    }
-    for (UIView *view in s.subviews) if (view != field.superview && !view.hidden) [all addObject:view];
-    s.accessibilityElements = all;
-    if (layoutChanged) {
-        UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
-    }
+    (void)nodes; (void)count; (void)removed; (void)removedCount; (void)p; (void)n; (void)focus; (void)focusChanged;
+    [surface(h) elementsChanged];
     return 1;
 }
 
 uint64_t blood_ui_a11y_announce(uint64_t h, const uint8_t *p, uint64_t n, uint64_t polite) {
-    VenuleSurface *s = surface(h);
-    if (!s || !p || !n || n > UINT32_MAX) return 0;
-    NSString *msg = span(p, n, 0, (uint32_t)n);
-    if (!msg.length) return 0;
-    NSAttributedString *attr = [[NSAttributedString alloc]
-        initWithString:msg
-            attributes:@{UIAccessibilitySpeechAttributeQueueAnnouncement: @(polite != 0)}];
-    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, attr);
+    if (!surface(h) || !p || !n) return 0;
+    NSString *text = [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding];
+    if (!text.length) return 0;
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, [[NSAttributedString alloc] initWithString:text
+        attributes:@{UIAccessibilitySpeechAttributeQueueAnnouncement: @(polite != 0)}]);
     return 1;
+}
+
+/// Reads the body of `accessible.elements`. Past its end everything is 0 or empty.
+typedef struct { const uint8_t *at, *end; } Reader;
+static uint32_t readU32(Reader *in) {
+    uint32_t value = 0;
+    if (in->end - in->at < 4) { in->at = in->end; return 0; }
+    memcpy(&value, in->at, 4);
+    in->at += 4;
+    return value;
+}
+static uint64_t readU64(Reader *in) { uint64_t low = readU32(in); return low | (uint64_t)readU32(in) << 32; }
+static CGFloat readFloat(Reader *in) { uint32_t bits = readU32(in); float value; memcpy(&value, &bits, 4); return value; }
+static NSString *readText(Reader *in) {
+    uint32_t length = readU32(in);
+    if (length > in->end - in->at) length = (uint32_t)(in->end - in->at);
+    NSString *text = [[NSString alloc] initWithBytes:in->at length:length encoding:NSUTF8StringEncoding];
+    in->at += length;
+    return text ?: @"";
 }
 
 static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
-@implementation VenuleSurface
+@implementation VenuleSurface {
+    // For VoiceOver: everything in the last answer by its number, and what of that it is shown.
+    NSDictionary<NSNumber *, VenuleElement *> *_elements;
+    NSArray *_spoken;
+    BOOL _stale, _watched, _lookPosted;
+    uint64_t _screen, _start, _focus, _spokenField;
+    NSMutableDictionary<NSNumber *, NSNumber *> *_left; // Where it was on each screen, to go back there.
+}
 + (Class)layerClass { return CAMetalLayer.class; }
 - (BOOL)canBecomeFirstResponder { return YES; }
 
@@ -424,6 +446,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     }];
     _typing.dragged = ^(UIGestureRecognizerState state, CGPoint at) { [weakSelf dragged:state at:at]; };
     _waiting = [NSMutableArray array];
+    _left = [NSMutableDictionary dictionary];
+    _stale = YES;
     self.multipleTouchEnabled = YES;
     [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -704,14 +728,128 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _finger = nil;
     [_typing updateWhileHeld:NO light:_light];
 }
-- (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)direction {
-    if (direction != UIAccessibilityScrollDirectionDown && direction != UIAccessibilityScrollDirectionUp) return NO;
-    [self point:Move at:CGPointMake(_size.width / 2, _size.height / 2)];
-    CGFloat delta = _size.height / 3 * (direction == UIAccessibilityScrollDirectionDown ? -1 : 1);
-    [self send:Scroll mods:0 a:0 b:fixed(delta) text:nil];
-    UIAccessibilityPostNotification(UIAccessibilityPageScrolledNotification, nil);
-    return YES;
+
+// ---- VoiceOver, and other tools that look at the screen ----
+
+- (BOOL)ask:(uint32_t)what of:(uint64_t)element {
+    return [self send:PhoneAssist mods:what a:(int32_t)(uint32_t)element b:(int32_t)(uint32_t)(element >> 32) text:nil];
 }
+
+- (NSArray *)accessibilityElements {
+    _watched = YES;
+    // Blood answers at once, with `placeElements`. In the middle of an event, or paused, the last answer has to do.
+    if (_stale) [self ask:AskElements of:0];
+    return _spoken;
+}
+
+/// Animations draw constantly, so what changed is only looked at ten times a second, and only if anyone cares.
+- (void)elementsChanged {
+    _stale = YES;
+    if (!_watched || _lookPosted) return;
+    _lookPosted = YES;
+    __weak VenuleSurface *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [weakSelf lookAgain]; });
+}
+
+- (void)lookAgain {
+    _lookPosted = NO;
+    if (!UIAccessibilityIsVoiceOverRunning() && !UIAccessibilityIsSwitchControlRunning()) {
+        _watched = NO; // Until something looks again.
+        UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
+        return;
+    }
+    uint64_t screen = _screen, field = _spokenField;
+    if (_stale && ![self ask:AskElements of:0]) return;
+    id next = nil;
+    if (_screen != screen && screen) {
+        if (_left.count > 64) [_left removeAllObjects];
+        _left[@(screen)] = @(_focus);
+        // On a tab bar, for one, the element is still there, and its user stays on it.
+        if (!_elements[@(_focus)]) next = [self spokenFor:_left[@(_screen)].unsignedLongLongValue] ?: [self spokenFor:_start];
+        if (next) { UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, next); return; }
+    }
+    if (_spokenField != field) next = [self spokenFor:_spokenField ?: field]; // Typing starts and ends in another view.
+    UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, next);
+}
+
+- (id)spokenFor:(uint64_t)element {
+    if (element && element == _typing.field && _typing.view) return _typing.view;
+    VenuleElement *found = _elements[@(element)];
+    return [_spoken containsObject:found] ? found : nil;
+}
+
+- (void)placeElements:(NSData *)body {
+    Reader in = { body.bytes, (const uint8_t *)body.bytes + body.length };
+    uint32_t count = readU32(&in);
+    _screen = readU64(&in);
+    _start = readU64(&in);
+    NSMutableDictionary<NSNumber *, VenuleElement *> *next = [NSMutableDictionary dictionary];
+    NSMutableArray *spoken = [NSMutableArray array];
+    UIView *field = _typing.view;
+    _spokenField = field ? _typing.field : 0;
+    for (uint32_t i = 0; i < count && in.at < in.end; i++) {
+        uint64_t node = readU64(&in);
+        VenuleElement *e = _elements[@(node)] ?: [[VenuleElement alloc] initWithAccessibilityContainer:self];
+        e.node = node;
+        e.list = readU64(&in);
+        CGFloat x = readFloat(&in), y = readFloat(&in), w = readFloat(&in), h = readFloat(&in);
+        e.role = readU32(&in);
+        uint32_t bits = readU32(&in), position = readU32(&in), of = readU32(&in);
+        NSString *label = readText(&in), *value = readText(&in), *hint = readText(&in);
+        uint32_t names = readU32(&in);
+        NSMutableArray<NSString *> *actions = [NSMutableArray array];
+        for (uint32_t k = 0; k < names && in.at < in.end; k++) [actions addObject:readText(&in)];
+        e.bits = bits;
+        e.actions = actions;
+        // Pages are turned by swiping up or down on the last points of them, which is where dots usually are.
+        if (e.role == RolePages) { y += MAX(0, h - 32); h = MIN(h, 32); }
+        NSMutableArray<NSString *> *values = [NSMutableArray array];
+        if (value.length) [values addObject:value];
+        if (bits & CanBeOn) [values addObject:e.role == RoleSwitch ? (bits & IsOn ? @"1" : @"0") : (bits & IsOn ? @"on" : @"off")];
+        if (@available(iOS 18.0, *)) {
+            e.accessibilityExpandedStatus = !(bits & CanOpen) ? UIAccessibilityExpandedStatusUnsupported
+                : bits & IsOpen ? UIAccessibilityExpandedStatusExpanded : UIAccessibilityExpandedStatusCollapsed;
+        } else if (bits & CanOpen) [values addObject:bits & IsOpen ? @"expanded" : @"collapsed"];
+        if (e.role == RoleTab) [values addObject:@"tab"];
+        if (of) [values addObject:[NSString stringWithFormat:@"%u of %u", position, of]];
+        e.accessibilityLabel = label.length || e.role != RolePages ? label : @"Page";
+        e.accessibilityValue = values.count ? [values componentsJoinedByString:@", "] : nil;
+        e.accessibilityHint = hint.length ? hint : nil;
+        e.accessibilityTraits = traitsFor(e.role, bits);
+        e.accessibilityFrameInContainerSpace = CGRectMake(x, y, w, h);
+        next[@(node)] = e;
+        if (e.role != RoleList && e.role != RoleSheet) [spoken addObject:field && node == _typing.field ? field : e]; // The system's own field knows more.
+    }
+    // Web pages and videos sit on the surface as views and speak for themselves.
+    for (UIView *view in self.subviews) if (view != field.superview && !view.hidden) [spoken addObject:view];
+    _elements = next;
+    _spoken = spoken;
+    _stale = NO;
+}
+
+/// VoiceOver goes on past the end of what can be seen, so the list has to follow it.
+- (void)focused:(uint64_t)element {
+    _focus = element;
+    [self ask:AskReveal of:element];
+}
+
+/// The names of the vertical directions say where the list goes, and those of the others where the fingers do.
+- (BOOL)scroll:(UIAccessibilityScrollDirection)direction from:(uint64_t)list {
+    BOOL forward = direction == UIAccessibilityScrollDirectionDown || direction == UIAccessibilityScrollDirectionLeft || direction == UIAccessibilityScrollDirectionNext;
+    BOOL sideways = direction == UIAccessibilityScrollDirectionLeft || direction == UIAccessibilityScrollDirectionRight;
+    BOOL either = direction == UIAccessibilityScrollDirectionNext || direction == UIAccessibilityScrollDirectionPrevious;
+    for (VenuleElement *e = _elements[@(list)]; e; e = e.list ? _elements[@(e.list)] : nil) {
+        if ((!either && sideways != ((e.bits & Sideways) != 0)) || !(e.bits & (forward ? CanGoForward : CanGoBack))) continue;
+        if (![self ask:forward ? AskForward : AskBack of:e.node]) return NO;
+        [self ask:AskElements of:0];
+        UIAccessibilityPostNotification(UIAccessibilityPageScrolledNotification, _elements[@(e.node)].accessibilityValue);
+        return YES;
+    }
+    return NO;
+}
+
+- (BOOL)accessibilityPerformEscape { return _handlesBack && [self send:PhoneBack mods:0 a:0 b:0 text:nil]; }
+
 /// A finger that started on the field being typed in, but moves what is around it.
 - (void)dragged:(UIGestureRecognizerState)state at:(CGPoint)p {
     if (_finger) return;
@@ -739,6 +877,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     } else [super pressesBegan:presses withEvent:event];
 }
 @end
+
+__attribute__((constructor)) static void registerElements(void) {
+    PhoneRegister(@"accessible.elements", ^(PhoneCall *call) { [(VenuleSurface *)call.canvas placeElements:call.body]; });
+}
 
 __attribute__((constructor)) static void registerTyping(void) {
     PhoneRegister(@"typing.place", ^(PhoneCall *call) { [(VenuleSurface *)call.canvas placeTyping:call]; });

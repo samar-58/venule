@@ -46,7 +46,8 @@
 #define VENULE_BENCH_PROPERTY "debug.venule.bench"
 
 // Venule's own events and request bit, numbered as in examples/host/app.blood.
-enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE, EV_EDIT, EV_CLOCK };
+enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE, EV_EDIT, EV_CLOCK, EV_ASSIST };
+#define ASK_ELEMENTS 0u // See examples/host/accessible.blood.
 enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL, TOUCH_SECOND = 512 };
 #define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
 #define REQ_CHANGED 4u // Something may have changed since the app was last saved.
@@ -75,6 +76,9 @@ static uint64_t g_handle;    // The running app, once it has handled an event.
 static bool g_handles_back;
 static bool g_failed;        // The app trapped. It is about to be opened again, in a new activity.
 static bool g_light; // The app is drawn in light mode.
+static bool g_reduce_motion; // "Remove animations" is on. The pinned host doesn't look.
+static uint8_t *g_elements;  // The app's last answer to ASK_ELEMENTS.
+static size_t g_elements_len;
 static const AInputEvent *g_dispatching; // The key event that passed the keyboard and reached the app.
 static bool g_back_key;      // That event is a Back press the app wants.
 static bool g_editing;       // Blood has a focused text field.
@@ -270,6 +274,43 @@ static void press_element(uint64_t element) {
     flush_events();
 }
 
+// ---- Screen readers -----------------------------------------------------------------------------
+
+/// Asks the app, which answers with `keep_elements` before `flush_events` returns. While it is paused, the last
+/// answer has to do.
+static jbyteArray native_elements(JNIEnv *env, jclass type) {
+    (void)type;
+    bool asked = false;
+    for (size_t i = 0u; i < g_events_len; i += 1u) asked = asked || (g_events[i].kind == EV_ASSIST && g_events[i].mods == ASK_ELEMENTS);
+    if (!asked) queue_event((AppEvent){ .kind = EV_ASSIST, .mods = ASK_ELEMENTS });
+    flush_events();
+    return jni_bytes(env, g_elements, g_elements_len);
+}
+
+static void native_assist(JNIEnv *env, jclass type, jint what, jlong element) {
+    (void)env; (void)type;
+    queue_event((AppEvent){ .kind = EV_ASSIST, .mods = (uint32_t)what, .a = (int32_t)element, .b = (int32_t)(element >> 32) });
+    flush_events();
+}
+
+static void attach_screen_reader(ANativeActivity *activity) {
+    static const JNINativeMethod k_methods[] = {
+        { "elements", "()[B", (void *)native_elements },
+        { "assist", "(IJ)V", (void *)native_assist },
+    };
+    JNIEnv *env = activity->env;
+    jclass type = (*env)->GetObjectClass(env, activity->clazz);
+    (void)(*env)->RegisterNatives(env, type, k_methods, sizeof(k_methods) / sizeof(*k_methods));
+    (void)phone_jni_clear_exception(env);
+    (*env)->DeleteLocalRef(env, type);
+    g_elements_len = 0u;
+}
+
+static void read_reduced_motion(ANativeActivity *activity) {
+    g_reduce_motion = jni_bool(activity->env, activity->clazz, "reducedMotion", "()Z");
+    if (phone_jni_clear_exception(activity->env)) g_reduce_motion = false;
+}
+
 static bool go_back(void) {
     if (!g_handles_back) return false;
     queue_event((AppEvent){ .kind = EV_BACK });
@@ -283,8 +324,22 @@ static void scroll_screen(float x, float y, float amount) {
     flush_events();
 }
 
+static void keep_elements(const uint8_t *bytes, size_t length) {
+    uint8_t *copy = malloc(length + 1u);
+    if (copy == NULL) return;
+    memcpy(copy, bytes, length);
+    free(g_elements);
+    g_elements = copy;
+    g_elements_len = length;
+}
+
 void venule_request(uint64_t handle, uint32_t request, const uint8_t *service, size_t service_length,
     const uint8_t *args, size_t args_length, const uint8_t *body, size_t body_length) {
+    static const char k_elements[] = "accessible.elements";
+    if (service_length == sizeof(k_elements) - 1u && memcmp(service, k_elements, service_length) == 0) {
+        keep_elements(body, body_length);
+        return;
+    }
     phone_start(handle, request, service, service_length, args, args_length, body, body_length);
 }
 
@@ -548,6 +603,7 @@ uint32_t venule_android_event(
     uint64_t handle, uint32_t kind, uint32_t mods, int32_t a, int32_t b, uint64_t now_ns,
     bool reduce_motion, const uint8_t *text, size_t text_len) {
     g_handle = handle;
+    reduce_motion = reduce_motion || g_reduce_motion;
     sync_clock(handle, now_ns, reduce_motion);
     if (handle != 0u && (g_insets_handle != handle || kind == BLOOD_ANDROID_EV_RESIZE)) {
         (void)blood_android_set_insets(
@@ -812,6 +868,7 @@ static void on_content_rect_changed(ANativeActivity *activity, const ARect *rect
 }
 
 static void on_window_focus_changed(ANativeActivity *activity, int focused) {
+    if (focused) read_reduced_motion(activity);
     g_host.onWindowFocusChanged(activity, focused);
     redraw_if_insets_changed(activity);
 }
@@ -856,6 +913,8 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     g_failed = false;
     g_light = false;
     g_editing = false;
+    attach_screen_reader(activity);
+    read_reduced_motion(activity);
     phone_on_replies(activity, on_replies);
     phone_java_attach(activity, (PhoneScreen){ .press = press_element, .scroll = scroll_screen, .back = go_back,
         .insets_changed = insets_changed, .typing_area = typing_area, .give_up_touch = give_up_touch, .typed = typed, .typed_return = typed_return });

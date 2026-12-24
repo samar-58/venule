@@ -313,6 +313,7 @@ pub fn nav_header<Msg>(
             }
             v.text_box("title", title, .Fill, .Hug, title_st)
             text_limit(mut v, TITLE_GROWS)
+            spoken(mut v, Spoken { role: .Some(.Heading) })
             v.row("trailing", ui.Box { w: .Hug, h: .Fixed(TOUCH_MIN), gap: 6.0, align: .Center }) { mut v =>
                 trailing(mut v)
             }
@@ -407,6 +408,8 @@ priv fn slide_screens<Msg>(
             let id = if i == depth { stack.popped_id } else if i + 1u64 == depth { stack.top_id } else { stack.under_id }
             // The containers are the same wherever a screen is, so that its lists stay where they were scrolled.
             v.row_at("lane", id, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                // Of two screens, a screen reader only knows the one that stays.
+                if i + 1u64 == depth { note_screen(mut v) } else { v.decorative() }
                 if moved > 0.0 { v.spacer("aside", .Fixed(moved), .Fill) }
                 let screen_st = v.style(ui.Style {
                     bg: .Some(page), clip_children: true
@@ -440,8 +443,8 @@ pub fn nav_stack<Route, Msg: std.Clone>(
     }
 }
 
-/// Draws a bottom tab bar with equal-width icon + label tabs, >= 44 pt touch targets,
-/// `Role.Button` accessibility nodes, and `SELECTABLE` / `SELECTED` flags.
+/// Draws a bottom tab bar with equal-width icon + label tabs and >= 44 pt touch targets. Screen readers say
+/// which tab it is of how many, and whether it is selected.
 /// Emits nothing when `items` is empty.
 @inline
 pub fn tab_bar<Msg>(
@@ -480,6 +483,7 @@ pub fn tab_bar<Msg>(
                         text_limit(mut v, TAB_GROWS)
                     }
                 }
+                spoken(mut v, Spoken { role: .Some(.Tab), position: i.to_u32() + 1u32, count: items.len().to_u32() })
             }
         }
     }
@@ -592,6 +596,7 @@ pub fn nav_sheet<Route, Msg: std.Clone>(
                 v.row("header", ui.Box { w: .Fill, h: .Hug, min_h: TOUCH_MIN, gap: 8.0, align: .Center }) { mut v =>
                     v.text_box("title", title, .Fill, .Hug, title_st)
                     text_limit(mut v, TITLE_GROWS)
+                    spoken(mut v, Spoken { role: .Some(.Heading) })
                     v.button_box("close", "Close", .Hug, .Hug, close_st, on_close.clone())
                     text_limit(mut v, TITLE_GROWS)
                 }

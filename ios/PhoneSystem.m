@@ -1,4 +1,4 @@
-// Live system status: network and battery. Wire formats: examples/host/system.blood.
+// Live system status: network, battery, and what a screen reader needs. Wire formats: examples/host/system.blood.
 #import "PhoneServices.h"
 #import <Network/Network.h>
 
@@ -67,4 +67,42 @@ static void handleWatchBattery(PhoneCall *call) {
 __attribute__((constructor)) static void registerSystemService(void) {
     PhoneRegister(@"system_state.watch_network", ^(PhoneCall *call) { handleWatchNetwork(call); });
     PhoneRegister(@"system_state.watch_battery", ^(PhoneCall *call) { handleWatchBattery(call); });
+}
+
+// VoiceOver and what its users set up. Wire formats: examples/host/accessible.blood.
+
+static void handleAnnounce(PhoneCall *call) {
+    // Pressing something is spoken too, just before this. High priority keeps that from cutting it off.
+    NSAttributedString *text = [[NSAttributedString alloc] initWithString:[call arg:0]
+        attributes:@{UIAccessibilitySpeechAttributeAnnouncementPriority: UIAccessibilityPriorityHigh}];
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, text);
+    [call replyWithValues:@[] body:nil];
+}
+
+static void handleWatchAssistance(PhoneCall *call) {
+    __block NSArray<NSString *> *last = nil;
+    void (^emit)(void) = ^{
+        NSArray<NSString *> *now = @[
+            UIAccessibilityIsVoiceOverRunning() ? @"true" : @"false",
+            UIAccessibilityIsReduceMotionEnabled() ? @"true" : @"false",
+            UIAccessibilityIsBoldTextEnabled() ? @"true" : @"false",
+        ];
+        if ([now isEqual:last]) return;
+        last = now;
+        [call sendValues:now body:nil];
+    };
+    NSMutableArray *observers = [NSMutableArray array];
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[UIAccessibilityVoiceOverStatusDidChangeNotification,
+        UIAccessibilityReduceMotionStatusDidChangeNotification, UIAccessibilityBoldTextStatusDidChangeNotification]) {
+        [observers addObject:[nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                                         usingBlock:^(NSNotification *n) { (void)n; emit(); }]];
+    }
+    call.onCancel = ^{ for (id observer in observers) [nc removeObserver:observer]; };
+    emit();
+}
+
+__attribute__((constructor)) static void registerAccessible(void) {
+    PhoneRegister(@"accessible.announce", ^(PhoneCall *call) { handleAnnounce(call); });
+    PhoneRegister(@"accessible.watch", ^(PhoneCall *call) { handleWatchAssistance(call); });
 }

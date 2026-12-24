@@ -144,8 +144,10 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     let bits = r.surface.requests(if r.root.typing.field.is_none() { 0u32 } else { 1u32 }, r.root.changed) | back
         | (if r.root.theme is .Light { REQ_LIGHT } else { 0u32 })
         | (if r.touch.moving(r.surface.window.now_ns) { REQ_WANTS_FRAME } else { 0u32 })
+    let wanted: Option<Vec<u8>> = if ev.kind == EV_ASSIST && ev.mods == ASK_ELEMENTS { .Some(pack_elements(r.surface.window)) } else { .None }
     std.hot.box_put<Running<A, Msg>>(handle, move r)
     for request in requests { Requests.start(handle, request) }
+    if wanted is .Some(elements) { Requests.start(handle, Request { id: 0u32, service: "accessible.elements", args: [], body: move elements }) }
     bits
 }
 
@@ -166,6 +168,10 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
             let caret: Option<(f32, f32)> = if ev.b > ev.a { .Some((ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)) } else { .None }
             typing.edited(mut r.surface.window, mut r.root, text, caret, ev.mods.to_f32() / 16.0)
             r.root.typing = move typing
+            return
+        }
+        EV_ASSIST => {
+            if do_assist(mut r.surface.window, mut r.root, mut r.touch, ev.mods, ui.engine.a11y_event_id(ev)) is .Some(msg) { ui.dispatch(mut r.surface.window, mut r.root, msg) }
             return
         }
         EV_BACK => .Back

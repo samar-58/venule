@@ -117,3 +117,725 @@ pub fn scale_text<Msg>(mut v: ui.View<Msg>) {
     }
     v.memo_edit(0u64) // What `ui` remembers of the layout is for the usual size.
 }
+
+// ---- What is spoken -------------------------------------------------------------------------------
+//
+// The phone asks for the elements on the screen when a screen reader needs them, and no work is done for that
+// otherwise. They are read from what was drawn, in the order it was drawn.
+//
+// Buttons, switches, text fields, tabs, headers and sheets speak for themselves, and so does text. A row or
+// column with `v.on_click` is one button, named by the text in it. Rows of a list say which they are of how
+// many. Buttons behind a `swipe_row`, `on_long_press` and `on_double_tap` become actions of what they are on,
+// because those gestures belong to the screen reader. `v.decorative()` hides an element, and `v.describe`
+// gives it a state and a value. For the rest there is:
+//
+//     v.image("photo", size, picture.image)
+//     venule.spoken(mut v, venule.Spoken { label: "Two dogs on a beach", role: .Some(.Image) })
+//     venule.on_adjust(mut v, .Louder, .Quieter) // After a slider or a stepper.
+//     venule.spoken_action(mut v, "Archive", .Archive)
+
+/// The phone asks for something on behalf of a screen reader. mods = one of `ASK_`, a, b = the element.
+pub const EV_ASSIST: u32 = 108u32
+/// Send `accessible.elements`: see `pack_elements`.
+pub const ASK_ELEMENTS: u32 = 0u32
+pub const ASK_PRESS: u32 = 1u32
+/// Bring the element into view, because the screen reader is now on it.
+pub const ASK_REVEAL: u32 = 2u32
+/// Move the list, or turn the page.
+pub const ASK_FORWARD: u32 = 3u32
+pub const ASK_BACK: u32 = 4u32
+/// Raise or lower something adjustable.
+pub const ASK_MORE: u32 = 5u32
+pub const ASK_LESS: u32 = 6u32
+/// This and the numbers after it are the actions of an element.
+pub const ASK_ACTION: u32 = 16u32
+
+/// What an element is, which the phone says in its own words.
+@derive(Eq, Show, Copy)
+pub enum Role {
+    Text
+    Heading
+    Button
+    Link
+    /// Without one, a picture is skipped.
+    Image
+    Switch
+    Tab
+    Field
+    /// Its value goes up and down: see `on_adjust`.
+    Adjustable
+    /// What is in it scrolls.
+    List
+    Pages
+    Sheet
+}
+
+/// What to say about an element. What is left out is said as usual.
+pub struct Spoken {
+    /// Its name, instead of the text in it.
+    pub label: str = ""
+    /// What it is set to, such as "40 percent".
+    pub value: str = ""
+    /// What pressing it does, if its name doesn't tell.
+    pub hint: str = ""
+    pub role: Option<Role> = .None
+    /// Whether what it opens is open.
+    pub expanded: Option<bool> = .None
+    /// Which one it is, from 1, of how many.
+    pub position: u32 = 0u32
+    pub count: u32 = 0u32
+    /// What `on_long_press` and `on_double_tap` on it do, for the names of those actions.
+    pub long_press: str = LONG_PRESS
+    pub double_tap: str = DOUBLE_TAP
+}
+
+const LONG_PRESS: str = "Long press"
+const DOUBLE_TAP: str = "Double tap"
+/// Instead of where the texts of a note are, when it has none.
+const NO_TEXTS: u64 = std.u64.MAX
+
+/// first = element, anchor = where its texts are in `bytes`, row = what else is known, count = its place in a set.
+const NOTE_SPOKEN: u64 = 0xB1000000_59014E00u64
+/// first = element, anchor = where the action's name is in `bytes`, row = how long that is, count = where in
+/// `msgs` its message is.
+const NOTE_ACTION: u64 = 0xB1000000_AC710000u64
+/// first = element, count = where in `msgs` are the messages for more and for less.
+const NOTE_ADJUST: u64 = 0xB1000000_AD105700u64
+/// first = list, anchor = the first row drawn, row = how many boxes come before it, count = how many rows there are.
+const NOTE_ROWS: u64 = 0xB1000000_40350000u64
+/// first = the screen on top of a stack.
+const NOTE_SCREEN: u64 = 0xB1000000_5C4EE000u64
+
+const ROLES: [Role; 12] = [.Text, .Heading, .Button, .Link, .Image, .Switch, .Tab, .Field, .Adjustable, .List, .Pages, .Sheet]
+
+fn Role.number(role: Role) -> u32 {
+    for i in 0u64..12u64 { if ROLES[i] == role { return i.to_u32() } }
+    0u32
+}
+
+priv fn remark<Msg>(mut v: ui.View<Msg>, kind: u64, about: ui.Id, anchor: u64, more: u64, count: u64) {
+    v.decl.lists.push(ui.ListAt { first: about.bits, end: kind, anchor, top: 0.0, sticky: .Some(ui.Sticky { row: more, y: 0.0 }), count })
+}
+
+/// The element drawn last as a screen reader knows it: of something `tappable`, its button.
+priv fn spoken_about<Msg>(v: ui.View<Msg>) -> ui.Id {
+    let last = drawn_last(v)
+    if v.last_closed == ui.NO_NODE { return last }
+    let button = v.last_closed.to_u64() + 1u64
+    if button < v.decl.len() && v.decl.id[button] == last.child("action") { v.decl.id[button] } else { last }
+}
+
+/// Says more about the element drawn last. A row or column becomes one element, with all the text in it as its
+/// name unless it gets a `label`; what is in it can't be reached by itself any more.
+pub fn spoken<Msg>(mut v: ui.View<Msg>, say: Spoken) {
+    let at = NO_TEXTS
+    if !say.label.is_empty() || !say.value.is_empty() || !say.hint.is_empty() || say.long_press != LONG_PRESS || say.double_tap != DOUBLE_TAP {
+        at = v.decl.bytes.len()
+        let texts = std.bytes.Bytes.new()
+        pack_strings([say.label.clone(), say.value.clone(), say.hint.clone(), say.long_press.clone(), say.double_tap.clone()], mut texts)
+        v.decl.bytes.push_bytes(texts.view_of())
+    }
+    let role = if say.role is .Some(role) { role.number().to_u64() + 1u64 } else { 0u64 }
+    let open = match say.expanded { .None => 0u64, .Some(open) => if open { 2u64 } else { 1u64 } }
+    let about = spoken_about(v)
+    remark(mut v, NOTE_SPOKEN, about, at, role | (open << 8u64), (say.position.to_u64() << 32u64) | say.count.to_u64())
+}
+
+/// Lets a screen reader's user do something else with the element drawn last, or with what is in it.
+/// `name` says what, as in "Archive". Offer in this way what others do with a gesture of your own.
+pub fn spoken_action<Msg>(mut v: ui.View<Msg>, name: str, move msg: Msg) {
+    let at = v.decl.bytes.len()
+    let text = std.bytes.of_str(name)
+    v.decl.bytes.push_bytes(text.view_of())
+    let about = spoken_about(v)
+    remark(mut v, NOTE_ACTION, about, at, name.len, v.msgs.len())
+    v.msgs.push(move msg)
+}
+
+/// Makes the element drawn last adjustable: its user swipes up and down to send `more` and `less`. Give it a
+/// value with `spoken`.
+pub fn on_adjust<Msg>(mut v: ui.View<Msg>, move more: Msg, move less: Msg) {
+    let about = spoken_about(v)
+    remark(mut v, NOTE_ADJUST, about, 0u64, 0u64, v.msgs.len())
+    v.msgs.push(move more)
+    v.msgs.push(move less)
+}
+
+/// Says that rows `first` and up of the `count` in `list` are drawn after `before` other boxes.
+fn note_rows<Msg>(mut v: ui.View<Msg>, list: u64, first: u64, before: u64, count: u64) {
+    remark(mut v, NOTE_ROWS, ui.Id { bits: list }, first, before, count)
+}
+
+/// Says that the box just opened is the screen its user is on. Screen readers move there when it changes.
+fn note_screen<Msg>(mut v: ui.View<Msg>) {
+    let screen = v.last_id()
+    remark(mut v, NOTE_SCREEN, screen, 0u64, 0u64, 0u64)
+}
+
+/// What an action does: presses another element, or sends a message.
+@derive(Eq, Show, Copy)
+enum Does { Press { id: u64 }, Send { at: u64 } }
+
+pub struct Action {
+    pub name: str
+    /// It is what resting a finger on the element does.
+    pub held: bool = false
+    does: Does
+}
+
+/// Something on the screen as a screen reader knows it.
+pub struct Element {
+    pub id: u64
+    pub role: Role
+    /// The part of it that can be seen, or all of it if none can.
+    pub at: ui.Rect
+    pub label: str
+    pub value: str = ""
+    pub hint: str = ""
+    /// It can be pressed.
+    pub press: bool = false
+    pub disabled: bool = false
+    pub selected: bool = false
+    pub checked: Option<bool> = .None
+    pub expanded: Option<bool> = .None
+    pub read_only: bool = false
+    /// A password, or text of more than one line.
+    pub secret: bool = false
+    pub lines: bool = false
+    /// Its value can be raised and lowered.
+    pub adjusts: bool = false
+    pub position: u32 = 0u32
+    pub count: u32 = 0u32
+    pub actions: Vec<Action> = []
+    /// The list it is in, which is an element too, or 0.
+    pub list: u64 = 0u64
+    /// Not scrolled out of sight.
+    pub seen: bool = true
+    /// For a list: whether it goes sideways, and which ways it can still move.
+    pub sideways: bool = false
+    pub forward: bool = false
+    pub back: bool = false
+}
+
+/// What was said about an element while drawing.
+@derive(Copy)
+priv struct Marked {
+    flags: u8 = 0u8
+    value_at: u32 = 0u32
+    value_len: u32 = 0u32
+    label: Option<(u32, u32)> = .None
+    is_switch: bool = false
+    sheet: bool = false
+    hidden: bool = false
+}
+
+priv fn marks_of(d: ui.engine.Decl) -> Vec<Marked> {
+    let all: Vec<Marked> = Vec.filled(d.len(), Marked {})
+    for mark in d.marks {
+        let i = mark.node.to_u64()
+        if i >= all.len() { continue }
+        let now = all[i]
+        all[i] = Marked {
+            flags: now.flags | mark.flags
+            value_at: if mark.value_len > 0u32 { mark.value_at } else { now.value_at }
+            value_len: if mark.value_len > 0u32 { mark.value_len } else { now.value_len }
+            label: if mark.field_label is .Some(_) { mark.field_label } else { now.label }
+            is_switch: now.is_switch || mark.is_switch
+            sheet: now.sheet || mark.is_dialog
+            hidden: now.hidden || mark.decorative
+        }
+    }
+    all
+}
+
+/// A note about a node, which is where in the declaration it is.
+@derive(Copy)
+priv struct About { node: u64, note: u64 }
+
+priv fn is_about_elements(kind: u64) -> bool {
+    kind == NOTE_SPOKEN || kind == NOTE_ACTION || kind == NOTE_ADJUST || kind == NOTE_HOLD || kind == NOTE_DOUBLE
+        || kind == NOTE_ROWS || kind == NOTE_STRIP
+}
+
+priv fn notes_of(d: ui.engine.Decl, marks: Vec<Marked>) -> Vec<About> {
+    let found: Vec<About> = []
+    for k in 0u64..d.lists.len() {
+        let note = d.lists[k]
+        if !is_about_elements(note.end) { continue }
+        let .Some(node) = d.find(ui.Id { bits: note.first }) else { continue }
+        let at = node.to_u64()
+        if note.end == NOTE_HOLD || note.end == NOTE_DOUBLE {
+            // Left on the last thing drawn, which may be the hidden inside of a button.
+            let up = node
+            while up != ui.NO_NODE {
+                if marks[up.to_u64()].hidden && d.parent[up.to_u64()] != ui.NO_NODE { at = d.parent[up.to_u64()].to_u64() }
+                up = d.parent[up.to_u64()]
+            }
+            if at != node.to_u64() && d.kind[at + 1u64] is .Button { at += 1u64 }
+        }
+        found.push(About { node: at, note: k })
+    }
+    found
+}
+
+priv fn text_in(d: ui.engine.Decl, at: u32, len: u32) -> str {
+    let end = at.to_u64() + len.to_u64()
+    if end > d.bytes.len() { return "" }
+    std.text.from_utf8_lossy(d.bytes.view_of()[at.to_u64()..end])
+}
+
+/// All the text between two nodes. That of buttons is left out unless `all` of it is wanted.
+priv fn words_in(d: ui.engine.Decl, marks: Vec<Marked>, from: u64, to: u64, all: bool) -> str {
+    let words: str = ""
+    let hidden = from
+    for i in from..to {
+        if marks[i].hidden && d.end[i].to_u64() > hidden { hidden = d.end[i].to_u64() }
+        if i < hidden || d.text_len[i] == 0u32 || !(d.kind[i] is .Text || (all && d.kind[i] is .Button)) { continue }
+        if !words.is_empty() { words.push(", ") }
+        words.push(text_in(d, d.text_at[i], d.text_len[i]))
+    }
+    words
+}
+
+/// What `spoken` said about `node`.
+priv fn said_of(d: ui.engine.Decl, notes: Vec<About>, node: u64) -> Option<Spoken> {
+    let found: Option<Spoken> = .None
+    for about in notes {
+        let note = d.lists[about.note]
+        if about.node != node || note.end != NOTE_SPOKEN { continue }
+        let at = note.anchor
+        let texts: Vec<str> = ["", "", "", LONG_PRESS.clone(), DOUBLE_TAP.clone()]
+        if at != NO_TEXTS {
+            let .Some(own) = unpack_strings(d.bytes.view_of(), mut at) else { continue }
+            if own.len() != 5u64 { continue }
+            texts = move own
+        }
+        let more = if note.sticky is .Some(more) { more.row } else { 0u64 }
+        found = .Some(Spoken {
+            label: texts[0].clone(), value: texts[1].clone(), hint: texts[2].clone()
+            long_press: texts[3].clone(), double_tap: texts[4].clone()
+            role: if (more & 255u64) == 0u64 { .None } else { .Some(ROLES[(more & 255u64) - 1u64]) }
+            expanded: if (more >> 8u64) == 0u64 { .None } else { .Some((more >> 8u64) == 2u64) }
+            position: (note.count >> 32u64).to_u32(), count: (note.count & 0xFFFFFFFFu64).to_u32()
+        })
+    }
+    found
+}
+
+/// Adds the actions left on `node`.
+priv fn add_actions(d: ui.engine.Decl, notes: Vec<About>, node: u64, say: Spoken, mut out: Vec<Action>) {
+    for about in notes {
+        if about.node != node { continue }
+        let note = d.lists[about.note]
+        match note.end {
+            NOTE_ACTION => {
+                let len = if note.sticky is .Some(more) { more.row } else { 0u64 }
+                out.push(Action { name: text_in(d, note.anchor.to_u32(), len.to_u32()), does: .Send { at: note.count } })
+            }
+            NOTE_HOLD => out.push(Action { name: say.long_press.clone(), held: true, does: .Send { at: note.count } })
+            NOTE_DOUBLE => out.push(Action { name: say.double_tap.clone(), does: .Send { at: note.count } })
+            _ => ()
+        }
+    }
+}
+
+priv fn note_on(d: ui.engine.Decl, notes: Vec<About>, node: u64, kind: u64) -> Option<ui.ListAt> {
+    for about in notes { if about.node == node && d.lists[about.note].end == kind { return .Some(d.lists[about.note]) } }
+    .None
+}
+
+/// The rows of a list, or the items of a strip, as they are counted.
+@derive(Copy)
+priv struct Counted { node: u32, next: u64, skip: u64, count: u64 }
+
+/// Everything a screen reader can go to, in reading order. A list comes before what is in it.
+pub fn elements<Msg>(w: ui.Scene<Msg>) -> Vec<Element> {
+    let all: Vec<Element> = []
+    let marks = marks_of(w.slab.v.decl)
+    let notes = notes_of(w.slab.v.decl, marks)
+    let n = if w.slab.v.decl.len() < w.slab.shown.presented.len() { w.slab.v.decl.len() } else { w.slab.shown.presented.len() }
+    let hidden = 0u64
+    let disabled = 0u64
+    let absorbed = 0u64 // Until here, text is part of the name of what it is in.
+    let counting: Vec<Counted> = []
+    let place: (u32, u32) = (0u32, 0u32) // The next element is this one of so many.
+    let place_end = 0u64
+    let inherited: Vec<(u64, Action)> = []
+    for i in 0u64..n {
+        if i < hidden { continue }
+        let d = w.slab.v.decl
+        let end = d.end[i].to_u64()
+        let mark = marks[i]
+        let parent = d.parent[i]
+        if mark.hidden || !(w.slab.shown.alpha[i] > 0.0) || beside(w, notes, i) { hidden = end; continue }
+        if i >= place_end { place = (0u32, 0u32) }
+        for k in 0u64..counting.len() {
+            if counting[k].node != parent { continue }
+            if counting[k].skip > 0u64 { counting[k].skip -= 1u64; continue }
+            if counting[k].next < counting[k].count {
+                counting[k].next += 1u64
+                place = (counting[k].next.to_u32(), counting[k].count.to_u32())
+                place_end = end
+            }
+        }
+        if (mark.flags & ui.DISABLED) != 0u8 && end > disabled { disabled = end }
+        let kind = d.kind[i]
+        if note_on(d, notes, i, NOTE_ROWS) is .Some(rows) {
+            let before = if rows.sticky is .Some(more) { more.row } else { 0u64 }
+            counting.push(Counted { node: i.to_u32(), next: rows.anchor, skip: before, count: rows.count })
+        }
+        let id = d.id[i]
+        let sem = w.a11y.node(id)
+        if sem is .Some(row) && row.set_size > 0u64 && place_end <= i { // A list of `ui`'s own.
+            place = (row.pos_in_set.to_u32(), row.set_size.to_u32())
+            place_end = end
+        }
+        let strip: Option<Strip> = if note_on(d, notes, i, NOTE_STRIP) is .Some(note) { strip_of(w, note) } else { .None }
+        if strip is .Some(s) && s.kind == FREE && end > i + 3u64 && d.w[i + 1u64] is .Fixed { pt: total }
+            && d.w[i + 2u64] is .Fixed { pt: before } && d.w[i + 3u64] is .Fixed { pt: one } && one > 0.0 {
+            // `columns`: a lane with the room for the items before those drawn, then the items.
+            counting.push(Counted { node: i.to_u32() + 1u32, next: (before / one + 0.5).to_u64(), skip: 1u64, count: (total / one + 0.5).to_u64() })
+        }
+        let list = list_around(w, notes, i)
+        // `ui` knows what is behind a sheet, but not of pictures, or of what waits outside a strip.
+        let reachable = sem is .Some(_) || (parent != ui.NO_NODE && w.a11y.node(d.id[parent.to_u64()]) is .Some(_))
+            || (list is .Some(around) && find_strip(w, around) is .Some(_) && w.a11y.node(around) is .Some(_))
+        if !reachable { continue }
+        let said = said_of(d, notes, i)
+        let clickable = d.msg[i] is .Some(_)
+        let holds = kind is .Row { .. } | .Col { .. } | .Stack | .Grid { .. } | .Scroll | .List { .. }
+        let moves = kind is .Scroll | .List { .. } || (strip is .Some(s) && s.kind != ROW)
+        let told = said is .Some(_)
+        let say = said ?? Spoken {}
+        if strip is .Some(row) && row.kind == ROW && w.eph.scroll_of(row.id) == 0.0 {
+            for j in i + 1u64..d.end[i + 1u64].to_u64() {
+                if marks[j].hidden || !(d.kind[j] is .Button || d.msg[j] is .Some(_)) { continue }
+                let own = said_of(d, notes, j) ?? Spoken {}
+                let name = if !own.label.is_empty() { own.label.clone() } else { words_in(d, marks, j, d.end[j].to_u64(), true) }
+                inherited.push((end, Action { name: move name, does: .Press { id: d.id[j].bits } }))
+            }
+        }
+        let grouped = holds && !moves && !mark.sheet && told
+        let single = d.text_len[i] > 0u32 || mark.label is .Some(_) || clickable || !say.label.is_empty()
+        if !(if holds { moves || mark.sheet || clickable || grouped } else { single && !(kind is .Text && !clickable && i < absorbed) }) {
+            // Not an element itself, so what is left on it is for all that is in it.
+            let left: Vec<Action> = []
+            add_actions(d, notes, i, say, mut left)
+            for action in move left { inherited.push((end, move action)) }
+            continue
+        }
+
+        let whole = w.slab.shown.presented[i]
+        let clip = w.slab.shown.clip[i]
+        let part = if clip == ui.Rect.zero() { whole } else { ui.engine.clip_to(clip, whole) }
+        let seen = part.w > 0.0 && part.h > 0.0
+        if !seen && !(list is .Some(around) && is_near(w, around, whole)) { continue }
+
+        let e = Element {
+            id: id.bits, at: if seen { part } else { whole }, seen, list: if list is .Some(around) { around.bits } else { 0u64 }
+            role: .Text, label: say.label.clone(), hint: say.hint.clone()
+            value: if !say.value.is_empty() { say.value.clone() } else { text_in(d, mark.value_at, mark.value_len) }
+            disabled: i < disabled, selected: (mark.flags & ui.SELECTED) != 0u8, read_only: (mark.flags & ui.READ_ONLY) != 0u8
+            expanded: if say.expanded is .None && (mark.flags & ui.EXPANDED) != 0u8 { .Some(true) } else { say.expanded }
+            position: say.position, count: say.count
+        }
+        if moves {
+            describe_list(w, id, strip, mut e)
+            if !e.forward && !e.back && !(e.role is .Pages) { continue }
+            all.push(move e)
+            continue
+        }
+        if mark.sheet {
+            e.role = .Sheet
+            all.push(move e)
+            continue
+        }
+        if holds {
+            if e.label.is_empty() { e.label = words_in(d, marks, i, end, grouped) }
+            if grouped { hidden = end } else if end > absorbed { absorbed = end }
+        } else if e.label.is_empty() {
+            e.label = if mark.label is .Some((at, len)) { text_in(d, at, len) } else { text_in(d, d.text_at[i], d.text_len[i]) }
+        }
+        e.press = clickable && !e.disabled
+        if mark.label is .Some(_) {
+            e.role = .Field
+            e.press = !e.disabled && !e.read_only
+            e.lines = noted(d.lists, id.bits, NOTE_AREA) is .Some(_)
+            let purpose = noted(d.lists, id.bits, NOTE_KIND) ?? 0u64
+            e.secret = purpose == InputKind.Password.number() || purpose == InputKind.NewPassword.number()
+            if e.secret { e.value = "" }
+        } else if mark.is_switch {
+            e.role = .Switch
+            e.checked = .Some((mark.flags & ui.CHECKED) != 0u8)
+        } else if clickable || kind is .Button { e.role = .Button }
+        if !mark.is_switch && (mark.flags & ui.CHECKED) != 0u8 { e.checked = .Some(true) }
+        if say.role is .Some(role) { e.role = role }
+        if note_on(d, notes, i, NOTE_ADJUST) is .Some(_) { e.adjusts = true; e.role = .Adjustable }
+        if e.count == 0u32 { e.position = place.0; e.count = place.1; place = (0u32, 0u32) }
+        for j in i..(if holds { end } else { i + 1u64 }) {
+            if j == i || !(d.kind[j] is .Button || d.msg[j] is .Some(_)) { add_actions(d, notes, j, say, mut e.actions) }
+        }
+        for (until, action) in inherited { if i < until { e.actions.push(Action { name: action.name.clone(), ..action }) } }
+        all.push(move e)
+    }
+    all
+}
+
+/// Whether node `i` is a page next to the one shown, or what is behind a row that is closed.
+priv fn beside<Msg>(w: ui.Scene<Msg>, notes: Vec<About>, i: u64) -> bool {
+    let d = w.slab.v.decl
+    if d.parent[i] == ui.NO_NODE { return false }
+    let up = d.parent[i].to_u64()
+    let .Some(note) = note_on(d, notes, up, NOTE_STRIP) else { return false }
+    let .Some(strip) = strip_of(w, note) else { return false }
+    if strip.kind == ROW { return i == up + 1u64 && w.eph.scroll_of(strip.id) == 0.0 }
+    if strip.kind != PAGES { return false }
+    let now = noted(d.lists, strip.id.bits, NOTE_PAGE) ?? 0u64
+    for lane in d.lists { if lane.end == NOTE_LANE && lane.anchor == d.id[i].bits { return lane.top != now.to_f32() } }
+    false
+}
+
+/// The innermost thing around node `i` that scrolls.
+priv fn list_around<Msg>(w: ui.Scene<Msg>, notes: Vec<About>, i: u64) -> Option<ui.Id> {
+    let d = w.slab.v.decl
+    let up = d.parent[i]
+    while up != ui.NO_NODE {
+        let at = up.to_u64()
+        if d.kind[at] is .Scroll | .List { .. } { return .Some(d.id[at]) }
+        if note_on(d, notes, at, NOTE_STRIP) is .Some(note) && !(note.sticky is .Some(kind) && kind.row == ROW) { return .Some(d.id[at]) }
+        up = d.parent[at]
+    }
+    .None
+}
+
+/// Whether something out of sight is at most a screenful of its list away. The rest can wait.
+priv fn is_near<Msg>(w: ui.Scene<Msg>, list: ui.Id, at: ui.Rect) -> bool {
+    let .Some(around) = rect_of(w, list.bits) else { return false }
+    at.w > 0.0 && at.h > 0.0 && at.y < around.y + around.h * 2.0 && at.y + at.h > around.y - around.h
+        && at.x < around.x + around.w * 2.0 && at.x + at.w > around.x - around.w
+}
+
+priv fn describe_list<Msg>(w: ui.Scene<Msg>, id: ui.Id, strip: Option<Strip>, mut e: Element) {
+    e.role = .List
+    let now = w.eph.scroll_of(id)
+    if strip is .Some(s) {
+        e.sideways = true
+        e.forward = now < s.most - 0.5
+        e.back = now > 0.5
+        if s.kind == PAGES {
+            e.role = .Pages
+            e.position = (noted(w.slab.v.decl.lists, id.bits, NOTE_PAGE) ?? 0u64).to_u32() + 1u32
+            e.count = s.pages.to_u32()
+        }
+    } else if w.scroll_range_for(id.bits) is .Some(range) {
+        e.forward = now < range.most - 0.5
+        e.back = now > 0.5
+    }
+}
+
+/// What a screen reader says about an element, for tests: "Wi-Fi, switch, on" or "Feed, tab, selected, 1 of 2".
+/// The phones say the same in the words and the order their owners are used to.
+pub fn Element.says(e: Element) -> str {
+    let out = e.label.clone()
+    let parts: Vec<str> = []
+    if !(e.role is .Text) {
+        parts.push(match e.role {
+            .Heading => "heading", .Button => "button", .Link => "link", .Image => "image", .Switch => "switch", .Tab => "tab"
+            .Field => if e.secret { "password field" } else { "text field" }
+            .Adjustable => "adjustable", .List => "list", .Pages => "pages", .Sheet => "sheet", .Text => ""
+        })
+    }
+    if !e.value.is_empty() { parts.push(e.value.clone()) }
+    if e.checked is .Some(on) { parts.push(if on { "on" } else { "off" }) }
+    if e.selected { parts.push("selected") }
+    if e.expanded is .Some(open) { parts.push(if open { "expanded" } else { "collapsed" }) }
+    if e.disabled { parts.push("disabled") }
+    if e.count > 0u32 { parts.push("${e.position} of ${e.count}") }
+    if !e.hint.is_empty() { parts.push(e.hint.clone()) }
+    for part in parts {
+        if !out.is_empty() { out.push(", ") }
+        out.push(part)
+    }
+    out
+}
+
+/// A number that changes when another screen or sheet comes up.
+priv fn screen_of(notes: Vec<ui.ListAt>, all: Vec<Element>) -> u64 {
+    let screen = std.hash.FNV_BASIS
+    for e in all { if e.role is .Sheet { screen = e.id } }
+    for note in notes { if note.end == NOTE_SCREEN { screen = (screen ^ note.first).wrapping_mul(std.hash.FNV_PRIME) } }
+    screen
+}
+
+/// Where a screen reader starts on a screen it hasn't been on: the title, or else the first element.
+priv fn start_of(all: Vec<Element>) -> u64 {
+    let from = 0u64
+    for i in 0u64..all.len() { if all[i].role is .Sheet { from = i + 1u64 } }
+    for i in from..all.len() { if all[i].role is .Heading { return all[i].id } }
+    for i in from..all.len() { if !(all[i].role is .List | .Pages) { return all[i].id } }
+    0u64
+}
+
+/// The body of `accessible.elements`: u32 how many, u64 the screen, u64 the element to start on, then for each
+/// element u64 id, u64 list, f32 x, y, w, h, u32 role as in `Role`, u32 bits, u32 position, u32 count, and as
+/// strings (u32 length, then UTF-8) its label, value and hint, u32 how many actions, and the name of each.
+/// The bits are, from the lowest: press, disabled, selected, is on or off, on, is open or closed, open,
+/// read-only, secret, of several lines, adjustable, seen, sideways, forward, back; and from bit 16 up the
+/// number, from 1, of the action that resting a finger on it does.
+pub fn pack_elements<Msg>(w: ui.Scene<Msg>) -> Vec<u8> {
+    let all = elements(w)
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(all.len().to_u32())
+    push_u64(mut out, screen_of(w.slab.v.decl.lists, all))
+    push_u64(mut out, start_of(all))
+    for e in all {
+        push_u64(mut out, e.id)
+        push_u64(mut out, e.list)
+        for n in [e.at.x, e.at.y, e.at.w, e.at.h] { out.push_u32_le(std.f32.to_bits(n)) }
+        out.push_u32_le(e.role.number())
+        let bits = 0u32
+        let bit = 1u32
+        for on in [
+            e.press, e.disabled, e.selected, e.checked is .Some(_), e.checked == .Some(true), e.expanded is .Some(_)
+            e.expanded == .Some(true), e.read_only, e.secret, e.lines, e.adjusts, e.seen, e.sideways, e.forward, e.back
+        ] {
+            if on { bits |= bit }
+            bit <<= 1u32
+        }
+        for k in 0u64..e.actions.len() { if e.actions[k].held { bits |= (k.to_u32() + 1u32) << 16u32; break } }
+        out.push_u32_le(bits)
+        out.push_u32_le(e.position)
+        out.push_u32_le(e.count)
+        for text in [e.label.clone(), e.value.clone(), e.hint.clone()] { push_text(mut out, text) }
+        out.push_u32_le(e.actions.len().to_u32())
+        for action in e.actions { push_text(mut out, action.name) }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn push_u64(mut out: std.bytes.Bytes, n: u64) {
+    out.push_u32_le((n & 0xFFFFFFFFu64).to_u32())
+    out.push_u32_le((n >> 32u64).to_u32())
+}
+
+priv fn push_text(mut out: std.bytes.Bytes, text: str) {
+    out.push_u32_le(text.len().to_u32())
+    out.push_str(text)
+}
+
+/// Does what a screen reader's user asked for with element `id`: one of `ASK_`. Returns the message to send.
+pub fn do_assist<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app: A, mut touch: Touch, ask: u32, id: ui.Id) -> Option<Msg> {
+    match ask {
+        ASK_ELEMENTS => return .None
+        ASK_PRESS => { press(mut w, mut app, id); return .None }
+        ASK_REVEAL => { reveal(mut w, id); return .None }
+        ASK_FORWARD | ASK_BACK => {
+            let .Some(at) = scroll_on(mut w, mut touch, id, ask == ASK_FORWARD) else { return .None }
+            return message(w, at)
+        }
+        ASK_MORE | ASK_LESS => {
+            for note in w.slab.v.decl.lists {
+                if note.end == NOTE_ADJUST && note.first == id.bits { return message(w, note.count + (if ask == ASK_MORE { 0u64 } else { 1u64 })) }
+            }
+            return .None
+        }
+        _ => ()
+    }
+    if ask < ASK_ACTION { return .None }
+    for e in elements(w) {
+        let k = (ask - ASK_ACTION).to_u64()
+        if e.id != id.bits || k >= e.actions.len() { continue }
+        match e.actions[k].does {
+            .Press { id } => press(mut w, mut app, ui.Id { bits: id })
+            .Send { at } => return message(w, at)
+        }
+    }
+    .None
+}
+
+/// The message at `at` in those of the frame on the screen.
+priv fn message<Msg: std.Clone>(w: ui.Scene<Msg>, at: u64) -> Option<Msg> {
+    let .Some(drawn) = w.routing.current else { return .None } // `ui` keeps the messages of a few frames.
+    if at < w.bindings[drawn].msgs.len() { .Some(w.bindings[drawn].msgs[at].clone()) } else { .None }
+}
+
+priv fn press<A: ui.App<Msg>, Msg: std.Clone>(mut w: ui.Scene<Msg>, mut app: A, id: ui.Id) {
+    let field = false
+    for f in w.slab.v.fields { if f.id == id { field = true } }
+    if field { w.input(mut app, .Focus { id }) } else { w.input(mut app, .Activate { id }) }
+}
+
+/// Moves a list by most of what it shows, or turns a page. Returns where in `msgs` the message about that is.
+priv fn scroll_on<Msg>(mut w: ui.Scene<Msg>, mut touch: Touch, id: ui.Id, forward: bool) -> Option<u64> {
+    if find_strip(w, id) is .Some(strip) && strip.kind == PAGES {
+        let page = noted(w.slab.v.decl.lists, id.bits, NOTE_PAGE) ?? 0u64
+        if (forward && page + 1u64 >= strip.pages) || (!forward && page == 0u64) { return .None }
+        let next = if forward { page + 1u64 } else { page - 1u64 }
+        place(mut w, id, ui.engine.Sprung.rest(next.to_f32() * strip.at.w))
+        return touch.moved.turned(w, id, next)
+    }
+    let .Some(range) = range_of_list(w, id) else { return .None }
+    let by = range.height * (if forward { 0.8 } else { -0.8 })
+    place(mut w, id, ui.engine.Sprung.rest(ui.engine.clamp(w.eph.scroll_of(id) + by, range.most)))
+    .None
+}
+
+priv fn range_of_list<Msg>(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.engine.ScrollRange> {
+    if find_strip(w, id) is .Some(strip) { .Some(range_of(strip)) } else { w.scroll_range_for(id.bits) }
+}
+
+/// Scrolls whatever is around an element until all of it can be seen.
+priv fn reveal<Msg>(mut w: ui.Scene<Msg>, id: ui.Id) {
+    let .Some(node) = w.slab.v.decl.find(id) else { return }
+    let .Some(at) = rect_of(w, id.bits) else { return }
+    let up = w.slab.v.decl.parent[node.to_u64()]
+    while up != ui.NO_NODE {
+        let list = w.slab.v.decl.id[up.to_u64()]
+        let strip = find_strip(w, list)
+        up = w.slab.v.decl.parent[up.to_u64()]
+        if strip is .Some(s) && s.kind != FREE { continue }
+        let .Some(range) = range_of_list(w, list) else { continue }
+        let .Some(room) = rect_of(w, list.bits) else { continue }
+        let (from, size, room_from, room_size) = if strip is .Some(_) { (at.x, at.w, room.x, room.w) } else { (at.y, at.h, room.y, room.h) }
+        let before = from - room_from
+        let after = from + size - (room_from + room_size)
+        let by = if after > 0.0 { if after < before { after } else { before } } else if before < 0.0 { before } else { continue }
+        place(mut w, list, ui.engine.Sprung.rest(ui.engine.clamp(w.eph.scroll_of(list) + by, range.most)))
+        w.invalidate()
+    }
+}
+
+// ---- Speaking up, and what is switched on ---------------------------------------------------------
+//
+// Implemented in ios/PhoneSystem.m and services/Accessible.java.
+//
+// Wire formats:
+// - `accessible.announce`: args = [text] -> ok [], also when no screen reader is on
+// - `accessible.watch`: args = [] -> partial replies [screen reader, reduced motion, bold text], each "true" or
+//   "false", now and after each change, until cancelled
+// - `accessible.elements`: sent by the host, not by apps. See `pack_elements`.
+
+/// Has a screen reader say something that isn't on the screen, or that its user might miss, as in
+/// "3 items deleted". Nothing happens when none is on.
+pub fn Phone.announce(mut p: Phone, text: str) -> u32 { p.send("accessible.announce", [text.clone()], []) }
+
+/// What the phone's owner has switched on.
+@derive(Eq, Show, Copy)
+pub struct Assistance {
+    /// VoiceOver or TalkBack is speaking. Don't make messages go away by themselves.
+    pub screen_reader: bool
+    /// Leave out movement that isn't needed. The host's own transitions and `v.spring` already do.
+    pub reduced_motion: bool
+    pub bold_text: bool
+}
+
+/// Reports what is switched on, and every change until cancelled. Decode the replies with `assistance_reply`.
+pub fn Phone.watch_assistance(mut p: Phone) -> u32 { p.send("accessible.watch", [], []) }
+
+/// Decodes a reply from `watch_assistance`.
+pub fn assistance_reply(reply: Reply) -> Result<Assistance, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() != 3u64 { return .Err("malformed reply") }
+    for value in reply.values { if value != "true" && value != "false" { return .Err("malformed reply") } }
+    .Ok(Assistance { screen_reader: reply.values[0] == "true", reduced_motion: reply.values[1] == "true", bold_text: reply.values[2] == "true" })
+}

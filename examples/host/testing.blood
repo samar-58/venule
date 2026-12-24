@@ -116,6 +116,50 @@ pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) ->
     found
 }
 
+/// What a screen reader says for each element on the screen, in reading order. See `Element.says`.
+pub fn TestPhone.reads<A, Msg: std.Storable>(t: TestPhone<A, Msg>) -> Vec<str> {
+    let lines: Vec<str> = []
+    for e in elements(t.scene) { if e.seen { lines.push(e.says()) } }
+    lines
+}
+
+/// What a screen reader says for the element called `label`, or "" if there is none.
+pub fn TestPhone.says<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> str {
+    if t.element(label) is .Some(e) { e.says() } else { "" }
+}
+
+/// The element a screen reader calls `label`, something that can be pressed before anything else.
+pub fn TestPhone.element<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> Option<Element> {
+    let found: Option<Element> = .None
+    for e in move elements(t.scene) {
+        if e.label != label { continue }
+        if e.press || found is .None { found = .Some(move e) }
+        if found is .Some(best) && best.press { break }
+    }
+    found
+}
+
+/// Does what a screen reader's user can do with the element called `label`: "press", "scroll forward",
+/// "scroll back", "increase", "decrease", or the name of one of its actions. False if it can't be done.
+pub fn TestPhone.assist<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(
+    mut t: TestPhone<A, Msg>, label: str, action: str,
+) -> bool {
+    let .Some(e) = t.element(label) else { return false }
+    let ask = match action {
+        "press" => if e.press { ASK_PRESS } else { return false }
+        "scroll forward" => if e.forward { ASK_FORWARD } else { return false }
+        "scroll back" => if e.back { ASK_BACK } else { return false }
+        "increase" => if e.adjusts { ASK_MORE } else { return false }
+        "decrease" => if e.adjusts { ASK_LESS } else { return false }
+        _ => for k in 0u64..e.actions.len() { if e.actions[k].name == action { break ASK_ACTION + k.to_u32() } } else { return false }
+    }
+    if do_assist(mut t.scene, mut t.app, mut t.touch, ASK_REVEAL, ui.Id { bits: e.id }) is .Some(_) { return false }
+    t.settle()
+    if do_assist(mut t.scene, mut t.app, mut t.touch, ask, ui.Id { bits: e.id }) is .Some(msg) { ui.dispatch(mut t.scene, mut t.app, msg) }
+    t.settle()
+    true
+}
+
 /// Whether an element labelled exactly `label` is visible.
 pub fn TestPhone.shows<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> bool { t.find(label) is .Some(_) }
 

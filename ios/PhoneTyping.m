@@ -127,6 +127,7 @@ static UIFont *fontFor(uint32_t face, CGFloat size) {
         input.attributedPlaceholder = [[NSAttributedString alloc] initWithString:_args[0]
             attributes:@{NSForegroundColorAttributeName: [ink colorWithAlphaComponent:n[17]]}];
         if (set) input.text = _args[1];
+        [self nameField];
     }
     if (set) [self putCaretAt:(NSUInteger)_args[3].longLongValue];
     if (!_input.isFirstResponder) {
@@ -140,6 +141,9 @@ static UIFont *fontFor(uint32_t face, CGFloat size) {
     }
     [old removeFromSuperview]; // After the new one took over, so the keyboard stays up.
 }
+
+/// VoiceOver reads the hint of an empty field, and forgets the name of a full one.
+- (void)nameField { _input.accessibilityLabel = _area || self.text.length ? _args.firstObject : nil; }
 
 - (UITextField *)makeField {
     UITextField *made = [[UITextField alloc] init];
@@ -265,7 +269,7 @@ static UIFont *fontFor(uint32_t face, CGFloat size) {
 
 - (void)changed {
     if (!_input) return;
-    if (!_area) { _edited(self.text, 0, 0, 0); return; }
+    if (!_area) { [self nameField]; _edited(self.text, 0, 0, 0); return; }
     [_area layoutIfNeeded];
     CGRect caret = [_area caretRectForPosition:_area.selectedTextRange.end];
     _reported = _area.contentSize.height;

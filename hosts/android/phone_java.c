@@ -17,37 +17,15 @@ static PhoneScreen g_screen;
 
 // ---- What is on screen --------------------------------------------------------------------------
 
-static A11yNode *g_nodes;
-static uint8_t *g_text;
-static size_t g_node_count, g_text_length, g_node_capacity, g_text_capacity;
 static bool g_watched; // An accessibility service is on.
 
-/// Grows `*buffer` to hold `size` bytes. False when out of memory.
-static bool reserve(void **buffer, size_t *capacity, size_t size) {
-    if (size <= *capacity) return true;
-    void *grown = realloc(*buffer, size * 2u);
-    if (grown == NULL) return false;
-    *buffer = grown;
-    *capacity = size * 2u;
-    return true;
-}
-
-/// Called after every frame with the visible elements. The pinned host ignores them.
+/// Called after every frame that changed something. What is on the screen is only looked at when a service asks:
+/// see elements in app_host.c.
 uint64_t blood_ui_a11y_update(
     uint64_t host, const A11yNode *nodes, uint64_t node_count, const uint64_t *removed, uint64_t removed_count,
     const uint8_t *text, uint64_t text_length, uint64_t focus, uint64_t focus_changed) {
-    (void)host; (void)removed; (void)removed_count; (void)focus; (void)focus_changed;
-    size_t node_bytes = (size_t)node_count * sizeof(A11yNode);
-    if (node_count == g_node_count && text_length == g_text_length &&
-        (node_bytes == 0u || memcmp(nodes, g_nodes, node_bytes) == 0) &&
-        (text_length == 0u || memcmp(text, g_text, (size_t)text_length) == 0)) return 1u;
-    if (!reserve((void **)&g_nodes, &g_node_capacity, node_bytes) ||
-        !reserve((void **)&g_text, &g_text_capacity, (size_t)text_length)) return 0u;
-    if (node_bytes > 0u) memcpy(g_nodes, nodes, node_bytes);
-    if (text_length > 0u) memcpy(g_text, text, (size_t)text_length);
-    g_node_count = (size_t)node_count;
-    g_text_length = (size_t)text_length;
-
+    (void)host; (void)nodes; (void)node_count; (void)removed; (void)removed_count;
+    (void)text; (void)text_length; (void)focus; (void)focus_changed;
     ANativeActivity *activity = phone_activity();
     if (!g_watched || activity == NULL || (*activity->env)->PushLocalFrame(activity->env, 16) != JNI_OK) return 1u;
     jni_void(activity->env, activity->clazz, "elementsChanged", "()V");
@@ -79,19 +57,6 @@ static void native_reply(JNIEnv *env, jclass type, jlong call_id, jint state, jb
     size_t length = 0u;
     uint8_t *bytes = jni_copy_bytes(env, packed, &length);
     phone_reply_by_id((uint64_t)call_id, (PhoneState)state, bytes, bytes != NULL ? length : 0u);
-}
-
-/// A u32 count, the elements, then the text their labels and values are offsets into.
-static jbyteArray native_elements(JNIEnv *env, jclass type) {
-    (void)type;
-    uint32_t count = (uint32_t)g_node_count;
-    jsize node_bytes = (jsize)(g_node_count * sizeof(A11yNode));
-    jbyteArray out = (*env)->NewByteArray(env, 4 + node_bytes + (jsize)g_text_length);
-    if (out == NULL) return NULL;
-    (*env)->SetByteArrayRegion(env, out, 0, 4, (const jbyte *)&count);
-    if (node_bytes > 0) (*env)->SetByteArrayRegion(env, out, 4, node_bytes, (const jbyte *)g_nodes);
-    if (g_text_length > 0u) (*env)->SetByteArrayRegion(env, out, 4 + node_bytes, (jsize)g_text_length, (const jbyte *)g_text);
-    return out;
 }
 
 static void native_watch(JNIEnv *env, jclass type, jboolean on) {
@@ -161,7 +126,6 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
         (*env)->NewStringUTF(env, "dev.venule.Native"));
     static const JNINativeMethod k_methods[] = {
         { "reply", "(JI[B)V", (void *)native_reply },
-        { "elements", "()[B", (void *)native_elements },
         { "watch", "(Z)V", (void *)native_watch },
         { "press", "(J)V", (void *)native_press },
         { "scroll", "(FFF)V", (void *)native_scroll },

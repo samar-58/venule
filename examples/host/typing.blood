@@ -55,7 +55,7 @@ pub enum InputKind {
 
 pub fn InputKind.is_secret(kind: InputKind) -> bool { kind is .Password || kind is .NewPassword }
 
-priv fn InputKind.number(kind: InputKind) -> u64 {
+fn InputKind.number(kind: InputKind) -> u64 {
     match kind {
         .Text => 0u64, .Name => 1u64, .Username => 2u64, .Email => 3u64, .Password => 4u64, .NewPassword => 5u64
         .OneTimeCode => 6u64, .Number => 7u64, .Decimal => 8u64, .Phone => 9u64, .Url => 10u64, .Search => 11u64, .Plain => 12u64

@@ -106,7 +106,17 @@ public final class VenuleActivity extends NativeActivity {
 
     /** The elements on screen changed. Called from C while a screen reader or test tool is on. */
     void elementsChanged() { if (accessibility != null) accessibility.changed(); }
-    void announce(String text) { if (accessibility != null) accessibility.announceForAccessibility(text); }
+    public void announce(String text) { if (accessibility != null) accessibility.announceForAccessibility(text); }
+
+    // The other side of these is in app_host.c.
+
+    /** What is on the screen: see pack_elements in examples/host/accessible.blood. */
+    static native byte[] elements();
+    /** Does {@code what} a screen reader's user asked for with an element. */
+    static native void assist(int what, long element);
+
+    /** Called from C when the app starts and when its user comes back to it. */
+    boolean reducedMotion() { return dev.venule.services.Accessible.reducedMotion(this); }
 
     // ---- Light, dark and text size. Called from C. ----
 

@@ -12,8 +12,6 @@ final class Native {
 
     /** Hands a reply to the app. {@code state} is 0 for failed, 1 for done and 2 for more to come. */
     static native void reply(long call, int state, byte[] packed);
-    /** The visible elements: 64 bytes each in ui's A11yNode layout, after a u32 count, then their text. */
-    static native byte[] elements();
     /** Whether to call {@link VenuleActivity#elementsChanged} when they change. */
     static native void watch(boolean on);
     static native void press(long element);

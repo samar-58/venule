@@ -46,6 +46,7 @@ pub fn rows_under<Msg>(
     let ready_from = if first == 0u64 { 0.0 - std.f32.MAX } else { above + first.to_f32() * height }
     let ready_to = if end == count { std.f32.MAX } else { above + end.to_f32() * height }
     note_drawn(mut v, list, ready_from, ready_to)
+    note_rows(mut v, list, first, if above > 0.0 { 2u64 } else { 1u64 }, count)
     // Opened and closed by hand, so that `row` may itself contain rows and columns.
     let scroll = v.open_scroll(key, b)
     if above > 0.0 {

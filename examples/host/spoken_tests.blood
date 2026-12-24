@@ -1,0 +1,247 @@
+namespace venule_spoken_tests
+
+enum Msg {
+    Did { what: str }
+    Name { change: ui.FieldChange }
+    Turned { page: u64 }
+    Louder, Quieter, OpenSheet, Push, Back, Close, Tab { index: u64 }, Wifi { on: bool }
+}
+
+struct Page {
+    done: str = ""
+    volume: u64 = 4u64
+    page: u64 = 0u64
+    wifi: bool = true
+    name: ui.TextField = ui.TextField {}
+    tabs: venule.Tabs = venule.Tabs.new(2u64)
+    stack: venule.Stack<str> = venule.Stack.new<str>("Home")
+    sheet: venule.Sheet<bool> = venule.Sheet.closed<bool>()
+}
+
+impl venule.MobileApp<Msg> for Page {
+    fn save(s: Page) -> Vec<u8> { std.bytes.of_str(s.done) }
+    fn requests(mut _s: Page) -> Vec<venule.Request> { [] }
+    fn receive(_s: Page, event: venule.PhoneEvent) -> Option<Msg> { if event is .Back { .Some(.Back) } else { .None } }
+}
+
+fn did(what: str) -> Msg { .Did { what: what.clone() } }
+fn renamed(move change: ui.FieldChange) -> Msg { .Name { change: move change } }
+fn turned(page: u64) -> Msg { .Turned { page } }
+fn switched(on: bool) -> Msg { .Wifi { on } }
+fn route_title(route: str) -> str { route.clone() }
+fn sheet_title(_open: bool) -> str { "Options" }
+
+fn draw_mail(mut v: ui.View<Msg>) {
+    v.text("from", "Ada", ui.StyleId.none())
+    v.text("about", "Lunch?", ui.StyleId.none())
+}
+
+fn draw_home(s: Page, mut v: ui.View<Msg>) {
+    let plain = ui.StyleId.none()
+    v.text("intro", "Welcome", plain)
+    v.text("section", "Sound", plain)
+    venule.spoken(mut v, venule.Spoken { role: .Some(.Heading) })
+    v.image("silent", ui.Size { w: 20.0, h: 20.0 }, ui.ImageId { raw: 1u32 })
+    v.image("photo", ui.Size { w: 20.0, h: 20.0 }, ui.ImageId { raw: 1u32 })
+    venule.spoken(mut v, venule.Spoken { label: "Two dogs", role: .Some(.Image) })
+    v.text("ornament", "~~~", plain)
+    v.decorative()
+    v.toggle("wifi", "Wi-Fi", s.wifi, switched)
+    v.describe_switch(s.wifi)
+    v.button("off", "Send", did("send"))
+    v.describe(ui.DISABLED, "")
+    v.text("volume", "Volume", plain)
+    venule.spoken(mut v, venule.Spoken { value: "${s.volume} of 10" })
+    venule.on_adjust(mut v, .Louder, .Quieter)
+    v.button("more", "More", .OpenSheet)
+    venule.spoken(mut v, venule.Spoken { expanded: .Some(false), hint: "Shows the options" })
+    v.row("card", ui.Box { h: .Fixed(24.0) }) { mut v =>
+        v.on_click(did("card"))
+        v.text("title", "Balance", plain)
+        v.text("amount", "12 euros", plain)
+    }
+    v.row("grouped", ui.Box { h: .Fixed(24.0) }, draw_mail)
+    venule.spoken(mut v, venule.Spoken {})
+    v.button("held", "Photo", did("photo"))
+    venule.on_long_press(mut v, did("menu"))
+    venule.spoken(mut v, venule.Spoken { long_press: "Show the menu" })
+    venule.spoken_action(mut v, "Share", did("share"))
+    venule.swipe_row(mut v, "mail", ui.Box { w: .Fill, h: .Fixed(50.0) }, 88.0,
+        |mut v| { v.button("delete", "Delete", did("delete")) }, draw_mail)
+    venule.text_field(mut v, "name", "Your name", s.name, .Name, ui.FieldSpec {}, renamed)
+    v.button("push", "Details", .Push)
+}
+
+fn draw_details(s: Page, mut v: ui.View<Msg>) {
+    venule.pages(mut v, "intro", ui.Box { w: .Fill, h: .Fixed(40.0) }, 3u64, s.page, |mut v, i| { v.text("page", "Page $i", ui.StyleId.none()) }, turned)
+    venule.columns(mut v, "photos", ui.Box { w: .Fill, h: .Fixed(40.0) }, 20u64, 100.0, |mut v, i| { v.text("photo", "Photo $i", ui.StyleId.none()) })
+    venule.rows(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, 100u64, 50.0, |mut v, i| { v.text("song", "Song $i", ui.StyleId.none()) })
+}
+
+fn draw_options(mut v: ui.View<Msg>) { v.button("rename", "Rename", did("rename")) }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let items: [venule.TabItem; 2] = [venule.TabItem { icon: "house", label: "Feed" }, venule.TabItem { icon: "gear", label: "Settings" }]
+        v.stack("root", ui.Box.fill()) { mut v =>
+            venule.tab_scaffold(mut v, "tabs", s.tabs, items, .Dark, { i => Msg.Tab { index: i } }) { mut v, _tab =>
+                venule.nav_stack(mut v, "stack", s.stack, .Back, .Dark, route_title) { mut v, route =>
+                    if route == "Home" { draw_home(s, mut v) } else { draw_details(s, mut v) }
+                }
+            }
+            venule.nav_sheet(mut v, "sheet", s.sheet, .Close, .Dark, sheet_title) { mut v, _open => draw_options(mut v) }
+        }
+    }
+
+    fn on(mut s: Page, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Did { what } => { s.done = what.clone() }
+            .Name { change } => { let _ = s.name.apply_change(change) }
+            .Turned { page } => { s.page = page }
+            .Louder => { s.volume += 1u64 }
+            .Quieter => { s.volume -= 1u64 }
+            .OpenSheet => s.sheet.open(true)
+            .Push => s.stack.push("Details")
+            .Back => { let _ = venule.nav_back(mut s.stack, mut s.sheet) }
+            .Close => { let _ = s.sheet.close() }
+            .Tab { index } => { let _ = s.tabs.select(index) }
+            .Wifi { on } => { s.wifi = on }
+        }
+    }
+}
+
+fn opened() -> venule.TestPhone<Page, Msg> { venule.TestPhone.start<Page, Msg>(Page {}, 390.0, 844.0) }
+
+test "everything is read in the order it is on the screen, with its role and state" {
+    let phone = opened()
+    let said = phone.reads()
+    assert said == [
+        "Home, heading", "Welcome", "Sound, heading", "Two dogs, image", "Wi-Fi, switch, on", "Send, button, disabled"
+        "Volume, adjustable, 4 of 10", "More, button, collapsed, Shows the options", "Balance, 12 euros, button", "Ada, Lunch?"
+        "Photo, button", "Ada", "Lunch?", "Your name, text field", "Details, button"
+        "Feed, tab, selected, 1 of 2", "Settings, tab, 2 of 2"
+    ]
+}
+
+test "gestures are offered as actions" {
+    let phone = opened()
+    let .Some(photo) = phone.element("Photo") else { assert false }
+    assert photo.actions.len() == 2u64
+    assert photo.actions[0].name == "Show the menu"
+    assert photo.actions[0].held
+    assert phone.assist("Photo", "Show the menu")
+    assert phone.app.done == "menu"
+    assert phone.assist("Photo", "Share")
+    assert phone.app.done == "share"
+    // What is behind a row belongs to the row, and can't be reached by itself.
+    assert phone.says("Delete") == ""
+    assert phone.assist("Lunch?", "Delete")
+    assert phone.app.done == "delete"
+    assert phone.assist("Volume", "increase")
+    assert phone.says("Volume") == "Volume, adjustable, 5 of 10"
+    assert phone.assist("Balance, 12 euros", "press")
+    assert phone.app.done == "card"
+    assert phone.assist("Wi-Fi", "press")
+    assert phone.says("Wi-Fi") == "Wi-Fi, switch, off"
+    assert !phone.assist("Send", "press")
+    assert phone.assist("Your name", "press")
+    assert !venule.typing_field(phone.scene).is_none()
+}
+
+test "only a sheet can be reached while it is open" {
+    let phone = opened()
+    assert phone.assist("More", "press")
+    let said = phone.reads()
+    assert said == ["sheet", "Options, heading", "Close, button", "Rename, button"]
+    assert phone.assist("Close", "press")
+    assert phone.says("Welcome") == "Welcome"
+}
+
+test "a screen reader goes on through lists and pages" {
+    let phone = opened()
+    assert phone.assist("Details", "press")
+    assert phone.says("Song 0") == "Song 0, 1 of 100"
+    assert phone.says("Photo 1") == "Photo 1, 2 of 20"
+    let .Some(first) = phone.element("Page 0") else { assert false }
+    assert phone.says("Page 1") == ""
+    for e in venule.elements(phone.scene) {
+        if e.id != first.list { continue }
+        assert e.says() == "pages, 1 of 3"
+        assert e.forward
+        assert !e.back
+    }
+
+    // What is just out of sight is there already, and going to it brings it into view.
+    let last = 0u64
+    for i in 0u64..100u64 { if phone.element("Song $i") is .Some(e) && e.seen { last = i } }
+    let next = "Song ${last + 1u64}"
+    let .Some(below) = phone.element(next) else { assert false }
+    assert !below.seen
+    let _ = venule.do_assist(mut phone.scene, mut phone.app, mut venule.Touch.new(), venule.ASK_REVEAL, ui.Id { bits: below.id })
+    phone.settle()
+    let .Some(shown) = phone.element(next) else { assert false }
+    assert shown.seen
+    assert std.f32.abs(shown.at.h - below.at.h) < 0.01
+}
+
+test "the wire format holds every element" {
+    let phone = opened()
+    let packed = venule.pack_elements(phone.scene)
+    let count = venule.elements(phone.scene).len()
+    assert packed[0].to_u64() == count
+    assert packed.len() > count * 60u64
+}
+
+test "an app can say something aloud, and learn what is switched on" {
+    let phone = venule.Phone.new()
+    let _ = phone.announce("3 items deleted")
+    let watching = phone.watch_assistance()
+    let queued = phone.take()
+    assert queued[0].service == "accessible.announce"
+    assert queued[0].args == ["3 items deleted"]
+    assert queued[1].service == "accessible.watch"
+    let reply = venule.Reply { id: watching, ok: true, values: ["true", "false", "true"], body: [], more: true }
+    assert venule.assistance_reply(reply) == .Ok(venule.Assistance { screen_reader: true, reduced_motion: false, bold_text: true })
+    assert venule.assistance_reply(venule.Reply { id: 1u32, ok: true, values: ["yes"], body: [] }) is .Err(_)
+    assert venule.assistance_reply(venule.Reply { id: 1u32, ok: false, values: ["cancelled"], body: [] }) == .Err("cancelled")
+}
+
+/// Stands in for the phone, which gets the elements in the middle of the event that asks for them.
+layer Listener(move answers: Shared<Atomic<u64>>): venule.Requests {
+    fn start(_handle: u64, request: venule.Request) {
+        if request.service != "accessible.elements" { return }
+        assert request.id == 0u32
+        assert request.body.len() > 500u64
+        answers.with { count => { let _ = count.fetch_add(1u64, .SeqCst) } }
+    }
+}
+
+fn id_of(all: Vec<venule.Element>, label: str) -> u64 {
+    for e in all { if e.label == label { return e.id } }
+    0u64
+}
+
+test "the host sends the elements only when it is asked to, and does what is asked" {
+    let answers = Shared.new_atomic<u64>(0u64)
+    provide { ui.WindowHost, Listener(answers.share()) } {
+        let none: Vec<u8> = []
+        let handle = venule.open_app<Page, Msg>(Page {})
+        let resize = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 390 * 16, b: 844 * 16, t_ns: 1u64 }
+        let _ = venule.step_app<Page, Msg>(handle, resize, true, none.view_of())
+        assert answers.with({ count => count.load(.SeqCst) }) == 0u64
+        let ask = ui.engine.HostEvent { kind: venule.EV_ASSIST, mods: venule.ASK_ELEMENTS, a: 0, b: 0, t_ns: 2u64 }
+        let before = venule.step_app<Page, Msg>(handle, ask, true, none.view_of())
+        assert answers.with({ count => count.load(.SeqCst) }) == 1u64
+        assert (before & venule.REQ_HANDLES_BACK) != 0u32 // Asking changes nothing else.
+
+        let card = std.hot.try_with_box_mut<venule.Running<Page, Msg>, u64>(handle, { r => id_of(venule.elements(r.surface.window), "Balance, 12 euros") }) ?? 0u64
+        let press = ui.engine.HostEvent {
+            kind: venule.EV_ASSIST, mods: venule.ASK_PRESS, t_ns: 3u64
+            a: (card & 0xFFFFFFFFu64).to_u32().to_i32(), b: (card >> 32u64).to_u32().to_i32()
+        }
+        let _ = venule.step_app<Page, Msg>(handle, press, true, none.view_of())
+        assert venule.save_app<Page, Msg>(handle, mut none.slice_mut(0u64, 0u64)) == 4u64 // "card"
+        assert venule.close_app<Page, Msg>(handle)
+    }
+    Shared.release_atomic(move answers)
+}
