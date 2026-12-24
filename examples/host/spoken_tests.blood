@@ -42,6 +42,7 @@ fn draw_home(s: Page, mut v: ui.View<Msg>) {
     v.text("section", "Sound", plain)
     venule.spoken(mut v, venule.Spoken { role: .Some(.Heading) })
     v.image("silent", ui.Size { w: 20.0, h: 20.0 }, ui.ImageId { raw: 1u32 })
+    v.system_symbol("icon", "chevron.left", 20.0, 18.0, ui.FACE_SEMIBOLD, ui.IconTint.Color { color: ui.Color.srgb(0u8, 0u8, 0u8, 1.0) })
     v.image("photo", ui.Size { w: 20.0, h: 20.0 }, ui.ImageId { raw: 1u32 })
     venule.spoken(mut v, venule.Spoken { label: "Two dogs", role: .Some(.Image) })
     v.text("ornament", "~~~", plain)

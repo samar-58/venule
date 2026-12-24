@@ -516,7 +516,8 @@ pub fn elements<Msg>(w: ui.Scene<Msg>) -> Vec<Element> {
             }
         }
         let grouped = holds && !moves && !mark.sheet && told
-        let single = d.text_len[i] > 0u32 || mark.label is .Some(_) || clickable || !say.label.is_empty()
+        // An icon's text is the name of its picture, such as "chevron.left", which tells nobody anything.
+        let single = (d.text_len[i] > 0u32 && !(kind is .Icon)) || mark.label is .Some(_) || clickable || !say.label.is_empty()
         if !(if holds { moves || mark.sheet || clickable || grouped } else { single && !(kind is .Text && !clickable && i < absorbed) }) {
             // Not an element itself, so what is left on it is for all that is in it.
             let left: Vec<Action> = []
