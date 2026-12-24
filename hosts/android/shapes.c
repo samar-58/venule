@@ -57,6 +57,10 @@ uint32_t venule_set_image(uint32_t image, const uint8_t *rgba, size_t length, ui
     return image;
 }
 
+void venule_free_images(void) {
+    for (uint32_t image = 1u; image <= MAX_PICTURES; image += 1u) (void)venule_set_image(image, NULL, 0u, 0u, 0u);
+}
+
 /// Answers WindowHost.image, which `ui` code can call directly.
 __attribute__((visibility("default")))
 uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t length, uint64_t width, uint64_t height) {

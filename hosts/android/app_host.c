@@ -41,6 +41,7 @@
 #include "bench_trace.h"
 #include "phone.h"
 #include "phone_jni.h"
+#include "shapes.h"
 #include "vulkan_android.h"
 
 #define VENULE_BENCH_PROPERTY "debug.venule.bench"
@@ -883,6 +884,7 @@ static void on_window_focus_changed(ANativeActivity *activity, int focused) {
 static void end_app(void) {
     phone_close(g_handle);
     stop_typing();
+    venule_free_images(); // Only the app knew their ids.
     g_handle = 0u; // Answers still to come must not reach the next app, which numbers its requests from 1 again.
 }
 
