@@ -32,6 +32,8 @@ export interface Feature {
   readonly services: RegExp;
   /** Calls that only need it with some arguments. */
   readonly calls?: RegExp;
+  /** The app has to name this too for `calls` to count, where another module has a call like it. */
+  readonly type?: RegExp;
   readonly android?: {
     /** What the app asks its user for. One of them is enough. The app declares these itself. */
     readonly asks?: readonly string[];
@@ -61,8 +63,11 @@ export interface Setting {
   readonly write: string;
 }
 
-/** `s.sign_in.start(mut s.phone, provider)`: it is SignIn that asks the phone, not the app. */
-const SIGN_IN = /\.start\s*\(\s*mut\s+[\w.]*phone\s*,/;
+/**
+ * `s.sign_in.start(mut s.phone, provider)`: it is SignIn that asks the phone, not the app. Languages are started in the
+ * same way, with the name of one.
+ */
+const SIGN_IN = /\.start\s*\(\s*mut\s+[\w.]*phone\s*,\s*(?!\s|")/;
 
 const asked = (name: string) => new RegExp(String.raw`permissions?[._](?:status|request)\W[^)]*(?:\.${name}\b|"${name.toLowerCase()}")`);
 
@@ -114,7 +119,7 @@ export const FEATURES = {
   haptics: { name: "haptics", services: /^device\.haptic$/, android: { permissions: ["VIBRATE"] } },
 
   sign_in: {
-    name: "sign-in", services: /^sign_in\.web$/, calls: SIGN_IN,
+    name: "sign-in", services: /^sign_in\.web$/, calls: SIGN_IN, type: /\bvenule\.SignIn\b/,
     android: { setting: { name: "redirects", write: 'redirects = ["com.yourname.app.signin:/provider"] under [app.sign_in], with the address the provider sends people back to' } },
   },
   apple_sign_in: {
@@ -232,9 +237,9 @@ export async function usedFeatures(root: string, manifest: MobileManifest): Prom
       for (const name of methods.get(match[1]!) ?? []) add(name, match.index);
     }
     for (const name of featuresOf(source)) {
-      const { services, calls } = feature(name);
+      const { services, calls, type } = feature(name);
       for (const match of source.matchAll(/\bsend\s*\(\s*"([a-z_]+\.[a-z_]+)"/g)) if (services.test(match[1]!)) add(name, match.index);
-      const call = calls?.exec(source);
+      const call = type === undefined || sources.some((file) => type.test(file.source)) ? calls?.exec(source) : null;
       if (call) add(name, call.index);
     }
     for (const [name, index] of found) {

@@ -279,13 +279,21 @@ describe("signing in", () => {
   const SIGN_IN = '\n[app.sign_in]\nredirects = ["com.sample.shop.signin:/google", "com.sample.shop.signin:/okta", "https://sample.org/signin"]\napple = true';
 
   test("is noticed by how an app starts it", async () => {
-    await code("fn a(mut s: App) {\n    let _ = s.sign_in.start(mut s.phone, provider())\n    let _ = s.sign_in.start_apple(mut s.phone, true)\n    s.phone.http_get(url)\n    s.game.start(mut s.board)\n}");
+    await code("fn a(mut s: App) {\n    let _ = s.sign_in.start(mut s.phone, provider())\n    let _ = s.sign_in.start_apple(mut s.phone, true)\n    s.phone.http_get(url)\n    s.game.start(mut s.board)\n}\npub struct App { sign_in: venule.SignIn = venule.SignIn.new() }");
     const settings = await manifest(NONE);
     expect((await usedFeatures(app, settings)).map((use) => use.feature).sort()).toEqual(["apple_sign_in", "internet", "sign_in"]);
     expect(await usedFeatures(app, settings)).toContainEqual({ feature: "internet", at: "examples/shop/main.blood:2" });
     expect(await undeclaredFeatures(app, settings, "android")).toEqual([expect.stringContaining('main.blood:2 uses sign-in. Declare it in venule.toml: redirects = ["')]);
     expect(await undeclaredFeatures(app, settings, "ios")).toEqual(["examples/shop/main.blood:3 uses Sign in with Apple. Declare it in venule.toml: apple = true under [app.sign_in]."]);
     expect(await undeclaredFeatures(app, await manifest({ ...NONE, app: SIGN_IN }))).toEqual([]);
+  });
+
+  test("isn't mistaken for starting something else in the same way", async () => {
+    const settings = await manifest(NONE);
+    await code('fn a(mut s: App) { s.languages.start(mut s.phone, "en"); s.languages.start(mut s.phone, MAIN) }');
+    expect(await undeclaredFeatures(app, settings)).toEqual([]);
+    await code('pub struct App { sign_in: venule.SignIn }\nfn a(mut s: App) { s.languages.start(mut s.phone,\n        "en") }');
+    expect(await undeclaredFeatures(app, settings)).toEqual([]);
   });
 
   test("gives Android one activity for every address, and the iPhone its entitlement", async () => {
