@@ -79,8 +79,6 @@ pub fn TestPhone.set_text_size<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone +
 
 /// Collects new requests and draws until nothing is pending.
 pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
-    let queued: Vec<Request> = MobileApp.requests(mut t.app)
-    t.requests.append_move(move queued)
     // After a message `ui` has drawn the app by itself, at the usual size.
     if allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) != 1.0 { t.scene.invalidate() }
     let moved: Vec<Scrolled> = []
@@ -88,8 +86,12 @@ pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.St
         t.touch.place(mut t.scene)
         t.draw()
         t.touch.follow(mut t.scene, mut moved)
-        if !t.scene.wants_frame_now() { return }
+        let found: Vec<Msg> = MobileApp.drawn(mut t.app, mut t.scene)
+        for msg in found { ui.dispatch(mut t.scene, mut t.app, msg) }
+        if found.is_empty() && !t.scene.wants_frame_now() { break }
     }
+    let queued: Vec<Request> = MobileApp.requests(mut t.app)
+    t.requests.append_move(move queued)
 }
 
 /// Lets `ms` milliseconds pass, advancing both wall-clock time and `Effect.After` timers.
@@ -221,10 +223,16 @@ pub fn TestPhone.press<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Sto
 
 /// Delivers an event as the hosts do. Returns whether the app used it.
 pub fn TestPhone.event<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, event: PhoneEvent) -> bool {
-    let .Some(msg) = MobileApp.receive(t.app, event) else { return false }
-    ui.dispatch(mut t.scene, mut t.app, msg)
-    t.settle()
-    true
+    let noticed: Noticed<Msg> = MobileApp.notice(mut t.app, event)
+    for msg in noticed.messages { ui.dispatch(mut t.scene, mut t.app, msg) }
+    if noticed.again { t.scene.invalidate() }
+    let used = noticed.again || !noticed.messages.is_empty()
+    if noticed.messages.is_empty() && MobileApp.receive(t.app, event) is .Some(msg) {
+        ui.dispatch(mut t.scene, mut t.app, msg)
+        used = true
+    }
+    if used { t.settle() }
+    used
 }
 
 /// Answers a request. Returns whether the app used the reply.

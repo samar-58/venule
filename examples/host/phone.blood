@@ -153,6 +153,19 @@ pub trait MobileApp<Msg> {
     /// How many times larger text may get when the phone's owner asks for larger text. 1.0 keeps it as drawn,
     /// and 0.0 sets no limit. See accessible.blood.
     fn largest_text(_s: Self) -> f32 { 0.0 }
+    /// Whether the app would handle `Back` now.
+    fn goes_back(s: Self) -> bool { MobileApp.receive(s, .Back) is .Some(_) }
+    /// For a layer that draws an app of its own, such as simple.blood. It sees each event first, and may
+    /// change itself. `receive` is only asked about events it had no message for.
+    fn notice(mut _s: Self, _event: PhoneEvent) -> Noticed<Msg> { Noticed<Msg> {} }
+    /// For the same layers, after each frame. It can read what was drawn, and returns messages to handle at once.
+    fn drawn(mut _s: Self, mut _w: ui.Scene<Msg>) -> Vec<Msg> { [] }
+}
+
+pub struct Noticed<Msg> {
+    pub messages: Vec<Msg> = []
+    /// Something changed without a message, so draw again.
+    pub again: bool = false
 }
 
 // ---- Wire format ----------------------------------------------------------------------------------

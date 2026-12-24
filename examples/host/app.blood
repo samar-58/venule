@@ -122,8 +122,8 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     if r.clock_anchor is .Some(anchor) { MobileApp.clock(mut r.root.app, anchor.now_ms(ev.t_ns)) }
     r.surface.window.prefer(if reduce_motion { .Reduced } else { .Full })
     deliver(mut r, ev, text)
-    let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
     if ev.kind == EV_REPLY && ev.mods == REPLY_MORE_FOLLOW {
+        let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
         std.hot.box_put<Running<A, Msg>>(handle, move r)
         for request in requests { Requests.start(handle, request) }
         return 0u32
@@ -143,11 +143,18 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     }
     r.touch.place(mut r.surface.window)
     r.surface.frame(r.root, handle)
+    for _again in 0u64..4u64 {
+        let found: Vec<Msg> = MobileApp.drawn(mut r.root.app, mut r.surface.window)
+        if found.is_empty() { break }
+        for msg in found { ui.dispatch(mut r.surface.window, mut r.root, msg) }
+        r.surface.frame(r.root, handle)
+    }
+    let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
     r.touch.follow(mut r.surface.window, mut r.root.slid)
     r.root.typing.reveal(mut r.surface.window, r.touch.scrolling())
     place_typing(handle, r.surface.window, mut r.root.typing, r.root.theme)
     place_embeds(handle, r.surface.window.slab.shown.surfaces.view_of(), mut r.placed)
-    let back = if MobileApp.receive(r.root.app, .Back) is .Some(_) { REQ_HANDLES_BACK } else { 0u32 }
+    let back = if MobileApp.goes_back(r.root.app) { REQ_HANDLES_BACK } else { 0u32 }
     let bits = r.surface.requests(if r.root.typing.field.is_none() { 0u32 } else { 1u32 }, r.root.changed) | back
         | (if r.root.theme is .Light { REQ_LIGHT } else { 0u32 })
         | (if r.touch.moving(r.surface.window.now_ns) { REQ_WANTS_FRAME } else { 0u32 })
@@ -195,13 +202,15 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         }
     }
     if event is .Appearance { text_scale, .. } { r.text_wanted = text_scale }
-    if MobileApp.receive(r.root.app, event) is .Some(msg) {
-        if event is .Appearance { dark, .. } {
-            r.root.theme = if dark { .Dark } else { .Light }
-            r.surface.shell.core.theme = r.root.theme
-        }
-        ui.dispatch(mut r.surface.window, mut r.root, msg)
+    let noticed: Noticed<Msg> = MobileApp.notice(mut r.root.app, event)
+    for msg in noticed.messages { ui.dispatch(mut r.surface.window, mut r.root, msg) }
+    if noticed.again { r.surface.window.invalidate() }
+    let answer: Option<Msg> = if noticed.messages.is_empty() { MobileApp.receive(r.root.app, event) } else { .None }
+    if event is .Appearance { dark, .. } && (noticed.again || answer is .Some(_)) {
+        r.root.theme = if dark { .Dark } else { .Light }
+        r.surface.shell.core.theme = r.root.theme
     }
+    if answer is .Some(msg) { ui.dispatch(mut r.surface.window, mut r.root, msg) }
 }
 
 priv fn send_gesture<A: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut r: Running<A, Msg>) {
