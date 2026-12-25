@@ -19,3 +19,15 @@ Adds the app's own fonts as faces 16 to 31. Applied to the pinned ui package whe
  
  // Widths that Android measured before. Every presented frame measures each visible line again, and
  // each of those is a call into Java. A full slot is replaced.
+@@ -376,8 +378,9 @@
+ 
+     for (uint32_t i = 0u; i < BLOOD_TEXT_FACE_SLOTS; ++i) {
+         jobject base = (i == 4u || i == 6u) ? mono : sans;
+-        jobject tf = (*env)->CallStaticObjectMethod(
+-            env, t->cls_typeface, t->tf_create_weight, base, k_face_weights[i], (jint)JNI_FALSE);
++        jobject tf = i >= 16u ? venule_font(env, i) : NULL;
++        if (tf == NULL) tf = (*env)->CallStaticObjectMethod(
++            env, t->cls_typeface, t->tf_create_weight, base, i < 7u ? k_face_weights[i] : 400, (jint)JNI_FALSE);
+         if (!(t->typefaces[i] = jni_take_global(env, tf))) goto done;
+     }
+     ok = true;

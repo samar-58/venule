@@ -179,6 +179,8 @@ describe("Android host integration", () => {
       expect(staged.stagedSources).toContain("android/host/phone.c");
       expect(staged.stagedSources).toContain("android/host/shapes.c");
       expect(staged.stagedSources).not.toContain("android/host/abi_check.c");
+      // Without the call, an app's own fonts turn into a thin Roboto.
+      expect(await Bun.file(join(stageDir, "android/host/text_android.c")).text()).toContain("? venule_font(env, i) : NULL;");
 
       const stagedManifest = await Bun.file(staged.manifestPath).text();
       expect(stagedManifest).toContain('name: "venule-android"');
