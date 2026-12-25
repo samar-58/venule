@@ -561,11 +561,11 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 // It hears replies and its timers go on for as long as iOS lets the process run, but nothing is drawn: iOS allows
 // no GPU work then. See examples/host/background.blood.
 
-- (BOOL)hidden { return _suspended && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground; }
+- (BOOL)offScreen { return _suspended && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground; }
 
 - (void)leftScreen:(NSNotification *)notification {
     (void)notification;
-    if (!_handle || !self.hidden) return;
+    if (!_handle || !self.offScreen) return;
     NSArray<void (^)(void)> *waiting = [_waiting copy];
     [_waiting removeAllObjects];
     for (void (^tell)(void) in waiting) tell();
@@ -581,7 +581,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     __weak VenuleSurface *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(milliseconds * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
         VenuleSurface *surface = weakSelf;
-        if (surface.turn == turn && surface.hidden) [surface tickHidden];
+        if (surface.turn == turn && surface.offScreen) [surface tickHidden];
     });
 }
 
@@ -615,7 +615,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)restWhenQuiet {
     CFTimeInterval now = CACurrentMediaTime();
     BOOL quiet = now - _lastHeard >= 0.5 && !_saveDue && !PhoneIsBusy(self);
-    if (quiet || !self.hidden || now - _busySince > 25) { [self rest]; return; }
+    if (quiet || !self.offScreen || now - _busySince > 25) { [self rest]; return; }
     __weak VenuleSurface *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         VenuleSurface *surface = weakSelf;
@@ -677,7 +677,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 
 - (void)deliverReply:(uint32_t)request state:(PhoneState)state bytes:(NSData *)bytes {
-    if (self.hidden) {
+    if (self.offScreen) {
         [self send:PhoneReply mods:StepHidden a:(int32_t)request b:(int32_t)state text:bytes];
         [self goOn];
         return;
@@ -712,7 +712,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_failed) return;
     _size = CGSizeZero; // Forces the next layout to send a resize.
     [self setNeedsLayout];
-    if (!self.hidden) return;
+    if (!self.offScreen) return;
     [self tickHidden]; // It asks again for what must go on.
     [self goOn];
 }
@@ -734,7 +734,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)recover {
     if (!_failed) return; // `venule dev` was quicker.
     // Out of sight it gets one more chance. Starting it empty, or asking, can wait for its user.
-    if (self.hidden && _failures > 1) { _recoverLater = YES; return; }
+    if (self.offScreen && _failures > 1) { _recoverLater = YES; return; }
     if (_failures > 2) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:nil message:@"Something went wrong."
             preferredStyle:UIAlertControllerStyleAlert];
@@ -759,7 +759,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 - (uint32_t)setImage:(uint32_t)image rgba:(NSData *)rgba width:(uint32_t)width height:(uint32_t)height {
     // An app opened without a screen loads its pictures too. Only drawing them has to wait.
-    if (!_renderer && (!self.hidden || ![self createRenderer:UIScreen.mainScreen.bounds.size scale:UIScreen.mainScreen.scale])) return 0;
+    if (!_renderer && (!self.offScreen || ![self createRenderer:UIScreen.mainScreen.bounds.size scale:UIScreen.mainScreen.scale])) return 0;
     if (rgba) return ui_metal_upload_image(_renderer, image, rgba.bytes, rgba.length, width, height);
     ui_metal_release_image(_renderer, image);
     return 0;
@@ -798,7 +798,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if ([active objectForKey:key] == self) [active removeObjectForKey:key];
     _inFlight = NO;
     if (blood_last_trap_code()) { [self fail]; return NO; }
-    if (kind == Resize || self.hidden) _fromSaved = NO; // Out of sight, opening and hearing something is all there is.
+    if (kind == Resize || self.offScreen) _fromSaved = NO; // Out of sight, opening and hearing something is all there is.
     if (!drawn) {
         if (requests & Snapshot) [self saveSoon];
         [self wakeIn:requests >> 8];
