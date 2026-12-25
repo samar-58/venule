@@ -131,9 +131,7 @@ pub fn Phone.background_status(mut p: Phone) -> u32 {
 }
 
 /// Schedules (or replaces) a periodic background HTTP fetch and persists its config on disk.
-/// Fails with a plain error if the required Info.plist keys (`UIBackgroundModes: fetch` and
-/// `BGTaskSchedulerPermittedIdentifiers: <bundleId>.venule.refresh`) or Android manifest service
-/// (`dev.venule.services.Background$RefreshJobService` with `BIND_JOB_SERVICE`) are missing.
+/// A build declares what this needs when the app uses it.
 pub fn Phone.schedule_refresh(mut p: Phone, task: RefreshTask) -> u32 {
     let mins: u32 = if task.interval_minutes < MIN_REFRESH_MINUTES { MIN_REFRESH_MINUTES } else { task.interval_minutes }
     let wifi: str = if task.wifi_only { "true" } else { "false" }

@@ -492,3 +492,26 @@ test "malformed replies from the phone end the sign-in" {
     d = at_page()
     assert said(answer(mut d, true, [], "")).starts_with("failed: ")
 }
+
+@derive(std.Json)
+pub struct Door { sign_in: venule.SignIn = venule.SignIn.new(), said: str = "", asked: u32 = 0 }
+pub enum DoorMsg { Enter }
+
+impl venule.App<DoorMsg> for Door {
+    fn on(mut s: Door, move _msg: DoorMsg, mut phone: venule.Cmds<DoorMsg>) { if s.sign_in.start(mut phone.raw, provider()) { s.asked += 1 } }
+    fn reply(mut s: Door, reply: venule.Reply, mut phone: venule.Cmds<DoorMsg>) -> bool {
+        if !s.sign_in.owns(reply) { return false }
+        if s.sign_in.receive(mut phone.raw, reply) is .Some(.Failed { .. }) { s.said = "failed" }
+        true
+    }
+    fn draw(s: Door, mut v: venule.View<DoorMsg>) { v.page { v => v.button("Sign in", .Enter); v.text("asked ${s.asked}"); v.text("said ${s.said}") } }
+}
+
+test "a short app keeps a sign-in in its state, and starts without one" {
+    let phone = venule.try_app<Door, DoorMsg>(Door {})
+    assert phone.tap("Sign in")
+    assert phone.shows("asked 1")
+    phone.restart(Door {})
+    assert phone.shows("asked 1") && phone.tap("Sign in")
+    assert phone.shows("asked 2") // It isn't still busy with what the last one was doing.
+}

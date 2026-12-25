@@ -85,7 +85,7 @@ pub fn Phone.keep_screen_awake(mut p: Phone, enabled: bool) -> u32 {
 }
 
 /// Replies with each link that opens the app, starting with the one that launched it. Say which links
-/// the app opens in ios/Info.plist and hosts/android/AndroidManifest.xml.
+/// the app opens in venule.toml: schemes = ["myapp"] under [app].
 pub fn Phone.watch_links(mut p: Phone) -> u32 { p.send("device.watch_links", [], []) }
 
 /// Decodes a reply from `watch_links`.

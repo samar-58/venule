@@ -291,6 +291,12 @@ test("names and reasons keep their quotes, dollars and ampersands", async () => 
 });
 
 describe("signing in", () => {
+  test("sees a sign-in that is written the short way", async () => {
+    await code("fn a(mut s: State, mut phone: venule.Cmds<Msg>) { let _ = s.sign_in.start(mut phone.raw, provider()) }\npub struct State { sign_in: venule.SignIn = venule.SignIn.new() }");
+    const settings = await manifest(NONE);
+    expect((await usedFeatures(app, settings)).map((use) => use.feature).sort()).toEqual(["internet", "sign_in"]);
+  });
+
   const SIGN_IN = '\n[app.sign_in]\nredirects = ["com.sample.shop.signin:/google", "com.sample.shop.signin:/okta", "https://sample.org/signin"]\napple = true';
 
   test("is noticed by how an app starts it", async () => {

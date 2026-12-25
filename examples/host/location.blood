@@ -64,8 +64,7 @@ pub fn Phone.watch_location(mut p: Phone, meters: u32) -> u32 {
 /// Follows the phone even after the app leaves the screen, displaying the system's visible
 /// background-location indicator (blue indicator on iOS, ongoing notification on Android).
 /// Replies decode with `location_reply`. Stop with `cancel` so the indicator and GPS stop at once.
-/// Fails with a plain error if the required Info.plist mode or Android manifest service/permissions
-/// are missing.
+/// A build declares what this needs when the app uses it.
 pub fn Phone.watch_location_in_background(mut p: Phone, options: BackgroundLocation) -> u32 {
     p.send("location.watch_background", ["${options.meters}", options.title.clone(), options.text.clone()], [])
 }

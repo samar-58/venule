@@ -69,7 +69,7 @@ export interface Setting {
  * `s.sign_in.start(mut s.phone, provider)`: it is SignIn that asks the phone, not the app. Languages are started in the
  * same way, with the name of one.
  */
-const SIGN_IN = /\.start\s*\(\s*mut\s+[\w.]*phone\s*,\s*(?!\s|")/;
+const SIGN_IN = /\.start\s*\(\s*mut\s+[\w.]*phone(?:\.raw)?\s*,\s*(?!\s|")/;
 
 /** `v.picture(.Web(url), ..)`: the framework fetches that picture. */
 const ONLINE = new RegExp(String.raw`${SIGN_IN.source}|\.Web\s*\(`);

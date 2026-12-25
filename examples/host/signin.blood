@@ -1,15 +1,14 @@
 /// Signing in with Apple, Google or any other OAuth 2 / OpenID Connect provider, in the phone's own browser.
 ///
-/// An app keeps a `SignIn` beside its `Phone` and hands it every reply it owns:
+/// An app keeps a `SignIn` in its state, and hands it every answer that is its own in `reply`:
 ///
-///     pub fn App.open(saved: [u8]) -> App {
-///         let app = App {}
-///         let _ = app.sign_in.restore(mut app.phone) // Who was signed in, or a sign-in Android interrupted.
-///         app
-///     }
-///     // in receive:  .Reply { reply } => if s.sign_in.owns(reply) { .Some(.SignIn { reply: reply.clone() }) } else { ... }
-///     // in on:       .Tapped => { let _ = s.sign_in.start(mut s.phone, venule.google("iphone id", "android id")) }
-///     //              .SignIn { reply } => if s.sign_in.receive(mut s.phone, reply) is .Some(event) { match event { ... } }
+///     sign_in: venule.SignIn = venule.SignIn.new()   // in State. It is never saved there: see below.
+///
+///     // in start:  let _ = s.sign_in.restore(mut phone.raw)   // Who was signed in, or a sign-in Android interrupted.
+///     // in on:     .SignIn => { let _ = s.sign_in.start(mut phone.raw, venule.google("iphone id", "android id")) }
+///     // in reply:  if !s.sign_in.owns(reply) { return false }
+///     //            if s.sign_in.receive(mut phone.raw, reply) is .Some(event) { match event { ... } }
+///     //            true
 ///
 /// How it is kept safe (RFC 8252, RFC 7636, RFC 9207):
 /// - The page opens in ASWebAuthenticationSession on iPhone and in a Custom Tab, or else the browser, on Android. The
@@ -29,18 +28,11 @@
 ///   Use the scheme for signing in only, and give each provider its own path.
 /// - `https://example.com/signin`, which no other app can claim. iPhone needs iOS 17.4 and the associated domain
 ///   `webcredentials:example.com`; Android a verified App Link.
-/// Android needs the scheme in AndroidManifest.xml, on an activity of its own, so that `watch_links` never sees the
-/// answer and still gets every other link. Android ignores a path here unless there is a host too:
+/// Android has to know the address, too. In venule.toml:
 ///
-///     <activity android:name="dev.venule.services.SignInActivity" android:exported="true"
-///         android:theme="@android:style/Theme.NoDisplay">
-///         <intent-filter>
-///             <action android:name="android.intent.action.VIEW" />
-///             <category android:name="android.intent.category.DEFAULT" />
-///             <category android:name="android.intent.category.BROWSABLE" />
-///             <data android:scheme="com.example.app.signin" />
-///         </intent-filter>
-///     </activity>
+///     [app.sign_in]
+///     redirects = ["com.example.app.signin:/google"]
+///     apple = true       # for `start_apple`
 ///
 /// Sign in with Apple is `start_apple`, on iPhone only. App Store guideline 4.8: an app whose main account can be made
 /// with a third-party login such as Google must also offer one that asks only for name and email, lets people hide their
@@ -114,7 +106,7 @@ pub struct SignInOption {
 /// https://developers.google.com/identity/protocols/oauth2/native-app
 /// https://developers.googleblog.com/en/improving-user-safety-in-oauth-flows-through-new-oauth-custom-uri-scheme-restrictions/
 ///
-/// The manifest's scheme for Android is that client id reversed: `com.googleusercontent.apps.123-abc`.
+/// The scheme for Android in venule.toml is that client id reversed: `com.googleusercontent.apps.123-abc`.
 /// With an empty id, sign-in fails on that phone and says so.
 pub fn google(iphone_client_id: str, android_client_id: str) -> Provider {
     Provider {
@@ -274,6 +266,23 @@ pub struct SignIn {
 }
 
 pub fn SignIn.new() -> SignIn { SignIn {} }
+
+/// An app's state is an ordinary file, so nothing of a sign-in is written there. `restore` brings it back.
+impl std.Json for SignIn {
+    fn to_json(_s: SignIn, mut out: [u8], mut at: u64) {
+        let nothing: str = ""
+        std.Json.to_json(nothing, mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> SignIn fails { std.json.Bad } {
+        let _: str = std.Json.from_json(bytes, mut at)?
+        SignIn.new()
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> SignIn fails { std.json.Bad } {
+        let _: str = std.Json.from_json_at(bytes, mut at, depth)?
+        SignIn.new()
+    }
+    fn absent() -> SignIn fails { std.json.Bad } { SignIn.new() }
+}
 
 /// Whether it is in the middle of something. `start` and the others then do nothing and return false.
 pub fn SignIn.busy(s: SignIn) -> bool { s.step != .Idle }
