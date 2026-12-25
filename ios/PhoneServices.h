@@ -68,6 +68,23 @@ void PhoneClose(id<PhoneSurface> surface);
 /// Closes what the app left open once its work is done, without waiting. Implemented in PhoneDatabase.m.
 void PhoneDatabaseCloseAll(void);
 
+/// Whether `surface`'s app waits for an answer that comes by itself within seconds, such as one from storage or a
+/// server. What people have to answer, and what is watched, doesn't count. Main thread only.
+BOOL PhoneIsBusy(id<PhoneSurface> surface);
+
+/// For work iOS started or woke the app for: opens the app without a screen unless it is running, and calls `done`
+/// once it has been quiet for a moment and has saved, or has had 25 seconds. If the app is on the screen, `done` is
+/// called at once. Main thread only.
+void PhoneRunHidden(void (^done)(void));
+/// Says how. main.m sets it at launch.
+void PhoneSetHiddenApp(void (^run)(void (^done)(void)));
+
+/// At launch: goes on asking iOS to start the app when it moves, if it was following a run when it ended, but not
+/// for long if the app has lost interest. `PhoneLocationEnd` stops that, because someone quit the app.
+/// Implemented in PhoneLocation.m.
+void PhoneLocationPrepare(void);
+void PhoneLocationEnd(void);
+
 /// Tells the app a link opened it. Implemented in PhoneDevice.m.
 void PhoneLinkOpened(NSURL *url);
 

@@ -9,6 +9,8 @@ __attribute__((constructor)) static void refuseLocationService(void) {
     PhoneRefuse(@"location.watch");
     PhoneRefuse(@"location.watch_background");
 }
+void PhoneLocationPrepare(void) {}
+void PhoneLocationEnd(void) {}
 #else
 
 @interface VenuleLocationSession : NSObject <CLLocationManagerDelegate>
@@ -72,9 +74,9 @@ __attribute__((constructor)) static void refuseLocationService(void) {
 
 - (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)locations {
     (void)manager;
-    CLLocation *loc = locations.lastObject;
-    if (!loc) return;
-    [self finishWithLocation:loc];
+    // Several come at once after the app had to wait. Someone following a run wants them all.
+    if (_watching) for (CLLocation *fix in locations) [self finishWithLocation:fix];
+    else if (locations.lastObject) [self finishWithLocation:locations.lastObject];
 }
 
 - (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error {
@@ -96,12 +98,49 @@ __attribute__((constructor)) static void refuseLocationService(void) {
 }
 @end
 
+// ---- Starting the app again during a run ----
+//
+// iOS starts an app it has ended only for services like this one, which notices moves of some 500 meters, and only
+// if the app may use the location "Always". Its fixes are too coarse for a run and are left alone.
+
+static NSString *const kFollowing = @"venule.location.following";
+static CLLocationManager *relauncher;
+
+static void relaunchOnMove(BOOL on) {
+    if (on && !relauncher) {
+        relauncher = [[CLLocationManager alloc] init];
+        if (relauncher.authorizationStatus == kCLAuthorizationStatusAuthorizedAlways) {
+            [relauncher startMonitoringSignificantLocationChanges];
+            [NSUserDefaults.standardUserDefaults setBool:YES forKey:kFollowing];
+        }
+    } else if (!on && relauncher) {
+        [relauncher stopMonitoringSignificantLocationChanges];
+        relauncher = nil;
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:kFollowing];
+    }
+}
+
 static NSMutableSet<VenuleLocationSession *> *activeLocationSessions(void) {
     static NSMutableSet<VenuleLocationSession *> *sessions;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ sessions = [NSMutableSet set]; });
     return sessions;
 }
+
+static BOOL followsInBackground(void) {
+    for (VenuleLocationSession *session in activeLocationSessions()) if (session.background) return YES;
+    return NO;
+}
+
+void PhoneLocationPrepare(void) {
+    if (![NSUserDefaults.standardUserDefaults boolForKey:kFollowing]) return;
+    relaunchOnMove(YES);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (!followsInBackground()) relaunchOnMove(NO);
+    });
+}
+
+void PhoneLocationEnd(void) { relaunchOnMove(NO); }
 
 /// Starts a session, or fails the call and returns nil when location can't be used.
 static VenuleLocationSession *startSession(PhoneCall *call) {
@@ -120,6 +159,7 @@ static VenuleLocationSession *startSession(PhoneCall *call) {
     session.call = call;
     session.onFinish = ^(VenuleLocationSession *done) {
         [activeLocationSessions() removeObject:done];
+        if (done.background && !followsInBackground()) relaunchOnMove(NO);
     };
     [activeLocationSessions() addObject:session];
     __weak VenuleLocationSession *weakSession = session;
@@ -170,6 +210,7 @@ static void handleWatchBackgroundLocation(PhoneCall *call) {
     if (!session) return;
     session.watching = YES;
     session.background = YES;
+    relaunchOnMove(YES);
     session.manager.allowsBackgroundLocationUpdates = YES;
     session.manager.showsBackgroundLocationIndicator = YES;
     session.manager.pausesLocationUpdatesAutomatically = NO;

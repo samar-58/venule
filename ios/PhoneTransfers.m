@@ -403,6 +403,8 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
 
 // ---- Background URLSession transfers ------------------------------------------------------------
 
+/// Set once the app has asked to hear of transfers, which is what it is then started for.
+static NSString *const kWatched = @"venule.transfers.watched";
 static const uint64_t kMaxPersistedUploadResponse = 65536ull;
 
 @interface VenuleBgTransferManager : NSObject <NSURLSessionDownloadDelegate, NSURLSessionDataDelegate>
@@ -730,6 +732,7 @@ static const uint64_t kMaxPersistedUploadResponse = 65536ull;
 }
 
 - (void)bgWatch:(PhoneCall *)call {
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:kWatched];
     [_queue addOperationWithBlock:^{
         [self reconcileMissingTasksThen:^{
             [self->_watchers addObject:call];
@@ -1002,7 +1005,9 @@ totalBytesExpectedToSend:(int64_t)totalBytesExpectedToSend {
     (void)session;
     void (^done)(void) = _systemCompletion;
     _systemCompletion = nil;
-    if (done) dispatch_async(dispatch_get_main_queue(), done);
+    // The app may have been started for this. It is told what has finished when it asks for `bg_watch`.
+    BOOL listens = [NSUserDefaults.standardUserDefaults boolForKey:kWatched];
+    if (done) dispatch_async(dispatch_get_main_queue(), listens ? ^{ PhoneRunHidden(done); } : done);
 }
 @end
 

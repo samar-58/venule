@@ -2,6 +2,19 @@
 #import "VenuleViewController.h"
 #import "PhoneServices.h"
 
+/// There is one app, however often iOS takes its window away in the background and makes a new one, and whether
+/// or not it started with one. Its sound, location and sockets go on meanwhile, and belong to it.
+static VenuleViewController *theApp(void) {
+    static VenuleViewController *controller;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
+            inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];
+        controller = [[VenuleViewController alloc] initWithSnapshotURL:[support URLByAppendingPathComponent:@"venule-state"]];
+    });
+    return controller;
+}
+
 /// The app's one window.
 @interface VenuleScene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic) UIWindow *window;
@@ -11,15 +24,7 @@
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     (void)session;
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
-    // There is one app, however often iOS takes its window away in the background and makes a new one. Its sound,
-    // location and sockets go on meanwhile, and belong to it.
-    static VenuleViewController *controller;
-    if (!controller) {
-        NSURL *support = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
-            inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:nil];
-        controller = [[VenuleViewController alloc] initWithSnapshotURL:[support URLByAppendingPathComponent:@"venule-state"]];
-    }
-    self.window.rootViewController = controller;
+    self.window.rootViewController = theApp();
     [self.window makeKeyAndVisible];
     // The link that opened the app comes here, and later ones to the methods below.
     [self scene:scene openURLContexts:options.URLContexts];
@@ -47,10 +52,17 @@
 @implementation VenuleAppDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     (void)application;
-    (void)options;
+    PhoneSetHiddenApp(^(void (^done)(void)) { [theApp() runHidden:done]; });
     PhoneNotificationsPrepare();
     PhoneBackgroundPrepare();
+    PhoneLocationPrepare();
+    if (options[UIApplicationLaunchOptionsLocationKey]) PhoneRunHidden(^{});
     return YES;
+}
+/// Someone swiped the app away while it was running in the background. iOS says nothing when it ends one by itself.
+- (void)applicationWillTerminate:(UIApplication *)application {
+    (void)application;
+    PhoneLocationEnd();
 }
 - (UISceneConfiguration *)application:(UIApplication *)application
     configurationForConnectingSceneSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {

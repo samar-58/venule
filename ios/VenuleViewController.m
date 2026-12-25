@@ -20,6 +20,7 @@ enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 // Venule's own events, numbered as in examples/host/app.blood.
 enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
+enum { StepHidden = 1 << 30 }; // In the mods of any event: hear it, but draw nothing.
 enum { WantsFrame = 1, Snapshot = 4, HandlesBack = 8, Light = 16 };
 // What a screen reader can ask for, and what it is told: see examples/host/accessible.blood.
 enum { AskElements, AskPress, AskReveal, AskForward, AskBack, AskMore, AskLess, AskAction = 16 };
@@ -107,7 +108,13 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) PhoneTyping *typing;
 @property(nonatomic) BOOL handlesBack, newApp;
 @property(nonatomic) BOOL light; // The app is drawn in light mode.
-@property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies and typed text that arrived while paused.
+@property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies that arrived while paused.
+@property(nonatomic, copy) void (^typedLate)(void); // The last text that did.
+@property(nonatomic) NSMutableArray<void (^)(void)> *resting; // To call when the app has nothing left to do while hidden.
+@property(nonatomic) UIBackgroundTaskIdentifier unfinished; // What keeps iOS from stopping it until then.
+@property(nonatomic) CFTimeInterval lastHeard, busySince;
+@property(nonatomic) NSUInteger turn; // Counts hidden steps. Each says anew when to wake the app.
+@property(nonatomic) BOOL recoverLater;
 @property(nonatomic) BOOL wasSuspended;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic, weak) UITouch *secondFinger; // For making pictures larger.
@@ -448,6 +455,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     }];
     _typing.dragged = ^(UIGestureRecognizerState state, CGPoint at) { [weakSelf dragged:state at:at]; };
     _waiting = [NSMutableArray array];
+    _resting = [NSMutableArray array];
+    _unfinished = UIBackgroundTaskInvalid;
     _left = [NSMutableDictionary dictionary];
     _stale = YES;
     self.multipleTouchEnabled = YES;
@@ -455,6 +464,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
     [nc addObserver:self selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(leftScreen:) name:UIApplicationDidEnterBackgroundNotification object:nil];
     return self;
 }
 
@@ -466,7 +476,9 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
     _link.paused = YES;
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    [self resume:nil];
+    // iOS may give the app a window in the background, where it must not draw. It becomes active later.
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) _suspended = _wasSuspended = YES;
+    else [self resume:nil];
 }
 
 - (void)dealloc {
@@ -496,6 +508,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _suspended = NO;
     _size = CGSizeZero;
     [self traceRecordResume];
+    if (_recoverLater) {
+        _recoverLater = NO;
+        [self recover];
+    }
     [self setNeedsLayout];
 }
 
@@ -507,28 +523,114 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_handle && _renderer && CGSizeEqualToSize(_size, size) && _scale == scale) return;
     _finger = _secondFinger = nil;
     if (!_handle) {
-        NSData *data = [NSData dataWithContentsOfURL:_snapshotURL];
-        _fromSaved = data.length > 0;
-        _handle = blood_ios_open(data.bytes, data.length);
-        if (!_handle || blood_last_trap_code()) { [self fail]; return; }
-        _newApp = YES;
+        [self openWith:[NSData dataWithContentsOfURL:_snapshotURL]];
+        if (_failed) return;
     }
     if (!_renderer) {
-        _renderer = ui_metal_create((__bridge void *)self.layer, size.width, size.height, scale, false);
-        if (!_renderer) { NSLog(@"Cannot initialize Metal"); return; }
-        [self registerFonts];
+        if (![self createRenderer:size scale:scale]) return;
     } else {
         ui_metal_resize(_renderer, size.width, size.height, scale);
     }
     _size = size;
     _scale = scale;
     // The phone may have switched between light and dark while the app was paused and couldn't be told.
-    if (_newApp || _wasSuspended) [self sendAppearance];
+    if (_newApp || _wasSuspended) [self sendAppearance:StepHidden]; // The resize draws it all, once.
     _newApp = NO;
+    if (_wasSuspended) [self send:PhoneForeground mods:StepHidden a:0 b:0 text:nil];
     [self send:Resize mods:0 a:fixed(size.width) b:fixed(size.height) text:nil];
-    if (_wasSuspended) [self send:PhoneForeground mods:0 a:0 b:0 text:nil];
     _wasSuspended = NO;
     [self deliverWaiting];
+}
+
+- (void)openWith:(NSData *)saved {
+    _fromSaved = saved.length > 0;
+    _handle = blood_ios_open(saved.bytes, saved.length);
+    if (!_handle || blood_last_trap_code()) { [self fail]; return; }
+    _newApp = YES;
+}
+
+- (BOOL)createRenderer:(CGSize)size scale:(CGFloat)scale {
+    _renderer = ui_metal_create((__bridge void *)self.layer, size.width, size.height, scale, false);
+    if (!_renderer) { NSLog(@"Cannot initialize Metal"); return NO; }
+    [self registerFonts];
+    return YES;
+}
+
+// ---- While the app isn't on the screen ----
+//
+// It hears replies and its timers go on for as long as iOS lets the process run, but nothing is drawn: iOS allows
+// no GPU work then. See examples/host/background.blood.
+
+- (BOOL)hidden { return _suspended && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground; }
+
+- (void)leftScreen:(NSNotification *)notification {
+    (void)notification;
+    if (!_handle || !self.hidden) return;
+    NSArray<void (^)(void)> *waiting = [_waiting copy];
+    [_waiting removeAllObjects];
+    for (void (^tell)(void) in waiting) tell();
+    [self tickHidden];
+    [self goOn];
+}
+
+- (void)tickHidden { [self send:Tick mods:StepHidden a:0 b:0 text:nil]; }
+
+- (void)wakeIn:(uint32_t)milliseconds {
+    NSUInteger turn = ++_turn;
+    if (!milliseconds) return;
+    __weak VenuleSurface *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(milliseconds * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        VenuleSurface *surface = weakSelf;
+        if (surface.turn == turn && surface.hidden) [surface tickHidden];
+    });
+}
+
+- (void)runHidden:(void (^)(void))done {
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateBackground || _failed) { done(); return; }
+    if (!_handle) {
+        _suspended = _wasSuspended = YES;
+        NSError *error = nil;
+        NSData *saved = [NSData dataWithContentsOfURL:_snapshotURL options:0 error:&error];
+        // Until the phone is first unlocked after a restart its files can't be read. The app would start empty then,
+        // and save that over them.
+        if (!saved && !([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError)) { done(); return; }
+        [self openWith:saved];
+        if (_failed) { done(); return; }
+        [self tickHidden]; // Starts what it asks for as it opens.
+    }
+    [_resting addObject:[done copy]];
+    [self goOn];
+}
+
+/// Keeps iOS from stopping the app until it has been quiet for a moment, or has had its time.
+- (void)goOn {
+    _lastHeard = CACurrentMediaTime();
+    if (_unfinished != UIBackgroundTaskInvalid) return;
+    _busySince = _lastHeard;
+    __weak VenuleSurface *weakSelf = self;
+    _unfinished = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Venule" expirationHandler:^{ [weakSelf rest]; }];
+    [self restWhenQuiet];
+}
+
+- (void)restWhenQuiet {
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL quiet = now - _lastHeard >= 0.5 && !_saveDue && !PhoneIsBusy(self);
+    if (quiet || !self.hidden || now - _busySince > 25) { [self rest]; return; }
+    __weak VenuleSurface *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        VenuleSurface *surface = weakSelf;
+        if (surface.unfinished != UIBackgroundTaskInvalid || surface.resting.count) [surface restWhenQuiet];
+    });
+}
+
+- (void)rest {
+    [self saveIfDue];
+    NSArray<void (^)(void)> *resting = [_resting copy];
+    [_resting removeAllObjects];
+    for (void (^done)(void) in resting) done();
+    UIBackgroundTaskIdentifier unfinished = _unfinished;
+    _unfinished = UIBackgroundTaskInvalid;
+    if (unfinished != UIBackgroundTaskInvalid) [UIApplication.sharedApplication endBackgroundTask:unfinished];
 }
 
 /// Whether the app can't be told anything yet: `layoutSubviews` first has to tell it that it is back.
@@ -538,7 +640,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 /// about what was picked after that.
 - (BOOL)screenLeaving { return PhoneIsLeaving(self.presenter); }
 
-/// Tells the app everything that arrived while it was paused, in the order it came.
+/// Tells the app everything that arrived while it was paused, replies in the order they came.
 - (void)deliverWaiting {
     if (self.paused) return;
     if (self.screenLeaving) {
@@ -546,6 +648,9 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [weakSelf deliverWaiting]; });
         return;
     }
+    void (^typedLate)(void) = _typedLate;
+    _typedLate = nil;
+    if (typedLate) typedLate();
     NSArray<void (^)(void)> *waiting = [_waiting copy];
     [_waiting removeAllObjects];
     for (void (^tell)(void) in waiting) {
@@ -564,13 +669,19 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     }
 }
 
-- (void)sendAppearance {
+- (void)sendAppearance { [self sendAppearance:0]; }
+- (void)sendAppearance:(uint32_t)mods {
     CGFloat percent = [UIFontMetrics.defaultMetrics scaledValueForValue:100 compatibleWithTraitCollection:self.traitCollection];
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    [self send:PhoneAppearance mods:0 a:dark b:(int32_t)lround(percent) text:nil];
+    [self send:PhoneAppearance mods:mods a:dark b:(int32_t)lround(percent) text:nil];
 }
 
 - (void)deliverReply:(uint32_t)request state:(PhoneState)state bytes:(NSData *)bytes {
+    if (self.hidden) {
+        [self send:PhoneReply mods:StepHidden a:(int32_t)request b:(int32_t)state text:bytes];
+        [self goOn];
+        return;
+    }
     // Once one waits, so do the ones after it.
     if (self.paused || self.screenLeaving || _waiting.count) {
         __weak VenuleSurface *weakSelf = self;
@@ -590,18 +701,20 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)reopenAppWith:(NSData *)saved after:(void (^)(void))swap {
     PhoneClose(self);
     [_waiting removeAllObjects];
+    _typedLate = nil;
     [_typing place:@[] body:NSData.data];
     [_typing updateWhileHeld:NO light:_light];
     if (_handle) blood_ios_close(_handle);
     if (swap) swap();
     _failed = NO;
-    _fromSaved = saved.length > 0;
-    _handle = blood_ios_open(saved.bytes, saved.length);
-    if (!_handle || blood_last_trap_code()) { [self fail]; return; }
-    _size = CGSizeZero; // Forces the next layout to send a resize.
-    _newApp = YES;
     _clockSynced = NO;
+    [self openWith:saved];
+    if (_failed) return;
+    _size = CGSizeZero; // Forces the next layout to send a resize.
     [self setNeedsLayout];
+    if (!self.hidden) return;
+    [self tickHidden]; // It asks again for what must go on.
+    [self goOn];
 }
 
 /// The app's own code failed. What happens then is described in examples/host/crashes.blood.
@@ -620,6 +733,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 - (void)recover {
     if (!_failed) return; // `venule dev` was quicker.
+    // Out of sight it gets one more chance. Starting it empty, or asking, can wait for its user.
+    if (self.hidden && _failures > 1) { _recoverLater = YES; return; }
     if (_failures > 2) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:nil message:@"Something went wrong."
             preferredStyle:UIAlertControllerStyleAlert];
@@ -643,7 +758,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 
 - (uint32_t)setImage:(uint32_t)image rgba:(NSData *)rgba width:(uint32_t)width height:(uint32_t)height {
-    if (!_renderer) return 0;
+    // An app opened without a screen loads its pictures too. Only drawing them has to wait.
+    if (!_renderer && (!self.hidden || ![self createRenderer:UIScreen.mainScreen.bounds.size scale:UIScreen.mainScreen.scale])) return 0;
     if (rgba) return ui_metal_upload_image(_renderer, image, rgba.bytes, rgba.length, width, height);
     ui_metal_release_image(_renderer, image);
     return 0;
@@ -655,7 +771,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text {
-    if (_failed || _suspended || !_renderer || !_handle || _inFlight || !NSThread.isMainThread) return NO;
+    BOOL drawn = !(mods & StepHidden);
+    if (_failed || !_handle || _inFlight || !NSThread.isMainThread || (drawn && (_suspended || !_renderer))) return NO;
     uint64_t handle = _handle;
     NSNumber *key = @(handle);
     NSMapTable<NSNumber *, VenuleSurface *> *active = activeSurfaces();
@@ -681,7 +798,12 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if ([active objectForKey:key] == self) [active removeObjectForKey:key];
     _inFlight = NO;
     if (blood_last_trap_code()) { [self fail]; return NO; }
-    if (kind == Resize) _fromSaved = NO;
+    if (kind == Resize || self.hidden) _fromSaved = NO; // Out of sight, opening and hearing something is all there is.
+    if (!drawn) {
+        if (requests & Snapshot) [self saveSoon];
+        [self wakeIn:requests >> 8];
+        return YES;
+    }
     if (kind == PhoneReply && mods) return YES; // Another follows, and its answer counts.
     _link.paused = !_retry && !(requests & WantsFrame);
     if (requests & Snapshot) [self saveSoon];
@@ -905,7 +1027,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)typed:(NSString *)text caretFrom:(CGFloat)top to:(CGFloat)bottom height:(CGFloat)height {
     __weak VenuleSurface *weakSelf = self;
     void (^again)(void) = ^{ [weakSelf typed:text caretFrom:top to:bottom height:height]; };
-    if (self.paused) { [_waiting addObject:again]; return; } // Such as a password filled in behind the Face ID prompt.
+    if (self.paused) { _typedLate = again; return; } // Such as a password filled in behind the Face ID prompt.
     if ([self send:PhoneEdit mods:(uint32_t)fixed(height) a:fixed(top) b:fixed(bottom) text:[text dataUsingEncoding:NSUTF8StringEncoding]] || _failed) return;
     dispatch_async(dispatch_get_main_queue(), again); // The app is in the middle of an event. Tell it after that.
 }
@@ -956,6 +1078,10 @@ __attribute__((constructor)) static void registerTyping(void) {
     ]];
 }
 - (void)reopenAppAfter:(void (^)(void))swap { [_surface reopenAppAfter:swap]; }
+- (void)runHidden:(void (^)(void))done {
+    [self loadViewIfNeeded];
+    [_surface runHidden:done];
+}
 - (UIStatusBarStyle)preferredStatusBarStyle {
     return _surface.light ? UIStatusBarStyleDarkContent : UIStatusBarStyleLightContent;
 }

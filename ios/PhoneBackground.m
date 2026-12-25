@@ -11,6 +11,9 @@ static const uint32_t kMinRefreshMinutes = 15u;
 static const uint64_t kDefaultMaxRefreshBytes = 1048576ull;
 static const uint64_t kHardMaxRefreshBytes = 4194304ull;
 
+/// Set once the app has asked to hear of refreshes, which is what it is then started for.
+static NSString *const kWatched = @"venule.refreshes.watched";
+
 static NSString *bgRefreshIdentifier(void) {
     NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
     return [NSString stringWithFormat:@"%@.venule.refresh", bundle.length ? bundle : @"dev.venule"];
@@ -59,17 +62,20 @@ static NSString *bgReasonForError(NSError *error) {
 - (void)cancelRefresh:(PhoneCall *)call;
 - (void)listRefreshes:(PhoneCall *)call;
 - (void)refreshResult:(PhoneCall *)call;
+- (void)watchRefreshes:(PhoneCall *)call;
 - (void)clearRefreshResult:(PhoneCall *)call;
 @end
 
 @implementation VenuleBackgroundManager {
     dispatch_queue_t _ioQueue;
+    NSMutableArray<PhoneCall *> *_watchers; // Only touched on _ioQueue.
     BOOL _registered;
 }
 
 - (instancetype)init {
     self = [super init];
     _ioQueue = dispatch_queue_create("dev.venule.background", DISPATCH_QUEUE_SERIAL);
+    _watchers = [NSMutableArray array];
     return self;
 }
 
@@ -187,16 +193,26 @@ static NSString *bgReasonForError(NSError *error) {
         (void)[self submitNextRequestForTasks:tasks];
 
         NSArray<NSString *> *keys = [tasks.allKeys sortedArrayUsingSelector:@selector(compare:)];
-        __block BOOL expired = NO;
+        __block BOOL expired = NO, over = NO;
         __block NSURLSessionDataTask *activeNetTask = nil;
         NSLock *lock = [[NSLock alloc] init];
+        void (^finish)(BOOL) = ^(BOOL ok) {
+            [lock lock];
+            BOOL first = !over;
+            over = YES;
+            [lock unlock];
+            if (first) [bgTask setTaskCompletedWithSuccess:ok];
+        };
+        __block BOOL fetched = NO;
 
         bgTask.expirationHandler = ^{
             [lock lock];
             expired = YES;
             NSURLSessionDataTask *t = activeNetTask;
+            BOOL waitsForApp = fetched;
             [lock unlock];
             [t cancel];
+            if (waitsForApp) finish(YES);
         };
 
         BOOL prevBatteryMon = UIDevice.currentDevice.batteryMonitoringEnabled;
@@ -337,9 +353,52 @@ static NSString *bgReasonForError(NSError *error) {
         }
 
         [lock lock];
-        BOOL finalExpired = expired;
+        BOOL ok = allOk && !expired, runsApp = !expired && [NSUserDefaults.standardUserDefaults boolForKey:kWatched];
+        fetched = runsApp;
         [lock unlock];
-        [bgTask setTaskCompletedWithSuccess:(allOk && !finalExpired)];
+        [self tellWatchers];
+        if (runsApp) dispatch_async(dispatch_get_main_queue(), ^{ PhoneRunHidden(^{ finish(ok); }); });
+        else finish(ok);
+    });
+}
+
+- (NSMutableDictionary *)metaForId:(NSString *)tid {
+    NSData *data = [NSData dataWithContentsOfURL:[self resultMetaURLForId:tid]];
+    id meta = data.length ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
+    return [meta isKindOfClass:[NSMutableDictionary class]] ? meta : nil;
+}
+
+/// Tells of every refresh that no watcher was told of yet, oldest first. On _ioQueue.
+- (void)tellWatchers {
+    if (!_watchers.count) return;
+    NSMutableArray<NSArray *> *news = [NSMutableArray array];
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:[self resultsDirectory].path error:nil]) {
+        if (![name hasSuffix:@".json"]) continue;
+        NSString *tid = [name substringToIndex:name.length - 5];
+        NSMutableDictionary *meta = [self metaForId:tid];
+        if (meta && ![meta[@"told"] boolValue]) [news addObject:@[tid, meta]];
+    }
+    [news sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
+        return [@([a[1][@"fetchedAtMs"] longLongValue]) compare:@([b[1][@"fetchedAtMs"] longLongValue])];
+    }];
+    for (NSArray *item in news) {
+        NSString *tid = item[0];
+        NSMutableDictionary *meta = item[1];
+        NSData *body = nil;
+        NSArray<NSString *> *values = [@[tid] arrayByAddingObjectsFromArray:[self valuesFor:meta id:tid body:&body]];
+        for (PhoneCall *watcher in _watchers) [watcher sendValues:values body:body];
+        meta[@"told"] = @YES;
+        [[NSJSONSerialization dataWithJSONObject:meta options:0 error:nil] writeToURL:[self resultMetaURLForId:tid] atomically:YES];
+    }
+}
+
+- (void)watchRefreshes:(PhoneCall *)call {
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:kWatched];
+    __weak PhoneCall *weakCall = call;
+    call.onCancel = ^{ dispatch_async(self->_ioQueue, ^{ if (weakCall) [self->_watchers removeObject:weakCall]; }); };
+    dispatch_async(_ioQueue, ^{
+        [self->_watchers addObject:call];
+        [self tellWatchers];
     });
 }
 
@@ -469,37 +528,20 @@ static NSString *bgReasonForError(NSError *error) {
     NSString *tid = [call arg:0];
     if (!bgValidId(tid)) { [call failWithReason:@"invalid refresh id"]; return; }
     dispatch_async(_ioQueue, ^{
-        NSData *metaData = [NSData dataWithContentsOfURL:[self resultMetaURLForId:tid]];
-        if (!metaData.length) {
-            [call replyWithValues:@[@"none"] body:nil];
-            return;
-        }
-        id parsed = [NSJSONSerialization JSONObjectWithData:metaData options:0 error:nil];
-        if (![parsed isKindOfClass:[NSDictionary class]]) {
-            [call replyWithValues:@[@"none"] body:nil];
-            return;
-        }
-        NSDictionary *meta = parsed;
-        NSString *kind = meta[@"kind"];
-        if ([kind isEqualToString:@"ok"]) {
-            NSData *body = [NSData dataWithContentsOfURL:[self resultBodyURLForId:tid]];
-            BOOL notMod = [meta[@"notModified"] boolValue];
-            [call replyWithValues:@[
-                @"ok",
-                @([meta[@"status"] longLongValue]).stringValue,
-                @([meta[@"fetchedAtMs"] longLongValue]).stringValue,
-                notMod ? @"true" : @"false",
-            ] body:body];
-        } else if ([kind isEqualToString:@"error"]) {
-            [call replyWithValues:@[
-                @"error",
-                meta[@"reason"] ?: @"failed",
-                @([meta[@"fetchedAtMs"] longLongValue]).stringValue,
-            ] body:nil];
-        } else {
-            [call replyWithValues:@[@"none"] body:nil];
-        }
+        NSData *body = nil;
+        NSArray<NSString *> *values = [self valuesFor:[self metaForId:tid] id:tid body:&body];
+        [call replyWithValues:values body:body];
     });
+}
+
+- (NSArray<NSString *> *)valuesFor:(NSDictionary *)meta id:(NSString *)tid body:(NSData **)body {
+    NSString *when = @([meta[@"fetchedAtMs"] longLongValue]).stringValue;
+    if ([meta[@"kind"] isEqual:@"ok"]) {
+        *body = [NSData dataWithContentsOfURL:[self resultBodyURLForId:tid]];
+        return @[@"ok", @([meta[@"status"] longLongValue]).stringValue, when, [meta[@"notModified"] boolValue] ? @"true" : @"false"];
+    }
+    if ([meta[@"kind"] isEqual:@"error"]) return @[@"error", meta[@"reason"] ?: @"failed", when];
+    return @[@"none"];
 }
 
 - (void)clearRefreshResult:(PhoneCall *)call {
@@ -537,5 +579,6 @@ __attribute__((constructor)) static void registerBackgroundServices(void) {
     PhoneRegister(@"background.cancel_refresh", ^(PhoneCall *call) { [sharedBackground() cancelRefresh:call]; });
     PhoneRegister(@"background.list_refreshes", ^(PhoneCall *call) { [sharedBackground() listRefreshes:call]; });
     PhoneRegister(@"background.refresh_result", ^(PhoneCall *call) { [sharedBackground() refreshResult:call]; });
+    PhoneRegister(@"background.watch_refreshes", ^(PhoneCall *call) { [sharedBackground() watchRefreshes:call]; });
     PhoneRegister(@"background.clear_refresh_result", ^(PhoneCall *call) { [sharedBackground() clearRefreshResult:call]; });
 }

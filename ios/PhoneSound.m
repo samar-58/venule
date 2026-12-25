@@ -197,6 +197,7 @@ static BOOL hasAudioBackgroundMode(void) {
     uint32_t _focusBgId;
     BOOL _sessionActive;
     BOOL _remoteRegistered;
+    UIBackgroundTaskIdentifier _betweenTracks; // Set for up to ten seconds after a track ended in the background.
     id _playTarget;
     id _pauseTarget;
     id _toggleTarget;
@@ -211,6 +212,7 @@ static BOOL hasAudioBackgroundMode(void) {
     _players = [NSMutableDictionary dictionary];
     _recorders = [NSMutableDictionary dictionary];
     _eventWatchers = [NSMutableArray array];
+    _betweenTracks = UIBackgroundTaskInvalid;
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(onInterruption:) name:AVAudioSessionInterruptionNotification object:nil];
     [nc addObserver:self selector:@selector(onRouteChange:) name:AVAudioSessionRouteChangeNotification object:nil];
@@ -304,6 +306,7 @@ static BOOL hasAudioBackgroundMode(void) {
         VenuleSoundPlayer *p = [s activeBackgroundPlayer];
         if (!p) return MPRemoteCommandHandlerStatusNoSuchContent;
         [p stopFromCommand];
+        [s endBetweenTracks]; // Whoever stops it wants no other.
         [s emitEvent:@[@"command", @"stop"]];
         return MPRemoteCommandHandlerStatusSuccess;
     }];
@@ -414,7 +417,31 @@ static BOOL hasAudioBackgroundMode(void) {
     return YES;
 }
 
+/// Out of sight, an app that lets go of the audio session is stopped, and can't have it back. So it is kept while
+/// the app picks the next track.
+- (void)beginBetweenTracks {
+    if (_betweenTracks != UIBackgroundTaskInvalid) return;
+    __weak VenuleSoundManager *weakSelf = self;
+    UIBackgroundTaskIdentifier task = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Next track"
+                                                                                 expirationHandler:^{ [weakSelf endBetweenTracks]; }];
+    _betweenTracks = task;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        VenuleSoundManager *s = weakSelf;
+        if (s && s->_betweenTracks == task) [s endBetweenTracks];
+    });
+}
+
+- (void)endBetweenTracks {
+    UIBackgroundTaskIdentifier task = _betweenTracks;
+    if (task == UIBackgroundTaskInvalid) return;
+    _betweenTracks = UIBackgroundTaskInvalid;
+    [self updateNowPlayingForPlayer:[self activeBackgroundPlayer]];
+    [self updateAudioSession];
+    [UIApplication.sharedApplication endBackgroundTask:task];
+}
+
 - (void)updateAudioSession {
+    if (_betweenTracks != UIBackgroundTaskInvalid) return;
     if (_players.count == 0 && _recorders.count == 0 && _sessionActive) {
         _sessionActive = NO;
         [AVAudioSession.sharedInstance setActive:NO
@@ -427,7 +454,9 @@ static BOOL hasAudioBackgroundMode(void) {
     [_players removeObjectForKey:@(p.soundId)];
     if (p.background) {
         if (_focusBgId == p.soundId) _focusBgId = 0;
-        [self updateNowPlayingForPlayer:[self activeBackgroundPlayer]];
+        if (![self activeBackgroundPlayer] && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground)
+            [self beginBetweenTracks];
+        else [self updateNowPlayingForPlayer:[self activeBackgroundPlayer]];
     }
     [self updateAudioSession];
 }
@@ -591,6 +620,7 @@ static BOOL hasAudioBackgroundMode(void) {
                 return;
             }
             if (background) [self updateNowPlayingForPlayer:p];
+            if (background) [self endBetweenTracks];
             [call sendValues:@[@"started", @(sid).stringValue, @([p durationMs]).stringValue] body:nil];
             [p startTimer];
         });

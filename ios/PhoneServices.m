@@ -60,18 +60,30 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
 @implementation PhoneCall {
     __weak id<PhoneSurface> _surface;
     uint32_t _request;
+    NSString *_service;
     BOOL _over; // Answered, cancelled or closed.
+    BOOL _going; // Has sent a partial reply. Main thread only.
 }
 @synthesize onCancel = _onCancel;
 
-- (instancetype)initWithSurface:(id<PhoneSurface>)surface request:(uint32_t)request args:(NSArray<NSString *> *)args body:(NSData *)body {
+- (instancetype)initWithSurface:(id<PhoneSurface>)surface request:(uint32_t)request service:(NSString *)service args:(NSArray<NSString *> *)args body:(NSData *)body {
     if ((self = [super init])) {
         _surface = surface;
         _request = request;
+        _service = service;
         _args = args;
         _body = body;
     }
     return self;
+}
+
+- (BOOL)isBusy {
+    if ([_service containsString:@"watch"]) return NO;
+    // The sound itself keeps the app running once it plays.
+    if ([_service isEqualToString:@"sound.play_background"]) return !_going;
+    for (NSString *quick in @[@"storage", @"http.", @"database.", @"transfers.", @"background.", @"notifications.", @"image."])
+        if ([_service hasPrefix:quick]) return YES;
+    return NO;
 }
 
 /// Whether `surface` made this call, or is gone. A `request` of 0 means any.
@@ -114,7 +126,7 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
         if (state != PhoneMore) {
             [openCalls() removeObject:self];
             [self end];
-        }
+        } else self->_going = YES;
         if (self->_request) [self->_surface deliverReply:self->_request state:state bytes:bytes];
     });
 }
@@ -167,6 +179,15 @@ static void cancelCall(id<PhoneSurface> surface, PhoneCall *cancel) {
     [cancel replyWithValues:@[] body:nil];
 }
 
+static void (^hiddenApp)(void (^)(void));
+void PhoneSetHiddenApp(void (^run)(void (^)(void))) { hiddenApp = [run copy]; }
+void PhoneRunHidden(void (^done)(void)) { if (hiddenApp) hiddenApp(done); else done(); }
+
+BOOL PhoneIsBusy(id<PhoneSurface> surface) {
+    for (PhoneCall *call in openCalls()) if ([call isRequest:0 of:surface] && [call isBusy]) return YES;
+    return NO;
+}
+
 void PhoneClose(id<PhoneSurface> surface) {
     for (PhoneCall *call in [openCalls() copy]) {
         if (![call isRequest:0 of:surface]) continue;
@@ -182,7 +203,7 @@ __attribute__((constructor)) static void registerAnswers(void) {
 }
 
 void PhoneStart(id<PhoneSurface> surface, uint32_t request, NSString *service, NSData *args, NSData *body) {
-    PhoneCall *call = [[PhoneCall alloc] initWithSurface:surface request:request args:unpackStrings(args) body:body];
+    PhoneCall *call = [[PhoneCall alloc] initWithSurface:surface request:request service:service args:unpackStrings(args) body:body];
     if (request) [openCalls() addObject:call]; // Nobody waits for an answer to request 0.
     PhoneService handler = service ? services()[service] : nil;
     if ([service isEqualToString:@"cancel"]) cancelCall(surface, call);
