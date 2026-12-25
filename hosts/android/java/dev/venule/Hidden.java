@@ -79,7 +79,7 @@ public final class Hidden {
             System.loadLibrary(info.metaData.getString("android.app.lib_name"));
             return Native.open(app.getFilesDir().getAbsolutePath());
         } catch (PackageManager.NameNotFoundException | UnsatisfiedLinkError | RuntimeException e) {
-            // Before Android 12, and under `venule dev`, the library can't find Java. The app hears of it when it is opened.
+            // Under `venule dev` the app's code is in another library. The app hears of it when it is opened.
             Log.i("VenulePhone", "the app can't run without a screen here");
             return false;
         }

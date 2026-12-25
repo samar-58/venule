@@ -8,7 +8,6 @@
 
 #include <android/api-level.h>
 #include <android/asset_manager_jni.h>
-#include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -217,24 +216,18 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
     if (g_native != NULL) settle_loaded(env);
 }
 
-/// When dev.venule.Hidden loads the library there is no activity to hand over Java, and Java can't look for a
-/// function by name either: the library shows only what Blood code exports. So it looks for Java. Android has let
-/// apps do that since version 12; before it, an app can't run without an activity.
-__attribute__((constructor)) static void find_java(void) {
-    if (android_get_device_api_level() < 31) return;
-    void *helper = dlopen("libnativehelper.so", RTLD_NOW);
-    jint (*created)(JavaVM **, jsize, jsize *) =
-        helper != NULL ? (jint (*)(JavaVM **, jsize, jsize *))dlsym(helper, "JNI_GetCreatedJavaVMs") : NULL;
-    JavaVM *vm = NULL;
+/// Android calls this after dev.venule.Hidden has loaded the library, when there is no activity to hand over Java. An
+/// activity loads it without. tools/cli adds the Blood function that exports it: see onLoad in android.ts.
+jint venule_on_load(JavaVM *vm, void *reserved) {
+    (void)reserved;
     JNIEnv *env = NULL;
-    jsize count = 0;
-    if (created == NULL || created(&vm, 1, &count) != JNI_OK || count < 1 ||
-        (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || (*env)->PushLocalFrame(env, 16) != JNI_OK) return;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || (*env)->PushLocalFrame(env, 16) != JNI_OK) return JNI_ERR;
     jobject thread = jni_static(env, "java/lang/Thread", "currentThread", "()Ljava/lang/Thread;");
     jobject loader = jni_object(env, thread, "getContextClassLoader", "()Ljava/lang/ClassLoader;");
-    if (loader != NULL && !(*env)->ExceptionCheck(env)) attach(env, loader);
+    if (g_native == NULL && loader != NULL && !(*env)->ExceptionCheck(env)) attach(env, loader);
     (void)phone_jni_clear_exception(env);
     (void)(*env)->PopLocalFrame(env, NULL);
+    return JNI_VERSION_1_6;
 }
 
 /// The app's font for a face from 16 up, or NULL. Called by the pinned text code: see text_android.patch.

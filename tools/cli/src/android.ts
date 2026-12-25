@@ -599,6 +599,20 @@ export async function packApk(
   if (error !== null) throw new Error(error);
 }
 
+/**
+ * Lets Android start the app without an activity, by a function it looks for by name. The library only shows what Blood
+ * code in the app's own namespace exports, and this can't be in the app, which iPhone apps are made of too.
+ */
+const onLoad = (namespace: string): string => `namespace ${namespace}
+
+priv extern service VenuleJavaHost {
+    priv fn on_load(vm: std.ffi.MutPtr<u8>, reserved: Option<std.ffi.MutPtr<u8>>) -> i32 = "venule_on_load"
+}
+
+@export("JNI_OnLoad")
+pub fn venule_android_on_load(vm: std.ffi.MutPtr<u8>, reserved: Option<std.ffi.MutPtr<u8>>) -> i32 needs { VenuleJavaHost } { VenuleJavaHost.on_load(vm, reserved) }
+`;
+
 export async function stageAndroidCdylibPackage(
   root: string,
   stageDir: string,
@@ -616,6 +630,7 @@ export async function stageAndroidCdylibPackage(
   await rm(stageDir, { recursive: true, force: true });
 
   const { entry, toolchain } = await copyAndroidAppSources(root, stageDir);
+  await writeText(join(stageDir, "src/venule_android.blood"), onLoad(entry.slice(0, entry.lastIndexOf("."))));
 
   await mkdir(join(stageDir, "mac"), { recursive: true });
   await mkdir(join(stageDir, "android/host"), { recursive: true });
@@ -653,7 +668,7 @@ export async function stageAndroidCdylibPackage(
 
   await cp(join(root, "package.lock"), join(stageDir, "package.lock"), { force: true });
 
-  const symbolsList = config.exports.map((symbol) => `                "${symbol}",`).join("\n");
+  const symbolsList = [...config.exports, "JNI_OnLoad", "venule_on_load"].map((symbol) => `                "${symbol}",`).join("\n");
   const sourcesList = sources.map((source) => `                    "${source}",`).join("\n");
   const libsList = config.nativeHostLibs.map((lib) => `"${lib}"`).join(", ");
 
