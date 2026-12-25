@@ -346,3 +346,67 @@ test "with a sheet open, the swipe closes the sheet and leaves the screens alone
         assert venule.close_app<Deep, DeepMsg>(handle)
     }
 }
+
+/// Android's Back gesture, to each `x` and then `end`. Returns the time.
+fn deep_back(handle: u64, from_ms: u64, to: [i32], end: u32) -> u64 needs { ui.WindowHost, venule.Requests } {
+    let ms = from_ms
+    for x in to {
+        ms += 16u64
+        let _ = deep_step(handle, venule.EV_TOUCH, venule.TOUCH_MOVE | venule.TOUCH_BACK, x, 0, ms)
+    }
+    ms += 16u64
+    let _ = deep_step(handle, venule.EV_TOUCH, end | venule.TOUCH_BACK, 0, 0, ms)
+    ms
+}
+
+test "Android's Back gesture pulls the screen, and goes back when Android says so" {
+    provide { ui.WindowHost, Recorder } {
+        let handle = venule.open_app<Deep, DeepMsg>(deep(false))
+        let _ = deep_step(handle, ui.engine.EV_RESIZE, 0u32, 400, 800, 1u64)
+        assert deep_rest(handle, 1u64)
+
+        // Let go back at the edge, however far it had gone.
+        let ms = deep_back(handle, 2_000u64, [40, 200, 390], venule.TOUCH_CANCEL)
+        assert deep_rest(handle, ms)
+        assert deep_state(handle) == "3false"
+
+        // A short one is enough, and the app hears of it once the screen has left.
+        ms = deep_back(handle, 5_000u64, [10, 40], venule.TOUCH_UP)
+        assert deep_state(handle) == "3false"
+        assert deep_rest(handle, ms)
+        assert deep_state(handle) == "2false"
+
+        // The Back button has no way to go, so the app slides by itself.
+        ms = deep_back(handle, 8_000u64, [], venule.TOUCH_UP)
+        assert deep_state(handle) == "1false"
+        assert deep_rest(handle, ms)
+        assert venule.close_app<Deep, DeepMsg>(handle)
+    }
+}
+
+test "two Back gestures quickly after each other go back twice" {
+    provide { ui.WindowHost, Recorder } {
+        let handle = venule.open_app<Deep, DeepMsg>(deep(false))
+        let _ = deep_step(handle, ui.engine.EV_RESIZE, 0u32, 400, 800, 1u64)
+        let ms = deep_back(handle, 2_000u64, [60, 140], venule.TOUCH_UP)
+        ms = deep_back(handle, ms, [30, 90], venule.TOUCH_UP)
+        assert deep_state(handle) == "2false"
+        assert deep_rest(handle, ms)
+        assert deep_state(handle) == "1false"
+        ms = deep_back(handle, 6_000u64, [], venule.TOUCH_UP)
+        assert deep_rest(handle, ms)
+        assert venule.close_app<Deep, DeepMsg>(handle)
+    }
+}
+
+test "with a sheet open, Android's Back gesture closes only the sheet" {
+    provide { ui.WindowHost, Recorder } {
+        let handle = venule.open_app<Deep, DeepMsg>(deep(true))
+        let _ = deep_step(handle, ui.engine.EV_RESIZE, 0u32, 400, 800, 1u64)
+        let ms = deep_back(handle, 2_000u64, [60, 140, 220], venule.TOUCH_UP)
+        assert deep_state(handle) == "3false"
+        assert deep_rest(handle, ms)
+        assert deep_state(handle) == "3false"
+        assert venule.close_app<Deep, DeepMsg>(handle)
+    }
+}

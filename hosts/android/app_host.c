@@ -49,7 +49,7 @@
 // Venule's own events and request bit, numbered as in examples/host/app.blood.
 enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE, EV_EDIT, EV_CLOCK, EV_ASSIST };
 #define ASK_ELEMENTS 0u // See examples/host/accessible.blood.
-enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL, TOUCH_SECOND = 512 };
+enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL, TOUCH_SECOND = 512, TOUCH_BACK = 1024 };
 #define REPLY_MORE_FOLLOW 1u // In the mods of EV_REPLY.
 #define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
 #define REQ_CHANGED 4u // Something may have changed since the app was last saved.
@@ -319,6 +319,21 @@ static bool go_back(void) {
     queue_event((AppEvent){ .kind = EV_BACK });
     flush_events();
     return true;
+}
+
+static void back_gesture(uint32_t phase, float part) {
+    if (g_window == NULL) return;
+    int32_t x = fixed16_exact(part * (float)ANativeWindow_getWidth(g_window));
+    queue_event((AppEvent){ .kind = EV_TOUCH, .mods = phase | TOUCH_BACK, .a = x });
+    flush_events();
+}
+
+/// Android has to know before the gesture starts.
+static void set_handles_back(bool on) {
+    if (on == g_handles_back || g_activity == NULL) return;
+    g_handles_back = on;
+    jni_void(g_activity->env, g_activity->clazz, "handlesBack", "(Z)V", (jint)on);
+    (void)phone_jni_clear_exception(g_activity->env);
 }
 
 static void scroll_screen(float x, float y, float amount) {
@@ -645,7 +660,7 @@ uint32_t venule_android_event(
     if (kind == BLOOD_ANDROID_EV_RESIZE && blood_last_trap_code() == 0) g_from_saved = false;
     if ((requests & REQ_CHANGED) != 0u) save_soon();
     g_editing = (requests & BLOOD_ANDROID_REQ_WANTS_KEYBOARD) != 0u;
-    g_handles_back = (requests & REQ_HANDLES_BACK) != 0u;
+    set_handles_back((requests & REQ_HANDLES_BACK) != 0u);
     set_light((requests & REQ_LIGHT) != 0u);
     hide_if_released();
     return requests;
@@ -934,7 +949,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     attach_screen_reader(activity);
     read_reduced_motion(activity);
     phone_on_replies(activity, on_replies);
-    phone_java_attach(activity, (PhoneScreen){ .press = press_element, .scroll = scroll_screen, .back = go_back,
+    phone_java_attach(activity, (PhoneScreen){ .press = press_element, .scroll = scroll_screen, .back = go_back, .back_gesture = back_gesture,
         .insets_changed = insets_changed, .typing_area = typing_area, .give_up_touch = give_up_touch, .typed = typed, .typed_return = typed_return });
     g_host = *activity->callbacks;
     activity->callbacks->onResume = on_resume;

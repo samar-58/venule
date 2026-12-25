@@ -79,6 +79,11 @@ static jboolean native_back(JNIEnv *env, jclass type) {
     return g_screen.back();
 }
 
+static void native_back_gesture(JNIEnv *env, jclass type, jint phase, jfloat part) {
+    (void)env; (void)type;
+    g_screen.back_gesture((uint32_t)phase, part);
+}
+
 static void native_insets_changed(JNIEnv *env, jclass type) {
     (void)env; (void)type;
     g_screen.insets_changed();
@@ -130,6 +135,7 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
         { "press", "(J)V", (void *)native_press },
         { "scroll", "(FFF)V", (void *)native_scroll },
         { "back", "()Z", (void *)native_back },
+        { "backGesture", "(IF)V", (void *)native_back_gesture },
         { "insetsChanged", "()V", (void *)native_insets_changed },
         { "typingArea", "(IIII)V", (void *)native_typing_area },
         { "giveUpTouch", "()V", (void *)native_give_up_touch },

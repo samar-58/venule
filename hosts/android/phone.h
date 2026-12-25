@@ -75,6 +75,7 @@ typedef struct PhoneScreen {
     void (*press)(uint64_t element);
     void (*scroll)(float x, float y, float amount);
     bool (*back)(void); // False when the app has nothing to go back from.
+    void (*back_gesture)(uint32_t phase, float part);
     void (*insets_changed)(void);
     void (*typing_area)(int32_t left, int32_t top, int32_t right, int32_t bottom);
     void (*give_up_touch)(void);

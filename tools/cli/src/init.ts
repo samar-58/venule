@@ -226,11 +226,10 @@ permissions = []
         android:version="0"
         android:required="false" />
 
-    <!-- Android would otherwise do Back by itself, before the app can. -->
     <application
         android:label="@string/app_name"
         android:hasCode="true"
-        android:enableOnBackInvokedCallback="false">
+        android:enableOnBackInvokedCallback="true">
         <activity
             android:name="dev.venule.VenuleActivity"
             android:launchMode="singleTask"

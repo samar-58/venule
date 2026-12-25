@@ -3,7 +3,7 @@
 namespace venule
 
 /// A finger. a, b = position in 1/16 pt, mods = one of `TOUCH_`, plus `TOUCH_EDGE` when it went down, and
-/// `TOUCH_SECOND` for a second finger. Any others aren't reported.
+/// `TOUCH_SECOND` for a second finger, or `TOUCH_BACK`. Any others aren't reported.
 pub const EV_TOUCH: u32 = 104u32
 pub const TOUCH_DOWN: u32 = 0u32
 pub const TOUCH_MOVE: u32 = 1u32
@@ -12,6 +12,9 @@ pub const TOUCH_CANCEL: u32 = 3u32
 /// It went down on the edge that iOS apps swipe back from, while the app can go back.
 pub const TOUCH_EDGE: u32 = 256u32
 pub const TOUCH_SECOND: u32 = 512u32
+/// Android's own Back gesture, which can start on either edge. While it goes on, a = how far the finger has gone.
+/// `TOUCH_UP` ends it by going back, and `TOUCH_CANCEL` without.
+pub const TOUCH_BACK: u32 = 1024u32
 
 /// How far a finger moves, in points, before it stops being a tap.
 const SLOP: f32 = 8.0
@@ -141,6 +144,7 @@ pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
     if !ui.engine.route_event_tick(ev, mut w, mut app) { return .None } // Advances the clock.
     let x = ev.a.to_f32() / 16.0
     let y = ev.b.to_f32() / 16.0
+    if (ev.mods & TOUCH_BACK) != 0u32 { return t.back_gesture(mut w, mut app, ev.mods & 3u32, x) }
     if (ev.mods & TOUCH_SECOND) != 0u32 { t.second_finger(mut w, mut app, ev.mods & 3u32, x, y); return .None }
     match ev.mods & 3u32 {
         TOUCH_DOWN => {
@@ -162,6 +166,43 @@ pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
         _ => t.cancel(mut w, mut app)
     }
     .None
+}
+
+/// Pulls the top screen aside as an edge swipe does, but Android decides whether to go back.
+fn Touch.back_gesture<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, phase: u32, x: f32) -> Option<PhoneEvent> {
+    if t.going_back {
+        // Too quick to wait for the screen that is still leaving. Of two gestures, the last goes back when it has left.
+        t.going_back = phase == TOUCH_UP
+        t.gone = !t.going_back
+        return .Some(.Back)
+    }
+    if phase == TOUCH_MOVE {
+        if !can_pull_back(w) { return .None }
+        if !(t.finger is .SwipingBack) {
+            t.cancel(mut w, mut app)
+            t.fling = .None
+            t.finger = .SwipingBack
+        }
+        t.gone = false
+        t.pull = .Some(ui.engine.Sprung.rest(x))
+        return .None
+    }
+    let pulling = t.finger is .SwipingBack
+    t.finger = .Up
+    let .Some(pulled) = t.pull else { return if phase == TOUCH_UP { .Some(.Back) } else { .None } }
+    if !pulling { return if phase == TOUCH_UP { .Some(.Back) } else { .None } }
+    t.speed = 0.0
+    t.let_go_of_screen(w, pulled.at(w.now_ns).x, phase == TOUCH_UP)
+    .None
+}
+
+/// Slides a screen that is pulled aside by `from` out, or back to where it was.
+fn Touch.let_go_of_screen<Msg>(mut t: Touch, w: ui.Scene<Msg>, from: f32, back: bool) {
+    t.going_back = back
+    let to = if back { w.slab.v.vw } else { 0.0 }
+    // Without motion it is there at once.
+    let spring: Option<ui.motion.Spring> = if w.motion.spring(.Scroll) is .Some(_) { .Some(SLIDE.enter) } else { .None }
+    t.pull = .Some(ui.engine.Sprung.from(spring, ui.motion.Pose { x: from, v: t.speed }, to, w.now_ns, 0.5))
 }
 
 /// A second finger only means something on a picture that can be made larger.
@@ -363,11 +404,7 @@ fn Touch.lift<A: ui.App<Msg>, Msg: std.Clone>(
             // Where it would end up if it went on for a moment says what was meant.
             if now_ns > t.at_ns + 60_000_000u64 { t.speed = 0.0 }
             let from = pulled.at(now_ns).x
-            t.going_back = from + t.speed * 0.15 > w.slab.v.vw * 0.5
-            let to = if t.going_back { w.slab.v.vw } else { 0.0 }
-            // Without motion it is there at once.
-            let spring: Option<ui.motion.Spring> = if w.motion.spring(.Scroll) is .Some(_) { .Some(SLIDE.enter) } else { .None }
-            t.pull = .Some(ui.engine.Sprung.from(spring, ui.motion.Pose { x: from, v: t.speed }, to, w.now_ns, 0.5))
+            t.let_go_of_screen(w, from, from + t.speed * 0.15 > w.slab.v.vw * 0.5)
         }
         .Scrolling => {
             // A finger that stopped before lifting lets go of a still list.

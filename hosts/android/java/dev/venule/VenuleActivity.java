@@ -162,6 +162,15 @@ public final class VenuleActivity extends NativeActivity {
         }
     }
 
+    private Object backGesture; // An OnBackInvokedCallback, which older Androids don't have.
+
+    /** Whether the app has something to go back from. Called from C when that changes. */
+    void handlesBack(boolean on) {
+        if (Build.VERSION.SDK_INT < 33 || on == (backGesture != null)) return;
+        if (!on) BackGesture.stop(this, backGesture);
+        backGesture = on ? BackGesture.listen(this) : null;
+    }
+
     /** Does what the Back button does, for a window of ours that has the focus instead. */
     public void goBack() { if (!Native.back()) finish(); }
 
