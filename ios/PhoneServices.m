@@ -132,15 +132,21 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
 
 static __weak UIViewController *g_unwanted;
 
-void PhoneDismiss(UIViewController *screen) {
-    if (!screen.presentingViewController || screen.isBeingDismissed) return;
-    if (screen.isBeingPresented) { // iOS doesn't listen until it is there.
-        g_unwanted = screen;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ PhoneDismiss(screen); });
+/// iOS doesn't listen until the screen is there, and a picker that another process draws can take seconds to come.
+static void dismissOnceThere(UIViewController *screen, NSUInteger triesLeft) {
+    if (!screen || screen.isBeingDismissed) return;
+    if (screen.presentingViewController && !screen.isBeingPresented) {
+        [screen.presentingViewController dismissViewControllerAnimated:YES completion:nil];
         return;
     }
-    [screen.presentingViewController dismissViewControllerAnimated:YES completion:nil];
+    if (triesLeft == 0) return; // It never came, or was closed already.
+    g_unwanted = screen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        dismissOnceThere(screen, triesLeft - 1);
+    });
 }
+
+void PhoneDismiss(UIViewController *screen) { dismissOnceThere(screen, 400); }
 
 BOOL PhoneIsLeaving(UIViewController *screen) { return screen.isBeingDismissed || (screen && screen == g_unwanted); }
 
