@@ -125,7 +125,8 @@ pub fn Phone.send(mut p: Phone, service: str, move args: Vec<str>, move body: Ve
     p.last_id
 }
 
-/// Stops a request that is still running, such as a `watch_` one. It then fails with "cancelled".
+/// Stops a request that is still running, such as a `watch_` one, and closes the camera, picker, dialog or share sheet
+/// it opened. It then fails with "cancelled".
 /// Does nothing for 0, which apps keep until they have started one.
 pub fn Phone.cancel(mut p: Phone, id: u32) {
     if id == 0u32 { return } // The phones take it to mean every request.

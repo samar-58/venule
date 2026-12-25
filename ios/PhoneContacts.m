@@ -37,7 +37,7 @@
     _call = nil;
     void (^done)(VenuleContactSession *) = _onFinish;
     _onFinish = nil;
-    if (picker.presentingViewController) [picker dismissViewControllerAnimated:YES completion:nil];
+    PhoneDismiss(picker);
     if (done) done(self);
 }
 
@@ -99,7 +99,7 @@
     _call = nil;
     void (^done)(VenuleEventSession *) = _onFinish;
     _onFinish = nil;
-    if (editor.presentingViewController) [editor dismissViewControllerAnimated:YES completion:nil];
+    PhoneDismiss(editor);
     if (done) done(self);
 }
 
@@ -125,8 +125,7 @@ static NSMutableSet *activeContactSessions(void) {
 
 static void handlePickContact(PhoneCall *call) {
     UIViewController *presenter = call.presenter;
-    if (!presenter) { [call failWithReason:@"no presenter"]; return; }
-    if (presenter.presentedViewController) { [call failWithReason:@"presenter busy"]; return; }
+    if (!presenter || presenter.presentedViewController) { [call failWithReason:@"unavailable"]; return; }
 
     VenuleContactSession *session = [[VenuleContactSession alloc] init];
     session.call = call;
@@ -156,8 +155,7 @@ static void handleAddEvent(PhoneCall *call) {
         return;
     }
     UIViewController *presenter = call.presenter;
-    if (!presenter) { [call failWithReason:@"no presenter"]; return; }
-    if (presenter.presentedViewController) { [call failWithReason:@"presenter busy"]; return; }
+    if (!presenter || presenter.presentedViewController) { [call failWithReason:@"unavailable"]; return; }
 
     EKEventStore *store = [[EKEventStore alloc] init];
     EKEvent *event = [EKEvent eventWithEventStore:store];

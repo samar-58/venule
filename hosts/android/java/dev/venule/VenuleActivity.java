@@ -215,11 +215,15 @@ public final class VenuleActivity extends NativeActivity {
 
     // ---- Other apps' screens ----
 
-    /** Opens another app's screen. {@code done} gets RESULT_CANCELED if this activity goes away first. */
-    public void startForResult(Intent intent, Result done) {
+    /**
+     * Opens another app's screen for {@code call}, and closes it when the call is cancelled. {@code done} gets
+     * RESULT_CANCELED then, and if this activity goes away first.
+     */
+    public void startForResult(Intent intent, Call call, Result done) {
         int request = ++lastRequest;
         startActivityForResult(intent, request);
         results.put(request, done);
+        call.onCancel(() -> { if (results.get(request) != null) finishActivity(request); });
     }
 
     @Override

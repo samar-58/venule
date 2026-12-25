@@ -34,7 +34,7 @@ public final class Camera {
             .putExtra(MediaStore.EXTRA_OUTPUT, photo)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         try {
-            activity.startForResult(intent, (code, data) -> {
+            activity.startForResult(intent, call, (code, data) -> {
                 if (code == VenuleActivity.RESULT_OK) {
                     read(call, files, photo, true);
                 } else {
@@ -55,7 +55,7 @@ public final class Camera {
             ? new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")
             : new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
         try {
-            activity.startForResult(intent, (code, data) -> {
+            activity.startForResult(intent, call, (code, data) -> {
                 if (code == VenuleActivity.RESULT_OK && data != null && data.getData() != null) {
                     read(call, activity.getContentResolver(), data.getData(), false);
                 } else {

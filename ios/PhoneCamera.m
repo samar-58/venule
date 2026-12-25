@@ -75,6 +75,7 @@ static NSData *encodeDownsampledJpegFromUIImage(UIImage *image, uint32_t maxSide
 @property(nonatomic) uint32_t maxSide;
 @property(nonatomic) BOOL finished;
 @property(nonatomic, copy) void (^onFinish)(VenuleCameraSession *session);
+- (void)present:(UIViewController *)picker on:(UIViewController *)presenter;
 @end
 
 @implementation VenuleCameraSession
@@ -101,6 +102,17 @@ static NSData *encodeDownsampledJpegFromUIImage(UIImage *image, uint32_t maxSide
     _onFinish = nil;
     [call failWithReason:reason];
     if (done) done(self);
+}
+
+- (void)present:(UIViewController *)picker on:(UIViewController *)presenter {
+    picker.presentationController.delegate = self;
+    __weak VenuleCameraSession *weakSelf = self;
+    __weak UIViewController *weakPicker = picker;
+    _call.onCancel = ^{
+        [weakSelf finishWithError:@"cancelled"]; // It has been told already. This lets go of the call.
+        PhoneDismiss(weakPicker);
+    };
+    [presenter presentViewController:picker animated:YES completion:nil];
 }
 
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
@@ -182,15 +194,9 @@ static uint32_t parseMaxSide(PhoneCall *call) {
 
 #if !VENULE_WITHOUT_CAMERA
 static void presentCamera(PhoneCall *call, uint32_t maxSide) {
+    if (call.over) return; // Cancelled while iOS asked for permission.
     UIViewController *presenter = call.presenter;
-    if (!presenter) {
-        [call failWithReason:@"no presenter"];
-        return;
-    }
-    if (presenter.presentedViewController != nil) {
-        [call failWithReason:@"presenter busy"];
-        return;
-    }
+    if (!presenter || presenter.presentedViewController) { [call failWithReason:@"unavailable"]; return; }
     VenuleCameraSession *session = [[VenuleCameraSession alloc] init];
     session.call = call;
     session.maxSide = maxSide;
@@ -203,8 +209,7 @@ static void presentCamera(PhoneCall *call, uint32_t maxSide) {
     picker.sourceType = UIImagePickerControllerSourceTypeCamera;
     picker.mediaTypes = @[UTTypeImage.identifier];
     picker.delegate = session;
-    picker.presentationController.delegate = session;
-    [presenter presentViewController:picker animated:YES completion:nil];
+    [session present:picker on:presenter];
 }
 
 static void handleTakePhoto(PhoneCall *call) {
@@ -237,14 +242,7 @@ static void handleTakePhoto(PhoneCall *call) {
 
 static void handlePickPhoto(PhoneCall *call) {
     UIViewController *presenter = call.presenter;
-    if (!presenter) {
-        [call failWithReason:@"no presenter"];
-        return;
-    }
-    if (presenter.presentedViewController != nil) {
-        [call failWithReason:@"presenter busy"];
-        return;
-    }
+    if (!presenter || presenter.presentedViewController) { [call failWithReason:@"unavailable"]; return; }
     VenuleCameraSession *session = [[VenuleCameraSession alloc] init];
     session.call = call;
     session.maxSide = parseMaxSide(call);
@@ -258,8 +256,7 @@ static void handlePickPhoto(PhoneCall *call) {
     config.filter = [PHPickerFilter imagesFilter];
     PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:config];
     picker.delegate = session;
-    picker.presentationController.delegate = session;
-    [presenter presentViewController:picker animated:YES completion:nil];
+    [session present:picker on:presenter];
 }
 
 __attribute__((constructor)) static void registerCameraServices(void) {

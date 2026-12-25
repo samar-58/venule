@@ -55,6 +55,9 @@ public final class Call {
         }
     }
 
+    /** False once the app has its answer or has cancelled. A service that had to wait looks at it before it shows anything. */
+    public boolean isOpen() { synchronized (open) { return open.get(id) == this; } }
+
     /** What to stop when the app cancels the request or closes. Set it before returning from the service. */
     public void onCancel(Runnable stop) { cancel = stop; }
 

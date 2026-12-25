@@ -89,7 +89,7 @@ public final class Files {
         }
 
         try {
-            activity.startForResult(intent, (code, data) -> {
+            activity.startForResult(intent, call, (code, data) -> {
                 if (code != VenuleActivity.RESULT_OK || data == null || data.getData() == null) {
                     call.fail("cancelled");
                     return;
@@ -153,7 +153,8 @@ public final class Files {
             Uri uri = FileShareProvider.uriFor(app, token, name, mime);
             new Handler(Looper.getMainLooper()).post(() -> {
                 VenuleActivity current = VenuleActivity.current();
-                if (current == null) { call.fail("no activity"); return; }
+                if (!call.isOpen()) { deleteTree(dir); return; }
+                if (current == null) { call.fail("unavailable"); return; }
                 Intent send = new Intent(Intent.ACTION_SEND)
                     .setType(mime)
                     .putExtra(Intent.EXTRA_STREAM, uri)

@@ -17,6 +17,8 @@ typedef NS_ENUM(uint32_t, PhoneState) { PhoneFailed = 0, PhoneDone = 1, PhoneMor
 - (void)sendValues:(NSArray<NSString *> *)values body:(NSData *)body;
 /// What to stop when the app cancels the call or closes. The call has already been answered by then.
 @property(nonatomic, copy) void (^onCancel)(void);
+/// Answered, cancelled or closed. A service that had to wait looks at it before it shows anything.
+@property(nonatomic, readonly) BOOL over;
 /// For services that show system UI. Main thread only.
 - (UIViewController *)presenter;
 /// The view the app draws in, for native views to sit on. Main thread only.
@@ -27,6 +29,11 @@ typedef NS_ENUM(uint32_t, PhoneState) { PhoneFailed = 0, PhoneDone = 1, PhoneMor
 /// Frees an uploaded image. Main thread only.
 - (void)freeImage:(uint32_t)image;
 @end
+
+/// Takes a screen the app no longer wants off the phone, with all that is on top of it. Main thread only.
+void PhoneDismiss(UIViewController *screen);
+/// Whether `screen` is on its way out, or will be as soon as iOS allows it.
+BOOL PhoneIsLeaving(UIViewController *screen);
 
 typedef void (^PhoneService)(PhoneCall *call);
 

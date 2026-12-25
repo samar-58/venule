@@ -37,8 +37,7 @@ static void presentAlert(PhoneCall *call, UIAlertControllerStyle style, NSUInteg
         return;
     }
     UIViewController *presenter = call.presenter;
-    if (!presenter) { [call failWithReason:@"no presenter"]; return; }
-    if (presenter.presentedViewController != nil) { [call failWithReason:@"presenter busy"]; return; }
+    if (!presenter || presenter.presentedViewController) { [call failWithReason:@"unavailable"]; return; }
 
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title.length ? title : nil
                                                                    message:message.length ? message : nil
@@ -91,7 +90,7 @@ static void presentAlert(PhoneCall *call, UIAlertControllerStyle style, NSUInteg
         finished = YES;
         releaseDelegate();
         UIAlertController *shown = weakAlert;
-        if (shown && shown.presentingViewController) [shown dismissViewControllerAnimated:YES completion:nil];
+        PhoneDismiss(shown);
     };
     [presenter presentViewController:alert animated:YES completion:nil];
 }
@@ -173,8 +172,7 @@ static void handlePickDate(PhoneCall *call) {
     }
 
     UIViewController *presenter = call.presenter;
-    if (!presenter) { [call failWithReason:@"no presenter"]; return; }
-    if (presenter.presentedViewController != nil) { [call failWithReason:@"presenter busy"]; return; }
+    if (!presenter || presenter.presentedViewController) { [call failWithReason:@"unavailable"]; return; }
 
     UIDatePicker *picker = [[UIDatePicker alloc] init];
     picker.datePickerMode = mode;
@@ -217,7 +215,7 @@ static void handlePickDate(PhoneCall *call) {
     call.onCancel = ^{
         finished = YES;
         UINavigationController *shown = weakNav;
-        if (shown && shown.presentingViewController) [shown dismissViewControllerAnimated:YES completion:nil];
+        PhoneDismiss(shown);
     };
     [presenter presentViewController:nav animated:YES completion:nil];
 }

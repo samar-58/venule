@@ -91,6 +91,10 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
     @synchronized(self) { return _onCancel; }
 }
 
+- (BOOL)over {
+    @synchronized(self) { return _over; }
+}
+
 /// Lets go of `onCancel`, which often holds what holds this call, and returns it.
 - (void (^)(void))end {
     @synchronized(self) {
@@ -125,6 +129,20 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
 }
 - (void)freeImage:(uint32_t)image { if (image) [_surface setImage:image rgba:nil width:0 height:0]; }
 @end
+
+static __weak UIViewController *g_unwanted;
+
+void PhoneDismiss(UIViewController *screen) {
+    if (!screen.presentingViewController || screen.isBeingDismissed) return;
+    if (screen.isBeingPresented) { // iOS doesn't listen until it is there.
+        g_unwanted = screen;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ PhoneDismiss(screen); });
+        return;
+    }
+    [screen.presentingViewController dismissViewControllerAnimated:YES completion:nil];
+}
+
+BOOL PhoneIsLeaving(UIViewController *screen) { return screen.isBeingDismissed || (screen && screen == g_unwanted); }
 
 static void stopCall(PhoneCall *call) {
     void (^stop)(void) = [call end];

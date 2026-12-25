@@ -184,14 +184,7 @@ static void handleShare(PhoneCall *call) {
         return;
     }
     UIViewController *presenter = call.presenter;
-    if (!presenter) {
-        [call failWithReason:@"no presenter"];
-        return;
-    }
-    if (presenter.presentedViewController != nil) {
-        [call failWithReason:@"presenter busy"];
-        return;
-    }
+    if (!presenter || presenter.presentedViewController) { [call failWithReason:@"unavailable"]; return; }
     UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:items
                                                                      applicationActivities:nil];
     if (vc.popoverPresentationController) {
@@ -206,6 +199,8 @@ static void handleShare(PhoneCall *call) {
         finished = YES;
         [call replyWithValues:@[] body:nil];
     };
+    __weak UIViewController *weakSheet = vc;
+    call.onCancel = ^{ PhoneDismiss(weakSheet); };
     [presenter presentViewController:vc animated:YES completion:nil];
 }
 

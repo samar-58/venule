@@ -74,7 +74,7 @@ public final class Biometrics {
         if (!keyguard.isDeviceSecure()) { call.fail("not set up"); return; }
         Intent intent = keyguard.createConfirmDeviceCredentialIntent(reason, null);
         if (intent == null) { call.fail("not set up"); return; }
-        activity.startForResult(intent, (code, data) -> {
+        activity.startForResult(intent, call, (code, data) -> {
             if (code == VenuleActivity.RESULT_OK) call.reply();
             else call.fail("cancelled");
         });

@@ -24,7 +24,7 @@ public final class Contacts {
         try {
             // Choosing one of a contact's numbers lets the app read it without any permission. Choosing
             // the contact itself would only reveal the name.
-            activity.startForResult(new Intent(Intent.ACTION_PICK, Phone.CONTENT_URI), (code, data) -> {
+            activity.startForResult(new Intent(Intent.ACTION_PICK, Phone.CONTENT_URI), call, (code, data) -> {
                 if (code != VenuleActivity.RESULT_OK || data == null || data.getData() == null) {
                     call.fail("cancelled");
                     return;

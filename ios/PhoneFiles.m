@@ -102,7 +102,7 @@ static NSArray<UTType *> *contentTypesForArgs(NSArray<NSString *> *args) {
     _call = nil;
     void (^done)(VenuleFilePickSession *) = _onFinish;
     _onFinish = nil;
-    if (picker.presentingViewController) [picker dismissViewControllerAnimated:YES completion:nil];
+    PhoneDismiss(picker);
     if (done) done(self);
 }
 
@@ -187,8 +187,7 @@ static NSMutableSet<VenuleFilePickSession *> *activePickSessions(void) {
 
 static void handlePickFile(PhoneCall *call) {
     UIViewController *presenter = call.presenter;
-    if (!presenter) { [call failWithReason:@"no presenter"]; return; }
-    if (presenter.presentedViewController) { [call failWithReason:@"presenter busy"]; return; }
+    if (!presenter || presenter.presentedViewController) { [call failWithReason:@"unavailable"]; return; }
 
     unsigned long long parsed = strtoull([call arg:0].UTF8String, NULL, 10);
     uint64_t limit = parsed > 0 ? (uint64_t)parsed : DefaultPickLimit;
@@ -218,8 +217,7 @@ static void handleShareFile(PhoneCall *call) {
     NSString *name = [call arg:0];
     if (!PhoneValidFileName(name)) { [call failWithReason:@"invalid file name"]; return; }
     UIViewController *presenter = call.presenter;
-    if (!presenter) { [call failWithReason:@"no presenter"]; return; }
-    if (presenter.presentedViewController) { [call failWithReason:@"presenter busy"]; return; }
+    if (!presenter || presenter.presentedViewController) { [call failWithReason:@"unavailable"]; return; }
 
     NSData *bytes = call.body ?: [NSData data];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -238,9 +236,9 @@ static void handleShareFile(PhoneCall *call) {
                 return;
             }
             UIViewController *current = call.presenter;
-            if (!current || current.presentedViewController) {
+            if (call.over || !current || current.presentedViewController) {
                 [NSFileManager.defaultManager removeItemAtURL:dir error:nil];
-                [call failWithReason:current ? @"presenter busy" : @"no presenter"];
+                [call failWithReason:@"unavailable"];
                 return;
             }
             UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:@[fileURL]
@@ -267,7 +265,7 @@ static void handleShareFile(PhoneCall *call) {
                 done = YES;
                 cleanup();
                 UIViewController *sheet = weakVc;
-                if (sheet.presentingViewController) [sheet dismissViewControllerAnimated:YES completion:nil];
+                PhoneDismiss(sheet);
             };
             [current presentViewController:vc animated:YES completion:nil];
         });

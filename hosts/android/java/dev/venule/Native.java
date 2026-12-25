@@ -44,7 +44,7 @@ final class Native {
      */
     static void start(long id, String service, byte[] args, byte[] body) {
         Call call = Call.start(id, args, body);
-        if (VenuleActivity.current() == null) { call.fail("no activity"); return; }
+        if (VenuleActivity.current() == null) { call.fail("unavailable"); return; }
         try {
             int dot = service.indexOf('.');
             Class<?> type = Class.forName("dev.venule.services." + camel(service.substring(0, dot), true));

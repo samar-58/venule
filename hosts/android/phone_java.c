@@ -168,7 +168,7 @@ static void cancel(PhoneCall *call) {
 
 void phone_java_start(PhoneCall *call, const char *service, const uint8_t *args, size_t args_length) {
     ANativeActivity *activity = phone_activity();
-    if (g_native == NULL || activity == NULL) { phone_fail(call, "no activity"); return; }
+    if (g_native == NULL || activity == NULL) { phone_fail(call, "unavailable"); return; }
     JNIEnv *env = activity->env;
     if ((*env)->PushLocalFrame(env, 8) != JNI_OK) { phone_fail(call, "out of memory"); return; }
     size_t body_length = 0u;

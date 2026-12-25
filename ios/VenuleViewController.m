@@ -536,7 +536,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 /// A picker or dialog is on its way out. iOS shows nothing that is opened before it has gone, so the app hears
 /// about what was picked after that.
-- (BOOL)screenLeaving { return self.presenter.isBeingDismissed; }
+- (BOOL)screenLeaving { return PhoneIsLeaving(self.presenter); }
 
 /// Tells the app everything that arrived while it was paused, in the order it came.
 - (void)deliverWaiting {
