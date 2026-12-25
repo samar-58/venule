@@ -1,6 +1,7 @@
 #import "VenuleViewController.h"
 #import "VenuleApp.h"
 #import "PhoneServices.h"
+#import "PhoneLanguages.h"
 #import "PhoneTyping.h"
 #import "ui_abi.h"
 #import "PhoneEmoji.h"
@@ -21,7 +22,7 @@ enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
 enum { StepHidden = 1 << 30 }; // In the mods of any event: hear it, but draw nothing.
-enum { WantsFrame = 1, Snapshot = 4, HandlesBack = 8, Light = 16 };
+enum { WantsFrame = 1, Snapshot = 4, HandlesBack = 8, Light = 16, Turned = 32 };
 // What a screen reader can ask for, and what it is told: see examples/host/accessible.blood.
 enum { AskElements, AskPress, AskReveal, AskForward, AskBack, AskMore, AskLess, AskAction = 16 };
 enum { RoleText, RoleHeading, RoleButton, RoleLink, RoleImage, RoleSwitch, RoleTab, RoleField, RoleAdjustable, RoleList, RolePages, RoleSheet };
@@ -108,6 +109,7 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) PhoneTyping *typing;
 @property(nonatomic) BOOL handlesBack, newApp;
 @property(nonatomic) BOOL light; // The app is drawn in light mode.
+@property(nonatomic) BOOL turned; // It is drawn from right to left.
 @property(nonatomic) NSMutableArray<void (^)(void)> *waiting; // Replies that arrived while paused.
 @property(nonatomic, copy) void (^typedLate)(void); // The last text that did.
 @property(nonatomic) NSMutableArray<void (^)(void)> *resting; // To call when the app has nothing left to do while hidden.
@@ -156,6 +158,13 @@ static UIAccessibilityTraits fieldTraits(BOOL secret) {
         hidden = field.accessibilityTraits;
     });
     return secret ? hidden : plain;
+}
+
+/// Such as "1 of 4".
+static NSString *placeWords(uint32_t position, uint32_t of) {
+    NSString *words = PhoneWord(@"place", @"{position} of {count}");
+    words = [words stringByReplacingOccurrencesOfString:@"{position}" withString:[NSString stringWithFormat:@"%u", position]];
+    return [words stringByReplacingOccurrencesOfString:@"{count}" withString:[NSString stringWithFormat:@"%u", of]];
 }
 
 static UIAccessibilityTraits traitsFor(uint32_t role, uint32_t bits) {
@@ -736,10 +745,10 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     // Out of sight it gets one more chance. Starting it empty, or asking, can wait for its user.
     if (self.offScreen && _failures > 1) { _recoverLater = YES; return; }
     if (_failures > 2) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:nil message:@"Something went wrong."
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:nil message:PhoneWord(@"something_wrong", @"Something went wrong.")
             preferredStyle:UIAlertControllerStyleAlert];
         __weak VenuleSurface *weakSelf = self;
-        [alert addAction:[UIAlertAction actionWithTitle:@"Try again" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [alert addAction:[UIAlertAction actionWithTitle:PhoneWord(@"try_again", @"Try again") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             (void)action;
             weakSelf.failures = 0;
             [weakSelf reopenAppWith:[NSData dataWithContentsOfURL:weakSelf.snapshotURL] after:nil];
@@ -808,6 +817,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _link.paused = !_retry && !(requests & WantsFrame);
     if (requests & Snapshot) [self saveSoon];
     _handlesBack = (requests & HandlesBack) != 0;
+    _turned = (requests & Turned) != 0;
     if (_light != ((requests & Light) != 0)) {
         _light = !_light;
         [self.window.rootViewController setNeedsStatusBarAppearanceUpdate];
@@ -858,13 +868,15 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     CGPoint p = [finger locationInView:self];
     [self send:PhoneTouch mods:phase a:fixed(p.x) b:fixed(p.y) text:nil];
 }
+/// The edge where screens come from is the other one in languages written from right to left.
+- (BOOL)goesBackFrom:(CGPoint)p { return _handlesBack && (_turned ? p.x > self.bounds.size.width - 24 : p.x < 24); }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
     for (UITouch *touch in touches) {
         if (!_finger) {
             _finger = touch;
             [_typing finish];
-            [self touch:_handlesBack && [_finger locationInView:self].x < 24 ? TouchDown | TouchEdge : TouchDown];
+            [self touch:[self goesBackFrom:[_finger locationInView:self]] ? TouchDown | TouchEdge : TouchDown];
         } else if (!_secondFinger) {
             _secondFinger = touch;
             [self touch:TouchDown | TouchSecond by:touch];
@@ -971,14 +983,14 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         if (e.role == RolePages) { y += MAX(0, h - 32); h = MIN(h, 32); }
         NSMutableArray<NSString *> *values = [NSMutableArray array];
         if (value.length) [values addObject:value];
-        if (bits & CanBeOn) [values addObject:e.role == RoleSwitch ? (bits & IsOn ? @"1" : @"0") : (bits & IsOn ? @"on" : @"off")];
+        if (bits & CanBeOn) [values addObject:e.role == RoleSwitch ? (bits & IsOn ? @"1" : @"0") : (bits & IsOn ? PhoneWord(@"on", @"on") : PhoneWord(@"off", @"off"))];
         if (@available(iOS 18.0, *)) {
             e.accessibilityExpandedStatus = !(bits & CanOpen) ? UIAccessibilityExpandedStatusUnsupported
                 : bits & IsOpen ? UIAccessibilityExpandedStatusExpanded : UIAccessibilityExpandedStatusCollapsed;
-        } else if (bits & CanOpen) [values addObject:bits & IsOpen ? @"expanded" : @"collapsed"];
-        if (e.role == RoleTab) [values addObject:@"tab"];
-        if (of) [values addObject:[NSString stringWithFormat:@"%u of %u", position, of]];
-        e.accessibilityLabel = label.length || e.role != RolePages ? label : @"Page";
+        } else if (bits & CanOpen) [values addObject:bits & IsOpen ? PhoneWord(@"expanded", @"expanded") : PhoneWord(@"collapsed", @"collapsed")];
+        if (e.role == RoleTab) [values addObject:PhoneWord(@"tab", @"tab")];
+        if (of) [values addObject:placeWords(position, of)];
+        e.accessibilityLabel = label.length || e.role != RolePages ? label : PhoneWord(@"page", @"Page");
         e.accessibilityValue = values.count ? [values componentsJoinedByString:@", "] : nil;
         e.accessibilityHint = hint.length ? hint : nil;
         e.accessibilityTraits = traitsFor(e.role, bits);
@@ -1001,7 +1013,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 /// The names of the vertical directions say where the list goes, and those of the others where the fingers do.
 - (BOOL)scroll:(UIAccessibilityScrollDirection)direction from:(uint64_t)list {
-    BOOL forward = direction == UIAccessibilityScrollDirectionDown || direction == UIAccessibilityScrollDirectionLeft || direction == UIAccessibilityScrollDirectionNext;
+    UIAccessibilityScrollDirection on = _turned ? UIAccessibilityScrollDirectionRight : UIAccessibilityScrollDirectionLeft;
+    BOOL forward = direction == UIAccessibilityScrollDirectionDown || direction == on || direction == UIAccessibilityScrollDirectionNext;
     BOOL sideways = direction == UIAccessibilityScrollDirectionLeft || direction == UIAccessibilityScrollDirectionRight;
     BOOL either = direction == UIAccessibilityScrollDirectionNext || direction == UIAccessibilityScrollDirectionPrevious;
     for (VenuleElement *e = _elements[@(list)]; e; e = e.list ? _elements[@(e.list)] : nil) {
@@ -1021,7 +1034,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_finger) return;
     uint32_t phase = state == UIGestureRecognizerStateBegan ? TouchDown : state == UIGestureRecognizerStateChanged ? TouchMove
         : state == UIGestureRecognizerStateEnded ? TouchUp : TouchCancel;
-    if (phase == TouchDown && _handlesBack && p.x < 24) phase |= TouchEdge;
+    if (phase == TouchDown && [self goesBackFrom:p]) phase |= TouchEdge;
     [self send:PhoneTouch mods:phase a:fixed(p.x) b:fixed(p.y) text:nil];
 }
 - (void)typed:(NSString *)text caretFrom:(CGFloat)top to:(CGFloat)bottom height:(CGFloat)height {

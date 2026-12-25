@@ -81,7 +81,7 @@ public final class Embeds {
             float scale = getResources().getDisplayMetrics().density;
             int[] px = new int[8];
             for (int i = 0; i < 8; i++) px[i] = Math.round(at[i] * scale);
-            LayoutParams inside = new LayoutParams(px[2], px[3]);
+            LayoutParams inside = new LayoutParams(px[2], px[3], Gravity.TOP | Gravity.LEFT); // Also where the phone reads from right to left.
             inside.leftMargin = px[0] - px[4];
             inside.topMargin = px[1] - px[5];
             content.setLayoutParams(inside);
@@ -300,7 +300,7 @@ public final class Embeds {
                 show();
             });
             position = new SeekBar(context);
-            position.setContentDescription("Position");
+            position.setContentDescription(Languages.word("position", "Position"));
             position.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override public void onProgressChanged(SeekBar bar, int to, boolean byUser) { if (byUser) video.seekTo(to); }
                 @Override public void onStartTrackingTouch(SeekBar bar) { removeCallbacks(hide); }
@@ -308,6 +308,7 @@ public final class Embeds {
             });
             bar = new LinearLayout(context);
             bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setLayoutDirection(LAYOUT_DIRECTION_LTR); // Time runs to the right in every language.
             bar.setBackgroundColor(0x99000000);
             bar.addView(play);
             bar.addView(position, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
@@ -336,7 +337,7 @@ public final class Embeds {
             removeCallbacks(update);
             boolean playing = video.isPlaying();
             play.setImageResource(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
-            play.setContentDescription(playing ? "Pause" : "Play");
+            play.setContentDescription(playing ? Languages.word("pause", "Pause") : Languages.word("play", "Play"));
             position.setMax(video.getDuration());
             position.setProgress(video.getCurrentPosition());
             if (bar.getVisibility() == VISIBLE && isAttachedToWindow()) postDelayed(update, 250);

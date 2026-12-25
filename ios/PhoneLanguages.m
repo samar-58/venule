@@ -192,6 +192,38 @@ static void handleLoad(PhoneCall *call) {
     });
 }
 
+// ---- What the framework says by itself ----
+
+static NSDictionary<NSString *, NSString *> *ownWords;
+
+NSString *PhoneWord(NSString *name, NSString *english) {
+    @synchronized(PhoneLocaleDidChange) { return ownWords[name] ?: english; }
+}
+
+/// The phone's own word, from UIKit, or an empty string.
+static NSString *phonesWord(NSString *name) {
+    NSString *key = @{@"back": @"Back", @"close": @"Close", @"play": @"Play", @"pause": @"Pause"}[name];
+    if (!key) return @"";
+    NSBundle *uikit = [NSBundle bundleForClass:UIView.class];
+    NSString *language = [NSBundle preferredLocalizationsFromArray:uikit.localizations forPreferences:@[PhoneLocale().languageIdentifier]].firstObject;
+    NSString *folder = [uikit pathForResource:language ofType:@"lproj"];
+    return folder ? [[NSBundle bundleWithPath:folder] localizedStringForKey:key value:@"" table:nil] : @"";
+}
+
+static void handleWords(PhoneCall *call) {
+    dispatch_async(work(), ^{
+        NSMutableDictionary<NSString *, NSString *> *words = [NSMutableDictionary dictionary];
+        NSMutableArray<NSString *> *out = [NSMutableArray array];
+        for (NSUInteger i = 0; i + 1 < call.args.count; i += 2) {
+            NSString *word = call.args[i + 1].length ? call.args[i + 1] : phonesWord(call.args[i]);
+            if (word.length) words[call.args[i]] = word;
+            [out addObject:word];
+        }
+        @synchronized(PhoneLocaleDidChange) { ownWords = words; }
+        [call replyWithValues:out body:nil];
+    });
+}
+
 // ---- Letters, order and search ----
 
 static void handleLetters(PhoneCall *call) {
@@ -252,6 +284,7 @@ __attribute__((constructor)) static void registerLanguages(void) {
     PhoneRegister(@"languages.watch", ^(PhoneCall *call) { handleWatch(call); });
     PhoneRegister(@"languages.choose", ^(PhoneCall *call) { handleChoose(call); });
     PhoneRegister(@"languages.load", ^(PhoneCall *call) { handleLoad(call); });
+    PhoneRegister(@"languages.words", ^(PhoneCall *call) { handleWords(call); });
     PhoneRegister(@"languages.letters", ^(PhoneCall *call) { handleLetters(call); });
     PhoneRegister(@"languages.sort", ^(PhoneCall *call) { handleSort(call); });
     PhoneRegister(@"languages.search", ^(PhoneCall *call) { handleSearch(call); });

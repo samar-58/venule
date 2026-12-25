@@ -31,6 +31,15 @@ fn bring(mut l: venule.Languages, mut p: venule.Phone, asked: venule.Request, nu
     }
     values.insert(12u64, move sizes) ?? ()
     assert l.receive(mut p, venule.Reply { id: asked.id, ok: true, values: move values, body: std.bytes.Bytes.into_vec(move body) })
+    // Then the phone hears what the app calls things, and says what it calls the others.
+    let words = p.take()
+    assert words.len() == 1u64 && words[0u64].service == "languages.words"
+    let answers: Vec<str> = []
+    for i in 0u64..words[0u64].args.len() / 2u64 {
+        let own = words[0u64].args[i * 2u64 + 1u64].clone()
+        answers.push(if own.is_empty() && words[0u64].args[i * 2u64] == "close" { "phone's close" } else { own })
+    }
+    assert l.receive(mut p, venule.Reply { id: words[0u64].id, ok: true, values: move answers, body: [] })
 }
 
 /// Texts in one language, with English behind it.
@@ -384,6 +393,25 @@ test "a row starts on the side the language does" {
     assert first.x == 30.0 && second.x == 98.0
     assert turned_first.x == 390.0 - 30.0 - 60.0 && turned_second.x == 390.0 - 98.0 - 60.0
     assert with_texts("he", "{}", "{}").back_symbol() == "chevron.right"
+}
+
+test "what the framework says is the app's, or else the phone's, or else English" {
+    let app = SideApp { languages: with_texts("de", r#"{"venule": {"back": "Zurück", "place": "{position} von {count}"}}"#, "{}") }
+    let v = ui.Scene.open<SideMsg>(64u64, 100.0, 100.0)
+    venule.note_language(mut v.slab.v, app.languages)
+    assert venule.word(v.slab.v, "back", "Back") == "Zurück"
+    assert venule.word(v.slab.v, "close", "Close") == "phone's close"
+    assert venule.word(v.slab.v, "long_press", "Long press") == "Long press"
+}
+
+test "check_languages knows the words of the framework" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("words/app")?
+        std.sys.write_text("words/en.json", "{\"a\": \"yes\"}")?
+        std.sys.write_text("words/de.json", "{\"a\": \"ja\", \"venule\": {\"page\": \"Seite\", \"pge\": \"Seite\"}}")?
+        std.sys.write_text("words/app/main.blood", "l.translate(\"a\")")?
+        assert venule.check_languages("words", "en", "words/app")? == ["de.json has \"venule.pge\", which the framework doesn't say"]
+    }
 }
 
 // ---- Checking an app's files -----------------------------------------------------------------------

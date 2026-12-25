@@ -3,6 +3,7 @@
 // Wire formats: examples/host/sound.blood.
 #import "PhoneFiles.h"
 #import "PhoneServices.h"
+#import "PhoneLanguages.h"
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <math.h>
@@ -385,7 +386,7 @@ static BOOL hasAudioBackgroundMode(void) {
     cc.previousTrackCommand.enabled = p.canPrevious;
 
     NSMutableDictionary<NSString *, id> *info = [NSMutableDictionary dictionary];
-    info[MPMediaItemPropertyTitle] = p.title.length ? p.title : @"Audio";
+    info[MPMediaItemPropertyTitle] = p.title.length ? p.title : PhoneWord(@"audio", @"Audio");
     if (p.artist.length) info[MPMediaItemPropertyArtist] = p.artist;
     if (p.album.length) info[MPMediaItemPropertyAlbumTitle] = p.album;
     info[MPMediaItemPropertyPlaybackDuration] = @(fmax(0.0, p.player.duration));

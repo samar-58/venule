@@ -20,6 +20,7 @@ import android.window.SplashScreenView;
 import dev.venule.services.Answers;
 import dev.venule.services.Crashes;
 import dev.venule.services.Embeds;
+import dev.venule.services.Languages;
 import dev.venule.services.Typing;
 import java.io.IOException;
 import java.util.ArrayDeque;
@@ -241,8 +242,8 @@ public final class VenuleActivity extends NativeActivity {
     }
 
     private void askToTryAgain() {
-        new AlertDialog.Builder(this).setMessage("Something went wrong.").setCancelable(false)
-            .setPositiveButton("Try again", (dialog, which) -> {
+        new AlertDialog.Builder(this).setMessage(Languages.word("something_wrong", "Something went wrong.")).setCancelable(false)
+            .setPositiveButton(Languages.word("try_again", "Try again"), (dialog, which) -> {
                 failures = 0;
                 recreate();
             }).show();

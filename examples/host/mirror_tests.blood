@@ -237,6 +237,18 @@ test "turning a frame around moves everything and puts it back exactly" {
     assert p.scene.slab.shown.clip == clips
 }
 
+/// Where a text begins on the side it is aligned to, and which side that is.
+fn text_drawn(fb: ui.engine.FrameBuffers, bytes: Vec<u8>, text: str) -> (f32, u8) {
+    for run in fb.runs {
+        let from = run.byte_off.to_u64()
+        if std.text.from_utf8_lossy(bytes[from..from + run.byte_len.to_u64()]) != text { continue }
+        let at = std.simd.f32x4.to_array(run.rect)
+        let side = run.align & 3u8
+        return (if side == 2u8 { at[0u64] + at[2u64] } else { at[0u64] }, side)
+    }
+    (0.0, 9u8)
+}
+
 layer Quiet: venule.Requests { fn start(_handle: u64, _request: venule.Request) {} }
 
 test "the host shows the turned frame and says that it is" {
@@ -248,9 +260,11 @@ test "the host shows the turned frame and says that it is" {
             let size = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 400 * 16, b: 800 * 16, t_ns: 1u64 }
             let bits = venule.step_app<Shop, Msg>(handle, size, true, none.view_of())
             assert ((bits & venule.REQ_TURNED) != 0u32) == (language == "ar")
-            // What the GPU is told to draw: the text of the first button begins at 20 points, or ends there from the right.
+            // What the GPU is told to draw: the title begins 24 points from the left, or ends there from the right.
             let texts = std.hot.try_with_box_mut<venule.Running<Shop, Msg>, u64>(handle, { r => r.surface.shell.core.fb.runs.len() }) ?? 0u64
             assert texts > 5u64
+            let (at, side) = std.hot.try_with_box_mut<venule.Running<Shop, Msg>, (f32, u8)>(handle, { r => text_drawn(r.surface.shell.core.fb, r.surface.window.slab.v.decl.bytes, "Home") }) ?? (0.0f32, 9u8)
+            assert at == (if language == "ar" { 376.0f32 } else { 24.0f32 }) && side == (if language == "ar" { 2u8 } else { 0u8 })
             let x: f32 = if language == "ar" { 330.0 } else { 70.0 } // The middle of "first".
             for mods in [venule.TOUCH_DOWN, venule.TOUCH_UP] {
                 let ev = ui.engine.HostEvent { kind: venule.EV_TOUCH, mods, a: (x * 16.0).to_i32(), b: 80 * 16, t_ns: 20_000_000u64 }

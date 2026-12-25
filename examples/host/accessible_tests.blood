@@ -160,6 +160,58 @@ test "text stays larger after a tap, on the test phone and in the real host" {
     }
 }
 
+struct Labels {
+    wide: f32 = 120.0
+}
+
+impl ui.App<Msg> for Labels {
+    fn draw(s: Labels, mut v: ui.View<Msg>) {
+        let body = v.style(ui.Style { font: ui.Font.sized(17.0, 0u8), pad: ui.Insets.xy(8.0, 4.0) })
+        v.col("all", ui.Box.fill()) { mut v =>
+            v.button_box("long", "Save this", .Fixed(s.wide), .Fixed(44.0), body, .Tap)
+            v.button_box("short", "OK", .Fixed(s.wide), .Fixed(44.0), body, .Tap)
+            v.row("line", ui.Box { w: .Fixed(150.0), h: .Hug }) { mut v => v.button_box("hugs", "Try it again", .Hug, .Hug, body, .Tap) }
+        }
+    }
+    fn on(mut _s: Labels, _msg: Msg, mut _cmds: ui.Cmds<Msg>) {}
+}
+
+impl venule.MobileApp<Msg> for Labels {
+    fn save(_s: Labels) -> Vec<u8> { [] }
+    fn requests(mut _s: Labels) -> Vec<venule.Request> { [] }
+    fn receive(_s: Labels, _event: venule.PhoneEvent) -> Option<Msg> { .None }
+}
+
+/// The size of a button's label, and whether it fits in one line.
+fn label_of(p: venule.TestPhone<Labels, Msg>, label: str) -> (f32, bool) {
+    let d = p.scene.slab.v.decl
+    for i in 0u64..d.len() {
+        let at = d.text_at[i].to_u64()
+        if !(d.kind[i] is .Button) || std.text.from_utf8_lossy(d.bytes.view_of()[at..at + d.text_len[i].to_u64()]) != label { continue }
+        return (d.font[i].effective_pt(), p.scene.slab.laid.line[i] <= p.scene.slab.laid.target[i].w - 16.0 + 0.5)
+    }
+    (0.0, false)
+}
+
+test "a label that is too long for its button gets as large as fits, and no smaller than usual" {
+    let p = venule.TestPhone.start<Labels, Msg>(Labels {}, 390.0, 844.0)
+    assert label_of(p, "Save this") == (17.0, true)
+    p.set_text_size(3.0)
+    let (size, fits) = label_of(p, "Save this")
+    assert fits && size > 17.0 && size < 51.0
+    assert std.f32.abs(label_of(p, "OK").0 - 51.0) < 0.01
+    let (hugging, inside) = label_of(p, "Try it again")
+    assert inside && hugging > 17.0 && hugging < 51.0
+    for _i in 0u64..3u64 { p.wait(16u64) } // It stays that way.
+    assert label_of(p, "Save this") == (size, true)
+
+    p.set_text_size(1.0)
+    assert label_of(p, "Save this") == (17.0, true)
+    let narrow = venule.TestPhone.start<Labels, Msg>(Labels { wide: 60.0 }, 390.0, 844.0)
+    narrow.set_text_size(3.0)
+    assert std.f32.abs(label_of(narrow, "Save this").0 - 17.0) < 0.01
+}
+
 layer Quiet: venule.Requests { fn start(_handle: u64, _request: venule.Request) {} }
 
 /// The size of the text "Plain" in a running app.

@@ -657,7 +657,7 @@ public final class Sound {
             super.onCreate();
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) {
-                NotificationChannel ch = new NotificationChannel(MEDIA_CHANNEL, "Media playback", NotificationManager.IMPORTANCE_LOW);
+                NotificationChannel ch = new NotificationChannel(MEDIA_CHANNEL, Languages.word("media", "Media playback"), NotificationManager.IMPORTANCE_LOW);
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
@@ -705,7 +705,7 @@ public final class Sound {
         private void syncMediaSession(PlayerSession p) {
             if (mediaSession == null) return;
             MediaMetadata.Builder meta = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, p.title != null && !p.title.isEmpty() ? p.title : "Audio")
+                .putString(MediaMetadata.METADATA_KEY_TITLE, p.title != null && !p.title.isEmpty() ? p.title : Languages.word("audio", "Audio"))
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, p.durationMs());
             if (p.artist != null && !p.artist.isEmpty()) meta.putString(MediaMetadata.METADATA_KEY_ARTIST, p.artist);
             if (p.album != null && !p.album.isEmpty()) meta.putString(MediaMetadata.METADATA_KEY_ALBUM, p.album);
@@ -733,7 +733,7 @@ public final class Sound {
 
         private Notification buildNotification(PlayerSession p) {
             boolean playing = p != null && p.isPlaying();
-            String title = (p != null && p.title != null && !p.title.isEmpty()) ? p.title : "Audio";
+            String title = (p != null && p.title != null && !p.title.isEmpty()) ? p.title : Languages.word("audio", "Audio");
             String artist = (p != null && p.artist != null) ? p.artist : "";
 
             Intent launch = new Intent(this, VenuleActivity.class)
@@ -758,23 +758,23 @@ public final class Sound {
             if (p != null && p.canPrevious) {
                 b.addAction(new Notification.Action.Builder(
                     Icon.createWithResource(this, android.R.drawable.ic_media_previous),
-                    "Previous", serviceIntent(ACTION_PREV, 1)).build());
+                    Languages.word("previous", "Previous"), serviceIntent(ACTION_PREV, 1)).build());
                 compact.add(actionCount++);
             }
             if (playing) {
                 b.addAction(new Notification.Action.Builder(
                     Icon.createWithResource(this, android.R.drawable.ic_media_pause),
-                    "Pause", serviceIntent(ACTION_PAUSE, 2)).build());
+                    Languages.word("pause", "Pause"), serviceIntent(ACTION_PAUSE, 2)).build());
             } else {
                 b.addAction(new Notification.Action.Builder(
                     Icon.createWithResource(this, android.R.drawable.ic_media_play),
-                    "Play", serviceIntent(ACTION_PLAY, 3)).build());
+                    Languages.word("play", "Play"), serviceIntent(ACTION_PLAY, 3)).build());
             }
             compact.add(actionCount++);
             if (p != null && p.canNext) {
                 b.addAction(new Notification.Action.Builder(
                     Icon.createWithResource(this, android.R.drawable.ic_media_next),
-                    "Next", serviceIntent(ACTION_NEXT, 4)).build());
+                    Languages.word("next", "Next"), serviceIntent(ACTION_NEXT, 4)).build());
                 compact.add(actionCount++);
             }
 

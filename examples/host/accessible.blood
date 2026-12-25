@@ -730,10 +730,12 @@ priv fn start_of(all: Vec<Element>) -> u64 {
 /// element u64 id, u64 list, f32 x, y, w, h, u32 role as in `Role`, u32 bits, u32 position, u32 count, and as
 /// strings (u32 length, then UTF-8) its label, value and hint, u32 how many actions, and the name of each.
 /// The bits are, from the lowest: press, disabled, selected, is on or off, on, is open or closed, open,
-/// read-only, secret, of several lines, adjustable, seen, sideways, forward, back; and from bit 16 up the
+/// read-only, secret, of several lines, adjustable, seen, sideways, forward, back, on a screen that is turned
+/// around, where forward is to the left; and from bit 16 up the
 /// number, from 1, of the action that resting a finger on it does.
 pub fn pack_elements<Msg>(w: ui.Scene<Msg>) -> Vec<u8> {
     let all = elements(w)
+    let turned = right_to_left(w.slab.v)
     let out = std.bytes.Bytes.new()
     out.push_u32_le(all.len().to_u32())
     push_u64(mut out, screen_of(w.slab.v.decl.lists, all))
@@ -747,7 +749,7 @@ pub fn pack_elements<Msg>(w: ui.Scene<Msg>) -> Vec<u8> {
         let bit = 1u32
         for on in [
             e.press, e.disabled, e.selected, e.checked is .Some(_), e.checked == .Some(true), e.expanded is .Some(_)
-            e.expanded == .Some(true), e.read_only, e.secret, e.lines, e.adjusts, e.seen, e.sideways, e.forward, e.back
+            e.expanded == .Some(true), e.read_only, e.secret, e.lines, e.adjusts, e.seen, e.sideways, e.forward, e.back, turned
         ] {
             if on { bits |= bit }
             bit <<= 1u32

@@ -28,8 +28,10 @@ import java.nio.charset.StandardCharsets;
 import java.text.StringCharacterIterator;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -207,6 +209,52 @@ public final class Languages {
             if (sign.equals(code) && places == 2) continue;
             values.addAll(Arrays.asList(code, sign, String.valueOf(places)));
         }
+    }
+
+    // ---- What the framework says by itself ----
+
+    private static volatile Map<String, String> words = new HashMap<>();
+
+    /** What the app says for {@code name}, such as "page", in its own language, or else {@code english}. Safe on any thread. */
+    public static String word(String name, String english) { return words.getOrDefault(name, english); }
+
+    /** Such as "1 of 4". */
+    public static String place(int position, int count) {
+        return word("place", "{position} of {count}").replace("{position}", String.valueOf(position)).replace("{count}", String.valueOf(count));
+    }
+
+    /** The phone's own word, in the app's language, or an empty string. */
+    private static String phonesWord(Resources phone, String name) {
+        String known;
+        switch (name) {
+            case "back": known = "back_button_label"; break;
+            case "close": known = "close_button_text"; break;
+            case "play": known = "lockscreen_transport_play_description"; break;
+            case "pause": known = "lockscreen_transport_pause_description"; break;
+            case "next": known = "lockscreen_transport_next_description"; break;
+            case "previous": known = "lockscreen_transport_prev_description"; break;
+            default: return "";
+        }
+        int id = phone.getIdentifier(known, "string", "android"); // Not every phone has to have them.
+        return id == 0 ? "" : phone.getString(id);
+    }
+
+    public static void words(Call call) {
+        Context app = VenuleActivity.current().getApplicationContext();
+        inTurn(call, () -> {
+            Configuration language = new Configuration(app.getResources().getConfiguration());
+            language.setLocale(locale());
+            Resources phone = app.createConfigurationContext(language).getResources();
+            Map<String, String> next = new HashMap<>();
+            String[] out = new String[call.argCount() / 2];
+            for (int i = 0; i < out.length; i++) {
+                String name = call.arg(i * 2), own = call.arg(i * 2 + 1);
+                out[i] = own.isEmpty() ? phonesWord(phone, name) : own;
+                if (!out[i].isEmpty()) next.put(name, out[i]);
+            }
+            words = next;
+            call.reply(out);
+        });
     }
 
     // ---- Letters, order and search ----

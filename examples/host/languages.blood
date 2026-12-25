@@ -31,7 +31,8 @@
 ///     back  close  play  pause  next  previous          Have the phone's own words, those last two on Android only.
 ///     something_wrong  try_again                        When the app has failed.
 ///     page  place  tab  link  on  off  expanded  collapsed  long_press  double_tap    Spoken by screen readers.
-///     position  audio                                   Of a video, and of sound without a title.
+///     position  audio  media                            Of a video, of sound without a title, and the name of its
+///                                                       notifications in Android's settings.
 ///
 /// Native services (implemented in ios/PhoneLanguages.m and services/Languages.java):
 /// - `languages.watch`: args = [], body = []
@@ -153,9 +154,9 @@ pub fn Languages.receive(mut l: Languages, mut p: Phone, reply: Reply) -> bool {
 }
 
 /// What the framework says by itself.
-const WORDS: [str; 20] = [
+const WORDS: [str; 21] = [
     "back", "close", "play", "pause", "next", "previous", "something_wrong", "try_again", "page", "place", "tab", "link", "on", "off"
-    "expanded", "collapsed", "long_press", "double_tap", "position", "audio"
+    "expanded", "collapsed", "long_press", "double_tap", "position", "audio", "media"
 ]
 
 priv fn is_word(name: str) -> bool { for word in WORDS { if word == name { return true } }; false }

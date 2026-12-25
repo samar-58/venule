@@ -11,6 +11,7 @@ import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
 import android.view.accessibility.AccessibilityNodeProvider;
+import dev.venule.services.Languages;
 import dev.venule.services.Typing;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -30,7 +31,8 @@ final class Accessibility extends View {
     private static final int TEXT = 0, HEADING = 1, BUTTON = 2, LINK = 3, IMAGE = 4, SWITCH = 5, TAB = 6, FIELD = 7,
         ADJUSTABLE = 8, LIST = 9, PAGES = 10, SHEET = 11;
     private static final int CAN_PRESS = 1, DISABLED = 2, SELECTED = 4, CAN_BE_ON = 8, IS_ON = 16, CAN_OPEN = 32, IS_OPEN = 64,
-        READ_ONLY = 128, SECRET = 256, LINES = 512, CAN_ADJUST = 1024, SEEN = 2048, SIDEWAYS = 4096, FORWARD = 8192, BACK = 16384;
+        READ_ONLY = 128, SECRET = 256, LINES = 512, CAN_ADJUST = 1024, SEEN = 2048, SIDEWAYS = 4096, FORWARD = 8192, BACK = 16384,
+        TURNED = 32768;
     /** What to ask Blood for. */
     private static final int ASK_PRESS = 1, ASK_REVEAL = 2, ASK_FORWARD = 3, ASK_BACK = 4, ASK_MORE = 5, ASK_LESS = 6, ASK_ACTION = 16;
     /** The first number of our own actions, away from Android's. */
@@ -298,11 +300,13 @@ final class Accessibility extends View {
             // TalkBack goes on through these when it reaches the last element that can be seen.
             if (list.is(FORWARD)) {
                 info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD);
-                info.addAction(list.is(SIDEWAYS) ? AccessibilityAction.ACTION_SCROLL_RIGHT : AccessibilityAction.ACTION_SCROLL_DOWN);
+                info.addAction(!list.is(SIDEWAYS) ? AccessibilityAction.ACTION_SCROLL_DOWN
+                    : list.is(TURNED) ? AccessibilityAction.ACTION_SCROLL_LEFT : AccessibilityAction.ACTION_SCROLL_RIGHT);
             }
             if (list.is(BACK)) {
                 info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD);
-                info.addAction(list.is(SIDEWAYS) ? AccessibilityAction.ACTION_SCROLL_LEFT : AccessibilityAction.ACTION_SCROLL_UP);
+                info.addAction(!list.is(SIDEWAYS) ? AccessibilityAction.ACTION_SCROLL_UP
+                    : list.is(TURNED) ? AccessibilityAction.ACTION_SCROLL_RIGHT : AccessibilityAction.ACTION_SCROLL_LEFT);
             }
         }
 
@@ -313,7 +317,7 @@ final class Accessibility extends View {
             if (counted && inList) {
                 info.setCollectionItemInfo(AccessibilityNodeInfo.CollectionItemInfo.obtain(e.position - 1, 1, 0, 1, e.role == HEADING, e.is(SELECTED)));
             }
-            String place = counted && !inList ? e.position + " of " + e.count : "";
+            String place = counted && !inList ? Languages.place(e.position, e.count) : "";
             if (e.role == FIELD) {
                 info.setText(e.value.isEmpty() ? e.label : e.value);
                 info.setHintText(joined(e.label, e.hint));
@@ -336,8 +340,8 @@ final class Accessibility extends View {
                 info.setChecked(e.is(IS_ON));
             }
             // Android has no class for these. AndroidX uses this name for the same.
-            if (e.role == TAB) info.getExtras().putCharSequence("AccessibilityNodeInfo.roleDescription", "Tab");
-            if (e.role == LINK) info.getExtras().putCharSequence("AccessibilityNodeInfo.roleDescription", "Link");
+            if (e.role == TAB) info.getExtras().putCharSequence("AccessibilityNodeInfo.roleDescription", Languages.word("tab", "Tab"));
+            if (e.role == LINK) info.getExtras().putCharSequence("AccessibilityNodeInfo.roleDescription", Languages.word("link", "Link"));
             if (e.is(CAN_PRESS)) {
                 info.setClickable(true);
                 info.addAction(AccessibilityAction.ACTION_CLICK);
@@ -371,9 +375,10 @@ final class Accessibility extends View {
             if (e == null) return false;
             if (action == AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId()) return ask(ASK_REVEAL, e);
             if (e.scrolls() || e.is(CAN_ADJUST)) {
-                boolean on = action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || action == AccessibilityAction.ACTION_SCROLL_RIGHT.getId()
+                int left = AccessibilityAction.ACTION_SCROLL_LEFT.getId(), right = AccessibilityAction.ACTION_SCROLL_RIGHT.getId();
+                boolean on = action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || action == (e.is(TURNED) ? left : right)
                     || action == AccessibilityAction.ACTION_SCROLL_DOWN.getId();
-                boolean back = action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD || action == AccessibilityAction.ACTION_SCROLL_LEFT.getId()
+                boolean back = action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD || action == (e.is(TURNED) ? right : left)
                     || action == AccessibilityAction.ACTION_SCROLL_UP.getId();
                 if (on || back) {
                     if (!e.scrolls()) return ask(on ? ASK_MORE : ASK_LESS, e);
