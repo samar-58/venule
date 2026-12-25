@@ -85,6 +85,7 @@ typedef struct PhoneScreen {
     void (*insets_changed)(void);
     void (*typing_area)(int32_t left, int32_t top, int32_t right, int32_t bottom);
     void (*give_up_touch)(void);
+    void (*dragged)(uint32_t phase, float x, float y); // A finger that is on another window.
     void (*typed)(uint8_t *text, size_t length, int32_t caret_top, int32_t caret_bottom, int32_t height); // Takes `text`.
     void (*typed_return)(void);
 } PhoneScreen;

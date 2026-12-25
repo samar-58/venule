@@ -27,6 +27,8 @@ final class Native {
     static native void typingArea(int left, int top, int right, int bottom);
     /** The app gets the touch now on Android's views, from where it started. */
     static native void giveUpTouch();
+    /** A finger on a view in a window of its own, such as a map's, moves what is around that. The phase is as for {@link #backGesture}. */
+    static native void dragged(int phase, float x, float y);
     /** Everything in the field being typed in, as UTF-8. The caret counts in pixels from the top of the text. */
     static native void typed(byte[] text, int caretTop, int caretBottom, int height);
     static native void typedReturn();

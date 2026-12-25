@@ -564,6 +564,14 @@ static void give_up_touch(void) {
         .a = fixed16_exact(g_view_touch.x), .b = fixed16_exact(g_view_touch.y) });
 }
 
+/// Android's views have the finger, in a window over this one. They hear of it once a frame, so it isn't put off.
+static void dragged(uint32_t phase, float x, float y) {
+    if (g_window == NULL || g_finger >= 0 || phase > TOUCH_CANCEL) return;
+    g_pointer_down = phase == TOUCH_DOWN || phase == TOUCH_MOVE;
+    queue_event((AppEvent){ .kind = EV_TOUCH, .mods = phase, .a = fixed16_exact(x), .b = fixed16_exact(y) });
+    flush_events();
+}
+
 // ---- Light and dark -----------------------------------------------------------------------------
 
 static AppEvent appearance_event(void) {
@@ -1117,7 +1125,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     attach_screen_reader(activity);
     read_reduced_motion(activity);
     phone_java_attach(activity, (PhoneScreen){ .back = go_back, .back_gesture = back_gesture,
-        .insets_changed = insets_changed, .typing_area = typing_area, .give_up_touch = give_up_touch, .typed = typed, .typed_return = typed_return });
+        .insets_changed = insets_changed, .typing_area = typing_area, .give_up_touch = give_up_touch, .dragged = dragged, .typed = typed, .typed_return = typed_return });
     g_host = *activity->callbacks;
     activity->callbacks->onResume = on_resume;
     activity->callbacks->onPause = on_pause;

@@ -1,0 +1,233 @@
+/// Maps: Apple's on iPhone, and MapLibre's on Android, which needs neither a key nor Google's services.
+///
+///     map.view(mut v, 1, map.Map { camera: s.camera, markers: s.shops(), dark: v.dark }) { event => .Map(event) }
+///
+///     .Map(event) => match event {
+///         .Moved { camera, .. } => s.camera = camera      // So the map is there again next time.
+///         .Marker { id } => s.chosen = id
+///         _ => ()
+///     }
+///
+/// It shows what it is given: change `camera`, and the map moves there. It is closed when it is no longer drawn, as in a
+/// row of a long list that has left the screen, and opened again when it is. Two maps on one screen need different
+/// numbers, which web pages and videos count too.
+///
+/// The phone draws a map itself, above everything the app draws. So what belongs on top of it are its `buttons`, which the
+/// phone draws as well and which come back as `.Button { id }`. Put anything larger, such as what is known about the
+/// marker that was chosen, under the map or beside it, and don't draw the map while a sheet covers it.
+///
+/// In a page that scrolls, set `in_page`: one finger then scrolls the page, and two move the map.
+///
+/// `me` shows where the phone is, once the app may know: ask with `phone.permission_request(.Location, ..)` first. An app
+/// that never does should turn away the location permissions that MapLibre brings: see `venule guide libraries`.
+///
+/// Android's tiles come from openfreemap.org, which is free, also for apps that earn money, and promises nothing. For an
+/// app that lives by its map, set `style` and `dark_style` to those of a server you pay or run. The names of whom the map
+/// is from have to stay visible, and do. For Google's map instead, a library with the same services can take the place of
+/// this one: nothing here is about MapLibre but android/Map.java.
+///
+/// Written without the short way, the same is `open`, `set`, `show`, `move_to` and `fit`, each sent with `Phone`.
+///
+/// Wire formats. Places are degrees, zooms are how often the world, 512 points wide at 0, was doubled. Only `map.open`
+/// answers. The others stay open and fail with "no map" when there is none in the slot.
+/// - `map.open`: args = [slot, latitude, longitude, zoom], body = `Looks` as JSON, until cancelled
+///   -> ["ready"], ["moved", latitude, longitude, zoom, south, west, north, east, "true" | "false" by a finger],
+///      ["tapped", latitude, longitude], ["marker", id], ["button", id], ["here", latitude, longitude, meters off],
+///      ["failed", why], which it may recover from
+/// - `map.set`: args = [slot], body = `Looks`
+/// - `map.show`: args = [slot], body = `Shapes`, instead of those before
+/// - `map.move`: args = [slot, latitude, longitude, zoom]
+/// - `map.fit`: args = [slot, points to leave free at the edges, latitude, longitude, and those of any more places]
+namespace map
+
+/// In degrees, south and west below 0.
+@derive(Eq, Show, Copy, std.Json)
+pub struct Place { latitude: f64 = 0.0, longitude: f64 = 0.0 }
+
+/// Where the middle of a map is, and how near: 3 shows a continent, 10 a city, 14 a neighborhood, 18 a building.
+@derive(Eq, Show, Copy, std.Json)
+pub struct Camera { at: Place = Place {}, zoom: f64 = 14.0 }
+
+pub const RED: u32 = 0xE53935u32
+pub const BLUE: u32 = 0x1E88E5u32
+pub const GREEN: u32 = 0x43A047u32
+
+/// Colors are 0xRRGGBB.
+@derive(Eq, Show, std.Json)
+pub struct Marker {
+    /// Which one it is when it is tapped.
+    id: str
+    at: Place
+    /// Written under it where there is room.
+    title: str = ""
+    color: u32 = RED
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Line { points: Vec<Place>, color: u32 = BLUE, width: f64 = 4.0 }
+
+/// Everything within `points`, filled lightly.
+@derive(Eq, Show, std.Json)
+pub struct Area { points: Vec<Place>, color: u32 = BLUE, width: f64 = 2.0 }
+
+@derive(Eq, Show, Copy, std.Json)
+pub enum Corner { TopLeft, TopRight, BottomLeft, BottomRight }
+
+/// Something to press on the map. Those in one corner are under each other.
+@derive(Eq, Show, std.Json)
+pub struct Button { id: str, label: str, corner: Corner = .TopRight }
+
+/// Everything about a map.
+pub struct Map {
+    camera: Camera = Camera {}
+    markers: Vec<Marker> = []
+    lines: Vec<Line> = []
+    areas: Vec<Area> = []
+    buttons: Vec<Button> = []
+    /// Moves the map so that all of these can be seen, each time they change.
+    fit: Vec<Place> = []
+    /// Shows where the phone is.
+    me: bool = false
+    dark: bool = false
+    /// One finger scrolls the page around the map.
+    in_page: bool = false
+    /// Points. 0 takes the room there is.
+    height: f32 = 0.0
+    /// What Android's map looks like, by day and by night: the address of a MapLibre style.
+    style: str = "https://tiles.openfreemap.org/styles/liberty"
+    dark_style: str = "https://tiles.openfreemap.org/styles/dark"
+}
+
+@derive(Eq, Show)
+pub enum Event {
+    Ready
+    /// It has come to rest somewhere else. Its corners say what can be seen.
+    Moved { camera: Camera, south_west: Place, north_east: Place, by_finger: bool }
+    /// A finger tapped the map, but no marker.
+    Tapped { at: Place }
+    Marker { id: str }
+    Button { id: str }
+    /// Where the phone is, to within so many meters.
+    Here { at: Place, accuracy: f64 }
+    Failed { why: str }
+    Closed
+}
+
+/// Draws a map as wide as there is room.
+pub fn view<Msg: std.Storable>(mut v: venule.View<Msg>, slot: u32, m: Map, heard: move Event -> Msg) {
+    let open_key = "map ${slot}"
+    v.ask(open_key, { mut phone => open(mut phone, slot, m) }) { reply => heard(event(reply)) }
+    // Each is another request when what it says has changed.
+    v.ask("$open_key looks ${looks_mark(m)}", { mut phone => set(mut phone, slot, m) }) { reply => heard(event(reply)) }
+    v.ask("$open_key shapes ${shapes_mark(m)}", { mut phone => show(mut phone, slot, m.markers, m.lines, m.areas) }) { reply => heard(event(reply)) }
+    v.ask("$open_key at ${places_mark([m.camera.at], m.camera.zoom)}", { mut phone => move_to(mut phone, slot, m.camera) }) { reply => heard(event(reply)) }
+    if !m.fit.is_empty() {
+        v.ask("$open_key fit ${places_mark(m.fit, 0.0)}", { mut phone => fit(mut phone, slot, m.fit, 48) }) { reply => heard(event(reply)) }
+    }
+    v.ui.surface(open_key, slot, .Fill, if m.height > 0.0 { .Fixed { pt: m.height } } else { .Fill })
+}
+
+// ---- One at a time ---------------------------------------------------------------------------------------------
+
+/// Opens a map to draw in `v.surface` number `slot`. Decode its replies with `event`.
+pub fn open(mut phone: venule.Phone, slot: u32, m: Map) -> u32 {
+    let at = m.camera
+    phone.send("map.open", ["${slot}", "${at.at.latitude}", "${at.at.longitude}", "${at.zoom}"], std.bytes.of_str(looks(m)))
+}
+
+/// Changes the buttons, the style, and whether it is dark, in a page, or shows where the phone is.
+pub fn set(mut phone: venule.Phone, slot: u32, m: Map) -> u32 { phone.send("map.set", ["${slot}"], std.bytes.of_str(looks(m))) }
+
+/// Shows these instead of what was on the map before.
+pub fn show(mut phone: venule.Phone, slot: u32, markers: Vec<Marker>, lines: Vec<Line>, areas: Vec<Area>) -> u32 {
+    let shapes = std.json.encode(Shapes { markers: markers.clone(), lines: lines.clone(), areas: areas.clone() })
+    phone.send("map.show", ["${slot}"], std.bytes.of_str(shapes))
+}
+
+/// Moves the map. One that is there already stays as it is.
+pub fn move_to(mut phone: venule.Phone, slot: u32, to: Camera) -> u32 {
+    phone.send("map.move", ["${slot}", "${to.at.latitude}", "${to.at.longitude}", "${to.zoom}"], [])
+}
+
+/// Moves the map so that every place can be seen, `margin` points from its edges.
+pub fn fit(mut phone: venule.Phone, slot: u32, places: Vec<Place>, margin: u32) -> u32 {
+    let args: Vec<str> = ["${slot}", "${margin}"]
+    for at in places { args.push("${at.latitude}"); args.push("${at.longitude}") }
+    phone.send("map.fit", move args, [])
+}
+
+/// Decodes a reply to any of these.
+pub fn event(reply: venule.Reply) -> Event {
+    if !reply.ok { return if reply.error() == "cancelled" { .Closed } else { .Failed { why: reply.error() } } }
+    let values = reply.values.view_of()
+    if values.len == 0 { return .Failed { why: "malformed reply" } }
+    let numbers: Vec<f64> = []
+    for i in 1..values.len { numbers.push(std.num.parse_f64(values[i]) catch { _ => 0.0 }) }
+    match values[0] {
+        "ready" => .Ready
+        "moved" if values.len == 9 => .Moved {
+            camera: Camera { at: Place { latitude: numbers[0], longitude: numbers[1] }, zoom: numbers[2] }
+            south_west: Place { latitude: numbers[3], longitude: numbers[4] }
+            north_east: Place { latitude: numbers[5], longitude: numbers[6] }
+            by_finger: values[8] == "true"
+        }
+        "tapped" if values.len == 3 => .Tapped { at: Place { latitude: numbers[0], longitude: numbers[1] } }
+        "marker" if values.len == 2 => .Marker { id: values[1].clone() }
+        "button" if values.len == 2 => .Button { id: values[1].clone() }
+        "here" if values.len == 4 => .Here { at: Place { latitude: numbers[0], longitude: numbers[1] }, accuracy: numbers[2] }
+        "failed" if values.len == 2 => .Failed { why: values[1].clone() }
+        _ => .Failed { why: "malformed reply" }
+    }
+}
+
+@derive(std.Json)
+struct Looks { me: bool, dark: bool, in_page: bool, style: str, buttons: Vec<Button> }
+
+@derive(std.Json)
+struct Shapes { markers: Vec<Marker>, lines: Vec<Line>, areas: Vec<Area> }
+
+fn looks(m: Map) -> str {
+    std.json.encode(Looks { me: m.me, dark: m.dark, in_page: m.in_page, style: if m.dark { m.dark_style.clone() } else { m.style.clone() }, buttons: m.buttons.clone() })
+}
+
+priv fn looks_mark(m: Map) -> u64 {
+    let text = std.bytes.of_str(looks(m))
+    std.hash.fnv1a_from(std.hash.FNV_BASIS, text.view_of())
+}
+
+/// A number for what is on the map. Thousands of markers are quicker to go through than to write down as JSON.
+priv fn shapes_mark(m: Map) -> u64 {
+    let mark = std.hash.FNV_BASIS
+    for one in m.markers {
+        mark = with_text(with_text(mark, one.id), one.title)
+        mark = with(with_place(mark, one.at), one.color.to_u64())
+    }
+    for one in m.lines {
+        mark = with(with(mark, one.color.to_u64()), std.f64.to_bits(one.width))
+        for at in one.points { mark = with_place(mark, at) }
+    }
+    mark = with(mark, m.lines.len())
+    for one in m.areas {
+        mark = with(with(mark, one.color.to_u64()), std.f64.to_bits(one.width))
+        for at in one.points { mark = with_place(mark, at) }
+    }
+    mark
+}
+
+priv fn places_mark(places: Vec<Place>, more: f64) -> u64 {
+    let mark = with(std.hash.FNV_BASIS, std.f64.to_bits(more))
+    for at in places { mark = with_place(mark, at) }
+    mark
+}
+
+priv fn with(mark: u64, n: u64) -> u64 {
+    let next = (mark ^ n).wrapping_mul(std.hash.FNV_PRIME)
+    next ^ (next >> 29u64)
+}
+
+priv fn with_place(mark: u64, at: Place) -> u64 { with(with(mark, std.f64.to_bits(at.latitude)), std.f64.to_bits(at.longitude)) }
+
+priv fn with_text(mark: u64, text: str) -> u64 {
+    let bytes = std.bytes.of_str(text)
+    with(std.hash.fnv1a_from(mark, bytes.view_of()), text.len)
+}

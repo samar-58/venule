@@ -255,6 +255,8 @@ public final class VenuleActivity extends NativeActivity {
     public static void setTypingArea(int left, int top, int right, int bottom) { Native.typingArea(left, top, right, bottom); }
     /** Gives the app the rest of a touch that a view has had until now. */
     public static void giveUpTouch() { Native.giveUpTouch(); }
+    /** Gives the app a finger that is on a view in a window of its own: down (0), moving (1), up (2) or cancelled (3), in pixels. */
+    public static void dragged(int phase, float x, float y) { Native.dragged(phase, x, y); }
     /** Sends the app everything now in the field, as UTF-8, the caret's top and bottom and the text's height, in pixels. */
     public static void typed(byte[] text, int caretTop, int caretBottom, int height) { Native.typed(text, caretTop, caretBottom, height); }
     public static void typedReturn() { Native.typedReturn(); }

@@ -1,0 +1,10 @@
+[library]
+name = "map"
+version = "1.0.0"
+
+# MapLibre with OpenGL, which more phones draw well with than Vulkan. No key, and no Google services on the phone.
+[libraries.android]
+maven = ["org.maplibre.gl:android-sdk-opengl:13.8.1"]
+
+[libraries.ios]
+linker_flags = ["-framework", "MapKit"]

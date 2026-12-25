@@ -1,0 +1,98 @@
+namespace map
+
+@derive(std.Json)
+struct Town { camera: Camera = Camera { at: Place { latitude: 52.5, longitude: 13.4 }, zoom: 12.0 }, chosen: str = "", more: bool = false, away: bool = false, why: str = "" }
+
+enum TownMsg { Map(Event), More, Leave, Home }
+
+impl venule.App<TownMsg> for Town {
+    fn on(mut s: Town, move msg: TownMsg, mut _phone: venule.Cmds<TownMsg>) {
+        match move msg {
+            .Map(event) => match move event {
+                .Moved { camera, .. } => s.camera = camera
+                .Marker { id } => s.chosen = id
+                .Button { id } => s.chosen = id
+                .Failed { why } => s.why = why
+                _ => ()
+            }
+            .More => s.more = !s.more
+            .Leave => s.away = !s.away
+            .Home => s.camera = Camera { at: Place { latitude: -33.9, longitude: 18.4 }, zoom: 10.0 }
+        }
+    }
+    fn draw(s: Town, mut v: venule.View<TownMsg>) {
+        v.button("More", .More)
+        v.button("Leave", .Leave)
+        v.button("Home", .Home)
+        v.text("Chosen: ${s.chosen}")
+        if s.away { return }
+        let markers = [Marker { id: "a", at: Place { latitude: 52.5, longitude: 13.4 }, title: "Café \"Süd\"" }]
+        if s.more { markers.push(Marker { id: "b", at: Place { latitude: 52.6, longitude: 13.5 }, color: BLUE }) }
+        view(mut v, 7, Map { camera: s.camera, markers: move markers, buttons: [Button { id: "me", label: "Me" }] }) { event => .Map(event) }
+    }
+}
+
+fn names(phone: venule.TestPhone<venule.Simple<Town, TownMsg>, TownMsg>, from: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in from..phone.requests.len() { out.push(phone.requests[i].service.clone()) }
+    out
+}
+
+test "a map is opened once, and told only what has changed" {
+    let phone = venule.try_app<Town, TownMsg>(Town {})
+    assert names(phone, 0) == ["map.open", "map.set", "map.show", "map.move"]
+    assert phone.requests[0].args == ["7", "52.5", "13.4", "12"]
+    let shown = std.text.from_utf8_lossy(phone.requests[2].body.view_of())
+    assert shown == "{\"markers\":[{\"id\":\"a\",\"at\":{\"latitude\":52.5,\"longitude\":13.4},\"title\":\"Café \\\"Süd\\\"\",\"color\":15022389}],\"lines\":[],\"areas\":[]}"
+    let looks = std.text.from_utf8_lossy(phone.requests[1].body.view_of())
+    assert looks.contains("\"buttons\":[{\"id\":\"me\",\"label\":\"Me\",\"corner\":")
+    dbg(looks.clone())
+    let open = phone.requests[0].id
+
+    assert phone.tap("More")
+    assert names(phone, 4) == ["map.show", "cancel"]
+    assert phone.reply(open, true, ["marker", "a"], []) // Closed by this, so only for the test: a phone says that there is more.
+    assert phone.shows("Chosen: a")
+    let before = phone.requests.len()
+    phone.wait(1000)
+    assert phone.requests.len() == before
+}
+
+test "a map that was moved by a finger isn't moved back, and moves when the app wants it to" {
+    let phone = venule.try_app<Town, TownMsg>(Town {})
+    let open = phone.requests[0].id
+    let _ = phone.event(.Reply { reply: venule.Reply { id: open, ok: true, more: true, values: ["moved", "52.6", "13.5", "11", "52", "13", "53", "14", "true"], body: [] } })
+    assert phone.app.state.camera == Camera { at: Place { latitude: 52.6, longitude: 13.5 }, zoom: 11.0 }
+    assert phone.tap("Home")
+    let last = phone.requests.len() - 1
+    let moves: Vec<Vec<str>> = []
+    for one in phone.requests { if one.service == "map.move" { moves.push(one.args.clone()) } }
+    assert last > 0
+    assert moves[moves.len() - 1] == ["7", "-33.9", "18.4", "10"]
+}
+
+test "a map that is no longer drawn is closed" {
+    let phone = venule.try_app<Town, TownMsg>(Town {})
+    let open = phone.requests[0].id
+    assert phone.tap("Leave")
+    let closed = false
+    for one in phone.requests { if one.service == "cancel" && one.args == ["${open}"] { closed = true } }
+    assert closed
+    let before = phone.requests.len()
+    assert phone.tap("Leave")
+    assert phone.requests[before].service == "map.open"
+}
+
+test "what a map says is understood, and what makes no sense isn't" {
+    assert event(said(["ready"])) == .Ready
+    assert event(said(["tapped", "1.5", "-2"])) == .Tapped { at: Place { latitude: 1.5, longitude: -2.0 } }
+    assert event(said(["here", "1", "2", "30"])) == .Here { at: Place { latitude: 1.0, longitude: 2.0 }, accuracy: 30.0 }
+    assert event(said(["button", "me"])) == .Button { id: "me" }
+    assert event(said(["failed", "offline"])) == .Failed { why: "offline" }
+    assert event(said(["moved", "1"])) == .Failed { why: "malformed reply" }
+    assert event(said([])) == .Failed { why: "malformed reply" }
+    assert event(venule.Reply { id: 1u32, ok: false, values: ["no map"], body: [] }) == .Failed { why: "no map" }
+    assert event(venule.Reply { id: 1u32, ok: false, values: ["cancelled"], body: [] }) == .Closed
+}
+
+fn said(move values: Vec<str>) -> venule.Reply { venule.Reply { id: 1u32, ok: true, values: move values, body: [] } }

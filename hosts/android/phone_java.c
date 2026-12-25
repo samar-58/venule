@@ -92,6 +92,11 @@ static void native_give_up_touch(JNIEnv *env, jclass type) {
     g_screen.give_up_touch();
 }
 
+static void native_dragged(JNIEnv *env, jclass type, jint phase, jfloat x, jfloat y) {
+    (void)env; (void)type;
+    g_screen.dragged((uint32_t)phase, x, y);
+}
+
 static void native_typed(JNIEnv *env, jclass type, jbyteArray text, jint caret_top, jint caret_bottom, jint height) {
     (void)type;
     size_t length = 0u;
@@ -182,6 +187,7 @@ static void attach(JNIEnv *env, jobject loader) {
         { "insetsChanged", "()V", (void *)native_insets_changed },
         { "typingArea", "(IIII)V", (void *)native_typing_area },
         { "giveUpTouch", "()V", (void *)native_give_up_touch },
+        { "dragged", "(IFF)V", (void *)native_dragged },
         { "typed", "([BIII)V", (void *)native_typed },
         { "typedReturn", "()V", (void *)native_typed_return },
         { "open", "(Ljava/lang/String;)Z", (void *)native_open },
