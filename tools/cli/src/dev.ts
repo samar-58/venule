@@ -29,7 +29,7 @@ import { prepareAndroidLibraries } from "./libraries_android.ts";
 import { prepareIosLibraries } from "./libraries_ios.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
 import { workspacePackages } from "./packages.ts";
-import { type Project, REPLACED } from "./project.ts";
+import { FIREBASE, type Project, REPLACED } from "./project.ts";
 import { readText, run, writeText } from "./sys.ts";
 
 export type DevPlatform = "ios" | "android";
@@ -191,7 +191,7 @@ export function changeOf(path: string, { code, native }: { readonly code: readon
   const inside = (folders: readonly string[]) => folders.some((folder) => path.startsWith(`${folder}/`));
   if (/(^|\/)(build|\.blood|\.git|node_modules)\//.test(path)) return null;
   // What venule.toml declares is part of the installed app too, and builds have copies of the others.
-  if (["venule.toml", "package.blood", "workspace.blood"].includes(path) || path.startsWith("assets/")) return "app";
+  if (["venule.toml", "package.blood", "workspace.blood", FIREBASE].includes(path) || path.startsWith("assets/")) return "app";
   if (path.endsWith(".blood")) return inside(code) && !path.endsWith("_tests.blood") ? "code" : null;
   return inside(native) && NATIVE_FILE.test(path) ? "app" : null;
 }

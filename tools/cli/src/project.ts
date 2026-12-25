@@ -19,6 +19,8 @@ export const STAGE = "build/venule";
 export const REPLACED = "framework";
 /** Lock files that a build may write for the app. */
 const LOCKS = ["libraries.lock"];
+/** Where the app is on Firebase, which Android pushes need. */
+export const FIREBASE = "google-services.json";
 
 export class ProjectError extends Error {
   readonly code: string;
@@ -226,6 +228,7 @@ export async function openProject(home: string, toolRoot: string, version: strin
     await take("libraries", "examples/libraries");
     await take("native", "native");
     await take("assets", "assets");
+    if (existsSync(join(home, FIREBASE))) files.set(FIREBASE, { from: join(home, FIREBASE) });
 
     // What never differs between apps is left out of venule.toml. It goes last, so that lines keep their numbers.
     const toml = await readText(join(home, "venule.toml"));

@@ -177,7 +177,7 @@ public final class Map {
             if (closed) return;
             map = made;
             map.moveCamera(CameraUpdateFactory.newCameraPosition(camera));
-            map.addOnCameraMoveStartedListener(why -> byFinger = why != MapLibreMap.OnCameraMoveStartedListener.REASON_DEVELOPER_ANIMATION);
+            map.addOnCameraMoveStartedListener(why -> byFinger = why == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE);
             map.addOnCameraIdleListener(this::rested);
             map.addOnMapClickListener(this::tapped);
             loadStyle();

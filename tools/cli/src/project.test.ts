@@ -44,10 +44,12 @@ test("the project follows the app", async () => {
   await writeText(at("assets/words.txt"), "one");
   await writeText(at("src/parts/row.blood"), "namespace app.parts\n");
   await writeText(at("native/ios/Scan.m"), "// scan\n");
+  await writeText(at("google-services.json"), "{}");
   const project = await open();
   const inside = (path: string) => join(project.root, path);
   await writeText(inside("build/left.txt"), "kept for the next build");
   expect(await readText(inside("assets/words.txt"))).toBe("one");
+  expect(await readText(inside("google-services.json"))).toBe("{}");
   expect(await isFile(inside("examples/my_shop/parts/row.blood"))).toBe(true);
 
   await writeText(at("assets/words.txt"), "two");
@@ -116,7 +118,7 @@ test("the app's packages join the framework's, and can be told apart again", () 
 
 test("a changed file asks for new code or a new app", () => {
   const folders = { code: ["src", "libraries"], native: ["native", "libraries"] };
-  const changes = { "src/main.blood": "code", "src/main_tests.blood": null, "assets/a.png": "app", "venule.toml": "app", "native/ios/A.m": "app", "native/ios/A.txt": null, "libraries/qr/android/Qr.java": "app", "build/venule/examples/my_shop/main.blood": null, "notes.blood": null };
+  const changes = { "src/main.blood": "code", "src/main_tests.blood": null, "assets/a.png": "app", "venule.toml": "app", "google-services.json": "app", "native/ios/A.m": "app", "native/ios/A.txt": null, "libraries/qr/android/Qr.java": "app", "build/venule/examples/my_shop/main.blood": null, "notes.blood": null };
   for (const [path, change] of Object.entries(changes)) expect([path, changeOf(path, folders)]).toEqual([path, change as "code" | "app" | null]);
 });
 

@@ -662,7 +662,7 @@ pub fn View.swipe_row<Msg>(mut v: View<Msg>, label: str, move msg: Msg, front: (
     let white = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
     let style = v.ui.style(ui.Style {
         font: ui.Font.sized(look.small, ui.FACE_SEMIBOLD), text_align: .Some(.Center), bg: .Some(look.danger), pressed_bg: .Some(look.danger.with_alpha(0.7))
-        color: .Some(white), pad: ui.Insets.zero()
+        color: .Some(white), pad: ui.Insets.zero(), text_trim: .Cap // Which puts it in the middle.
     })
     v.ui.button_box("behind", label, .Fixed { pt: width }, .Fill, style, move msg)
     v.ui.end(move under)
