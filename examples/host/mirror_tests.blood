@@ -208,6 +208,16 @@ test "a finger from the right edge pulls the screen back in Arabic, even over ke
     assert other.pulled(200_000_000u64) is .None
 }
 
+test "Android's Back gesture pulls the screen as far as the finger has gone" {
+    let p = open("ar")
+    ui.dispatch(mut p.scene, mut p.app, .Open)
+    p.settle()
+    let touch = venule.Touch.new()
+    let ev = ui.engine.HostEvent { kind: venule.EV_TOUCH, mods: venule.TOUCH_MOVE | venule.TOUCH_BACK, a: 40 * 16, b: 0, t_ns: 16_000_000u64 }
+    let _ = touch.route(mut p.scene, mut p.app, venule.turned_event(p.scene, ev))
+    assert touch.pulled(16_000_000u64) == .Some(40.0)
+}
+
 test "a canvas that handles fingers gets them as it is drawn" {
     let p = open("ar")
     // It is 200 wide at the right: a finger a quarter along it from its left.
