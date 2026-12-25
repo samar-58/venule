@@ -614,7 +614,7 @@ export async function loadIosHostConfig(root: string): Promise<IosHostConfig> {
   const plistBundleId =
     /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(plistText)?.[1] ?? "dev.venule.app";
   const bundleId = mobile?.targets.ios.bundleId ?? plistBundleId;
-  const deploymentTarget = xcconfig["IPHONEOS_DEPLOYMENT_TARGET"] ?? "17.0";
+  const deploymentTarget = xcconfig["IPHONEOS_DEPLOYMENT_TARGET"] ?? "17.4";
   const sdkRoot = xcconfig["SDKROOT"] ?? "iphonesimulator";
   const exports = pkg.ffiSymbols.filter((sym) => sym.startsWith("blood_ios_") || sym === "venule_request");
 

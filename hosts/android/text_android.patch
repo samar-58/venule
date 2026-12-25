@@ -1,7 +1,7 @@
 Adds the app's own fonts as faces 16 to 31. Applied to the pinned ui package when the build is staged.
 --- a/text_android.c
 +++ b/text_android.c
-@@ -23,7 +23,7 @@
+@@ -25,7 +25,7 @@
  #endif
  
  #define BLOOD_TEXT_LOG_TAG             "BloodAndroid"
@@ -10,24 +10,12 @@ Adds the app's own fonts as faces 16 to 31. Applied to the pinned ui package whe
  #define BLOOD_TEXT_MAX_BYTES           1048576u
  #define BLOOD_TEXT_MAX_FAMILY_BYTES    4096u
  #define BLOOD_TEXT_STACK_UTF16         256u
-@@ -35,6 +35,8 @@
+@@ -38,6 +38,8 @@
  #define BLOOD_PAINT_SUBPIXEL_TEXT_FLAG 128
  
  static const jint k_face_weights[BLOOD_TEXT_FACE_SLOTS] = { 400, 500, 600, 700, 400, 300, 400 };
 +
 +jobject venule_font(JNIEnv *env, uint32_t slot);
  
- struct BloodAndroidText {
-     pthread_mutex_t mu;
-@@ -343,8 +345,9 @@
- 
-     for (uint32_t i = 0u; i < BLOOD_TEXT_FACE_SLOTS; ++i) {
-         jobject base = (i == 4u || i == 6u) ? mono : sans;
--        jobject tf = (*env)->CallStaticObjectMethod(
--            env, t->cls_typeface, t->tf_create_weight, base, k_face_weights[i], (jint)JNI_FALSE);
-+        jobject tf = i >= 16u ? venule_font(env, i) : NULL;
-+        if (tf == NULL) tf = (*env)->CallStaticObjectMethod(
-+            env, t->cls_typeface, t->tf_create_weight, base, i < 7u ? k_face_weights[i] : 400, (jint)JNI_FALSE);
-         if (!(t->typefaces[i] = jni_take_global(env, tf))) goto done;
-     }
-     ok = true;
+ // Widths that Android measured before. Every presented frame measures each visible line again, and
+ // each of those is a call into Java. A full slot is replaced.

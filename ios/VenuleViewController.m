@@ -22,7 +22,7 @@ enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
 enum { StepHidden = 1 << 30 }; // In the mods of any event: hear it, but draw nothing.
-enum { WantsFrame = 1, Snapshot = 4, HandlesBack = 8, Light = 16, Turned = 32 };
+enum : uint32_t { WantsFrame = 1, Snapshot = 4, Turned = 0x20000000, HandlesBack = 0x40000000, Light = 0x80000000 };
 // What a screen reader can ask for, and what it is told: see examples/host/accessible.blood.
 enum { AskElements, AskPress, AskReveal, AskForward, AskBack, AskMore, AskLess, AskAction = 16 };
 enum { RoleText, RoleHeading, RoleButton, RoleLink, RoleImage, RoleSwitch, RoleTab, RoleField, RoleAdjustable, RoleList, RolePages, RoleSheet };

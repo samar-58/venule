@@ -23,17 +23,18 @@ pub const EV_CLOCK: u32 = 107u32 // a = low 32 bits, b = high 32 bits of UTC epo
 /// last one showed. Only Android sends it, when an app outlived its activity.
 pub const EV_NEW_WINDOW: u32 = 110u32
 
-/// Set in the returned request bits while another frame is needed. `ui.ios.Surface.requests` uses it too.
+/// Set in the returned request bits while another frame is needed. `ui.ios.Surface.requests` uses it too, and
+/// every bit below the three of ours that follow.
 pub const REQ_WANTS_FRAME: u32 = 1u32
 /// Set in the returned request bits while the app may have changed since it was last saved.
 pub const REQ_CHANGED: u32 = 4u32
 /// Set in the returned request bits while the app would handle `Back`.
-pub const REQ_HANDLES_BACK: u32 = 8u32
+pub const REQ_HANDLES_BACK: u32 = 0x4000_0000u32
 
 /// Set in the returned request bits while the app is drawn in light mode.
-pub const REQ_LIGHT: u32 = 16u32
+pub const REQ_LIGHT: u32 = 0x8000_0000u32
 /// Set in the returned request bits while the screen is turned around: see mirror.blood.
-pub const REQ_TURNED: u32 = 32u32
+pub const REQ_TURNED: u32 = 0x2000_0000u32
 
 /// Where requests go. `NativeRequests` is the phone; tests provide their own layer.
 pub service Requests {

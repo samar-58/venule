@@ -116,7 +116,7 @@ fn Hand.tap(mut h: Hand, x: f32, y: f32) { h.send(venule.TOUCH_DOWN, x, y); h.se
 fn Hand.find(h: Hand, label: str) -> Option<ui.Rect> {
     let nodes: Vec<ui.engine.A11yNode> = []
     ui.ios.visible(h.scene, mut nodes)
-    let names = h.scene.a11y.curr.bytes.view_of()
+    let names = h.scene.a11y.curr.name_bytes()
     for node in nodes {
         let from = node.label_at.to_u64()
         if std.text.from_utf8_lossy(names[from..from + node.label_len.to_u64()]) == label { return .Some(ui.Rect.new(node.x, node.y, node.w, node.h)) }

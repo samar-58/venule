@@ -36,8 +36,8 @@ describe("iOS host integration", () => {
   test("uses the iOS deployment floor declared by the mobile manifest", async () => {
     const manifest = await Bun.file(`${root}/../venule.toml`).text();
     const config = await read("host.xcconfig");
-    expect(manifest).toContain('minimum_os = "17.0"');
-    expect(config).toContain("IPHONEOS_DEPLOYMENT_TARGET = 17.0");
+    expect(manifest).toContain('minimum_os = "17.4"');
+    expect(config).toContain("IPHONEOS_DEPLOYMENT_TARGET = 17.4");
   });
 
   test("instruments the single UIKit/Metal host with explicit simulator/device trace provenance", async () => {

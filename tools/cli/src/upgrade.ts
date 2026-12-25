@@ -73,6 +73,9 @@ function keepPermissions(path: string, current: string, next: string, { targets 
   return next;
 }
 
+/** What package.blood links into tests. Without it an app builds, but its tests don't. */
+const TESTS_HOST = "examples/host/without_phone.c";
+
 /** Apps edit package.blood to add packages. Everything they rely on stays, and only the compiler version moves. */
 function mergePackage(current: string, next: string): { readonly content: string; readonly complete: boolean } {
   const [app, framework] = [parseBloodPackage(current), parseBloodPackage(next)];
@@ -80,7 +83,8 @@ function mergePackage(current: string, next: string): { readonly content: string
     content: current.replace(TOOLCHAIN, `$1"${framework.toolchain}"`),
     complete:
       framework.ffiSymbols.every((symbol) => app.ffiSymbols.includes(symbol)) &&
-      framework.deps.every((dep) => app.deps.includes(dep)),
+      framework.deps.every((dep) => app.deps.includes(dep)) &&
+      (!next.includes(TESTS_HOST) || current.includes(TESTS_HOST)),
   };
 }
 

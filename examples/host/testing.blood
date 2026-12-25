@@ -158,7 +158,7 @@ pub fn TestPhone.wait<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Stor
 pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> Option<ui.Rect> {
     let nodes: Vec<ui.engine.A11yNode> = []
     ui.ios.visible(t.scene, mut nodes)
-    let names = t.scene.a11y.curr.bytes.view_of()
+    let names = t.scene.a11y.curr.name_bytes()
     let found: Option<ui.Rect> = .None
     for node in nodes {
         let from = node.label_at.to_u64()

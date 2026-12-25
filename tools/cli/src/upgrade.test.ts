@@ -81,6 +81,17 @@ test("moves the compiler version in an edited package.blood and keeps the app's 
   expect(merged.deps).toContain("charts");
 });
 
+test("asks to merge an edited package.blood that links nothing into tests yet", async () => {
+  const path = join(app, "package.blood");
+  const before = (await readText(path)).replace(/^ *macos: Link .*\n/m, "");
+  const record = JSON.parse(await readText(join(app, "framework.lock"))) as { files: Record<string, string> };
+  record.files["package.blood"] = sha256(before);
+  await writeText(join(app, "framework.lock"), JSON.stringify(record));
+  await writeText(path, `${before}// mine\n`);
+  expect(await upgrade()).toMatchObject({ merge: ["package.blood"] });
+  expect(await readText(join(app, MERGE_FOLDER, "package.blood"))).toContain("without_phone.c");
+});
+
 test("refuses to take an app back to an older framework", async () => {
   await expect(upgrade("0.0.9")).rejects.toThrow("npx venule@latest upgrade");
 });

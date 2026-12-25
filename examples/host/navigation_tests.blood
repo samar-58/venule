@@ -306,7 +306,7 @@ priv fn tab_item_id(index: u64) -> ui.Id {
 priv fn name_of(w: ui.Scene<DemoMsg>, id: ui.Id) -> str {
     let .Some(node) = w.a11y.node(id) else { return "" }
     let at = node.label_at.to_u64()
-    std.text.from_utf8_lossy(w.a11y.curr.bytes[at..at + node.label_len.to_u64()])
+    std.text.from_utf8_lossy(w.a11y.curr.name_bytes()[at..at + node.label_len.to_u64()])
 }
 
 // ---------------------------------------------------------------------------

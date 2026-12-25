@@ -1,7 +1,7 @@
 // Set VENULE_UI_PACKAGE in the Xcode scheme to the package selected by package.lock.
 // The pinned package supplies ui.ios.Surface, ui_host_abi.h, ui_abi.h, and metal_mac.m.
 SDKROOT = iphonesimulator
-IPHONEOS_DEPLOYMENT_TARGET = 17.0
+IPHONEOS_DEPLOYMENT_TARGET = 17.4
 CLANG_ENABLE_OBJC_ARC = YES
 GCC_C_LANGUAGE_STANDARD = c23
 HEADER_SEARCH_PATHS = $(inherited) "$(VENULE_UI_PACKAGE)" "$(VENULE_UI_PACKAGE)/mac" "$(VENULE_APP_HEADER_DIR)"

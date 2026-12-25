@@ -27,7 +27,7 @@ describe("structured manifest parsers", () => {
       version = "pinned#1"
 
       [targets.ios]
-      minimum_os = "17.0"
+      minimum_os = "17.4"
 
       [targets.android]
       minimum_api = 28 # API level
@@ -46,7 +46,7 @@ describe("structured manifest parsers", () => {
   test("parses checked-in venule.toml and blood-toolchain.toml", async () => {
     const mobile = parseMobileManifest(await Bun.file(join(root, "venule.toml")).text());
     expect(mobile.app.name).toBe("venule-counter");
-    expect(mobile.targets.ios.minimumOs).toBe("17.0");
+    expect(mobile.targets.ios.minimumOs).toBe("17.4");
     expect(mobile.targets.android.minimumApi).toBe(28);
     expect(mobile.targets.android.abi).toContain("arm64-v8a");
 
@@ -60,7 +60,7 @@ describe("structured manifest parsers", () => {
       // Commented out: entry: "apps.wrong.main"
       Package {
           name: "demo" // trailing comment
-          toolchain: "0.0.20"
+          toolchain: "0.0.23"
           src: "examples"
           entry: "apps.demo.main"
           ffi: .Some {
@@ -80,7 +80,7 @@ describe("structured manifest parsers", () => {
     `);
 
     expect(pkg.name).toBe("demo");
-    expect(pkg.toolchain).toBe("0.0.20");
+    expect(pkg.toolchain).toBe("0.0.23");
     expect(pkg.src).toBe("examples");
     expect(pkg.entry).toBe("apps.demo.main");
     expect(pkg.ffiSymbols).toEqual(["blood_ios_open", "venule_request"]);
@@ -90,7 +90,7 @@ describe("structured manifest parsers", () => {
   test("loads symmetric iOS host configuration from xcconfig, Info.plist, and package.blood", async () => {
     const ios = await loadIosHostConfig(root);
     expect(ios.bundleIdentifier).toBe("dev.venule.counter");
-    expect(ios.deploymentTarget).toBe("17.0");
+    expect(ios.deploymentTarget).toBe("17.4");
     expect(ios.sdkRoot).toBe("iphonesimulator");
     expect(ios.renderer).toBe("blood.pkg.ui.ios.metal");
     expect(ios.exports).toContain("blood_ios_open");
@@ -101,10 +101,10 @@ describe("structured manifest parsers", () => {
     const cfg = parseXcconfig(`
       // Deployment floor
       SDKROOT = iphonesimulator
-      IPHONEOS_DEPLOYMENT_TARGET = 17.0 // comment
+      IPHONEOS_DEPLOYMENT_TARGET = 17.4 // comment
     `);
     expect(cfg["SDKROOT"]).toBe("iphonesimulator");
-    expect(cfg["IPHONEOS_DEPLOYMENT_TARGET"]).toBe("17.0");
+    expect(cfg["IPHONEOS_DEPLOYMENT_TARGET"]).toBe("17.4");
   });
 
   test("parses optional app branding, versioning, splash, schemes, and permissions in venule.toml", () => {
@@ -128,7 +128,7 @@ describe("structured manifest parsers", () => {
       version = "pinned-by-project"
 
       [targets.ios]
-      minimum_os = "17.0"
+      minimum_os = "17.4"
       bundle_id = "com.example.todo"
       build_number = 42
       uses_non_exempt_encryption = false
@@ -156,7 +156,7 @@ describe("structured manifest parsers", () => {
     expect(mobile.app.schemes).toEqual(["todo", "venule-todo"]);
     expect(mobile.app.splash).toEqual({ background: "#0c0c0e", image: "assets/splash.png" });
     expect(mobile.targets.ios).toEqual({
-      minimumOs: "17.0",
+      minimumOs: "17.4",
       bundleId: "com.example.todo",
       buildNumber: "42",
       usesNonExemptEncryption: false,
@@ -193,7 +193,7 @@ describe("structured manifest parsers", () => {
       compiler = "blood"
       version = "pinned"
       [targets.ios]
-      minimum_os = "17.0"
+      minimum_os = "17.4"
       [targets.android]
       minimum_api = 28
       abi = ["arm64-v8a"]

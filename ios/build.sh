@@ -19,21 +19,11 @@ find_ui_package() {
         "$root/package.lock")
     [ -n "$hash" ] || return 1
 
-    common=
-    if git_common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null); then
-        case "$git_common" in
-            /*) ;;
-            *) git_common="$root/$git_common" ;;
-        esac
-        common="$(dirname "$git_common")/.blood"
+    package="${BLOOD_CACHE_DIR:-$HOME/.cache/blood}/v1/pkgs/$hash"
+    if [ -f "$package/ios/surface.blood" ]; then
+        printf '%s\n' "$package"
+        return 0
     fi
-
-    for cache in "$root/.blood" "$common" "${BLOOD_CACHE:-}" "$HOME/.cache/blood"; do
-        if [ -n "$cache" ] && [ -f "$cache/pkgs/$hash/ios/surface.blood" ]; then
-            printf '%s\n' "$cache/pkgs/$hash"
-            return 0
-        fi
-    done
     return 1
 }
 
@@ -56,10 +46,10 @@ done
 
 if [ "$mode" = device ]; then
     sdk=iphoneos
-    target=${VENULE_IOS_TARGET:-arm64-apple-ios17.0}
+    target=${VENULE_IOS_TARGET:-arm64-apple-ios17.4}
 else
     sdk=iphonesimulator
-    target=${VENULE_IOS_TARGET:-arm64-apple-ios17.0-simulator}
+    target=${VENULE_IOS_TARGET:-arm64-apple-ios17.4-simulator}
 fi
 if [ -n "${VENULE_IOS_RELEASE:-}" ]; then
     blood_mode=--release
@@ -223,7 +213,7 @@ compile_assets() {
     app=$1
     tmp=$2
     xcassets=$3
-    min_os=$(plutil -extract MinimumOSVersion raw -o - "$app/Info.plist" 2>/dev/null || echo "17.0")
+    min_os=$(plutil -extract MinimumOSVersion raw -o - "$app/Info.plist" 2>/dev/null || echo "17.4")
     set -- "$xcassets" --compile "$app" --platform "$sdk" --target-device iphone --minimum-deployment-target "$min_os" --output-partial-info-plist "$tmp/asset-info.plist"
     # An app is for iPads too when its Info.plist says so, with 2 in UIDeviceFamily.
     case "$(plutil -extract UIDeviceFamily json -o - "$app/Info.plist" 2>/dev/null)" in *2*) set -- "$@" --target-device ipad ;; esac

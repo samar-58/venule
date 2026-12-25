@@ -1,4 +1,4 @@
-// Draws what the pinned Vulkan renderer leaves out: triangles, strokes, images and icons.
+// Draws triangles, strokes, images and icons, in place of the pinned Vulkan renderer.
 // vulkan_android.patch adds the calls. All functions run on the UI thread.
 #pragma once
 
@@ -34,6 +34,7 @@ bool shapes_draw(Shapes *shapes, VkCommandBuffer commands, uint32_t bucket, cons
 /// The recorded frame was submitted, so its uploads will happen.
 void shapes_submitted(Shapes *shapes);
 
+/// Also answers WindowHost.image, which `ui` code can call directly: see native_activity.patch.
 /// Stores a picture (RGBA, straight alpha) under `image`, or under a new id if it is 0. Returns the id,
 /// or 0 on failure. NULL pixels free it. Pictures outlive the renderer, which Android destroys whenever
 /// the app leaves the screen.

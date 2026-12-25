@@ -413,7 +413,7 @@ The first build downloads them and writes libraries.lock. Commit it: later build
     blood pkg add csv
 is all it takes, for one of Blood's own or one from git. For packages in the app's folder, write a workspace.blood beside
 package.blood and move the toolchain line there:
-    Workspace { toolchain: "0.0.20", members: [".", "packages/*"] }
+    Workspace { toolchain: "0.0.23", members: [".", "packages/*"] }
 Such packages can't use \`venule.\` names. Code that talks to the phone belongs in the app, or in a library like this:
 
 ## A library to share

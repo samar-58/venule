@@ -56,8 +56,9 @@ enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL, TOUCH_SECOND = 512, TOUCH
 #define STEP_HIDDEN 0x40000000u // In the mods of any event: hear it, but draw nothing.
 #define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
 #define REQ_CHANGED 4u // Something may have changed since the app was last saved.
-#define REQ_HANDLES_BACK 8u
-#define REQ_LIGHT 16u
+#define REQ_HANDLES_BACK 0x40000000u
+#define REQ_LIGHT 0x80000000u
+#define REQ_OURS 0xE0000000u // Those two, and one that only iOS looks at.
 
 typedef struct Edges { int32_t left, top, right, bottom; } Edges;
 
@@ -205,19 +206,22 @@ int32_t venule_pre_dispatch(AInputQueue *queue, AInputEvent *event) {
         }
         int32_t consumed = AInputQueue_preDispatchEvent(queue, event); // The keyboard looks at keys first.
         g_dispatching = consumed == 0 ? event : NULL;
+        g_back_key = false; // The pinned host has already looked, and may have met an event used before.
         if (consumed != 0 || moves || !is_for_views(event)) return consumed;
     }
     AInputQueue_finishEvent(queue, event, 0); // Unhandled events go on to the views.
     return 1;
 }
 
-/// The pinned host only forwards the few keys it has codes for. A Back press the app wants is reported as
-/// Tab so it is dispatched with the host's usual lifecycle checks; `venule_android_event` then swaps the
-/// Tab for what it stands for.
+/// The pinned host would send a Back press to the app as Escape. One the app wants is reported as Tab, so it is
+/// dispatched with the host's usual lifecycle checks; `venule_android_event` then swaps the Tab for what it stands
+/// for. Any other is reported as no key at all, which leaves it to Android.
 int32_t venule_key_code(const AInputEvent *event) {
     int32_t code = AKeyEvent_getKeyCode(event);
-    g_back_key = event == g_dispatching && code == AKEYCODE_BACK && g_handles_back; // The keyboard may take it first.
-    return g_back_key ? AKEYCODE_TAB : code;
+    if (code != AKEYCODE_BACK || event != g_dispatching) return code; // The keyboard may take it first.
+    g_dispatching = NULL; // Android uses the same event again for a later key.
+    g_back_key = g_handles_back;
+    return g_back_key ? AKEYCODE_TAB : AKEYCODE_UNKNOWN;
 }
 
 // ---- Queued events ------------------------------------------------------------------------------
@@ -712,7 +716,7 @@ uint32_t venule_android_event(
     set_handles_back((requests & REQ_HANDLES_BACK) != 0u);
     set_light((requests & REQ_LIGHT) != 0u);
     hide_if_released();
-    return requests;
+    return requests & ~REQ_OURS;
 }
 
 // ---- While the app isn't on the screen ----------------------------------------------------------

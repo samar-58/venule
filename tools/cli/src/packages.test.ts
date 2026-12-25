@@ -67,9 +67,16 @@ test("packages are downloaded when any of them is missing, not just ui", async (
   await file("package.lock", `Lock {\n  deps: [\n    LockedDep {\n      name: "csv"\n      commit: "c"\n      hash: "blake3:${"0".repeat(64)}"\n      path: "pkg/csv"\n    }\n  ]\n}\n`);
   await file("blood", `#!/bin/sh\necho "$@" >> "${app}/asked"\n`);
   await chmod(join(app, "blood"), 0o755);
-  await fetchPackages(app, join(app, "blood"));
-  expect(await Bun.file(join(app, "asked")).text()).toBe("pkg fetch\n");
-  await file(`.blood/pkgs/${"0".repeat(64)}/csv.blood`);
-  await fetchPackages(app, join(app, "blood"));
+  const before = process.env.BLOOD_CACHE_DIR;
+  process.env.BLOOD_CACHE_DIR = join(app, "cache");
+  try {
+    await fetchPackages(app, join(app, "blood"));
+    expect(await Bun.file(join(app, "asked")).text()).toBe("pkg fetch\n");
+    await file(`cache/v1/pkgs/${"0".repeat(64)}/csv.blood`);
+    await fetchPackages(app, join(app, "blood"));
+  } finally {
+    if (before === undefined) delete process.env.BLOOD_CACHE_DIR;
+    else process.env.BLOOD_CACHE_DIR = before;
+  }
   expect(await Bun.file(join(app, "asked")).text()).toBe("pkg fetch\n");
 });

@@ -78,7 +78,7 @@ describe("venule CLI", () => {
     expect(payload.protocol).toBe(1);
     expect(payload.renderer).toBe("blood.pkg.ui");
     expect(payload.hosts.ios.bundleIdentifier).toBe("dev.venule.counter");
-    expect(payload.hosts.ios.deploymentTarget).toBe("17.0");
+    expect(payload.hosts.ios.deploymentTarget).toBe("17.4");
     expect(payload.hosts.ios.renderer).toBe("blood.pkg.ui.ios.metal");
     expect(payload.hosts.android.applicationId).toBe("dev.venule.counter");
   });

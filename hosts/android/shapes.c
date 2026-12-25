@@ -61,14 +61,6 @@ void venule_free_images(void) {
     for (uint32_t image = 1u; image <= MAX_PICTURES; image += 1u) (void)venule_set_image(image, NULL, 0u, 0u, 0u);
 }
 
-/// Answers WindowHost.image, which `ui` code can call directly.
-__attribute__((visibility("default")))
-uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t length, uint64_t width, uint64_t height) {
-    (void)host;
-    if (image > MAX_PICTURES || width > UINT32_MAX || height > UINT32_MAX) return 0u;
-    return venule_set_image((uint32_t)image, length > 0u ? rgba : NULL, (size_t)length, (uint32_t)width, (uint32_t)height);
-}
-
 // ---- GPU objects --------------------------------------------------------------------------------
 
 /// A picture or icon on the GPU. Each has its own descriptor pool, so freeing one frees everything.

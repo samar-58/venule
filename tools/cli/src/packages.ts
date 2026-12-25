@@ -4,9 +4,10 @@
  */
 import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, rm } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { bloodPackageList, parseBloodPackage, stripBloodComments } from "./manifest.ts";
-import { readText, writeText } from "./sys.ts";
+import { type Env, readText, writeText } from "./sys.ts";
 
 const NOT_COPIED = new Set([".blood", ".git", "build", "node_modules"]);
 
@@ -14,6 +15,11 @@ const workspaceOf = async (root: string): Promise<string | null> => {
   const path = join(root, "workspace.blood");
   return existsSync(path) ? readText(path) : null;
 };
+
+/** Where Blood keeps the packages it has fetched, each in a folder named after its hash. */
+export function packageCache(env: Env = process.env): string {
+  return join(env.BLOOD_CACHE_DIR || join(env.HOME ?? homedir(), ".cache/blood"), "v1/pkgs");
+}
 
 /** The compiler version an app is written for. In a workspace, Blood wants it in workspace.blood. */
 export async function appToolchain(root: string): Promise<string | null> {

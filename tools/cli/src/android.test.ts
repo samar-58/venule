@@ -133,38 +133,44 @@ describe("Android host integration", () => {
     try {
       const config = await loadAndroidHostConfig(root);
       const lockText = await Bun.file(join(root, "package.lock")).text();
-      const uiHash = parseLockedBloodDeps(lockText).find((dep) => dep.name === "ui")!.hash;
+      const locked = parseLockedBloodDeps(lockText);
+      const uiHash = locked.find((dep) => dep.name === "ui")!.hash;
 
-      // Populate a synthetic BLOOD_CACHE matching the locked hash so this test runs anywhere (including CI).
-      const fakeUi = join(temp, "cache/pkgs", uiHash);
-      await mkdir(join(fakeUi, "mac"), { recursive: true });
-      await mkdir(join(fakeUi, "android/host"), { recursive: true });
+      // Populate a synthetic BLOOD_CACHE_DIR matching the locked hash so this test runs anywhere (including CI).
+      const fakeUi = join(temp, "cache/v1/pkgs", uiHash);
+      const fakeAndroid = join(temp, "cache/v1/pkgs", locked.find((dep) => dep.name === "ui.android")!.hash);
+      const fake = (rel: string) => (rel.startsWith("android/") ? join(fakeAndroid, rel.slice("android/".length)) : join(fakeUi, rel));
       for (const rel of [
         "ui_host_abi.h",
         "ui_host_abi_gen.h",
         "ui_clips.h",
+        "ui_icons.h",
         "mac/ui_types.h",
         "android/AndroidApp.h",
         "android/host/android_renderer.h",
+        "android/host/font_assets.h",
+        "android/host/image_store.h",
+        "android/host/shaders_card_spv.h",
         "android/host/shaders_spv.h",
         "android/host/shaders_text_spv.h",
         "android/host/text_android.h",
         "android/host/text_atlas_android.h",
+        "android/host/view_jni.inc",
         "android/host/vulkan_android.h",
         "android/host/vulkan_text_android.h",
         ...config.nativeHostSources,
       ]) {
-        await Bun.write(join(fakeUi, rel), `// stub ${rel}\n`);
+        await Bun.write(fake(rel), `// stub ${rel}\n`);
       }
-      for (const name of ["vulkan_android", "text_android", "text_atlas_android", "native_activity"]) {
+      for (const name of ["vulkan_android", "text_android", "native_activity"]) {
         const patch = await Bun.file(join(root, `hosts/android/${name}.patch`)).text();
-        await Bun.write(join(fakeUi, `android/host/${name}.c`), patchTarget(patch));
+        await Bun.write(fake(`android/host/${name}.c`), patchTarget(patch));
       }
 
       const stageDir = join(temp, "stage");
       const staged = await stageAndroidCdylibPackage(root, stageDir, config, {
         HOME: temp,
-        BLOOD_CACHE: join(temp, "cache"),
+        BLOOD_CACHE_DIR: join(temp, "cache"),
       });
 
       expect(staged.uiHash).toBe(uiHash);
@@ -203,7 +209,7 @@ describe("Android host integration", () => {
     const temp = await mkdtemp(join(tmpdir(), "venule-sources-"));
     try {
       const app = join(temp, "examples/shop");
-      await Bun.write(join(temp, "package.blood"), 'Package {\n    toolchain: "0.0.20"\n    src: "examples"\n    entry: "apps.shop.main"\n}\n');
+      await Bun.write(join(temp, "package.blood"), 'Package {\n    toolchain: "0.0.23"\n    src: "examples"\n    entry: "apps.shop.main"\n}\n');
       for (const name of ["main.blood", "android.blood", "ios.blood", "cart.blood", "cart_tests.blood", "views/list.blood"]) {
         await Bun.write(join(app, name), name);
       }
@@ -211,7 +217,7 @@ describe("Android host integration", () => {
       const stage = join(temp, "stage");
       await Bun.write(join(stage, "src/shop/removed.blood"), "left over from an earlier build");
 
-      expect(await copyAndroidAppSources(temp, stage)).toEqual({ entry: "apps.shop.main", toolchain: "0.0.20" });
+      expect(await copyAndroidAppSources(temp, stage)).toEqual({ entry: "apps.shop.main", toolchain: "0.0.23" });
       const staged = (await readdir(join(stage, "src"), { recursive: true })).filter((name) => name.endsWith(".blood"));
       expect(staged.sort()).toEqual(["host/app.blood", "shop/android.blood", "shop/cart.blood", "shop/main.blood", "shop/views/list.blood"]);
     } finally {

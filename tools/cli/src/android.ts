@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { zip } from "./archive.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
-import { appToolchain, copyWorkspace, packageLists } from "./packages.ts";
+import { appToolchain, copyWorkspace, packageCache, packageLists } from "./packages.ts";
 import { type Env, readJson, readText, run, which, writeText } from "./sys.ts";
 
 export interface AndroidHostConfig {
@@ -83,7 +83,7 @@ export interface PackagedAndroidResources {
   readonly stderr: string | null;
 }
 
-/** Environment for the Android cdylib build: Blood 0.0.20+ invokes the NDK compiler directly. */
+/** Environment for the Android cdylib build: Blood invokes the NDK compiler directly. */
 export function androidBuildEnv(
   ndkCc: string,
   env: Env = process.env,
@@ -219,27 +219,20 @@ export async function validateAndroidHost(root: string): Promise<AndroidHostVali
   return { ok: errors.length === 0, config: await loadAndroidHostConfig(root), errors };
 }
 
+/** Where Blood keeps the locked `ui` package, and the one inside it for Android, which has a folder of its own. */
 export async function resolveLockedUiPackage(
   root: string,
   env: Env = process.env,
-): Promise<{ readonly hash: string; readonly dir: string } | null> {
-  const lockText = await readText(join(root, "package.lock"));
-  const uiDep = parseLockedBloodDeps(lockText).find((dep) => dep.name === "ui");
-  if (!uiDep) return null;
+): Promise<{ readonly hash: string; readonly dir: string; readonly androidDir: string } | null> {
+  const deps = parseLockedBloodDeps(await readText(join(root, "package.lock")));
+  const hash = deps.find((dep) => dep.name === "ui")?.hash;
+  const androidHash = deps.find((dep) => dep.name === "ui.android")?.hash;
+  if (!hash || !androidHash) return null;
 
-  const home = env.HOME ?? homedir();
-  const candidates = [
-    join(root, ".blood/pkgs", uiDep.hash),
-    ...(env.BLOOD_CACHE ? [join(env.BLOOD_CACHE, "pkgs", uiDep.hash)] : []),
-    join(home, ".cache/blood/pkgs", uiDep.hash),
-  ];
-
-  for (const dir of candidates) {
-    if (await pathExists(join(dir, "android/AndroidApp.h"))) {
-      return { hash: uiDep.hash, dir };
-    }
-  }
-  return null;
+  const cache = packageCache(env);
+  const [dir, androidDir] = [join(cache, hash), join(cache, androidHash)];
+  const present = (await pathExists(join(dir, "ui_host_abi.h"))) && (await pathExists(join(androidDir, "AndroidApp.h")));
+  return present ? { hash, dir, androidDir } : null;
 }
 
 async function probeNdkDirectory(
@@ -442,10 +435,14 @@ export async function probeAndroidToolchain(
 
 const HOST_HEADER_FILES = [
   "android/host/android_renderer.h",
+  "android/host/font_assets.h",
+  "android/host/image_store.h",
+  "android/host/shaders_card_spv.h",
   "android/host/shaders_spv.h",
   "android/host/shaders_text_spv.h",
   "android/host/text_android.h",
   "android/host/text_atlas_android.h",
+  "android/host/view_jni.inc",
   "android/host/vulkan_android.h",
   "android/host/vulkan_text_android.h",
 ] as const;
@@ -465,6 +462,7 @@ const ROOT_ABI_HEADERS = [
   "ui_host_abi.h",
   "ui_host_abi_gen.h",
   "ui_clips.h",
+  "ui_icons.h",
   "mac/ui_types.h",
 ] as const;
 
@@ -564,7 +562,7 @@ export async function copyAndroidAppSources(
     }
   }
   await copyWorkspace(root, stageDir);
-  return { entry, toolchain: (await appToolchain(root)) ?? "0.0.20" };
+  return { entry, toolchain: (await appToolchain(root)) ?? "0.0.23" };
 }
 
 /** Compiles everything in hosts/android/java into `outDir`/classes.dex. */
@@ -631,7 +629,7 @@ export async function stageAndroidCdylibPackage(
 ): Promise<StagedAndroidPackage> {
   const lockedUi = await resolveLockedUiPackage(root, env);
   if (!lockedUi) {
-    throw new Error("Locked Blood pkg/ui package not found in .blood/pkgs or ~/.cache/blood/pkgs; run `blood check` first.");
+    throw new Error("Locked Blood pkg/ui package not found in ~/.cache/blood/v1/pkgs; run `blood pkg fetch` first.");
   }
 
   // Blood package files are commonly read-only in the content-addressed cache.
@@ -652,7 +650,9 @@ export async function stageAndroidCdylibPackage(
   ];
 
   for (const relativePath of filesToCopy) {
-    const src = join(lockedUi.dir, relativePath);
+    const src = relativePath.startsWith("android/")
+      ? join(lockedUi.androidDir, relativePath.slice("android/".length))
+      : join(lockedUi.dir, relativePath);
     if (!(await pathExists(src))) {
       throw new Error(`Locked pkg/ui is missing required Android host file: ${relativePath}`);
     }

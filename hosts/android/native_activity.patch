@@ -1,11 +1,13 @@
 Opens an app with all it saved. The package's limit is for what Android itself keeps, and app_host.c saves to a file.
-Also asks app_host.c to open and close the app, which may run without an activity.
+Asks app_host.c to open and close the app, which may run without an activity.
+And keeps pictures in shapes.c, which draws them, and lets them take more than 16 MB in all.
 --- a/native_activity.c
 +++ b/native_activity.c
-@@ -35,6 +35,10 @@
- 
- #include "../AndroidApp.h"
+@@ -37,12 +37,18 @@
  #include "android_renderer.h"
+ #include "image_store.h"
+ #include "font_assets.h"
++#include "shapes.h"
 +uint64_t venule_android_open(const uint8_t *saved, size_t length);
 +bool venule_android_close(uint64_t handle);
 +#define blood_android_open venule_android_open
@@ -13,7 +15,6 @@ Also asks app_host.c to open and close the app, which may run without an activit
  
  #define BLOOD_ANDROID_LOG_TAG            "BloodAndroid"
  // Keep instance-state snapshots safely below Android's shared ~1 MiB per-process Binder
-@@ -41,6 +45,7 @@
  // transaction buffer (TransactionTooLargeException); persist larger state externally under
  // `activity->internalDataPath`.
  #define BLOOD_ANDROID_MAX_SNAPSHOT_BYTES    (512u * 1024u)
@@ -21,7 +22,27 @@ Also asks app_host.c to open and close the app, which may run without an activit
  #define BLOOD_ANDROID_MAX_CONFIGURE_REPLAYS 4u
  #define BLOOD_ANDROID_DRAG_SLOP_DP          7.0f
  #define BLOOD_ANDROID_WHEEL_NOTCH_DP        24.0f
-@@ -2009,7 +2014,7 @@
+@@ -1223,7 +1229,8 @@
+     const uint8_t *rgba, uint64_t len, uint64_t w, uint64_t h) {
+     BloodAndroidHost *s = blood_android_borrow_lookup_pinned(host);
+     if (!s) return 0;
+-    uint32_t result = android_image_put(&s->images, id, rgba, len, w, h);
++    uint64_t result = id <= UINT32_MAX && w <= UINT32_MAX && h <= UINT32_MAX
++        ? venule_set_image((uint32_t)id, len > 0 ? rgba : NULL, len, (uint32_t)w, (uint32_t)h) : 0;
+     (void)blood_android_unpin(s);
+     return result;
+ }
+@@ -1231,7 +1238,8 @@
+ BLOOD_ANDROID_EXPORT uint64_t blood_ui_image_release(uint64_t host, uint64_t id) {
+     BloodAndroidHost *s = blood_android_borrow_lookup_pinned(host);
+     if (!s) return 0;
+-    uint64_t result = android_image_release(&s->images, id);
++    uint64_t result = id > 0 && id <= UINT32_MAX;
++    if (result) (void)venule_set_image((uint32_t)id, NULL, 0, 0, 0);
+     (void)blood_android_unpin(s);
+     return result;
+ }
+@@ -2377,7 +2385,7 @@
      }
  
      if (saved_state != NULL && saved_state_size > 0) {
@@ -30,7 +51,7 @@ Also asks app_host.c to open and close the app, which may run without an activit
              host->saved_state = (uint8_t *)malloc(saved_state_size);
              if (host->saved_state != NULL) {
                  memcpy(host->saved_state, saved_state, saved_state_size);
-@@ -2027,7 +2032,7 @@
+@@ -2395,7 +2403,7 @@
                  BLOOD_ANDROID_LOG_TAG,
                  "Ignoring oversized saved state (%zu > %u bytes)",
                  saved_state_size,

@@ -132,6 +132,8 @@ export async function renderTemplates(root: string, name: string): Promise<Templ
                 "blood_ios_snapshot",
                 "venule_request",
             ]
+            // Only for tests: an iPhone app is no Mac program to Blood.
+            macos: Link { c_sources: ["examples/host/without_phone.c"], c_flags: ["-std=c23"] }
         }
     }
     deps: [
@@ -157,7 +159,7 @@ compiler = "blood"
 version = "pinned-by-project"
 
 [targets.ios]
-minimum_os = "17.0"
+minimum_os = "17.4"
 build_number = 1
 
 # Why the app wants what people are asked for, in words for them. "venule guide store" lists the names.
@@ -271,7 +273,7 @@ permissions = []
   // Host files are the same in every app, so new ones ship without being listed here.
   const hostFiles = await Promise.all(
     [
-      ...(await listFiles(root, "examples/host", /(?<!_tests)\.blood$/)),
+      ...(await listFiles(root, "examples/host", /(?<!_tests)\.blood$|\.c$/)),
       ...(await listFiles(root, "hosts/android", /\.(c|h|sh|vert|frag|patch)$/)),
       ...(await listFiles(root, "hosts/android/dev", /\.c$/)),
       ...(await listFiles(root, "hosts/android/java/dev/venule", /\.java$/)),
