@@ -1,0 +1,19 @@
+namespace apps.classic_tests
+
+test "tapping counts up, and the count survives a restart" {
+    let phone = venule.TestPhone.start<apps.classic.Counter, apps.classic.Msg>(
+        apps.classic.Counter {}, 390.0, 844.0,
+    )
+    assert phone.shows("Count 0")
+    assert phone.tap("Increment")
+    assert phone.tap("Increment")
+    assert phone.shows("Count 2")
+
+    let saved: Vec<u8> = venule.MobileApp.save(phone.app)
+    assert apps.classic.Counter.open(saved.view_of()).count == 2u64
+}
+
+test "bad or missing saved state starts from zero" {
+    assert apps.classic.Counter.open(std.bytes.of_str("").view_of()).count == 0u64
+    assert apps.classic.Counter.open(std.bytes.of_str("junk").view_of()).count == 0u64
+}

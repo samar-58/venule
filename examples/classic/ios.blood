@@ -1,5 +1,5 @@
 /// iOS entrypoints: the C functions ios/VenuleViewController.m expects, forwarding to the shared host.
-namespace apps.counter
+namespace apps.classic
 
 @export("blood_ios_open")
 pub fn ios_open(saved: [u8]) -> u64 { venule.open_app<Counter, Msg>(Counter.open(saved)) }

@@ -29,12 +29,18 @@ export const COMMANDS = [
   },
   {
     name: "init",
-    summary: "Create a minimal Venule project scaffold",
+    summary: "Make a new app",
     usageCode: "E_INIT_INPUT",
     options: [
       { name: "--out", value: "dir", summary: "Project directory (default: current directory)" },
       { name: "--name", value: "name", summary: "Project name (defaults to the output directory name)" },
     ],
+  },
+  { name: "check", summary: "Find mistakes in the app's code, in a second or two", options: [] },
+  {
+    name: "test",
+    summary: "Run the app's tests, which need no phone",
+    options: [{ name: "--only", value: "text", summary: "Only tests with this in their name, also as `venule test <text>`" }],
   },
   {
     name: "upgrade",
@@ -43,8 +49,8 @@ export const COMMANDS = [
   },
   {
     name: "add",
-    summary: "Add a Venule library, with its Blood code and its native parts",
-    options: [{ name: "--from", value: "library", summary: "github:owner/repository@v1.0.0 or a folder, also as `venule add <library>`" }],
+    summary: "Add a library to the app",
+    options: [{ name: "--from", value: "library", summary: "github:owner/repository@v1.0.0, a folder, or one of Blood's own packages such as csv, also as `venule add <library>`" }],
   },
   {
     name: "guide",
@@ -64,7 +70,7 @@ export const COMMANDS = [
     name: "build",
     summary: "Build the app with the pinned Blood compiler",
     options: [
-      { name: "--platform", value: "name", choices: ["host", "android", "ios"], summary: "Target platform (default: host)" },
+      { name: "--platform", value: "name", choices: ["host", "android", "ios"], summary: "Target platform, also as `venule build ios` (default: host)" },
       { name: "--android", summary: "Shorthand for --platform android" },
       { name: "--format", value: "name", choices: ["apk", "aab", "app", "ipa"], summary: "Mobile output format (Android: apk, aab; iOS: app, ipa)" },
       { name: "--device", summary: "iOS only: build for a physical iPhone instead of the simulator" },
@@ -84,8 +90,8 @@ export const COMMANDS = [
     name: "dev",
     summary: "Run the app and reload it in place whenever its code changes",
     options: [
-      { name: "--platform", value: "name", choices: ["ios", "android"], summary: "Where to run it (required)" },
-      { name: "--target", value: "id", summary: "Simulator UDID or name, or Android serial (default: the only one running)" },
+      { name: "--platform", value: "name", choices: ["ios", "android"], summary: "Where to run it, also as `venule dev ios` (default: the phone that is running)" },
+      { name: "--target", value: "id", summary: "Simulator name or UDID, or Android serial (default: the only one running, or a simulator this starts)" },
     ],
   },
   {
@@ -238,8 +244,10 @@ function parseOptions(spec: CommandSpec & { readonly name: CommandName }, args: 
     const arg = args[index] ?? "";
     if (!arg.startsWith("-")) {
       // `venule init my-app` and `venule guide http` are shorthands. Other commands take options only.
-      const shorthand = { init: "--out", guide: "--topic", add: "--from", publish: "--to" }[spec.name as string];
+      const shorthand = { init: "--out", guide: "--topic", add: "--from", publish: "--to", test: "--only", dev: "--platform", build: "--platform" }[spec.name as string];
       if (shorthand !== undefined && !values.has(shorthand)) {
+        const { choices } = available.find(({ name }) => name === shorthand) ?? {};
+        if (spec.name !== "publish" && choices !== undefined && !choices.includes(arg)) return fail(`Unexpected argument for ${spec.name}: ${arg}`);
         values.set(shorthand, arg);
         continue;
       }
@@ -312,7 +320,7 @@ export function helpText(name: CommandName | null): string {
         ["--version", "Print the venule version"],
       ]),
       "",
-      "Relative paths resolve from the project root.",
+      "Relative paths start in the app's folder.",
       "Exit codes: 0 success, 1 failed check or build, 2 invalid usage or missing toolchain.",
       "Failed compiler processes and apps launched by run pass their own exit code through.",
     ].join("\n");

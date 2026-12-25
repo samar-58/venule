@@ -1,6 +1,6 @@
 [app]
 name = "venule-counter"
-entry = "examples/counter/main.blood"
+entry = "examples/classic/main.blood"
 ui_package = "ui"
 
 [toolchain]

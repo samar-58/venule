@@ -30,6 +30,9 @@ import { parseMobileManifest } from "../manifest.ts";
 import { isFile, readText, run } from "../sys.ts";
 
 export interface BuildCommandContext {
+  /** The app's folder, where results go and paths people type start. */
+  readonly home: string;
+  /** The whole project. */
   readonly root: string;
   readonly toolRoot: string;
   readonly projectName: () => Promise<string>;
@@ -51,11 +54,11 @@ function parsedCompilerOutput(value: string): unknown {
 
 async function hostExecutable(ctx: BuildCommandContext, args: readonly string[]): Promise<string> {
   const name = ctx.root === ctx.toolRoot ? "venule-counter" : await ctx.projectName();
-  return resolve(ctx.root, ctx.optionValue(args, "--out", join("build", name)));
+  return resolve(ctx.home, ctx.optionValue(args, "--out", join("build", name)));
 }
 
 async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], json: boolean): Promise<number> {
-  const { root, optionValue, output } = ctx;
+  const { home, root, optionValue, output } = ctx;
   const validation = await validateAndroidHost(root);
   if (!validation.ok) {
     output(
@@ -73,8 +76,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
 
   const config = validation.config;
   const toolchain = await probeAndroidToolchain(config.minSdk, process.env, config.targetSdk);
-  const outRootArg = optionValue(args, "--out", join(root, "build/android"));
-  const outDir = outRootArg.startsWith("/") ? outRootArg : join(root, outRootArg);
+  const outDir = resolve(home, optionValue(args, "--out", "build/android"));
   const verifyHostOnly = args.includes("--verify-host");
   const release = args.includes("--release");
   const format = optionValue(args, "--format", "apk") as "apk" | "aab";
@@ -84,7 +86,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
     return 1;
   };
   if (keystore !== "" && !verifyHostOnly) {
-    if (!(await isFile(resolve(root, keystore)))) return signingError(`Keystore not found: ${keystore}`);
+    if (!(await isFile(resolve(home, keystore)))) return signingError(`Keystore not found: ${keystore}`);
     if (!process.env[KEYSTORE_PASSWORD_ENV]) return signingError(`Set ${KEYSTORE_PASSWORD_ENV} to the keystore password.`);
   }
 
@@ -360,7 +362,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
       try {
         const key: AndroidSigningKey = keystore === ""
           ? await ensureDebugKey()
-          : { kind: "custom", keystore: resolve(root, keystore), ...(alias === "" ? {} : { alias }) };
+          : { kind: "custom", keystore: resolve(home, keystore), ...(alias === "" ? {} : { alias }) };
         const signedAab = join(outDir, `${config.libName}-${release ? "release" : "debug"}.aab`);
         await signAab(key, finalArtifact, signedAab);
         finalArtifact = signedAab;
@@ -374,7 +376,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
       try {
         const key: AndroidSigningKey = keystore === ""
           ? await ensureDebugKey()
-          : { kind: "custom", keystore: resolve(root, keystore), ...(alias === "" ? {} : { alias }) };
+          : { kind: "custom", keystore: resolve(home, keystore), ...(alias === "" ? {} : { alias }) };
         const signedApk = join(outDir, `${config.libName}-${release ? "release" : "debug"}.apk`);
         await signApk(toolchain.sdk.apksigner, key, finalArtifact, signedApk);
         finalArtifact = signedApk;
@@ -415,7 +417,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
 }
 
 async function buildIos(ctx: BuildCommandContext, args: readonly string[], json: boolean): Promise<number> {
-  const { root, optionValue, output } = ctx;
+  const { home, root, optionValue, output } = ctx;
   const compiler = await findBlood();
   if (compiler === null) {
     output({ ok: false, command: "build", platform: "ios", code: "E_COMPILER_UNAVAILABLE", message: await missingBlood(root) }, json);
@@ -424,7 +426,7 @@ async function buildIos(ctx: BuildCommandContext, args: readonly string[], json:
   const format = optionValue(args, "--format", "app") as "app" | "ipa";
   const device = args.includes("--device") || format === "ipa";
   const release = args.includes("--release");
-  const outDir = resolve(root, optionValue(args, "--out", device ? "build/ios-device" : "build/ios"));
+  const outDir = resolve(home, optionValue(args, "--out", device ? "build/ios-device" : "build/ios"));
 
   let branding;
   let appName = "Venule";

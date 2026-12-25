@@ -1,4 +1,4 @@
-/** `framework.lock`: which files `init` and `upgrade` wrote and what was in them, so edits to them are noticed. */
+/** `framework.lock`, which apps have that keep the framework in their folder: its files, so that edits to them are noticed. */
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { isFile, readJson } from "./sys.ts";
@@ -13,17 +13,6 @@ export interface FrameworkRecord {
 
 export function sha256(content: string): string {
   return createHash("sha256").update(content).digest("hex");
-}
-
-/** Files that belong to the app from the start. `upgrade` never looks at them. */
-export function isAppFile(path: string): boolean {
-  if (path.startsWith("examples/") && !path.startsWith("examples/host/")) return !/\/(android|ios)\.blood$/.test(path);
-  return ["LICENSE", ".gitignore", ".gitattributes", "venule.toml"].includes(path);
-}
-
-export function recordOf(version: string, files: ReadonlyArray<{ readonly path: string; readonly content: string }>): string {
-  const hashes = files.filter(({ path }) => !isAppFile(path)).map(({ path, content }) => [path, sha256(content)] as const);
-  return `${JSON.stringify({ version, files: Object.fromEntries(hashes) }, null, 2)}\n`;
 }
 
 export async function readRecord(root: string): Promise<FrameworkRecord | null> {

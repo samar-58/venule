@@ -1,6 +1,6 @@
 /**
- * Puts the npm package together in build/npm: the CLI as one file, and the framework files that `init`
- * and `upgrade` copy into apps. `npm pack ./build/npm` makes the archive. Nothing here publishes it.
+ * Puts the npm package together in build/npm: the CLI as one file, and the framework files that
+ * apps are built with. `npm pack ./build/npm` makes the archive. Nothing here publishes it.
  */
 import { chmod, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -9,10 +9,10 @@ import { run } from "./src/sys.ts";
 const root = join(import.meta.dirname, "../..");
 const out = join(root, "build/npm");
 
-/** What `init` and `upgrade` read. Tests, and the files `init` writes afresh for each app, stay behind. */
+/** The first app, and the framework that every build puts beside an app. Tests, and what is written afresh for each app, stay behind. */
 const SHIPPED = [
   /^(LICENSE|\.gitattributes|blood-toolchain\.toml|package\.blood|package\.lock)$/,
-  /^examples\/counter\//,
+  /^examples\/counter\/src\//,
   /^examples\/host\/(?!.*_tests\.blood$)/,
   /^hosts\/android\/(?!res\/|host\.json$|AndroidManifest\.xml$)/,
   /^ios\/(?!.*\.test\.ts$)/,

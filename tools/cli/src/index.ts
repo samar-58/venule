@@ -9,18 +9,22 @@ import { probeAndroidToolchain, validateAndroidHost } from "./android.ts";
 import { runBenchCommand, verifyBenchHarness } from "./commands/bench.ts";
 import { bloodInstallCommand, compilerStatus, findBlood, missingBlood } from "./blood.ts";
 import { runBuildCommand, runHostAppCommand } from "./commands/build.ts";
+import { runCheckCommand, runTestCommand } from "./commands/check.ts";
 import { runDev, type DevEvent } from "./dev.ts";
+import { findPhone, type Platform } from "./devices.ts";
 import { guide, guideTopics } from "./guide.ts";
 import { InitError, scaffoldProject } from "./init.ts";
 import { undeclaredFeatures } from "./declare.ts";
 import { addLibrary, addText } from "./libraries.ts";
 import { loadIosHostConfig, parseMobileManifest, parseToolchainManifest } from "./manifest.ts";
+import { classicProject, isAppFolder, openProject, type Project, ProjectError } from "./project.ts";
 import { runPublishCommand } from "./publish.ts";
 import { createReleaseManifest, validateIosHost, writeReleaseManifest } from "./release.ts";
 import { checksText, initText, resultText, upgradeText } from "./report.ts";
 import { createAndroidKeystore, inspectAndroidKeystore, inspectIosProfile, storeReadinessChecks } from "./signing.ts";
 import { isFile, readJson, readText, run, which, writeText } from "./sys.ts";
 import { UpgradeError, upgradeProject } from "./upgrade.ts";
+import { addPackage } from "./packages.ts";
 
 /** The nearest directory at or above `start` that has this file. */
 function findAbove(start: string, file: string): string | null {
@@ -34,10 +38,14 @@ function findAbove(start: string, file: string): string | null {
 const toolRoot = findAbove(import.meta.dirname, "blood-toolchain.toml") ?? import.meta.dirname;
 const inCheckout = existsSync(join(toolRoot, "tools/cli"));
 const project = findAbove(process.cwd(), "venule.toml");
-/** The project being worked on. Inside a checkout that is the checkout itself unless an app is nearer. */
-const root = project ?? (inCheckout ? toolRoot : process.cwd());
+/** The app being worked on. Inside a checkout that is the checkout itself unless an app is nearer. */
+const home = project ?? (inCheckout ? toolRoot : process.cwd());
+/** The whole project it becomes: see project.ts. Commands in `USES_PROJECT` set these before they start. */
+let root = home;
+let opened: Project = classicProject(home);
 /** Commands that mean nothing without a project. */
-const NEEDS_PROJECT: ReadonlySet<CommandName> = new Set(["upgrade", "add", "inspect", "codegen", "build", "run", "dev"]);
+const NEEDS_PROJECT: ReadonlySet<CommandName> = new Set(["upgrade", "add", "inspect", "codegen", "build", "run", "dev", "check", "test"]);
+const USES_PROJECT: ReadonlySet<CommandName> = new Set(["doctor", "add", "inspect", "codegen", "build", "run", "dev", "check", "test", "bench", "publish"]);
 
 async function projectName(): Promise<string> {
   const manifest = join(root, "venule.toml");
@@ -49,7 +57,16 @@ async function projectName(): Promise<string> {
   }
 }
 
-function output(value: unknown, json: boolean): void {
+/** The same with every text in it about the app's own files. */
+function explained(value: unknown): unknown {
+  if (typeof value === "string") return opened.explain(value);
+  if (Array.isArray(value)) return value.map(explained);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, explained(item)]));
+}
+
+function output(result: unknown, json: boolean): void {
+  const value = opened.home === opened.root ? result : explained(result);
   if (json) console.log(JSON.stringify(value, null, 2));
   else if ((value as { ok?: boolean }).ok === false) console.error(resultText(value));
   else console.log(resultText(value));
@@ -118,7 +135,7 @@ interface DoctorCheck {
 
 /** What this machine needs before it can build for either phone. */
 async function machineChecks(minSdk: number, targetSdk = minSdk): Promise<DoctorCheck[]> {
-  const [blood, { sdk, ndk }] = await Promise.all([compilerStatus(project ?? toolRoot), probeAndroidToolchain(minSdk, process.env, targetSdk)]);
+  const [blood, { sdk, ndk }] = await Promise.all([compilerStatus(project === null ? toolRoot : root), probeAndroidToolchain(minSdk, process.env, targetSdk)]);
   const javac = process.env.JAVA_HOME ? which(join(process.env.JAVA_HOME, "bin/javac")) : null;
   const java = await run([javac ?? "javac", "-version"]).catch(() => null);
   const xcode = process.platform === "darwin" ? await run(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"]).catch(() => null) : null;
@@ -239,7 +256,7 @@ async function init(args: readonly string[], json: boolean): Promise<number> {
       version: await version(),
       ...(nameArg === undefined ? {} : { name: nameArg }),
     });
-    const blood = await compilerStatus(result.path);
+    const blood = await compilerStatus(toolRoot);
     if (json) output(result, true);
     else console.log(initText(result, blood.ok ? null : bloodInstallCommand(blood.wanted)));
     return 0;
@@ -252,8 +269,8 @@ async function init(args: readonly string[], json: boolean): Promise<number> {
 
 async function upgrade(args: readonly string[], json: boolean): Promise<number> {
   try {
-    if (root === toolRoot) throw new UpgradeError("E_UPGRADE_PROJECT", "This is the framework itself. Run venule upgrade inside an app.");
-    const result = await upgradeProject({ toolRoot, root, version: await version(), dryRun: args.includes("--dry-run") });
+    if (home === toolRoot) throw new UpgradeError("E_UPGRADE_PROJECT", "This is the framework itself. Run venule upgrade inside an app.");
+    const result = await upgradeProject({ toolRoot, root: home, version: await version(), dryRun: args.includes("--dry-run") });
     if (json) output(result, true);
     else console.log(upgradeText(result));
     return 0;
@@ -268,7 +285,15 @@ async function add(args: readonly string[], json: boolean): Promise<number> {
   const from = optionValue(args, "--from", "");
   if (from === "") throw new UsageError("E_USAGE", "Say which library to add, such as github:owner/repository@v1.0.0", "add");
   try {
-    const result = await addLibrary(root, from);
+    if (/^[a-z][a-z0-9_.]*$/.test(from) && !existsSync(resolve(home, from))) {
+      const compiler = await findBlood();
+      if (compiler === null) throw new Error(await missingBlood(root));
+      await addPackage(opened, compiler, from);
+      if (json) output({ ok: true, command: "add", package: from }, true);
+      else console.log(`Added ${from}, one of Blood's own packages. Commit package.blood and package.lock with your app.`);
+      return 0;
+    }
+    const result = await addLibrary(home, from);
     if (json) output(result, true);
     else console.log(addText(result));
     return 0;
@@ -292,7 +317,7 @@ async function codegen(args: readonly string[], json: boolean): Promise<number> 
   const outputDirectory = args.includes("--out") ? optionValue(args, "--out", "") : "";
 
   if (outputDirectory.length > 0) {
-    const directory = outputDirectory.startsWith("/") ? outputDirectory : join(root, outputDirectory);
+    const directory = resolve(home, outputDirectory);
     await mkdir(directory, { recursive: true });
     await writeText(join(directory, `${schema.name}.blood`), artifacts.blood);
     await writeText(join(directory, `${schema.name}.h`), artifacts.header);
@@ -440,8 +465,6 @@ async function dev(args: readonly string[], json: boolean): Promise<number> {
     output({ ok: false, command: "dev", code, message }, json);
     return 2;
   };
-  const platform = optionValue(args, "--platform", "");
-  if (platform !== "ios" && platform !== "android") return fail("E_USAGE", "venule dev needs --platform ios or --platform android");
   const compiler = await findBlood();
   if (compiler === null) return fail("E_COMPILER_UNAVAILABLE", await missingBlood(root));
   // With --json, one event per line so tools can follow along.
@@ -455,11 +478,20 @@ async function dev(args: readonly string[], json: boolean): Promise<number> {
   const stop = new AbortController();
   process.once("SIGINT", () => stop.abort());
   process.once("SIGTERM", () => stop.abort());
-  const target = optionValue(args, "--target", "");
+  const wanted = optionValue(args, "--platform", "") as Platform | "";
+  const named = optionValue(args, "--target", "");
   try {
-    await runDev({ root, compiler, platform, report, signal: stop.signal, ...(target === "" ? {} : { target }) });
+    const phone = await findPhone({
+      ...(wanted === "" ? {} : { platform: wanted }),
+      ...(named === "" ? {} : { target: named }),
+      sdk: (await probeAndroidToolchain(28)).sdk.root,
+      say: (text) => { if (!json) console.log(text); },
+    });
+    if (!json) console.log("Building the app. The first time takes a few minutes, and later ones seconds.");
+    await runDev({ project: opened, compiler, report, signal: stop.signal, ...phone });
     return 0;
   } catch (error) {
+    await opened.finish();
     fail("E_DEV_START", error instanceof Error ? error.message : String(error));
     return 1;
   }
@@ -468,7 +500,7 @@ async function dev(args: readonly string[], json: boolean): Promise<number> {
 async function showGuide(args: string[], json: boolean): Promise<number> {
   const asked = optionValue(args, "--topic", "");
   // Outside an app, the framework files this CLI came with say the same things.
-  const source = project ?? toolRoot;
+  const source = project !== null && !isAppFolder(project) ? project : toolRoot;
   const topics = await guideTopics(source);
   const text = await guide(source, asked === "" ? "basics" : asked);
   if (text === null) throw new UsageError("E_USAGE", `No guide called ${asked}. Topics: ${topics.map(({ name }) => name).join(", ")}`, "guide");
@@ -509,18 +541,18 @@ async function signing(args: readonly string[], json: boolean): Promise<number> 
     if (initAndroid.length > 0) {
       const app = await projectName();
       const dname = optionValue(args, "--dname", `CN=${app}`);
-      const info = await createAndroidKeystore({ keystore: resolve(root, initAndroid), alias, dname });
+      const info = await createAndroidKeystore({ keystore: resolve(home, initAndroid), alias, dname });
       output({ ok: true, command: "signing", action: "init-android", ...info }, json);
       return 0;
     }
     if (inspectKeystore.length > 0) {
       const explicitAlias = args.includes("--alias") ? alias : undefined;
-      const info = await inspectAndroidKeystore(resolve(root, inspectKeystore), explicitAlias);
+      const info = await inspectAndroidKeystore(resolve(home, inspectKeystore), explicitAlias);
       output({ ok: true, command: "signing", action: "inspect-keystore", ...info }, json);
       return 0;
     }
     const iosHost = await loadIosHostConfig(root).catch(() => null);
-    const info = await inspectIosProfile(resolve(root, inspectProfile), iosHost?.bundleIdentifier);
+    const info = await inspectIosProfile(resolve(home, inspectProfile), iosHost?.bundleIdentifier);
     output({ ok: true, command: "signing", action: "inspect-profile", ...info }, json);
     return 0;
   } catch (error) {
@@ -544,26 +576,43 @@ async function main(): Promise<number> {
     }
     if (invocation.kind === "help") return help(invocation.command, json);
     const args = optionArgs(invocation.options);
-    const buildCtx = { root, toolRoot, projectName, optionValue, output };
-    const benchCtx = { root, toolRoot, optionValue, output };
-    if (invocation.command === "doctor") return doctor(args, json);
     if (invocation.command === "init") return init(args, json);
     if (NEEDS_PROJECT.has(invocation.command) && project === null && !inCheckout) {
       throw new UsageError("E_NO_PROJECT", "There's no app here. Go into an app's folder, or make one with venule init my-app.", invocation.command);
     }
+    if (USES_PROJECT.has(invocation.command) && project !== null && isAppFolder(project)) {
+      opened = await openProject(project, toolRoot, await version());
+      root = opened.root;
+    }
+    const buildCtx = { home, root, toolRoot, projectName, optionValue, output };
+    const benchCtx = { home, root, toolRoot, optionValue, output };
+    const checkCtx = { project: opened, output };
+    if (invocation.command === "doctor") return doctor(args, json);
     if (invocation.command === "upgrade") return upgrade(args, json);
     if (invocation.command === "add") return add(args, json);
+    if (invocation.command === "check") return await runCheckCommand(checkCtx, json);
+    if (invocation.command === "test") return await runTestCommand(checkCtx, optionValue(args, "--only", ""), json);
     if (invocation.command === "guide") return showGuide(args, json);
     if (invocation.command === "inspect") return inspect(json);
     if (invocation.command === "codegen") return codegen(args, json);
-    if (invocation.command === "build") return runBuildCommand(buildCtx, args, json);
+    if (invocation.command === "build") {
+      try {
+        return await runBuildCommand(buildCtx, args, json);
+      } finally {
+        await opened.finish();
+      }
+    }
     if (invocation.command === "run") return runHostAppCommand(buildCtx, args, json);
     if (invocation.command === "dev") return dev(args, json);
     if (invocation.command === "bench") return runBenchCommand(benchCtx, args, json);
     if (invocation.command === "signing") return signing(args, json);
-    if (invocation.command === "publish") return runPublishCommand({ root, output }, args, json);
+    if (invocation.command === "publish") return runPublishCommand({ root: home, project: root, output }, args, json);
     if (invocation.command === "release") return releaseCheck(args, json);
   } catch (error) {
+    if (error instanceof ProjectError) {
+      output({ ok: false, code: error.code, message: error.message }, json);
+      return 2;
+    }
     if (error instanceof UsageError) {
       const failure = { ok: false, ...(error.command === null ? {} : { command: error.command }), code: error.code, message: error.message };
       output(failure, json);

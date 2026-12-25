@@ -1,10 +1,11 @@
 /**
- * `venule guide` teaches the framework to people and coding agents. Everything but the basics is read from the
+ * `venule guide` teaches the framework to people and coding agents. All but a few pages are read from the
  * comments and signatures of the installed code, so it can't fall behind it.
  */
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveLockedUiPackage } from "./android.ts";
+import { firstApp } from "./framework.ts";
 import { LIBRARIES_GUIDE } from "./libraries.ts";
 import { readText } from "./sys.ts";
 
@@ -13,7 +14,66 @@ export interface GuideTopic {
   readonly summary: string;
 }
 
-const BASICS = `# Writing a Venule app
+const FOLDER = `# Writing a Venule app
+
+    src/main.blood     the app. More files beside it are part of it.
+    assets/            pictures, sounds and languages/en.json, if it has any.
+    venule.toml        its name, icon, permissions and the Venule version it is built with.
+    native/            your own Swift, Objective-C and Java, if it has any: \`venule guide libraries\`.
+    build/             what is made of it. Everything in here can be thrown away.
+
+An app is what it remembers, what can happen, what each thing does, and what it looks like. This is a whole one:
+
+`;
+
+const BASICS = `
+\`on\` changes the state when a message arrives, and is where the phone is asked for things that happen once.
+\`draw\` turns the state into a screen after every message. Nothing else holds state, and nothing blocks.
+The state is saved and put back by itself. Every field needs a default.
+
+## Drawing
+- \`v.screen("Title") { v => ... }\` gives a header, and \`v.page { v => ... }\` scrolls what is in it. \`v.card\`, \`v.row\` and
+  \`v.col\` put things together, \`v.list(count, 64.0) { v, i => ... }\` draws a list of any length, and \`v.tabs\`,
+  \`v.screens\` and \`v.sheet\` lead from one to another.
+- Everything has a look that suits light, dark, larger text and every direction of writing. \`fn look\` in the app changes
+  colors and sizes everywhere.
+- \`venule guide simple_view\` has all of it. \`v.ui\` is Blood's own view for the rest: \`venule guide views\`.
+
+## Asking the phone and the internet
+- While something is drawn: \`if s.loading { v.load_json(URL, Msg.Loaded) }\`, with \`Loaded(Result<Vec<Song>, str>)\` in Msg.
+  It starts when it is first drawn and stops when it no longer is. So do \`v.every\`, \`v.after\` and \`v.ask\`.
+- Once, because of a message: \`.Locate => phone.current_location(10_000, .Located)\`, and then
+  \`.Located => match venule.location_reply(phone.reply) { ... }\`.
+- Anything else: \`phone.ask(phone.raw.pick_contact(), .Picked)\`. \`phone.raw\` has every request there is.
+- People are asked before the camera and the location are used. Say why in venule.toml: \`venule guide store\`.
+- \`v.picture(.Asset("logo.png"), "Our logo", 80.0, 80.0)\`, \`.Stored(key)\` and \`.Web(url)\` load and forget pictures.
+- With \`fn main_language(_s: State) -> str { "en" }\` and assets/languages/en.json, \`v.translate("title")\` is in the person's
+  language.
+
+## Things that surprise people new to Blood
+- \`let\` makes a variable you can change. There is no \`let mut\`; \`mut\` marks a parameter that is changed.
+- A value you only read can't be moved into something that keeps it: write \`.clone()\`.
+- A top-level value is a \`const\`.
+- In a struct literal, \`..base\` goes last: \`{ x: 1, ..base }\`.
+- \`Vec.insert\` and \`Vec.remove\` can fail: \`let _ = try items.remove(i)\`.
+- A function that draws takes \`mut v: venule.View<Msg>\` and is called with \`mut v\`.
+- \`.None\` sometimes needs its type: \`let x: Option<str> = .None\`.
+
+## Checking your work, fastest first
+1. \`venule check\` finds mistakes in a second or two, and permissions that aren't declared.
+2. \`venule test\` runs the app without a phone: \`venule guide simple\` has \`try_app\`, and \`venule guide testing\` shows how to
+   tap, type and answer requests.
+3. \`venule dev\` runs it on a phone or simulator and reloads within seconds of a save. \`venule dev ios\` and
+   \`venule dev android\` choose.
+4. \`venule build ios\` or \`android\`. Add \`--release\` for the app people get.
+Every \`venule\` command takes \`--json\`. Look at the app on both platforms before calling it done.
+\`venule upgrade\` moves an app to the Venule that is installed.
+`;
+
+const CLASSIC = `# Apps with everything in their own hands
+
+The way every app was written before \`venule.App\`, which is made with it. It keeps working, and is for an app that
+draws, saves and asks for everything itself: \`venule guide basics\` is the shorter way.
 
 An app is one value. \`draw\` turns it into a screen, and \`on\` changes it when a message arrives.
 Nothing else holds state, and nothing blocks.
@@ -67,22 +127,6 @@ Nothing else holds state, and nothing blocks.
 - Use \`rows\` for a list that can grow long. Draw each row with a function of its own.
 - Colors and sizes go in \`v.style(ui.Style { .. })\`. Take colors from \`ui.Theme.light()\` or \`.dark()\`.
 - A button's text is its name for screen readers and tests. Use \`tappable\` to name a picture or a card.
-
-## Things that surprise people new to Blood
-- \`let\` makes a variable you can change. There is no \`let mut\`; \`mut\` marks a parameter that is changed.
-- A top-level value is a \`const\`.
-- In a struct literal, \`..base\` goes last: \`{ x: 1, ..base }\`.
-- \`Vec.insert\` and \`Vec.remove\` can fail with \`NotFound\`.
-- A closure can't be stored, and can't hold rows and columns when it is itself passed on. Use a function.
-- Sizes are \`.Fill\`, \`.Hug\` or \`.Fixed(40.0)\`.
-- \`.None\` sometimes needs its type: \`let x: Option<str> = .None\`.
-
-## Checking your work, fastest first
-1. \`blood check --all-errors\` finds mistakes in a second or two.
-2. \`blood test\` runs the app without a phone. \`venule guide testing\` shows how to tap, type and answer requests.
-3. \`venule dev --platform ios\` or \`android\` runs it and reloads within seconds of a save.
-4. \`venule build --platform ios\` or \`android\`. Add \`--release\` for the app people get.
-Every \`venule\` command takes \`--json\`. Look at the app on both platforms before calling it done.
 `;
 
 /** Lists every `pub` item in a Blood source file with the comment above it. */
@@ -224,6 +268,7 @@ Keep the \`.dSYM\` of every build you upload, to put names in its crash reports.
 export async function guideTopics(root: string): Promise<GuideTopic[]> {
   return [
     { name: "basics", summary: "How an app is put together, rules, and how to check your work." },
+    { name: "classic", summary: "An app that draws, saves and asks for everything itself, as all were written before." },
     { name: "store", summary: "What an app declares, icons, splash screens, signing, and builds for both stores." },
     { name: "libraries", summary: "Your own Swift and Java, Maven libraries, Swift packages, and libraries to share." },
     { name: "views", summary: "Everything `v.` can draw, and every field of a style." },
@@ -234,12 +279,13 @@ export async function guideTopics(root: string): Promise<GuideTopic[]> {
 
 /** The text for a topic, or null when there is none by that name. */
 export async function guide(root: string, topic: string): Promise<string | null> {
-  if (topic === "basics") return BASICS;
+  if (topic === "basics") return `${FOLDER}${(await firstApp(root)).trimEnd().replace(/^(?=.)/gm, "    ")}\n${BASICS}`;
+  if (topic === "classic") return CLASSIC;
   if (topic === "store") return STORE;
   if (topic === "libraries") return LIBRARIES_GUIDE;
   if (topic === "views" || topic === "kit") {
     const ui = await resolveLockedUiPackage(root);
-    if (ui === null) return "The ui package isn't downloaded yet. Run `blood check` once, then ask again.\n";
+    if (ui === null) return "The ui package isn't downloaded yet. Run `venule check` once, then ask again.\n";
     if (topic === "views") {
       const views = publicItems(await readText(join(ui.dir, "view.blood")))
         .split("\n\n").filter((item) => /^pub fn View\./m.test(item) && !/^\/\/\/ Internal/m.test(item));

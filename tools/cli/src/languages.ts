@@ -16,6 +16,8 @@ export interface AppLanguages {
 
 const TAG = /^[a-z]{2,3}([-_][a-z]{4})?([-_]([a-z]{2}|\d{3}))?$/i;
 
+const MAIN = /\bfn\s+main_language\s*\([^)]*\)\s*->\s*str\s*\{\s*"([^"]+)"\s*\}|\.start\s*\(\s*mut\s+[\w.]*phone\s*,\s*"([^"]+)"\s*\)/;
+
 /** Null for an app without language files. */
 export async function appLanguages(root: string, manifest: MobileManifest): Promise<AppLanguages | null> {
   const files = await readdir(join(root, "assets/languages")).catch(() => []);
@@ -25,11 +27,12 @@ export async function appLanguages(root: string, manifest: MobileManifest): Prom
     .sort();
   if (tags.length === 0) return null;
 
-  // The app names its main language where it starts them: s.languages.start(mut s.phone, "en").
+  // The app names its main language: fn main_language(_s: State) -> str { "en" }, or, where it looks after its
+  // languages itself, s.languages.start(mut s.phone, "en").
   const app = join(root, dirname(manifest.app.entry));
   const sources = (await readdir(app, { recursive: true }).catch(() => [])).filter((name) => /(?<!_tests)\.blood$/.test(name)).sort();
   for (const name of sources) {
-    const main = /\.start\s*\(\s*mut\s+[\w.]*phone\s*,\s*"([^"]+)"\s*\)/.exec(await readText(join(app, name)))?.[1]?.replaceAll("_", "-");
+    const main = MAIN.exec(await readText(join(app, name)))?.slice(1).find((tag) => tag !== undefined)?.replaceAll("_", "-");
     if (main !== undefined && tags.includes(main)) return { tags, main };
   }
   return { tags, main: tags.includes("en") ? "en" : tags[0]! };

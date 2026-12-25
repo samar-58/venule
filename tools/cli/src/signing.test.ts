@@ -93,7 +93,7 @@ compiler = "blood"
 version = "pinned-by-project"
 
 [targets.ios]
-minimum_os = "17.0"
+minimum_os = "17.4"
 bundle_id = "org.sample.todo"
 build_number = "1"
 

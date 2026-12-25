@@ -6,8 +6,8 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { bloodPackageList, parseBloodPackage, stripBloodComments } from "./manifest.ts";
-import { type Env, readText, writeText } from "./sys.ts";
+import { bloodItems, bloodPackageList, parseBloodPackage, stripBloodComments } from "./manifest.ts";
+import { type Env, readText, run, writeText } from "./sys.ts";
 
 const NOT_COPIED = new Set([".blood", ".git", "build", "node_modules"]);
 
@@ -88,4 +88,45 @@ export function packageLists(packageBlood: string): string[] {
     const items = bloodPackageList(packageBlood, list);
     return items === null ? [] : [`    ${list}: [${items}]`];
   });
+}
+
+/** The app's own packages of Blood code, as a package.blood of their own. Null when it has none besides the framework's. */
+export function ownPackages(current: string, ours: string, version: string | null): { readonly content: string | null; readonly complete: boolean } {
+  const known = new Set(parseBloodPackage(ours).deps);
+  const lists = ["deps", "test_deps", "grants"].flatMap((list) => {
+    const items = bloodItems(bloodPackageList(current, list) ?? "").filter((item) => list !== "deps" || !known.has(/\bname\s*:\s*"([^"]+)"/.exec(item)?.[1] ?? ""));
+    return items.length === 0 ? [] : [`    ${list}: [\n${items.map((item) => `        ${item}\n`).join("")}    ]\n`];
+  });
+  const content = lists.length === 0 ? null
+    : `// The app's packages of Blood code. \`venule add\` adds one. The rest of the app's package is made by the build.\nPackage {\n    name: "app"\n${version === null ? "" : `    toolchain: "${version}"\n`}${lists.join("")}}\n`;
+  const bare = (text: string) => ["deps", "test_deps", "grants"].reduce((left, list) => {
+    const inside = bloodPackageList(left, list);
+    return inside === null ? left : left.replace(inside, "").replace(new RegExp(`${list}\\s*:\\s*\\[\\s*\\]`), "");
+  }, stripBloodComments(text)).replace(/toolchain\s*:\s*"[^"]*"/, "").replace(/macos\s*:\s*Link\s*\{[^{}]*without_phone\.c[^{}]*\}/, "").replace(/\s+/g, " ").trim();
+  return { content, complete: bare(current) === bare(ours) };
+}
+
+/** Adds one of Blood's own packages, or one from git, to an app. `root` is the whole project. */
+export async function addPackage({ home, root }: { readonly home: string; readonly root: string }, compiler: string, name: string): Promise<void> {
+  const before = await readText(join(root, "package.blood"));
+  const { stdout, stderr, exitCode } = await run([compiler, "pkg", "add", name], { cwd: root });
+  if (exitCode !== 0) throw new Error(stderr.trim() || stdout.trim());
+  const locked = await run([compiler, "pkg", "lock"], { cwd: root });
+  if (locked.exitCode !== 0) throw new Error(locked.stderr.trim() || locked.stdout.trim());
+  if (home === root) return;
+  const known = existsSync(join(home, "package.blood")) ? await readText(join(home, "package.blood")) : null;
+  const added = await readText(join(root, "package.blood"));
+  // What the app had is in both, so everything that isn't the framework's is asked for against the framework's alone.
+  const framework = known === null ? before : withoutPackages(before, known);
+  const { content } = ownPackages(added, framework, parseBloodPackage(added).toolchain);
+  if (content === null) throw new Error(`${name} is there already.`);
+  await writeText(join(home, "package.blood"), content);
+  await writeText(join(home, "package.lock"), await readText(join(root, "package.lock")));
+}
+
+/** A package.blood without the packages another one asks for. */
+function withoutPackages(whole: string, own: string): string {
+  const names = new Set(parseBloodPackage(own).deps);
+  return bloodItems(bloodPackageList(whole, "deps") ?? "").filter((item) => names.has(/\bname\s*:\s*"([^"]+)"/.exec(item)?.[1] ?? ""))
+    .reduce((left, item) => left.replace(item, ""), whole);
 }

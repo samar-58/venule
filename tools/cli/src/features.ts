@@ -71,6 +71,9 @@ export interface Setting {
  */
 const SIGN_IN = /\.start\s*\(\s*mut\s+[\w.]*phone\s*,\s*(?!\s|")/;
 
+/** `v.picture(.Web(url), ..)`: the framework fetches that picture. */
+const ONLINE = new RegExp(String.raw`${SIGN_IN.source}|\.Web\s*\(`);
+
 const asked = (name: string) => new RegExp(String.raw`permissions?[._](?:status|request)\W[^)]*(?:\.${name}\b|"${name.toLowerCase()}")`);
 
 export const FEATURES = {
@@ -115,7 +118,7 @@ export const FEATURES = {
   motion: { name: "motion", services: /^motion\./, ios: { code: "MOTION" } },
   internet: {
     name: "the internet",
-    services: /^(http|socket|transfers)\.|^background\.schedule_refresh$|^embeds\.(web|video)$/, calls: SIGN_IN,
+    services: /^(http|socket|transfers)\.|^background\.schedule_refresh$|^embeds\.(web|video)$/, calls: ONLINE,
     android: { permissions: ["INTERNET"] },
   },
   network: { name: "the network's state", services: /^system_state\.watch_network$/, android: { permissions: ["ACCESS_NETWORK_STATE"] } },

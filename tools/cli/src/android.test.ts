@@ -190,7 +190,7 @@ describe("Android host integration", () => {
         'c_flags: ["-std=c23", "-DANativeActivity_onCreate=venule_ui_android_on_create", "-Dblood_android_event=venule_android_event", "-DAKeyEvent_getKeyCode=venule_key_code", "-DAInputQueue_preDispatchEvent=venule_pre_dispatch", "-DANativeActivity_showSoftInput=venule_show_keyboard", "-DANativeActivity_hideSoftInput=venule_hide_keyboard", "-Dblood_ui_a11y_update=venule_ui_a11y_update", "-Dblood_ui_a11y_announce=venule_ui_a11y_announce"]',
       );
       expect(stagedManifest).toContain('libs: ["android", "log", "m", "dl"]');
-      expect(await Bun.file(join(stageDir, "src/counter/android.blood")).exists()).toBe(true);
+      expect(await Bun.file(join(stageDir, "src/classic/android.blood")).exists()).toBe(true);
       expect(await Bun.file(join(stageDir, "package.lock")).exists()).toBe(true);
       expect(await Bun.file(join(stageDir, "android/host/vulkan_android.c")).text()).toContain("shapes_draw(");
     } finally {
@@ -200,7 +200,7 @@ describe("Android host integration", () => {
 
   test("NativeActivity entrypoint accepts the NULL saved state of a fresh launch", async () => {
     // Blood traps on a NULL `MutPtr` before the host starts, which leaves a blank window.
-    const source = await Bun.file(join(import.meta.dir, "../../../examples/counter/android.blood")).text();
+    const source = await Bun.file(join(import.meta.dir, "../../../examples/classic/android.blood")).text();
     const savedStateTypes = [...source.matchAll(/saved_state: (.+),/g)].map((match) => match[1]);
     expect(savedStateTypes).toEqual(["Option<std.ffi.MutPtr<u8>>", "Option<std.ffi.MutPtr<u8>>"]);
   });

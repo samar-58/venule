@@ -24,7 +24,7 @@ describe("iOS host integration", () => {
   });
 
   test("keeps the Blood iOS entrypoints retained and free of same-symbol FFI recursion", async () => {
-    const app = await Bun.file(`${root}/../examples/counter/ios.blood`).text();
+    const app = await Bun.file(`${root}/../examples/classic/ios.blood`).text();
     expect(app).toContain('@export("blood_ios_open")');
     expect(app).toContain("venule.step_app<Counter, Msg>");
     const shared = await Bun.file(`${root}/../examples/host/app.blood`).text();

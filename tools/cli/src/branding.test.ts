@@ -40,7 +40,7 @@ compiler = "blood"
 version = "pinned-by-project"
 
 [targets.ios]
-minimum_os = "17.0"
+minimum_os = "17.4"
 bundle_id = "com.example.todopro"
 build_number = "14"
 uses_non_exempt_encryption = false

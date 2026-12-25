@@ -28,6 +28,8 @@ export interface SignInManifest {
 }
 
 export interface MobileManifest {
+  /** The version of Venule the app is written for. Apps with the framework in their folder have it in framework.lock. */
+  readonly framework?: string;
   readonly app: {
     readonly name: string;
     readonly displayName?: string;
@@ -259,12 +261,6 @@ function optionalString(section: Record<string, TomlScalar> | undefined, key: st
   return value;
 }
 
-function requireInt(section: Record<string, TomlScalar> | undefined, key: string, label: string): number {
-  const value = section?.[key];
-  if (typeof value !== "number" || !Number.isInteger(value)) throw new Error(`Missing or invalid integer ${label}.${key}`);
-  return value;
-}
-
 function optionalPositiveInt(section: Record<string, TomlScalar> | undefined, key: string, label: string): number | undefined {
   const value = section?.[key];
   if (value === undefined) return undefined;
@@ -278,12 +274,6 @@ function optionalBoolean(section: Record<string, TomlScalar> | undefined, key: s
   const value = section?.[key];
   if (value === undefined) return undefined;
   if (typeof value !== "boolean") throw new Error(`Invalid boolean ${label}.${key}`);
-  return value;
-}
-
-function requireStringArray(section: Record<string, TomlScalar> | undefined, key: string, label: string): readonly string[] {
-  const value = section?.[key];
-  if (!Array.isArray(value)) throw new Error(`Missing or invalid array ${label}.${key}`);
   return value;
 }
 
@@ -350,8 +340,12 @@ function parseIosPermissions(section: Record<string, TomlScalar> | undefined): R
   return resolved;
 }
 
+/** Whether an app has the framework in its folder, as all had once. Its venule.toml then says where its code is. */
+export const isClassic = (text: string): boolean => parseToml(text)["app"]?.["entry"] !== undefined;
+
 export function parseMobileManifest(text: string): MobileManifest {
   const data = parseToml(text);
+  const framework = optionalString(data["venule"], "version", "venule");
   const appSection = data["app"];
   const splashSection = data["app.splash"];
   const iosSection = data["targets.ios"];
@@ -418,12 +412,13 @@ export function parseMobileManifest(text: string): MobileManifest {
   const androidPermissions = rawAndroidPermissions === undefined ? undefined : [...new Set(rawAndroidPermissions.flatMap(resolveAndroidPermission))];
 
   return {
+    ...(framework === undefined ? {} : { framework }),
     app: {
       name: requireString(appSection, "name", "app"),
       ...(displayName === undefined ? {} : { displayName }),
       ...(version === undefined ? {} : { version }),
-      entry: requireString(appSection, "entry", "app"),
-      uiPackage: requireString(appSection, "ui_package", "app"),
+      entry: optionalString(appSection, "entry", "app") ?? "src/main.blood",
+      uiPackage: optionalString(appSection, "ui_package", "app") ?? "ui",
       ...(icon === undefined ? {} : { icon }),
       ...(orientation === undefined ? {} : { orientation }),
       ...(schemes === undefined ? {} : { schemes }),
@@ -432,12 +427,12 @@ export function parseMobileManifest(text: string): MobileManifest {
       ...(signIn === undefined ? {} : { signIn }),
     },
     toolchain: {
-      compiler: requireString(data["toolchain"], "compiler", "toolchain"),
-      version: requireString(data["toolchain"], "version", "toolchain"),
+      compiler: optionalString(data["toolchain"], "compiler", "toolchain") ?? "blood",
+      version: optionalString(data["toolchain"], "version", "toolchain") ?? "pinned-by-project",
     },
     targets: {
       ios: {
-        minimumOs: requireString(iosSection, "minimum_os", "targets.ios"),
+        minimumOs: optionalString(iosSection, "minimum_os", "targets.ios") ?? "17.4",
         ...(bundleId === undefined ? {} : { bundleId }),
         ...(buildNumber === undefined ? {} : { buildNumber }),
         ...(usesNonExemptEncryption === undefined ? {} : { usesNonExemptEncryption }),
@@ -446,9 +441,9 @@ export function parseMobileManifest(text: string): MobileManifest {
         ...(iosPermissions === undefined ? {} : { permissions: iosPermissions }),
       },
       android: {
-        minimumApi: requireInt(androidSection, "minimum_api", "targets.android"),
+        minimumApi: optionalPositiveInt(androidSection, "minimum_api", "targets.android") ?? 28,
         ...(targetApi === undefined ? {} : { targetApi }),
-        abi: requireStringArray(androidSection, "abi", "targets.android"),
+        abi: optionalStringArray(androidSection, "abi", "targets.android") ?? ["arm64-v8a"],
         ...(applicationId === undefined ? {} : { applicationId }),
         ...(versionCode === undefined ? {} : { versionCode }),
         ...(adaptiveIconForeground === undefined ? {} : { adaptiveIconForeground }),
@@ -529,6 +524,20 @@ export function bloodPackageList(text: string, name: string): string | null {
   const clean = stripBloodComments(text);
   const at = clean.search(new RegExp(`\\b${name}\\s*:\\s*\\[`));
   return at < 0 ? null : extractBalancedBlock(clean, at, "[", "]");
+}
+
+/** The items of such a list, each as it is written. */
+export function bloodItems(list: string): string[] {
+  const items: string[] = [];
+  for (let from = 0; ;) {
+    const at = list.slice(from).search(/\b[A-Z]\w*\s*\{/);
+    if (at < 0) return items;
+    const body = extractBalancedBlock(list, from + at, "{", "}");
+    if (body === null) return items;
+    const end = list.indexOf(body, from + at) + body.length + 1;
+    items.push(list.slice(from + at, end).replace(/\s*\n\s*/g, " "));
+    from = end;
+  }
 }
 
 /** Parses `package.blood` ignoring comments and nested dep fields. */

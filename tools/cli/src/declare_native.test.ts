@@ -33,7 +33,7 @@ ui_package = "ui"
 compiler = "blood"
 version = "pinned"
 [targets.ios]
-minimum_os = "17.0"
+minimum_os = "17.4"
 bundle_id = "org.sample.shop"
 [targets.ios.permissions]
 ${ios}

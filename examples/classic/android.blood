@@ -1,5 +1,5 @@
 /// Android entrypoints: the C functions hosts/android expects, forwarding to the shared host.
-namespace apps.counter
+namespace apps.classic
 
 /// NativeActivity's loader entrypoint is exported by Blood so the compiler keeps
 /// the C host object symbol in the final cdylib's dynamic symbol table.

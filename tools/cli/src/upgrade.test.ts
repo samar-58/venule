@@ -1,161 +1,155 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { cp, mkdtemp, rm, unlink } from "node:fs/promises";
+import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { validateAndroidHost } from "./android.ts";
-import { scaffoldProject } from "./init.ts";
-import { parseBloodPackage } from "./manifest.ts";
-import { sha256 } from "./record.ts";
+import { frameworkFiles } from "./framework.ts";
+import { parseMobileManifest } from "./manifest.ts";
+import { openProject } from "./project.ts";
+import { RECORD, sha256 } from "./record.ts";
 import { isFile, readText, writeText } from "./sys.ts";
-import { MERGE_FOLDER, upgradeProject } from "./upgrade.ts";
+import { movedManifest, SET_ASIDE, UpgradeError, upgradeProject } from "./upgrade.ts";
 
-const repository = join(import.meta.dir, "../../..");
-let temp = "";
-/** A framework that can be changed, standing in for a newer release. */
-let framework = "";
+const framework = join(import.meta.dir, "../../..");
 let app = "";
+const at = (path: string) => join(app, path);
+const upgrade = (version = "0.0.2", dryRun = false) => upgradeProject({ toolRoot: framework, root: app, version, dryRun });
+const edit = async (path: string, change: (text: string) => string) => writeText(at(path), change(await readText(at(path))));
+const files = async () => (await readdir(app, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+  .map((entry) => join(entry.parentPath, entry.name).slice(app.length + 1)).sort();
 
+const STARTS = "namespace apps.my_shop\n// starts it\n";
+const MANIFEST = `# My shop
+[app]
+name = "my-shop"
+entry = "examples/my_shop/main.blood"
+ui_package = "ui"
+version = "1.2.0" # as in the store
+
+[toolchain]
+compiler = "blood"
+version = "pinned-by-project"
+
+[targets.ios]
+minimum_os = "17.0"
+
+[targets.android]
+minimum_api = 28
+abi = ["arm64-v8a"]
+`;
+
+/** An app as `venule init` made them once, with the framework in its folder. */
 beforeEach(async () => {
-  temp = await mkdtemp(join(tmpdir(), "blood-upgrade-"));
-  framework = join(temp, "framework");
-  app = join(temp, "app");
-  for (const path of [".gitattributes", "LICENSE", "blood-toolchain.toml", "package.blood", "package.lock", "examples/counter", "examples/host", "hosts/android", "ios"]) {
-    await cp(join(repository, path), join(framework, path), { recursive: true });
-  }
-  await scaffoldProject({ root: framework, output: app, name: "sample-app", version: "0.1.0" });
+  app = await mkdtemp(join(tmpdir(), "venule-upgrade-"));
+  const written = [
+    ...(await frameworkFiles(framework, "my-shop")),
+    { path: "examples/my_shop/android.blood", content: STARTS },
+    { path: "examples/my_shop/ios.blood", content: STARTS },
+  ];
+  for (const { path, content } of written) await writeText(at(path), content);
+  await writeText(at(RECORD), JSON.stringify({ version: "0.0.1", files: Object.fromEntries(written.map(({ path, content }) => [path, sha256(content)])) }));
+  await writeText(at("venule.toml"), MANIFEST);
+  await writeText(at("examples/my_shop/main.blood"), (await readText(join(framework, "examples/classic/main.blood"))).replaceAll("apps.classic", "apps.my_shop"));
+  await writeText(at("examples/my_shop/my_shop_tests.blood"), "namespace apps.my_shop_tests\n");
+  await writeText(at("examples/my_shop/parts/price.blood"), "namespace apps.my_shop.parts\n");
+  await writeText(at("assets/icon.png"), "png");
+  await writeText(at("LICENSE"), "mine");
 });
-afterEach(() => rm(temp, { recursive: true, force: true }));
+afterEach(() => rm(app, { recursive: true, force: true }));
 
-const upgrade = (version = "0.2.0", dryRun = false) => upgradeProject({ toolRoot: framework, root: app, version, dryRun });
-const edit = async (root: string, path: string, line: string) => writeText(join(root, path), `${await readText(join(root, path))}${line}\n`);
+test("an app nobody changed the framework in is only the app afterwards, and builds from it", async () => {
+  const result = await upgrade();
+  expect(await files()).toEqual([".gitignore", "LICENSE", "assets/icon.png", "src/main.blood", "src/my_shop_tests.blood", "src/parts/price.blood", "venule.toml"]);
+  expect(result).toMatchObject({ from: "0.0.1", to: "0.0.2", replaced: [], set_aside: [], settings: [] });
+  const toml = await readText(at("venule.toml"));
+  expect(toml).toContain('version = "1.2.0" # as in the store\n\n[venule]\nversion = "0.0.2"\n\n[targets.ios]');
+  expect(toml).toStartWith("# My shop\n");
+  expect(toml).not.toMatch(/toolchain|minimum_os/);
 
-test("does nothing to an app that already has these files", async () => {
-  expect(await upgrade("0.1.0")).toMatchObject({ added: [], updated: [], removed: [], merge: [] });
-});
-
-test("replaces, adds and removes files nobody edited, and leaves the app's own code alone", async () => {
-  await edit(framework, "ios/main.m", "// new");
-  await writeText(join(framework, "ios/PhoneNew.m"), "// new\n");
-  await unlink(join(framework, "ios/PhoneMotion.m"));
-  await edit(framework, "examples/counter/main.blood", "// new");
-  const main = await readText(join(app, "examples/sample_app/main.blood"));
-
-  const planned = await upgrade("0.2.0", true);
-  expect(planned).toMatchObject({ from: "0.1.0", to: "0.2.0", added: ["ios/PhoneNew.m"], updated: ["ios/main.m"], removed: ["ios/PhoneMotion.m"], merge: [] });
-  expect(await isFile(join(app, "ios/PhoneNew.m"))).toBe(false);
-
-  expect(await upgrade()).toEqual({ ...planned, dry_run: false });
-  expect(await readText(join(app, "ios/main.m"))).toEndWith("// new\n");
-  expect([await isFile(join(app, "ios/PhoneNew.m")), await isFile(join(app, "ios/PhoneMotion.m"))]).toEqual([true, false]);
-  expect(await readText(join(app, "examples/sample_app/main.blood"))).toBe(main);
-  expect(await upgrade()).toMatchObject({ from: "0.2.0", added: [], updated: [], removed: [], merge: [] });
-});
-
-test("never overwrites an edited file", async () => {
-  await edit(app, "ios/main.m", "// mine");
-  await edit(app, "ios/PhoneHttp.m", "// mine");
-  await edit(app, "ios/PhoneMotion.m", "// mine");
-  await unlink(join(app, "ios/PhoneSound.m"));
-  await edit(framework, "ios/main.m", "// theirs");
-  await unlink(join(framework, "ios/PhoneMotion.m"));
-
-  // Only main.m changed on both sides. The deleted file stays deleted.
-  expect(await upgrade()).toMatchObject({ added: [], updated: [], removed: [], merge: ["ios/main.m"] });
-  for (const path of ["ios/main.m", "ios/PhoneHttp.m", "ios/PhoneMotion.m"]) expect(await readText(join(app, path))).toEndWith("// mine\n");
-  expect(await readText(join(app, MERGE_FOLDER, "ios/main.m"))).toEndWith("// theirs\n");
-  expect(await isFile(join(app, "ios/PhoneSound.m"))).toBe(false);
-  // Told once. After merging, the next upgrade starts from the new version.
-  expect(await upgrade()).toMatchObject({ merge: [] });
+  // The older way to write an app is started as before.
+  const project = await openProject(app, framework, "0.0.2");
+  const start = await readText(join(project.root, "examples/my_shop/venule_start.blood"));
+  expect(start).toContain("venule.open_app<apps.my_shop.Counter, apps.my_shop.Msg>(apps.my_shop.Counter.open(saved))");
+  expect(start).not.toContain("pub fn main"); // The app has one.
+  expect(await upgrade()).toMatchObject({ from: "0.0.2", moved: [], removed: [] });
 });
 
-test("moves the compiler version in an edited package.blood and keeps the app's packages", async () => {
-  const path = join(app, "package.blood");
-  const mine = (await readText(path)).replace("deps: [", 'deps: [\n        Dep { name: "charts", source: .Path { path: "../charts" } }');
-  await writeText(path, mine);
-  const theirs = join(framework, "package.blood");
-  await writeText(theirs, (await readText(theirs)).replace(/toolchain: "[^"]*"/, 'toolchain: "9.9.9"'));
-
-  expect(await upgrade()).toMatchObject({ updated: ["package.blood"], merge: [] });
-  const merged = parseBloodPackage(await readText(path));
-  expect(merged.toolchain).toBe("9.9.9");
-  expect(merged.deps).toContain("charts");
+test("a dry run says the same and changes nothing", async () => {
+  const before = await files();
+  const planned = await upgrade("0.0.2", true);
+  expect(await files()).toEqual(before);
+  expect(await readText(at("venule.toml"))).toBe(MANIFEST);
+  expect({ ...(await upgrade()), dry_run: true }).toEqual(planned);
 });
 
-test("asks to merge an edited package.blood that links nothing into tests yet", async () => {
-  const path = join(app, "package.blood");
-  const before = (await readText(path)).replace(/^ *macos: Link .*\n/m, "");
-  const record = JSON.parse(await readText(join(app, "framework.lock"))) as { files: Record<string, string> };
-  record.files["package.blood"] = sha256(before);
-  await writeText(join(app, "framework.lock"), JSON.stringify(record));
-  await writeText(path, `${before}// mine\n`);
-  expect(await upgrade()).toMatchObject({ merge: ["package.blood"] });
-  expect(await readText(join(app, MERGE_FOLDER, "package.blood"))).toContain("without_phone.c");
+test("settings made in the framework's files move to venule.toml", async () => {
+  await edit("hosts/android/AndroidManifest.xml", (xml) => xml.replace('package="dev.venule.my_shop"', 'package="com.mine.shop"')
+    .replace("dev.venule.my_shop.files", "com.mine.shop.files")
+    .replace("    <uses-feature", '    <uses-permission android:name="android.permission.CAMERA" />\n    <!-- <uses-permission android:name="android.permission.READ_SMS" /> -->\n    <uses-feature'));
+  await edit("hosts/android/host.json", (json) => json.replace("dev.venule.my_shop", "com.mine.shop"));
+  await edit("hosts/android/res/values/strings.xml", (xml) => xml.replace("My Shop", "Shop &amp; Go"));
+  await edit("ios/Info.plist", (plist) => plist.replace("dev.venule.my-shop", "com.mine.shop").replace("</dict>\n</plist>", "    <key>NSCameraUsageDescription</key>\n    <string>Scan \"prices\"</string>\n</dict>\n</plist>"));
+  const result = await upgrade();
+  expect(result.replaced).toEqual([]);
+  const { app: settings, targets } = parseMobileManifest(await readText(at("venule.toml")));
+  expect(settings.displayName).toBe("Shop & Go");
+  expect(targets.android).toMatchObject({ applicationId: "com.mine.shop", permissions: ["android.permission.CAMERA"] });
+  expect(targets.ios).toMatchObject({ bundleId: "com.mine.shop", permissions: { NSCameraUsageDescription: 'Scan "prices"' } });
+  expect(await isFile(at("framework/ios/Info.plist"))).toBe(false);
 });
 
-test("refuses to take an app back to an older framework", async () => {
-  await expect(upgrade("0.0.9")).rejects.toThrow("npx venule@latest upgrade");
+test("other edits are kept, named, and used", async () => {
+  await edit("ios/PhoneHttp.m", (code) => `${code}// mine\n`);
+  await edit("examples/host/http.blood", (code) => `${code}// mine too\n`);
+  await edit("examples/my_shop/ios.blood", (code) => `${code}// my own start\n`);
+  await writeText(at("hosts/android/java/dev/venule/services/Scanner.java"), "class Scanner {}");
+  await writeText(at("examples/libraries/qr/library.toml"), '[library]\nname = "qr"\nversion = "1.0.0"\n');
+  await writeText(at("examples/shared/words.blood"), "namespace shared\n");
+  const result = await upgrade();
+  expect(result.replaced).toEqual(["examples/host/http.blood", "hosts/android/java/dev/venule/services/Scanner.java", "ios/PhoneHttp.m"]);
+  for (const path of ["framework/ios/PhoneHttp.m", "libraries/qr/library.toml", "src/shared/words.blood", "src/ios.blood"]) expect(await isFile(at(path))).toBe(true);
+
+  const { root } = await openProject(app, framework, "0.0.2");
+  expect(await readText(join(root, "ios/PhoneHttp.m"))).toEndWith("// mine\n");
+  expect(await readText(join(root, "examples/my_shop/ios.blood"))).toEndWith("// my own start\n");
+  expect(await isFile(join(root, "hosts/android/java/dev/venule/services/Scanner.java"))).toBe(true);
+  expect(await isFile(join(root, "examples/libraries/qr/library.toml"))).toBe(true);
 });
 
-test("leaves differing files alone in an app with no record of what was written", async () => {
-  await unlink(join(app, "framework.lock"));
-  await edit(app, "ios/main.m", "// mine");
-  expect(await upgrade()).toMatchObject({ from: null, updated: [], merge: ["ios/main.m"] });
-  expect(await readText(join(app, "ios/main.m"))).toEndWith("// mine\n");
+test("the app's packages of Blood code stay, without the framework's", async () => {
+  await edit("package.blood", (text) => text.replace("    deps: [\n", '    deps: [\n        Dep { name: "csv", source: .Blood }\n'));
+  await edit("package.lock", (text) => `${text}// csv\n`);
+  const result = await upgradeProject({ toolRoot: framework, root: app, version: "0.0.2", dryRun: true });
+  expect(result.set_aside).toEqual([]);
+  expect(result.removed).not.toContain("package.lock");
+  // From before tests were linked with something.
+  await edit("package.blood", (text) => text.replace(/^ *macos: Link .*\n/m, ""));
+  expect((await upgrade("0.0.2", true)).set_aside).toEqual([]);
 });
 
-/** Gives the app the framework's manifests as they were when permissions still lived there. */
-async function beforeVenuleToml(change: (xml: string) => string = (xml) => xml) {
-  const manifest = join(app, "hosts/android/AndroidManifest.xml");
-  const plist = join(app, "ios/Info.plist");
-  const xml = (await readText(manifest)).replace(/<uses-sdk[^>]*>\n/, (sdk) => `${sdk.replace("36", "35")}
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Uncomment what the app uses. Without these, requests for the camera, location or microphone are denied.
-    <uses-permission android:name="android.permission.CAMERA" />
-    -->
-`);
-  const info = (await readText(plist)).replace("</dict>\n</plist>", "    <key>NSCameraUsageDescription</key><string>This app uses the camera to take photos.</string>\n</dict>\n</plist>");
-  const record = JSON.parse(await readText(join(app, "framework.lock"))) as { files: Record<string, string> };
-  record.files["hosts/android/AndroidManifest.xml"] = sha256(xml);
-  record.files["ios/Info.plist"] = sha256(info);
-  await writeText(join(app, "framework.lock"), JSON.stringify(record));
-  await writeText(manifest, change(xml));
-  await writeText(plist, info);
-  await writeText(join(app, "venule.toml"), (await readText(join(app, "venule.toml"))).replace(/^permissions = .*\n/m, "").replace("[targets.ios.permissions]\n", ""));
-  return { manifest, plist };
-}
-
-test("an app from before venule.toml had permissions keeps the ones it has, and no others", async () => {
-  const { manifest, plist } = await beforeVenuleToml();
-  expect(await upgrade()).toMatchObject({ updated: ["hosts/android/AndroidManifest.xml"], merge: [] });
-  const xml = await readText(manifest);
-  expect([...xml.matchAll(/<uses-permission android:name="([^"]+)"/g)].map((match) => match[1])).toEqual(["android.permission.INTERNET", "android.permission.VIBRATE"]);
-  expect(xml).toContain('android:targetSdkVersion="36"');
-  expect(await readText(plist)).toContain("<key>NSCameraUsageDescription</key>");
-  expect(await upgrade()).toMatchObject({ updated: [], merge: [] });
-
-  // Once venule.toml has a list, the framework's files go back to having none.
-  await writeText(join(app, "venule.toml"), `${await readText(join(app, "venule.toml"))}permissions = ["camera"]\n`);
-  expect(await upgrade()).toMatchObject({ updated: ["hosts/android/AndroidManifest.xml"] });
-  expect(await readText(manifest)).not.toContain("<uses-permission");
+test("without a record, files that aren't the framework's as it is now are set aside", async () => {
+  await rm(at(RECORD));
+  await edit("ios/PhoneHttp.m", (code) => `${code}// old, or mine?\n`);
+  const result = await upgrade();
+  expect(result).toMatchObject({ from: null, replaced: [], set_aside: ["ios/PhoneHttp.m"] });
+  expect(await isFile(at(`${SET_ASIDE}/ios/PhoneHttp.m`))).toBe(true);
 });
 
-test("an app with a manifest of its own still builds after the upgrade", async () => {
-  const { manifest } = await beforeVenuleToml((xml) => xml.replace("</manifest>", "    <!-- mine -->\n</manifest>"));
-  expect(await upgrade()).toMatchObject({ merge: ["hosts/android/AndroidManifest.xml"] });
-  expect(await readText(manifest)).toContain("<!-- mine -->");
-  expect((await validateAndroidHost(app)).errors).toEqual([]);
-  expect(await readText(join(app, MERGE_FOLDER, "hosts/android/AndroidManifest.xml"))).toContain("android.permission.INTERNET");
+test("refuses to go back, or over a file that is there", async () => {
+  await expect(upgrade("0.0.0")).rejects.toThrow(UpgradeError);
+  await writeText(at("src/main.blood"), "something else");
+  await expect(upgrade()).rejects.toThrow("already");
+  expect(await isFile(at("examples/my_shop/main.blood"))).toBe(true);
 });
 
-test("moves the compiler's version in the workspace, for an app that has one", async () => {
-  const own = await readText(join(app, "package.blood"));
-  await writeText(join(app, "package.blood"), own.replace(/^\s*toolchain:.*\n/m, ""));
-  await writeText(join(app, "workspace.blood"), '// toolchain: "1"\nWorkspace { toolchain: "0.0.19", members: [".", "packages/*"] }\n');
-  await edit(framework, "ios/main.m", "// new");
-  const { updated, merge } = await upgrade();
-  expect(updated).toContain("workspace.blood");
-  expect(merge).toEqual([]);
-  expect(await readText(join(app, "workspace.blood"))).toBe(`// toolchain: "1"\nWorkspace { toolchain: "${parseBloodPackage(own).toolchain}", members: [".", "packages/*"] }\n`);
-  expect(await readText(join(app, "package.blood"))).not.toContain("toolchain");
+test("an app in the clean folder only changes its version", async () => {
+  await upgrade();
+  const before = await readText(at("venule.toml"));
+  await upgrade("0.1.0");
+  expect(await readText(at("venule.toml"))).toBe(before.replace('version = "0.0.2"', 'version = "0.1.0"'));
+  await expect(openProject(app, framework, "0.0.9")).rejects.toThrow("written for Venule 0.1.0");
+});
+
+test("venule.toml keeps its comments and order", () => {
+  expect(movedManifest('[app]\nname = "a"\nentry = "x"\n', "1.0.0")).toBe('[app]\nname = "a"\n\n[venule]\nversion = "1.0.0"\n');
+  expect(movedManifest('[toolchain]\ncompiler = "blood"\n\n[app]\nname = "a"\n\n# phones\n[targets.ios]\n', "1.0.0")).toContain("# phones");
 });

@@ -36,7 +36,7 @@ compiler = "blood"
 version = "pinned-by-project"
 
 [targets.ios]
-minimum_os = "17.0"
+minimum_os = "17.4"
 bundle_id = "org.sample.shop"
 build_number = "7" # raised for each upload
 

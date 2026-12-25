@@ -2,7 +2,7 @@ Package {
     name: "venule"
     toolchain: "0.0.23"
     src: "examples"
-    entry: "apps.counter.main"
+    entry: "apps.classic.main"
     ffi: .Some {
         value: Ffi {
             symbols: [

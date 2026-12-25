@@ -28,7 +28,7 @@ const bytes = (text: string) => new TextEncoder().encode(text);
 
 describe("settings", () => {
   test("an app with nothing from outside has none", async () => {
-    await Bun.write(join(root, "examples/libraries/notes/notes.blood"), "namespace notes\n"); // Only Blood code.
+    await Bun.write(join(root, "libraries/notes/notes.blood"), "namespace notes\n"); // Only Blood code.
     expect(await loadLibraries(root)).toBeNull();
   });
 
@@ -74,7 +74,7 @@ linker_flags = ["-lz"]
   });
 
   test("joins what the app and its libraries ask for, and stops when they disagree", async () => {
-    const library = (name: string, version: string) => Bun.write(join(root, "examples/libraries", name, "library.toml"),
+    const library = (name: string, version: string) => Bun.write(join(root, "libraries", name, "library.toml"),
       `[library]\nname = "${name}"\nversion = "1.0.0"\n[libraries.android]\nmaven = ["a:b:1"]\n[libraries.ios.${name}]\npackage = "https://x.org/Shared.git"\nversion = "${version}"\n`);
     await library("one", "1.0.0");
     await library("two", "1.0.0");
@@ -144,17 +144,17 @@ describe("venule add", () => {
     try {
       await library(source, "1.0.0");
       expect(await addLibrary(root, source)).toEqual({
-        ok: true, command: "add", library: "qr", version: "1.0.0", path: "examples/libraries/qr", files: ["ios/Qr.swift", "library.toml", "qr.blood"],
+        ok: true, command: "add", library: "qr", version: "1.0.0", path: "libraries/qr", files: ["ios/Qr.swift", "library.toml", "qr.blood"],
       });
-      expect((await loadLibraries(root))?.folders).toEqual([{ name: "qr", path: join(root, "examples/libraries/qr") }]);
+      expect((await loadLibraries(root))?.folders).toEqual([{ name: "qr", path: join(root, "libraries/qr") }]);
 
       await library(source, "1.1.0");
       expect((await addLibrary(root, source)).version).toBe("1.1.0");
-      expect(await Bun.file(join(root, "examples/libraries/qr/qr.blood")).text()).toContain("1.1.0");
+      expect(await Bun.file(join(root, "libraries/qr/qr.blood")).text()).toContain("1.1.0");
 
-      await Bun.write(join(root, "examples/libraries/qr/qr.blood"), "mine");
+      await Bun.write(join(root, "libraries/qr/qr.blood"), "mine");
       expect(addLibrary(root, source)).rejects.toThrow("has been edited");
-      expect(await Bun.file(join(root, "examples/libraries/qr/qr.blood")).text()).toBe("mine");
+      expect(await Bun.file(join(root, "libraries/qr/qr.blood")).text()).toBe("mine");
     } finally {
       await rm(source, { recursive: true, force: true });
     }

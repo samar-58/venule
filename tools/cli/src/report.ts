@@ -1,7 +1,8 @@
 /** What people see. With `--json` the same results are printed as they are. */
 import { relative } from "node:path";
 import type { InitResult } from "./init.ts";
-import { MERGE_FOLDER, type UpgradeResult } from "./upgrade.ts";
+import { REPLACED } from "./project.ts";
+import { SET_ASIDE, type UpgradeResult } from "./upgrade.ts";
 
 interface Check {
   readonly name: string;
@@ -70,7 +71,10 @@ function builtText({ artifact, platform, target, mode, signing, signed, debug_sy
 export function resultText(value: unknown): string {
   const result = value as { command?: string; ok?: boolean; artifact?: string };
   if (result.ok === false) return failureText(result as Failure);
-  return result.command === "build" && result.artifact !== undefined ? builtText(result as Built) : JSON.stringify(value, null, 2);
+  if (result.command === "build" && result.artifact !== undefined) return builtText(result as Built);
+  if (result.command === "check") return "No mistakes found.";
+  if (result.command === "test") return `${(result as { passed?: number }).passed} passed`;
+  return JSON.stringify(value, null, 2);
 }
 
 export function checksText(checks: readonly Check[]): string {
@@ -84,37 +88,38 @@ export function checksText(checks: readonly Check[]): string {
     .join("\n");
 }
 
+/** What to type for `venule` here: without having it installed, npx runs it. */
+const venule = process.env.npm_command === "exec" ? "npx venule" : "venule";
+
 export function initText(result: InitResult, compiler: string | null): string {
   const folder = relative(process.cwd(), result.path);
   return [
     `Created ${result.project}${folder === "" ? "" : ` in ${folder}`}`,
     "",
     ...(compiler === null ? [] : ["Install the Blood compiler first:", `  ${compiler}`, ""]),
-    "Run it, and see it change as you save:",
+    "Run it on a phone or simulator, and see it change as you save:",
     ...(folder === "" ? [] : [`  cd ${folder}`]),
-    "  venule dev --platform ios",
-    "  venule dev --platform android",
+    `  ${venule} dev`,
     "",
-    `The app is examples/${result.project.replaceAll("-", "_")}/main.blood. \`venule guide\` explains how to write one.`,
+    `The app is src/main.blood. \`${venule} test\` runs its tests, and \`${venule} guide\` explains how to write more.`,
   ].join("\n");
 }
 
 export function upgradeText(result: UpgradeResult): string {
-  const { added, updated, removed, merge } = result;
-  const changes = [
-    ...added.map((path) => `  added    ${path}`),
-    ...updated.map((path) => `  updated  ${path}`),
-    ...removed.map((path) => `  removed  ${path}`),
-  ];
-  if (changes.length === 0 && merge.length === 0) return `${result.project} already has everything in ${result.to}.`;
-  const from = result.from === null || result.from === result.to ? "" : ` from ${result.from}`;
+  const { project, from, to, dry_run, moved, removed, settings, replaced, set_aside } = result;
+  const list = (title: string, items: readonly string[]) => (items.length === 0 ? [] : ["", title, ...items.map((item) => `  ${item}`)]);
+  const theirs = moved.filter(({ to }) => !to.startsWith(`${REPLACED}/`) && !to.startsWith(`${SET_ASIDE}/`));
+  if (from === to && moved.length + removed.length === 0) {
+    return [`${project} is on ${to} already.`, ...list(`It uses these files of its own in place of the framework's, from ${REPLACED}/:`, replaced)].join("\n");
+  }
   return [
-    result.dry_run ? `Upgrading ${result.project}${from} to ${result.to} would change:` : `Upgraded ${result.project}${from} to ${result.to}`,
-    ...changes,
-    ...(merge.length === 0 ? [] : [
-      "",
-      `You changed these, so they ${result.dry_run ? "would stay" : "were left"} as they are. The new versions ${result.dry_run ? "would be" : "are"} in ${MERGE_FOLDER}/ to merge by hand:`,
-      ...merge.map((path) => `  ${path}`),
-    ]),
+    `${dry_run ? "Would upgrade" : "Upgraded"} ${project}${from === null || from === to ? "" : ` from ${from}`} to ${to}`,
+    ...list("Moved:", theirs.map((file) => `${file.from} -> ${file.to}`)),
+    ...(removed.length === 0 ? [] : ["", `${dry_run ? "Would remove" : "Removed"} ${removed.length} files of the framework that nobody had changed. The \`venule\` command has them now.`]),
+    ...list("Set in venule.toml, from files of the framework you had changed:", settings),
+    ...list(`You had changed these too. They are in ${REPLACED}/, and builds use them in place of the framework's own. The fewer the better, since they don't get better with upgrades:`, replaced),
+    ...list(`These are in ${SET_ASIDE}/. Nothing uses them, so look whether you had changed something in them:`, set_aside),
+    "",
+    dry_run ? "Nothing has been changed." : "`venule check` and `venule test` say whether all is well.",
   ].join("\n");
 }

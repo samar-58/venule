@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { validateAndroidHost } from "./android.ts";
 
 describe("venule CLI", () => {
   test("initializes a deterministic, complete project scaffold without overwriting", async () => {
@@ -23,26 +22,23 @@ describe("venule CLI", () => {
         expect(await Bun.file(join(second, relative)).exists()).toBe(true);
         expect(await Bun.file(join(first, relative)).text()).toBe(await Bun.file(join(second, relative)).text());
       }
-      expect(await Bun.file(join(first, "venule.toml")).text()).toContain('entry = "examples/sample_app/main.blood"');
-      expect(await Bun.file(join(first, "package.blood")).text()).toContain('entry: "apps.sample_app.main"');
-      expect(await Bun.file(join(first, "hosts/android/AndroidManifest.xml")).text()).toContain('package="dev.venule.sample_app"');
-      const androidHost = await validateAndroidHost(first);
-      expect(androidHost.ok).toBe(true);
-      expect(androidHost.errors).toEqual([]);
+      expect(firstPayload.files).toEqual(["src/main.blood", "venule.toml", ".gitignore"]);
+      expect(await Bun.file(join(first, "src/main.blood")).text()).toStartWith("namespace app\n");
+      expect(await Bun.file(join(first, ".gitignore")).text()).not.toContain("*.md");
 
-      // Commands act on the project they run from, not on the Venule checkout.
-      const nested = join(first, "examples");
-      const inspected = await Bun.$`node ${import.meta.dir}/index.ts inspect --json`.cwd(nested).json();
+      // Commands act on the app they run from, not on the Venule checkout.
+      const inspected = await Bun.$`node ${import.meta.dir}/index.ts inspect --json`.cwd(join(first, "src")).json();
       expect(inspected.hosts.android.applicationId).toBe("dev.venule.sample_app");
       const doctor = await Bun.$`node ${import.meta.dir}/index.ts doctor --json`.cwd(first).json();
       expect(doctor).toMatchObject({ ok: true, project: "sample-app" });
 
-      // Everything ios/build.sh and the Android stage read has to be in the scaffold.
-      for (const path of ["ios/main.m", "ios/Info.plist", "ios/metal_mac.patch", "examples/sample_app/ios.blood", "hosts/android/app_host.c", "hosts/android/bench_trace.h", "examples/host/typing.blood", "hosts/android/vulkan_android.patch", "hosts/android/dev/loader.c"]) {
-        expect(firstPayload.files).toContain(path);
+      // Everything ios/build.sh and the Android stage read has to be in what is put together.
+      const project = join(first, "build/venule");
+      for (const path of ["ios/main.m", "ios/metal_mac.patch", "examples/sample_app/ios.blood", "hosts/android/app_host.c", "hosts/android/bench_trace.h", "examples/host/typing.blood", "hosts/android/java/dev/venule/services/Camera.java"]) {
+        expect(await Bun.file(join(project, path)).exists()).toBe(true);
       }
-      expect(await Bun.file(join(first, "ios/Info.plist")).text()).toContain("dev.venule.sample-app");
-      expect(await Bun.file(join(first, ".gitignore")).text()).not.toContain("*.md");
+      expect(await Bun.file(join(project, "package.blood")).text()).toContain('entry: "apps.sample_app.main"');
+      expect(await Bun.file(join(project, "ios/Info.plist")).text()).toContain("dev.venule.sample-app");
 
       const repeat = await Bun.$`node ${import.meta.dir}/index.ts init --out ${first} --json`.quiet().nothrow();
       expect(repeat.exitCode).toBe(2);

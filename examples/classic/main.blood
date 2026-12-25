@@ -1,4 +1,4 @@
-namespace apps.counter
+namespace apps.classic
 
 @derive(Eq, Show, Copy)
 pub enum Msg { Increment, LookChanged }

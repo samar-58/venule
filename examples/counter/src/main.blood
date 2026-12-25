@@ -1,4 +1,4 @@
-namespace apps.simple.counter
+namespace counter
 
 @derive(std.Json)
 pub struct State { count: u64 = 0 }

@@ -52,7 +52,10 @@ function realDeps(json: boolean): PublishDeps {
 }
 
 export interface PublishContext {
+  /** The app's folder. */
   readonly root: string;
+  /** The whole project, where that is somewhere else. */
+  readonly project?: string;
   readonly output: (value: unknown, json: boolean) => void;
 }
 
@@ -60,6 +63,7 @@ type Platform = "ios" | "android";
 
 interface Job {
   readonly root: string;
+  readonly project: string;
   readonly deps: PublishDeps;
   readonly value: (name: string) => string;
   readonly has: (name: string) => boolean;
@@ -137,7 +141,7 @@ function inLanguages(notes: ReadonlyMap<string | null, string>, main: string): R
 /** Runs the checks of `doctor --store` for this phone. */
 async function checkStoreReady(job: Job, platform: Platform): Promise<void> {
   const other = platform === "ios" ? "android" : "ios";
-  const failed = (await storeReadinessChecks(job.root)).filter((check) => !check.ok && !check.optional && !check.name.includes(other));
+  const failed = (await storeReadinessChecks(job.project)).filter((check) => !check.ok && !check.optional && !check.name.includes(other));
   if (failed.length === 0) return;
   throw new PublishError(
     "E_PUBLISH_NOT_READY",
@@ -258,7 +262,7 @@ function openPlay(job: Job, text: Parameters<typeof parseServiceAccount>[0]): { 
 }
 
 async function publishAndroid(job: Job): Promise<Record<string, unknown>> {
-  const { deps, manifest, root } = job;
+  const { deps, manifest, project } = job;
   const asked = job.value("--track") || "internal";
   if (job.has("--bump")) return bumpAndroid(job);
   const production = asked === "production";
@@ -268,7 +272,7 @@ async function publishAndroid(job: Job): Promise<Record<string, unknown>> {
   const { email, play } = openPlay(job, await playKey(job));
 
   await checkStoreReady(job, "android");
-  const applicationId = manifest.targets.android.applicationId ?? (await loadAndroidHostConfig(root)).applicationId;
+  const applicationId = manifest.targets.android.applicationId ?? (await loadAndroidHostConfig(project)).applicationId;
   const path = uploaded === "" ? await buildFile(job, "android") : null;
   const file = path === null ? null : await inspectAab(path);
   if (file !== null) {
@@ -371,7 +375,7 @@ async function playKey(job: Job): Promise<Parameters<typeof parseServiceAccount>
 
 async function bumpAndroid(job: Job): Promise<Record<string, unknown>> {
   const { play } = openPlay(job, await playKey(job));
-  const edit = await play.openEdit(job.manifest.targets.android.applicationId ?? (await loadAndroidHostConfig(job.root)).applicationId);
+  const edit = await play.openEdit(job.manifest.targets.android.applicationId ?? (await loadAndroidHostConfig(job.project)).applicationId);
   try {
     const highest = (await edit.read()).versionCodes.at(-1) ?? 0;
     return await bump(job, "android", String(Math.max(highest + 1, job.manifest.targets.android.versionCode ?? 1)));
@@ -414,8 +418,8 @@ async function openAppStore(job: Job): Promise<{ account: string; store: AppStor
   };
 }
 
-async function bundleIdentifier({ manifest, root }: Job): Promise<string> {
-  return manifest.targets.ios.bundleId ?? (await loadIosHostConfig(root)).bundleIdentifier;
+async function bundleIdentifier({ manifest, project }: Job): Promise<string> {
+  return manifest.targets.ios.bundleId ?? (await loadIosHostConfig(project)).bundleIdentifier;
 }
 
 function highestBuild(builds: ReadonlyArray<{ readonly build: string }>): string | null {
@@ -655,7 +659,7 @@ jobs:
 
 /** Explains the first setup, or checks the files it was given. Asks no store anything. */
 async function setup(job: Omit<Job, "manifest">, manifest: MobileManifest | null): Promise<Record<string, unknown>> {
-  const { deps, root, value, has } = job;
+  const { deps, project, root, value, has } = job;
   if (has("--ci")) {
     deps.say(CI_EXAMPLE);
     return { status: "example", example: CI_EXAMPLE };
@@ -682,8 +686,8 @@ async function setup(job: Omit<Job, "manifest">, manifest: MobileManifest | null
   }
   if (Object.keys(checked).length > 0) return { status: "checked", ...checked };
   const [android, ios] = manifest === null ? [null, null] : await Promise.all([
-    manifest.targets.android.applicationId ?? loadAndroidHostConfig(root).then((config) => config.applicationId).catch(() => null),
-    manifest.targets.ios.bundleId ?? loadIosHostConfig(root).then((config) => config.bundleIdentifier).catch(() => null),
+    manifest.targets.android.applicationId ?? loadAndroidHostConfig(project).then((config) => config.applicationId).catch(() => null),
+    manifest.targets.ios.bundleId ?? loadIosHostConfig(project).then((config) => config.bundleIdentifier).catch(() => null),
   ]);
   const text = setupText(android ?? "application_id in venule.toml", ios ?? "bundle_id in venule.toml");
   deps.say(text);
@@ -692,14 +696,14 @@ async function setup(job: Omit<Job, "manifest">, manifest: MobileManifest | null
 
 // --- The command ---
 
-async function publish(root: string, args: readonly string[], deps: PublishDeps): Promise<Record<string, unknown>> {
+async function publish(root: string, project: string, args: readonly string[], deps: PublishDeps): Promise<Record<string, unknown>> {
   const has = (name: string): boolean => args.includes(name);
   const value = (name: string): string => (has(name) ? args[args.indexOf(name) + 1] ?? "" : "");
   const target = value("--to");
   if (target !== "ios" && target !== "android" && target !== "setup") throw usage("Say where to: venule publish ios, venule publish android, or venule publish setup to get started.");
   const manifestPath = join(root, "venule.toml");
   const manifest = (await isFile(manifestPath)) ? parseMobileManifest(await readText(manifestPath)) : null;
-  if (target === "setup") return { target, ...(await setup({ root, deps, value, has }, manifest)) };
+  if (target === "setup") return { target, ...(await setup({ root, project, deps, value, has }, manifest)) };
   if (manifest === null) throw new PublishError("E_NO_PROJECT", "There's no app here. Go into an app's folder first.");
   if (has("--ci")) throw usage("--ci belongs to venule publish setup.");
   if (target === "ios" && value("--track") !== "") {
@@ -707,13 +711,13 @@ async function publish(root: string, args: readonly string[], deps: PublishDeps)
   }
   const misplaced = ONLY[target === "ios" ? "android" : "ios"].find(has);
   if (misplaced !== undefined) throw usage(`${misplaced} is for venule publish ${target === "ios" ? "android" : "ios"}.`);
-  const job: Job = { root, deps, value, has, manifest };
+  const job: Job = { root, project, deps, value, has, manifest };
   return { platform: target, dry_run: has("--dry-run"), ...(target === "ios" ? await publishIos(job) : await publishAndroid(job)) };
 }
 
 export async function runPublishCommand(ctx: PublishContext, args: readonly string[], json: boolean, deps: PublishDeps = realDeps(json)): Promise<number> {
   try {
-    const result = await publish(ctx.root, args, deps);
+    const result = await publish(ctx.root, ctx.project ?? ctx.root, args, deps);
     if (json) ctx.output({ ok: true, command: "publish", ...result }, true);
     return 0;
   } catch (error) {

@@ -3,7 +3,7 @@
  * new library after every change. See ios/VenuleDev.m and hosts/android/dev/loader.c for the shells.
  * A failed build leaves the running app alone.
  */
-import { existsSync, watch } from "node:fs";
+import { watch } from "node:fs";
 import { cp, mkdir, rename, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -29,12 +29,13 @@ import { prepareAndroidLibraries } from "./libraries_android.ts";
 import { prepareIosLibraries } from "./libraries_ios.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
 import { workspacePackages } from "./packages.ts";
+import { type Project, REPLACED } from "./project.ts";
 import { readText, run, writeText } from "./sys.ts";
 
 export type DevPlatform = "ios" | "android";
 
 export interface DevOptions {
-  readonly root: string;
+  readonly project: Project;
   readonly compiler: string;
   readonly platform: DevPlatform;
   readonly target?: string;
@@ -59,8 +60,8 @@ interface DevSession {
   start(library: string): Promise<void>;
   /** Points the running app at a new library. */
   swap(library: string): Promise<void>;
-  /** Folders whose changes need a new shell, not just new Blood code. */
-  readonly nativeFolders: readonly string[];
+  /** Where an app of the older kind has this phone's side of the framework. */
+  readonly nativeFolder: string;
 }
 
 async function must(cmd: string[], env?: Record<string, string | undefined>, cwd?: string): Promise<void> {
@@ -77,7 +78,7 @@ async function replaceFile(path: string, content: string): Promise<void> {
 }
 
 async function iosSession(options: DevOptions): Promise<DevSession> {
-  const { root, compiler } = options;
+  const { project: { root }, compiler } = options;
   const listed = await spawnCommandRunner(["xcrun", "simctl", "list", "devices", "-j"]);
   if (listed.exitCode !== 0) throw new Error(listed.stderr.trim() || "xcrun simctl failed");
   const simulator = selectIosSimulator(parseSimctlIosDevices(listed.stdout), options.target);
@@ -90,18 +91,18 @@ async function iosSession(options: DevOptions): Promise<DevSession> {
   const use = (library: string) => replaceFile(join(live, "current"), library.slice(live.length + 1));
   return {
     target: `${simulator.name} (${simulator.udid})`,
-    nativeFolders: ["ios"],
+    nativeFolder: "ios",
     async refreshNative() {},
     async build(build) {
       const library = join(live, `app-${build}.dylib`);
-      await must([script, "dev-code", out, library], env);
+      await must([script, "dev-code", out, library], env, root); // It compiles the project it is started in.
       return library;
     },
     async start(library) {
       await use(library);
       const branding = await prepareIosBranding(root, await manifestOf(root), out, true);
       const libraries = await prepareIosLibraries({ root, device: false, release: false, infoPlist: branding.infoPlistPath });
-      await must([script, "dev", out], { ...env, VENULE_IOS_STAGE_DIR: branding.stageDir, VENULE_IOS_LIBRARIES: libraries?.folder ?? "" });
+      await must([script, "dev", out], { ...env, VENULE_IOS_STAGE_DIR: branding.stageDir, VENULE_IOS_LIBRARIES: libraries?.folder ?? "" }, root);
       const app = join(out, "Venule.app");
       const plist = await run(["plutil", "-extract", "CFBundleIdentifier", "raw", join(app, "Info.plist")]);
       if (plist.exitCode !== 0) throw new Error(plist.stderr.trim() || "The built app has no bundle ID");
@@ -117,7 +118,7 @@ async function iosSession(options: DevOptions): Promise<DevSession> {
 }
 
 async function androidSession(options: DevOptions): Promise<DevSession> {
-  const { root, compiler } = options;
+  const { project: { root }, compiler } = options;
   const config = await loadAndroidHostConfig(root);
   const { sdk, ndk } = await probeAndroidToolchain(config.minSdk);
   if (!sdk.available || !sdk.adb || !sdk.zipalign || !sdk.apksigner || !ndk.cc) {
@@ -144,7 +145,7 @@ async function androidSession(options: DevOptions): Promise<DevSession> {
   };
   return {
     target: serial,
-    nativeFolders: ["hosts/android"],
+    nativeFolder: "hosts/android",
     refreshNative,
     async build(build) {
       const library = join(out, `app-${build}.so`);
@@ -183,13 +184,35 @@ async function androidSession(options: DevOptions): Promise<DevSession> {
   };
 }
 
+const NATIVE_FILE = /\.(c|cpp|h|java|m|mm|swift|sh|xml|plist|json|toml|pro|aar|jar|so)$/;
+
+/** What a changed file asks for: only new Blood code, or a new app because the file is part of the installed one. */
+export function changeOf(path: string, { code, native }: { readonly code: readonly string[]; readonly native: readonly string[] }): "code" | "app" | null {
+  const inside = (folders: readonly string[]) => folders.some((folder) => path.startsWith(`${folder}/`));
+  if (/(^|\/)(build|\.blood|\.git|node_modules)\//.test(path)) return null;
+  // What venule.toml declares is part of the installed app too, and builds have copies of the others.
+  if (["venule.toml", "package.blood", "workspace.blood"].includes(path) || path.startsWith("assets/")) return "app";
+  if (path.endsWith(".blood")) return inside(code) && !path.endsWith("_tests.blood") ? "code" : null;
+  return inside(native) && NATIVE_FILE.test(path) ? "app" : null;
+}
+
+/** The folders an app's code is in, and those with native code. */
+async function watchedFolders({ home, root }: Project, nativeFolder: string) {
+  const packages = await workspacePackages(home);
+  if (home !== root) return { code: ["src", "libraries", REPLACED, ...packages], native: [NATIVE, "libraries", REPLACED] };
+  const source = parseBloodPackage(await readText(join(home, "package.blood"))).src ?? "examples";
+  return { code: [source, ...packages], native: [nativeFolder, NATIVE, relative(home, await librariesFolder(home))] };
+}
+
 /** Runs until `signal` aborts. Throws if the first build or launch fails. */
 export async function runDev(options: DevOptions): Promise<void> {
-  await fetchPackages(options.root, options.compiler);
+  const { project } = options;
+  const { home, root } = project;
+  await fetchPackages(root, options.compiler);
   const session = options.platform === "ios" ? await iosSession(options) : await androidSession(options);
   // An iPhone ends an app that reaches for the camera without having declared it, so it doesn't get that far.
   const compile = async (number: number) => {
-    const missing = await undeclaredFeatures(options.root, await manifestOf(options.root), options.platform);
+    const missing = await undeclaredFeatures(root, await manifestOf(root), options.platform);
     if (missing.length > 0) throw new Error(missing.join("\n"));
     return session.build(number);
   };
@@ -197,51 +220,34 @@ export async function runDev(options: DevOptions): Promise<void> {
   let started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   await session.start(await compile(build));
+  await project.finish();
   options.report({ event: "started", build, ms: elapsed(), target: session.target });
 
   let wake: () => void = () => {};
   let changed = false;
-  const nativeChanges = new Set<string>();
-  const source = parseBloodPackage(await readText(join(options.root, "package.blood"))).src ?? "examples";
-  const outside = [NATIVE, relative(options.root, await librariesFolder(options.root))].filter((folder) => existsSync(join(options.root, folder)));
-  const watchers = [
-    ...[source, ...(await workspacePackages(options.root))].map((folder) => watch(join(options.root, folder), { recursive: true }, (_event, name) => {
-      if (!name?.endsWith(".blood") || name.endsWith("_tests.blood")) return;
-      changed = true;
-      wake();
-    })),
-    watch(options.root, (_event, name) => {
-      // What it declares is part of the installed app too, and Android builds have a copy of the other two.
-      if (name === null || !["venule.toml", "package.blood", "workspace.blood"].includes(name)) return;
-      nativeChanges.add(name);
-      wake();
-    }),
-    ...(existsSync(join(options.root, "assets")) ? [watch(join(options.root, "assets"), { recursive: true }, (_event, name) => {
-      if (!name) return;
-      nativeChanges.add(join("assets", name)); // Assets live in the installed app, so it starts again.
-      wake();
-    })] : []),
-    ...[...session.nativeFolders, ...outside].map((folder) =>
-      watch(join(options.root, folder), { recursive: true }, (_event, name) => {
-        if (!name || !/\.(c|cpp|h|java|m|mm|swift|sh|xml|plist|json|toml|pro|aar|jar|so)$/.test(name)) return;
-        nativeChanges.add(join(folder, name));
-        wake();
-      }),
-    ),
-  ];
+  const appChanges = new Set<string>();
+  const folders = await watchedFolders(project, session.nativeFolder);
+  const watcher = watch(home, { recursive: true }, (_event, name) => {
+    const change = name === null ? null : changeOf(name, folders);
+    if (change === null) return;
+    if (change === "code") changed = true;
+    else appChanges.add(name!);
+    wake();
+  });
   options.signal.addEventListener("abort", () => wake());
   try {
     while (!options.signal.aborted) {
-      if (!changed && nativeChanges.size === 0) {
+      if (!changed && appChanges.size === 0) {
         await new Promise<void>((resolve) => { wake = resolve; });
         await sleep(50); // Editors often write a file in several steps.
         continue;
       }
       started = performance.now();
-      const native = [...nativeChanges][0];
+      const native = [...appChanges][0];
       changed = false;
-      nativeChanges.clear();
+      appChanges.clear();
       try {
+        await project.sync();
         if (native !== undefined) await session.refreshNative();
         const library = await compile(build + 1);
         build += 1;
@@ -250,13 +256,14 @@ export async function runDev(options: DevOptions): Promise<void> {
         } else {
           options.report({ event: "native-changed", file: native });
           await session.start(library);
+          await project.finish();
         }
         options.report({ event: native === undefined ? "reloaded" : "started", build, ms: elapsed(), target: session.target });
       } catch (error) {
-        options.report({ event: "build-failed", message: error instanceof Error ? error.message : String(error) });
+        options.report({ event: "build-failed", message: project.explain(error instanceof Error ? error.message : String(error)) });
       }
     }
   } finally {
-    for (const watcher of watchers) watcher.close();
+    watcher.close();
   }
 }

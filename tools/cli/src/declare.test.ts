@@ -27,7 +27,7 @@ ${app}
 compiler = "blood"
 version = "pinned"
 [targets.ios]
-minimum_os = "17.0"
+minimum_os = "17.4"
 bundle_id = "org.sample.shop"
 ${ios}
 [targets.android]
@@ -79,6 +79,10 @@ describe("which features an app uses", () => {
     ["s.phone.watch_motion(.Heading, 100u32)", ["heading", "motion"]],
     ["s.phone.watch_motion(.Gyroscope, 100u32)", ["motion"]],
     ["s.phone.http_get(url)", ["internet"]],
+    ["v.load_json(SONGS, Msg.Loaded)", ["internet"]],
+    ['v.picture(.Web(song.cover), "", 64.0, 64.0)', ["internet"]],
+    ['v.picture(.Asset("logo.png"), "", 64.0, 64.0)', []],
+    ["phone.current_location(9000, .Found)", ["location"]],
     ["s.phone.haptic(.Success)", ["haptics"]],
     ["s.phone.pick_photo(0u32)", []],
     ["s.phone.play_background_sound_file(name)", ["background_sound"]],

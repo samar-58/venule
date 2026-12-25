@@ -26,6 +26,9 @@ import { captureHostTrace, type CaptureTargetInfo } from "../capture.ts";
 import { isFile, readJson, readText, writeText } from "../sys.ts";
 
 export interface BenchCommandContext {
+  /** The app's folder, where paths people type start. */
+  readonly home: string;
+  /** The whole project. */
   readonly root: string;
   readonly toolRoot: string;
   readonly optionValue: (args: readonly string[], name: string, fallback: string) => string;
@@ -38,13 +41,13 @@ export interface BenchReleaseCheck {
   readonly detail?: string;
 }
 
-function benchPath(root: string, optionValue: BenchCommandContext["optionValue"], args: readonly string[], name: string): string | undefined {
+function benchPath(home: string, optionValue: BenchCommandContext["optionValue"], args: readonly string[], name: string): string | undefined {
   if (!args.includes(name)) return undefined;
   const value = optionValue(args, name, "");
   if (value.length === 0 || value.startsWith("--")) {
     throw new BenchError("E_BENCH_INPUT", `${name} requires a path`);
   }
-  return value.startsWith("/") ? value : join(root, value);
+  return value.startsWith("/") ? value : join(home, value);
 }
 
 async function loadTrace(path: string): Promise<BenchTrace> {
@@ -151,22 +154,22 @@ async function loadRawText(path: string, code: string, label: string): Promise<s
 }
 
 export async function runBenchCommand(ctx: BenchCommandContext, args: readonly string[], json: boolean): Promise<number> {
-  const { root, optionValue, output } = ctx;
+  const { home, root, optionValue, output } = ctx;
   try {
-    const tracePath = benchPath(root, optionValue, args, "--trace");
-    const ingestPath = benchPath(root, optionValue, args, "--ingest");
+    const tracePath = benchPath(home, optionValue, args, "--trace");
+    const ingestPath = benchPath(home, optionValue, args, "--ingest");
     const capturePlatform = benchOption(optionValue, args, "--capture") as TracePlatform | undefined;
     const format = benchOption(optionValue, args, "--format") as IngestFormat | undefined;
     const target = benchOption(optionValue, args, "--target");
     const hostTracePath = benchOption(optionValue, args, "--host-trace-path");
     const logWindow = benchOption(optionValue, args, "--log-window");
     const launchAtNs = benchNonNegativeBigIntOption(optionValue, args, "--launch-at-ns");
-    const meminfoPath = benchPath(root, optionValue, args, "--meminfo");
-    const traceOutPath = benchPath(root, optionValue, args, "--trace-out");
-    const artifactPath = benchPath(root, optionValue, args, "--artifact");
-    const baselinePath = benchPath(root, optionValue, args, "--baseline");
-    const thresholdsPath = benchPath(root, optionValue, args, "--thresholds");
-    const outPath = benchPath(root, optionValue, args, "--out");
+    const meminfoPath = benchPath(home, optionValue, args, "--meminfo");
+    const traceOutPath = benchPath(home, optionValue, args, "--trace-out");
+    const artifactPath = benchPath(home, optionValue, args, "--artifact");
+    const baselinePath = benchPath(home, optionValue, args, "--baseline");
+    const thresholdsPath = benchPath(home, optionValue, args, "--thresholds");
+    const outPath = benchPath(home, optionValue, args, "--out");
     const failOnRegression = args.includes("--fail-on-regression");
     const provenance = benchProvenanceOptions(optionValue, args);
 

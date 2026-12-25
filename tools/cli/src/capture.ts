@@ -78,7 +78,7 @@ function isoUtcNow(now: () => Date): string {
   return now().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-interface SimctlDevice {
+export interface SimctlDevice {
   readonly udid: string;
   readonly name: string;
   readonly state: string;

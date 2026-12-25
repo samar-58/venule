@@ -9,6 +9,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseBloodPackage, parseToml, type TomlScalar, type TomlTable } from "./manifest.ts";
 import { fetchUrl, type Fetch, type MavenArtifact, sha256Of } from "./maven.ts";
+import { isAppFolder } from "./project.ts";
 import { type Env, isFile, readJson, readText, run, writeText } from "./sys.ts";
 
 export const LOCK = "libraries.lock";
@@ -98,8 +99,9 @@ export async function writeLock(root: string, change: { readonly [K in keyof Lib
 
 // ---- Settings -------------------------------------------------------------------------------------
 
-/** Where Venule libraries live, in the app's Blood sources so that the compiler sees their Blood side. */
+/** Where Venule libraries live. The whole project has them in its Blood sources, so that the compiler sees their Blood side. */
 export async function librariesFolder(root: string): Promise<string> {
+  if (isAppFolder(root)) return join(root, "libraries");
   const { src } = parseBloodPackage(await readText(join(root, "package.blood")));
   return join(root, src ?? ".", "libraries");
 }
@@ -377,8 +379,8 @@ export function addText({ library, version, path }: AddResult): string {
 
 export const LIBRARIES_GUIDE = `# Libraries from outside
 
-Everything here ends in a service that Blood calls with \`s.phone.send("name.method", args, body)\`, and whose answer comes
-back as a \`Reply\`, like the built-in ones.
+Everything here ends in a service that Blood calls with \`phone.ask(phone.raw.send("name.method", args, body), .Done)\`, and
+whose answer is then in \`phone.reply\`, like that of the built-in ones.
 
 ## Your own native code
     native/android/Scanner.java     package dev.venule.services; public final class Scanner { public static void read(Call call) {..} }
@@ -410,9 +412,9 @@ and native/ios/Info.plist (merged into the app's) and resources/ (copied into th
 The first build downloads them and writes libraries.lock. Commit it: later builds use exactly those files, without a network.
 
 ## Packages of Blood code
-    blood pkg add csv
-is all it takes, for one of Blood's own or one from git. For packages in the app's folder, write a workspace.blood beside
-package.blood and move the toolchain line there:
+    venule add csv
+is all it takes, for one of Blood's own or one from git. The app then has a package.blood and a package.lock with just the
+packages it added. For packages in the app's own folder, write a workspace.blood beside venule.toml:
     Workspace { toolchain: "0.0.23", members: [".", "packages/*"] }
 Such packages can't use \`venule.\` names. Code that talks to the phone belongs in the app, or in a library like this:
 
@@ -423,10 +425,9 @@ A folder with library.toml, Blood files in a namespace of their own, and android
     version = "1.0.0"
 library.toml takes the same [libraries..] sections. Add one with
     venule add github:owner/repository@v1.0.0
-which copies it into libraries/ in your Blood sources. To remove it, delete that folder.
+which copies it into libraries/ in the app. To remove it, delete that folder.
 Its functions take the phone. With \`qr.make(mut phone: venule.Phone, text: str) -> u32\`, an app calls
-    s.request = qr.make(mut s.phone, "hello")                    // and gets the Reply with that id
-    let _ = phone.ask(qr.make(mut phone.raw, "hello"), .Made)    // written the short way, and gets .Made
+    let _ = phone.ask(qr.make(mut phone.raw, "hello"), .Made)    // and gets .Made, with the answer in phone.reply
 
 ## What it asks people for
 Permissions and reasons in native/ count like those in venule.toml, and so does what its code uses: a build stops when that
