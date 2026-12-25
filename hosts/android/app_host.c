@@ -314,13 +314,6 @@ static bool go_back(void) {
     return true;
 }
 
-static void back_gesture(uint32_t phase, float part) {
-    if (g_window == NULL) return;
-    int32_t x = fixed16_exact(part * (float)ANativeWindow_getWidth(g_window));
-    queue_event((AppEvent){ .kind = EV_TOUCH, .mods = phase | TOUCH_BACK, .a = x });
-    flush_events();
-}
-
 /// Android has to know before the gesture starts.
 static void set_handles_back(bool on) {
     if (on == g_handles_back || g_activity == NULL) return;
@@ -426,11 +419,40 @@ static void send_move(long frame_time_ns, void *data) {
     flush_events();
 }
 
+/// Android's Back gesture: 1 from the left edge, -1 from the right one, or 0 when there is none to follow here.
+/// From Android 15 on, Android's views work out how far it has gone, from touches that this window hands to C instead.
+static int32_t g_back_side;
+static float g_back_from; // Where the finger was then, in pixels.
+static float g_touch_x;   // Where it is.
+
+/// `part` is how much of the width the finger has gone, or for TOUCH_DOWN the side it comes from.
+static void back_gesture(uint32_t phase, float part) {
+    if (phase == TOUCH_DOWN) {
+        g_back_side = part < 0.0f ? -1 : 1;
+        g_back_from = g_touch_x;
+        return;
+    }
+    g_back_side = 0; // It is over, or Android itself says where the finger is.
+    if (phase != TOUCH_MOVE) {
+        g_finger = -1; // Letting go is no touch of the app's.
+        g_pointer_down = false;
+    }
+    if (g_window == NULL) return;
+    int32_t x = fixed16_exact(part * (float)ANativeWindow_getWidth(g_window));
+    queue_event((AppEvent){ .kind = EV_TOUCH, .mods = phase | TOUCH_BACK, .a = x });
+    flush_events();
+}
+
 static void queue_touch(uint32_t phase, const AInputEvent *event, size_t pointer) {
     AppEvent next = {
         .kind = EV_TOUCH, .mods = phase, .t_ns = (uint64_t)AMotionEvent_getEventTime(event),
         .a = fixed16_exact(AMotionEvent_getX(event, pointer)), .b = fixed16_exact(AMotionEvent_getY(event, pointer)),
     };
+    if ((phase & TOUCH_BACK) != 0u) {
+        float gone = (g_touch_x - g_back_from) * (float)g_back_side;
+        next.a = fixed16_exact(gone > 0.0f ? gone : 0.0f);
+        next.b = 0;
+    }
     bool moves = (phase & 3u) == TOUCH_MOVE, replaced = false;
     // Of two fingers, each has its own last place.
     for (size_t i = g_events_len; moves && !replaced && i > 0u && i + 2u > g_events_len; i -= 1u) {
@@ -457,12 +479,15 @@ static bool touch(const AInputEvent *event) {
         case AMOTION_EVENT_ACTION_DOWN:
             g_finger = AMotionEvent_getPointerId(event, 0u);
             g_pointer_down = true;
+            g_touch_x = AMotionEvent_getX(event, 0u);
+            g_back_side = 0;
             queue_touch(TOUCH_DOWN, event, 0u);
             return true;
         case AMOTION_EVENT_ACTION_MOVE:
             for (size_t i = 0u; i < AMotionEvent_getPointerCount(event); i += 1u) {
                 int32_t finger = AMotionEvent_getPointerId(event, i);
-                if (finger == g_finger) queue_touch(TOUCH_MOVE, event, i);
+                if (finger == g_finger) g_touch_x = AMotionEvent_getX(event, i);
+                if (finger == g_finger) queue_touch(g_back_side != 0 ? TOUCH_MOVE | TOUCH_BACK : TOUCH_MOVE, event, i);
                 else if (finger == g_second_finger) queue_touch(TOUCH_MOVE | TOUCH_SECOND, event, i);
             }
             return true;
@@ -476,7 +501,7 @@ static bool touch(const AInputEvent *event) {
             if (AMotionEvent_getPointerId(event, at) != g_finger) return true;
             g_finger = -1;
             g_pointer_down = false;
-            queue_touch(phase, event, at);
+            if (g_back_side == 0) queue_touch(phase, event, at); // Android says how its gesture ends.
             return true;
         }
         case AMOTION_EVENT_ACTION_CANCEL:
@@ -484,7 +509,7 @@ static bool touch(const AInputEvent *event) {
             if (g_finger < 0) return true;
             g_finger = -1;
             g_pointer_down = false;
-            queue_touch(TOUCH_CANCEL, event, 0u);
+            if (g_back_side == 0) queue_touch(TOUCH_CANCEL, event, 0u);
             return true;
         case AMOTION_EVENT_ACTION_POINTER_DOWN:
             if (g_finger < 0 || g_second_finger >= 0) return true;

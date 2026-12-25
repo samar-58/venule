@@ -25,6 +25,8 @@ final class BackGesture {
     }
 
     private static final class Following implements OnBackAnimationCallback {
+        @Override public void onBackStarted(BackEvent event) { Native.backGesture(Native.BACK_START, event.getSwipeEdge() == BackEvent.EDGE_RIGHT ? -1 : 1); }
+        // Always 0 from Android 15 on: see back_gesture in app_host.c.
         @Override public void onBackProgressed(BackEvent event) { if (event.getProgress() > 0) Native.backGesture(Native.BACK_MOVE, event.getProgress()); }
         @Override public void onBackCancelled() { Native.backGesture(Native.BACK_CANCEL, 0); }
         @Override public void onBackInvoked() { Native.backGesture(Native.BACK_GO, 0); }

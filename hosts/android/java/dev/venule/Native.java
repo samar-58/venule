@@ -18,8 +18,8 @@ final class Native {
 
     /** Sends the app Back. False when it has nothing to go back from. */
     static native boolean back();
-    static final int BACK_MOVE = 1, BACK_GO = 2, BACK_CANCEL = 3; // TOUCH_MOVE, _UP and _CANCEL in examples/host/touch.blood.
-    /** Android's Back gesture, which has gone {@code part} of the app's width. */
+    static final int BACK_START = 0, BACK_MOVE = 1, BACK_GO = 2, BACK_CANCEL = 3; // TOUCH_DOWN, _MOVE, _UP and _CANCEL in examples/host/touch.blood.
+    /** Android's Back gesture, which has gone {@code part} of the app's width, or starts on the left (1) or right (-1) edge. */
     static native void backGesture(int phase, float part);
     /** The keyboard, or a system bar, takes up more or less of the window. */
     static native void insetsChanged();
