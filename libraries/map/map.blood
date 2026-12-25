@@ -101,7 +101,7 @@ pub struct Map {
 @derive(Eq, Show)
 pub enum Event {
     Ready
-    /// It has come to rest somewhere else. Its corners say what can be seen.
+    /// It has come to rest somewhere else, by a finger or because the app wanted it to. Its corners say what can be seen.
     Moved { camera: Camera, south_west: Place, north_east: Place, by_finger: bool }
     /// A finger tapped the map, but no marker.
     Tapped { at: Place }

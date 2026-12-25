@@ -45,7 +45,7 @@ test "a map is opened once, and told only what has changed" {
     let shown = std.text.from_utf8_lossy(phone.requests[2].body.view_of())
     assert shown == "{\"markers\":[{\"id\":\"a\",\"at\":{\"latitude\":52.5,\"longitude\":13.4},\"title\":\"Café \\\"Süd\\\"\",\"color\":15022389}],\"lines\":[],\"areas\":[]}"
     let looks = std.text.from_utf8_lossy(phone.requests[1].body.view_of())
-    assert looks.contains("\"buttons\":[{\"id\":\"me\",\"label\":\"Me\",\"corner\":")
+    assert looks.contains("\"buttons\":[{\"id\":\"me\",\"label\":\"Me\",\"corner\":\"TopRight\"}]")
     let open = phone.requests[0].id
 
     assert phone.tap("More")

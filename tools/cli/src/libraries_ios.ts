@@ -198,6 +198,7 @@ export async function prepareIosLibraries({ root, device, release, infoPlist }: 
   await mkdir(project, { recursive: true });
   for (const name of ["host", "venule", "own", "frameworks", "all"]) await emptyFolder(join(project, name));
   await cp(join(root, "ios/PhoneServices.h"), join(project, "host/include/PhoneServices.h"));
+  await cp(join(root, "ios/PhoneEmbeds.h"), join(project, "host/include/PhoneEmbeds.h")); // For views of their own in the app.
   await cp(join(root, "ios/swift/PhoneSwift.h"), join(project, "host/include/PhoneSwift.h"));
   await cp(join(root, "ios/swift/PhoneSwift.m"), join(project, "host/PhoneSwift.m"));
   await cp(join(root, "ios/swift/Venule.swift"), join(project, "venule/Venule.swift"));

@@ -54,7 +54,8 @@ static NSString *text(double number) { return @(number).stringValue; }
     NSArray *_lines, *_areas;
     UITapGestureRecognizer *_tap;
     UIPanGestureRecognizer *_drag; // One finger that scrolls the page.
-    Camera _camera; // Where it is, or is going.
+    Camera _camera; // Where it is, or is going,
+    Camera _told;   // and where the app thinks it is.
     NSArray<NSString *> *_fit; // What to show as soon as there is a size.
     CGSize _size;
     BOOL _ready, _byFinger, _seen;
@@ -67,7 +68,7 @@ static NSString *text(double number) { return @(number).stringValue; }
     _call = call;
     _seen = YES;
     _pins = [NSMutableDictionary dictionary];
-    _camera = (Camera){ CLLocationCoordinate2DMake([call arg:1].doubleValue, [call arg:2].doubleValue), [call arg:3].doubleValue };
+    _camera = _told = (Camera){ CLLocationCoordinate2DMake([call arg:1].doubleValue, [call arg:2].doubleValue), [call arg:3].doubleValue };
     _map = [[MKMapView alloc] initWithFrame:CGRectZero];
     _map.delegate = self;
     _map.rotateEnabled = NO; // North is up on both phones.
@@ -179,6 +180,8 @@ static NSString *text(double number) { return @(number).stringValue; }
     MKMapRect seen = map.visibleMapRect;
     Camera now = { map.centerCoordinate, log2(MKMapSizeWorld.width * _size.width / (seen.size.width * 512)) };
     _camera = now;
+    if (sameCamera(now, _told)) return;
+    _told = now;
     CLLocationCoordinate2D southWest = MKCoordinateForMapPoint(MKMapPointMake(MKMapRectGetMinX(seen), MKMapRectGetMaxY(seen)));
     CLLocationCoordinate2D northEast = MKCoordinateForMapPoint(MKMapPointMake(MKMapRectGetMaxX(seen), MKMapRectGetMinY(seen)));
     [_call sendValues:@[@"moved", text(now.at.latitude), text(now.at.longitude), text(now.zoom), text(southWest.latitude), text(southWest.longitude),

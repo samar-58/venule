@@ -137,7 +137,8 @@ public final class Map {
         private JSONObject looks = new JSONObject();
         JSONObject shapes = new JSONObject();
         Call fit; // What to show as soon as that can be done.
-        private CameraPosition camera; // Where it is, or is going.
+        private CameraPosition camera; // Where it is, or is going,
+        private CameraPosition told;   // and where the app thinks it is.
         private boolean seen, closed, byFinger, following;
         private Location here;
 
@@ -148,7 +149,7 @@ public final class Map {
             super(VenuleActivity.current());
             this.call = call;
             slop = ViewConfiguration.get(activity).getScaledTouchSlop();
-            camera = cameraOf(call);
+            camera = told = cameraOf(call);
             MapLibre.getInstance(activity);
             engine = LocationEngineDefault.INSTANCE.getDefaultLocationEngine(activity.getApplicationContext());
             // A texture, unlike a surface, is cut off at the edges of what is around it. North is up on both phones.
@@ -220,8 +221,10 @@ public final class Map {
 
         private void rested() {
             CameraPosition now = map.getCameraPosition();
-            if (closed || now.target == null || same(now, camera) && !byFinger && now.equals(camera)) return;
+            if (closed || now.target == null) return;
             camera = now;
+            if (same(now, told)) return;
+            told = now;
             LatLngBounds seen = map.getProjection().getVisibleRegion().latLngBounds;
             call.send("moved", text(now.target.getLatitude()), text(now.target.getLongitude()), text(now.zoom), text(seen.getLatSouth()),
                 text(seen.getLonWest()), text(seen.getLatNorth()), text(seen.getLonEast()), String.valueOf(byFinger));
@@ -244,6 +247,7 @@ public final class Map {
             JSONObject old = looks;
             looks = to;
             if (!to.optString("style").equals(old.optString("style"))) loadStyle();
+            else if (to.optBoolean("dark") != old.optBoolean("dark")) show(); // Titles have another color.
             if (to.optBoolean("dark") != old.optBoolean("dark") || !String.valueOf(to.optJSONArray("buttons")).equals(String.valueOf(old.optJSONArray("buttons")))) placeButtons();
             follow();
         }
