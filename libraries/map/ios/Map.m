@@ -60,6 +60,7 @@ static NSString *text(double number) { return @(number).stringValue; }
     CGSize _size;
     BOOL _ready, _byFinger, _seen;
     CLLocation *_here;
+    NSUInteger _loads; // Counts what MapKit says about loading.
 }
 
 - (instancetype)initWithCall:(PhoneCall *)call {
@@ -188,9 +189,22 @@ static NSString *text(double number) { return @(number).stringValue; }
                         text(northEast.latitude), text(northEast.longitude), _byFinger ? @"true" : @"false"] body:nil];
 }
 
+/// MapKit also says so when a piece of the map didn't come at first. It tries again by itself, so only a map that
+/// still hasn't loaded after a while is one that failed.
 - (void)mapViewDidFailLoadingMap:(MKMapView *)map withError:(NSError *)error {
     (void)map;
-    [_call sendValues:@[@"failed", error.localizedDescription] body:nil];
+    NSUInteger load = ++_loads;
+    NSString *why = error.localizedDescription;
+    __weak VenuleMap *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        VenuleMap *view = weakSelf;
+        if (view && view->_loads == load) [view.call sendValues:@[@"failed", why] body:nil];
+    });
+}
+
+- (void)mapViewDidFinishLoadingMap:(MKMapView *)map {
+    (void)map;
+    _loads++;
 }
 
 // ---- What is on it ----
