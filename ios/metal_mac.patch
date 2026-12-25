@@ -1,7 +1,17 @@
-Keeps centred and right-aligned paragraphs of right-to-left text in their box. Applied to the pinned ui package by ios/build.sh.
+Keeps centred and right-aligned paragraphs of right-to-left text in their box, and their last line. Applied to the pinned ui package by ios/build.sh.
 --- a/metal_mac.m
 +++ b/metal_mac.m
-@@ -3537,7 +3537,8 @@
+@@ -3512,7 +3512,8 @@
+                 if (fs) m->txb_frame_builds++;
+ #endif
+                 CGMutablePathRef path = fs ? CGPathCreateMutable() : NULL;
+-                if (path) CGPathAddRect(path, NULL, CGRectMake(0, 0, tr->rect[2], tr->rect[3]));
++                // CoreText leaves out a last line that is a hair too tall, as those in Arabic letters are. So it gets room to spare.
++                if (path) CGPathAddRect(path, NULL, CGRectMake(0, 0, tr->rect[2], tr->rect[3] + 1000.0));
+                 frame = (fs && path) ? CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, NULL) : NULL;
+                 if (frame && __builtin_expect(m->trace.enabled, 0)) {
+                     m->trace.cur.line_builds++;
+@@ -3537,9 +3538,11 @@
                          CTLineRef ln = (CTLineRef)CFArrayGetValueAtIndex(lines, first + li);
                          float bx = tr->rect[0] + (float)origins[li].x;
                          if (al == 1u || al == 2u) {
@@ -9,5 +19,9 @@ Keeps centred and right-aligned paragraphs of right-to-left text in their box. A
 +                            // Not from where the frame put it: right-to-left lines are at its right already.
 +                            bx = tr->rect[0] + (float)CTLineGetPenOffsetForFlush(ln, al == 1u ? 0.5 : 1.0, (double)tr->rect[2]);
                          }
-                         float by = tr->rect[1] + tr->rect[3] - (float)origins[li].y;
+-                        float by = tr->rect[1] + tr->rect[3] - (float)origins[li].y;
++                        float by = tr->rect[1] + tr->rect[3] + 1000.0f - (float)origins[li].y;
++                        if (by > tr->rect[1] + tr->rect[3]) break; // This one isn't in the box.
                          ok = emit_ct_line_glyphs(m, ln, tr->size_milli, tr->face, bx, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count);
+                         if (!ok) break;
+                     }

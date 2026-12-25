@@ -329,7 +329,7 @@ EOF_STUB
         for source in "$@"; do
             object="$tmp/$(basename "$source" .m).o"
             # shellcheck disable=SC2086
-            xcrun --sdk "$sdk" clang $clang_args "-fdebug-prefix-map=$ui_package=ui" \
+            xcrun --sdk "$sdk" clang $clang_args "-fdebug-prefix-map=$ui_package=ui" "-fdebug-prefix-map=$tmp=ui/mac" \
                 -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" -c "$source" -o "$object"
             objects="$objects $object"
         done
