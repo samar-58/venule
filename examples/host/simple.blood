@@ -32,6 +32,13 @@
 ///
 ///     .Locate => phone.current_location(10_000, .Located)
 ///
+/// In the person's language, and turned around where that is written from right to left (languages.blood, mirror.blood):
+///
+///     pub struct State { languages: venule.Languages = venule.Languages.new() }
+///     fn start(mut s: State, mut phone: venule.Cmds<Msg>) { s.languages.start(mut phone.raw, "en") }
+///     fn reply(mut s: State, reply: venule.Reply, mut phone: venule.Cmds<Msg>) -> bool { s.languages.receive(mut phone.raw, reply) }
+///     fn language(s: State) -> Option<view venule.Languages> { .Some(s.languages) }
+///
 /// Tests go in the same file: see `try_app`.
 ///
 /// `v.ui` is Blood's own view and `phone.raw` the whole `venule.Phone`, for all that has no short form here.
@@ -44,6 +51,11 @@ pub trait App<Msg> {
     fn start(mut _s: Self, mut _phone: Cmds<Msg>) {}
     /// The message for something the phone tells every app, such as `.Foreground`.
     fn event(_s: Self, _event: PhoneEvent) -> Option<Msg> from {} { .None }
+    /// Takes in a reply to something that `phone.raw` was asked without `ask`, as languages and signing in do. Returns
+    /// whether it belonged there.
+    fn reply(mut _s: Self, _reply: Reply, mut _phone: Cmds<Msg>) -> bool { false }
+    /// The app's languages, as `.Some(s.languages)`.
+    fn language(s: Self) -> Option<view Languages> from { s } { .None }
     /// Clears what shouldn't be saved, in the copy that is about to be.
     fn forget(mut _s: Self) {}
     /// The app's colors, text sizes and spacing.
@@ -378,7 +390,7 @@ pub fn View.item<Msg: std.Storable>(mut v: View<Msg>, title: str, about: str, mo
             r.text_box("about", about, .Fill, .Fixed { pt: look.small * 1.3 }, quiet)
         }
         r.end(move words)
-        r.system_symbol("more", "chevron.right", 14.0, 14.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: look.muted })
+        r.system_symbol("more", if right_to_left(r) { "chevron.left" } else { "chevron.right" }, 14.0, 14.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: look.muted })
         r.end(move line)
     }
 }
@@ -620,6 +632,8 @@ impl<S: App<Msg> + std.Json + std.Clone + std.Storable, Msg: std.Clone + std.Sto
 
     fn requests(mut s: Simple<S, Msg>) -> Vec<Request> { s.cmds.raw.take() }
 
+    fn language(s: Simple<S, Msg>) -> Option<view Languages> { App.language(s.state) }
+
     fn receive(s: Simple<S, Msg>, event: PhoneEvent) -> Option<Msg> { App.event(s.state, event) }
 
     fn asks_in_draw(_s: Simple<S, Msg>) -> bool { true }
@@ -633,6 +647,7 @@ impl<S: App<Msg> + std.Json + std.Clone + std.Storable, Msg: std.Clone + std.Sto
             .Back => { if std.mem.replace(mut s.back, .None) is .Some(msg) { out.messages.push(msg) } }
             .Pulled => { if std.mem.replace(mut s.refresh, .None) is .Some(msg) { out.messages.push(msg) } }
             .Reply { reply } => {
+                if App.reply(mut s.state, reply, mut s.cmds) { out.again = true; return out }
                 for one in move std.mem.replace(mut s.cmds.waiting, []) {
                     let answered = one.id == reply.id
                     if !answered || reply.more { s.cmds.waiting.push(Waiting { id: one.id, msg: one.msg.clone() }) }

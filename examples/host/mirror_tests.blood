@@ -275,3 +275,86 @@ test "the host shows the turned frame and says that it is" {
         }
     }
 }
+
+// ---- The simple layer -----------------------------------------------------------------------------
+
+@derive(std.Json)
+pub struct Tunes {
+    languages: venule.Languages = venule.Languages.new()
+    screens: venule.Stack<u64> = venule.Stack.new<u64>(0u64)
+    likes: u64 = 0
+}
+
+pub enum TuneMsg { Open(u64), Back, Like }
+
+impl venule.App<TuneMsg> for Tunes {
+    fn start(mut s: Tunes, mut phone: venule.Cmds<TuneMsg>) { s.languages.start(mut phone.raw, "en") }
+    fn reply(mut s: Tunes, reply: venule.Reply, mut phone: venule.Cmds<TuneMsg>) -> bool { s.languages.receive(mut phone.raw, reply) }
+    fn language(s: Tunes) -> Option<view venule.Languages> { .Some(s.languages) }
+
+    fn on(mut s: Tunes, move msg: TuneMsg, mut _phone: venule.Cmds<TuneMsg>) {
+        match move msg {
+            .Open(id) => s.screens.push(id)
+            .Back => { let _ = s.screens.pop() }
+            .Like => s.likes += 1
+        }
+    }
+
+    fn draw(s: Tunes, mut v: venule.View<TuneMsg>) {
+        v.screens(s.screens, .Back) { v, screen =>
+            if screen == 0 {
+                v.screen("Tunes") { v => v.list(3u64, 60.0) { v, i => v.item("tune $i", "", .Open(i + 1)) } }
+            } else {
+                v.screen(s.languages.translate("tune")) { v =>
+                    v.row { v => v.text("one"); v.text("two"); v.space() }
+                    v.button("like", .Like)
+                }
+            }
+        }
+    }
+}
+
+/// Answers what the app asked its languages, as a phone in Arabic does.
+fn answer(mut p: venule.TestPhone<venule.Simple<Tunes, TuneMsg>, TuneMsg>) {
+    let texts: str = "{\"tune\": \"لحن\"}"
+    let .Some(watch) = p.last_request("languages.watch") else { assert false; return }
+    let _ = p.event(.Reply { reply: venule.Reply { id: watch.id, ok: true, values: ["true", "", "", "ar", "ar en"], body: [], more: true } })
+    let .Some(load) = p.last_request("languages.load") else { assert false; return }
+    let numbers: Vec<str> = ["0", ".", ",", "-", "1", "#,##0.###", "#,##0%", "%", "¤#,##0.00", ".", ",", "USD", "${texts.len} 2"]
+    assert p.reply(load.id, true, numbers, std.bytes.of_str("$texts{}"))
+    let .Some(words) = p.last_request("languages.words") else { assert false; return }
+    let said: Vec<str> = []
+    for i in 0u64..words.args.len() / 2u64 { said.push(if words.args[i * 2u64] == "back" { "رجوع" } else { "" }) }
+    assert p.reply(words.id, true, said, [])
+}
+
+/// The names of the symbols on the screen.
+fn symbols(w: ui.Scene<TuneMsg>) -> str {
+    let out: str = ""
+    let d = w.slab.v.decl
+    for icon in d.icons {
+        let from = d.text_at[icon.node.to_u64()].to_u64()
+        out.push("${std.text.from_utf8_lossy(d.bytes.view_of()[from..from + d.text_len[icon.node.to_u64()].to_u64()])} ")
+    }
+    out
+}
+
+test "a simple app is turned around with its rows, lists, header and way back" {
+    let p = venule.try_app<Tunes, TuneMsg>(Tunes {})
+    assert symbols(p.scene).starts_with("chevron.right")
+    answer(mut p)
+    assert symbols(p.scene).starts_with("chevron.left")
+    assert p.tap("tune 1")
+    assert p.shows("لحن")
+    let .Some(one) = p.find("one") else { assert false; return }
+    let .Some(two) = p.find("two") else { assert false; return }
+    assert one.right() == 390.0 && two.right() < one.x
+    let .Some(back) = p.find("رجوع") else { assert false; return }
+    assert back.x > 330.0
+    assert p.tap("like")
+    assert p.app.state.likes == 1u64
+    assert p.tap("رجوع")
+    assert p.shows("tune 0")
+    p.restart(Tunes {}) // Its languages aren't saved, and start again.
+    assert p.app.state.likes == 1u64 && !p.app.state.languages.ready
+}
