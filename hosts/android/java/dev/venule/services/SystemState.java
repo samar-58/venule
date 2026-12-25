@@ -18,7 +18,7 @@ public final class SystemState {
     private SystemState() {}
 
     public static void watchNetwork(Call call) {
-        ConnectivityManager cm = VenuleActivity.current().getSystemService(ConnectivityManager.class);
+        ConnectivityManager cm = VenuleActivity.context().getSystemService(ConnectivityManager.class);
         if (cm == null) { call.fail("unavailable"); return; }
 
         String[] last = new String[2];
@@ -60,7 +60,7 @@ public final class SystemState {
     }
 
     public static void watchBattery(Call call) {
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         String[] last = new String[2];
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) { emitBattery(call, intent, last); }

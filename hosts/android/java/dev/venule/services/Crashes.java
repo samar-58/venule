@@ -52,7 +52,7 @@ public final class Crashes {
 
     /** Oldest first. */
     private static File[] aside() {
-        File[] found = VenuleActivity.current().getFilesDir().listFiles((folder, name) -> name.startsWith(ASIDE));
+        File[] found = VenuleActivity.context().getFilesDir().listFiles((folder, name) -> name.startsWith(ASIDE));
         if (found == null) return new File[0];
         Arrays.sort(found);
         return found;
@@ -70,7 +70,7 @@ public final class Crashes {
     }
 
     public static void list(Call call) throws JSONException {
-        JSONArray all = reports(VenuleActivity.current());
+        JSONArray all = reports(VenuleActivity.context());
         List<String> values = new ArrayList<>();
         for (int i = 0; i < all.length(); i++) {
             for (int j = 0; j < all.getJSONArray(i).length(); j++) values.add(all.getJSONArray(i).getString(j));
@@ -79,7 +79,7 @@ public final class Crashes {
     }
 
     public static void clear(Call call) {
-        store(VenuleActivity.current()).edit().clear().apply();
+        store(VenuleActivity.context()).edit().clear().apply();
         call.reply();
     }
 }

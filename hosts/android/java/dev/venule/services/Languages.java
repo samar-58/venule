@@ -88,7 +88,7 @@ public final class Languages {
     }
 
     public static void watch(Call call) {
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         String[][] last = new String[1][];
         Runnable send = () -> work.execute(() -> {
             try {
@@ -131,7 +131,7 @@ public final class Languages {
     }
 
     public static void choose(Call call) {
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         String tag = call.arg(0);
         if (Build.VERSION.SDK_INT >= 33) {
             // Android restarts nothing for this: the manifest says the activity handles a new language itself.
@@ -157,7 +157,7 @@ public final class Languages {
     }
 
     public static void load(Call call) {
-        AssetManager assets = VenuleActivity.current().getApplicationContext().getAssets();
+        AssetManager assets = VenuleActivity.context().getApplicationContext().getAssets();
         inTurn(call, () -> {
             use(call.arg(0));
             ByteArrayOutputStream body = new ByteArrayOutputStream();

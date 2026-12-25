@@ -15,9 +15,12 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.SystemClock;
 import dev.venule.Call;
+import dev.venule.Hidden;
 import dev.venule.VenuleActivity;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -65,6 +68,8 @@ public final class Transfers {
     private static final String TRANSFER_CHANNEL = "venule_transfers";
     private static final int TRANSFER_NOTIF_BASE = 4200;
 
+    /** Set once the app has asked to hear of transfers, which is what it is then started for. */
+    private static final String WATCHED = "transfers";
     private static final Object bgLock = new Object();
     private static final List<Call> bgWatchers = new ArrayList<>();
     private static final Map<String, ActiveJob> activeJobs = new HashMap<>();
@@ -168,7 +173,7 @@ public final class Transfers {
         if (!Files.validName(name)) { call.fail("invalid file name"); return; }
         int timeoutMs = (int) (call.number(2) > 0 ? call.number(2) : 30_000L);
         long maxBytes = call.number(3) > 0 ? call.number(3) : DEFAULT_MAX_DOWNLOAD;
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
 
         AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicReference<HttpURLConnection> active = new AtomicReference<>();
@@ -305,7 +310,7 @@ public final class Transfers {
         if (!Files.validName(name)) { call.fail("invalid file name"); return; }
         int timeoutMs = (int) (call.number(3) > 0 ? call.number(3) : 30_000L);
         long maxBody = call.number(4) > 0 ? call.number(4) : DEFAULT_MAX_BODY;
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
 
         AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicReference<HttpURLConnection> active = new AtomicReference<>();
@@ -591,7 +596,7 @@ public final class Transfers {
         boolean wifiOnly = "true".equals(call.arg(4));
         String title = call.arg(5).isEmpty() ? ("Downloading " + name) : call.arg(5);
 
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         String missing = checkTransferManifest(app);
         if (missing != null) { call.fail(missing); return; }
 
@@ -668,7 +673,7 @@ public final class Transfers {
         boolean wifiOnly = "true".equals(call.arg(5));
         String title = call.arg(6).isEmpty() ? ("Uploading " + name) : call.arg(6);
 
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         String missing = checkTransferManifest(app);
         if (missing != null) { call.fail(missing); return; }
 
@@ -757,8 +762,9 @@ public final class Transfers {
     }
 
     public static void bgWatch(Call call) {
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
+            Background.watched(app).edit().putBoolean(WATCHED, true).apply();
             synchronized (bgLock) {
                 JSONObject root = loadBgIndexLocked(app);
                 reconcileMissingJobsLocked(app, root);
@@ -780,7 +786,7 @@ public final class Transfers {
     }
 
     public static void bgList(Call call) {
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
             synchronized (bgLock) {
                 JSONObject root = loadBgIndexLocked(app);
@@ -820,7 +826,7 @@ public final class Transfers {
     public static void bgCancel(Call call) {
         String tid = call.arg(0);
         if (tid.isEmpty()) { call.fail("invalid transfer id"); return; }
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
             synchronized (bgLock) {
                 JSONObject root = loadBgIndexLocked(app);
@@ -848,7 +854,7 @@ public final class Transfers {
 
     public static void bgClear(Call call) {
         String tid = call.arg(0);
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
             synchronized (bgLock) {
                 JSONObject root = loadBgIndexLocked(app);
@@ -948,7 +954,11 @@ public final class Transfers {
                     }
                 } finally {
                     synchronized (bgLock) { activeJobs.remove(tid, job); } // Android may have started it again by now.
-                    jobFinished(params, wantsReschedule);
+                    boolean again = wantsReschedule;
+                    Runnable done = () -> jobFinished(params, again);
+                    // The app is told what has finished, by now or when it asks for `bg_watch` as it opens.
+                    boolean listens = !again && Background.watched(app).getBoolean(WATCHED, false);
+                    new Handler(Looper.getMainLooper()).post(() -> { if (!listens || !Hidden.run(app, done)) done.run(); });
                 }
             });
             return true;

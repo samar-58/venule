@@ -171,7 +171,7 @@ public final class Database {
         boolean inMemory = ":memory:".equals(name);
         if (!inMemory && !Files.validName(name)) { call.fail("invalid database name"); return; }
 
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         int id = nextId.incrementAndGet();
         DbHandle handle = new DbHandle();
         openDbs.put(id, handle);

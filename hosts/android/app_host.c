@@ -21,6 +21,7 @@
 #undef ANativeActivity_showSoftInput
 #undef ANativeActivity_hideSoftInput
 
+#include <errno.h>
 #include <android/choreographer.h>
 #include <android/input.h>
 #include <android/keycodes.h>
@@ -51,6 +52,8 @@ enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEA
 #define ASK_ELEMENTS 0u // See examples/host/accessible.blood.
 enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL, TOUCH_SECOND = 512, TOUCH_BACK = 1024 };
 #define REPLY_MORE_FOLLOW 1u // In the mods of EV_REPLY.
+#define EV_NEW_WINDOW 110u
+#define STEP_HIDDEN 0x40000000u // In the mods of any event: hear it, but draw nothing.
 #define TOUCH_WAS_CANCELED 0x20 // MotionEvent.FLAG_CANCELED, which the NDK leaves out.
 #define REQ_CHANGED 4u // Something may have changed since the app was last saved.
 #define REQ_HANDLES_BACK 8u
@@ -75,6 +78,9 @@ static uint64_t g_clock_handle;
 static int64_t g_clock_offset_ms;
 static uint64_t g_frame_start_us;
 static uint64_t g_handle;    // The running app, once it has handled an event.
+static bool g_stopped;       // Its activity can't be seen.
+static bool g_adrift;        // It runs without an activity, or its new activity has no window yet.
+static uint32_t g_left_open; // How many activities still have to be destroyed that the running app has outlived.
 static bool g_handles_back;
 static bool g_failed;        // The app trapped. It is about to be opened again, in a new activity.
 static bool g_from_saved;    // It was opened with saved data, and hasn't been drawn since.
@@ -247,10 +253,34 @@ static void clear_events(void) {
     g_events_len = 0u;
 }
 
+/// Whether the app has to do without drawing.
+static bool is_hidden(void) { return g_handle != 0u && !g_failed && (g_adrift || g_stopped); }
+
+static void hidden_step(const AppEvent *event);
+
+/// Tells a hidden app what doesn't depend on a window. The rest waits for one.
+static void flush_hidden(void) {
+    AppEvent *events = g_events;
+    size_t count = g_events_len;
+    g_events = NULL;
+    g_events_len = g_events_cap = 0u;
+    for (size_t i = 0u; i < count; i += 1u) {
+        if (is_hidden() && (events[i].kind == EV_REPLY || events[i].kind == EV_APPEARANCE)) {
+            hidden_step(&events[i]);
+            free(events[i].text);
+        } else {
+            queue_event(events[i]);
+        }
+    }
+    free(events);
+}
+
 /// A redraw request makes the host dispatch a resize, which `venule_android_event` replaces with
 /// the queued events. While the app is paused nothing is dispatched and they stay queued.
 static void flush_events(void) {
-    if (g_events_len == 0u || g_activity == NULL || g_window == NULL) return;
+    if (g_events_len == 0u) return;
+    if (is_hidden()) { flush_hidden(); return; }
+    if (g_activity == NULL || g_window == NULL) return;
     g_flushing = true;
     g_host.onNativeWindowRedrawNeeded(g_activity, g_window);
     g_flushing = false;
@@ -553,14 +583,14 @@ static void set_light(bool light) {
     (void)phone_jni_clear_exception(g_activity->env);
 }
 
-static void write_state(ANativeActivity *activity, bool for_good);
+static void write_state(bool for_good);
 static bool g_save_posted;
 
 static void save_now(long frame_time_ns, void *data) {
     (void)frame_time_ns;
     (void)data;
     g_save_posted = false;
-    if (g_activity != NULL) write_state(g_activity, false);
+    write_state(false);
 }
 
 /// Saves once a second while the app keeps changing, so that little is lost if it fails.
@@ -574,8 +604,12 @@ static void save_soon(void) {
 
 /// Tells Java when the app has trapped, which the pinned host answers by standing still.
 static void check_for_failure(void) {
-    if (g_failed || g_activity == NULL || blood_last_trap_code() == 0) return;
+    if (g_failed || blood_last_trap_code() == 0) return;
     g_failed = true;
+    if (g_activity == NULL) {
+        phone_failed(blood_last_trap_msg() != NULL ? blood_last_trap_msg() : "failed");
+        return;
+    }
     JNIEnv *env = g_activity->env;
     if ((*env)->PushLocalFrame(env, 8) != JNI_OK) { (*env)->ExceptionClear(env); return; }
     const char *message = blood_last_trap_msg();
@@ -595,9 +629,9 @@ static bool is_input(uint32_t kind) {
 }
 
 /// Sends the queued events. Returns the last request bits; stops at the first trap so the host sees it.
-/// Of replies in a row only the last is drawn. Hours of them can wait for an app that followed a run or played
-/// music in the background, and each drawing waits for the screen.
-static uint32_t send_events(uint64_t handle, uint64_t now_ns, bool reduce_motion) {
+/// Of replies in a row only the last is drawn, because each drawing waits for the screen. The same goes for what
+/// tells the app that it is back, which `followed` says the host's own event comes after.
+static uint32_t send_events(uint64_t handle, uint64_t now_ns, bool reduce_motion, bool followed) {
     AppEvent *events = g_events;
     size_t count = g_events_len;
     g_events = NULL;
@@ -610,7 +644,9 @@ static uint32_t send_events(uint64_t handle, uint64_t now_ns, bool reduce_motion
             if (is_input(e->kind)) venule_bench_android_record_input(&g_trace);
             if (g_trace.enabled) g_frame_start_us = venule_bench_android_now_us();
             bool more = e->kind == EV_REPLY && i + 1u < count && events[i + 1u].kind == EV_REPLY;
-            requests = blood_android_event(handle, e->kind, more ? REPLY_MORE_FOLLOW : e->mods, e->a, e->b,
+            bool back = e->kind == EV_FOREGROUND || e->kind == EV_NEW_WINDOW || e->kind == EV_APPEARANCE;
+            uint32_t mods = more ? REPLY_MORE_FOLLOW : back && (followed || i + 1u < count) ? e->mods | STEP_HIDDEN : e->mods;
+            requests = blood_android_event(handle, e->kind, mods, e->a, e->b,
                 e->t_ns != 0u ? e->t_ns : now_ns, reduce_motion, e->text, e->len);
             trapped = blood_last_trap_code() != 0;
         }
@@ -645,7 +681,7 @@ uint32_t venule_android_event(
             fixed16(g_insets_px.right), fixed16(g_insets_px.bottom));
         if (g_insets_handle != handle) { // The app has just started.
             AppEvent look = appearance_event();
-            (void)blood_android_event(handle, look.kind, 0u, look.a, look.b, now_ns, reduce_motion, NULL, 0u);
+            (void)blood_android_event(handle, look.kind, STEP_HIDDEN, look.a, look.b, now_ns, reduce_motion, NULL, 0u);
         }
         g_insets_handle = handle;
     }
@@ -655,8 +691,9 @@ uint32_t venule_android_event(
     uint32_t requests = 0u;
     bool sent = false;
     if (g_events_len > 0u) {
-        requests = send_events(handle, now_ns, reduce_motion);
-        sent = blood_last_trap_code() != 0 || (g_flushing && kind == BLOOD_ANDROID_EV_RESIZE);
+        bool only_flushing = g_flushing && kind == BLOOD_ANDROID_EV_RESIZE;
+        requests = send_events(handle, now_ns, reduce_motion, !only_flushing);
+        sent = blood_last_trap_code() != 0 || only_flushing;
     }
     if (!sent) {
         if (g_back_key) {
@@ -676,6 +713,83 @@ uint32_t venule_android_event(
     set_light((requests & REQ_LIGHT) != 0u);
     hide_if_released();
     return requests;
+}
+
+// ---- While the app isn't on the screen ----------------------------------------------------------
+//
+// It hears replies, its timers go on while there is a reason to, and what it asks for is done, but nothing is
+// drawn. The pinned host is left out: it dispatches nothing without a window. dev.venule.Hidden keeps the time.
+//
+// So an app can go on after its activity, or start without one. The pinned host opens and closes apps with the two
+// functions below, where it is given the app that already runs. There is never a second one.
+
+static uint64_t now(void) {
+    struct timespec t;
+    return clock_gettime(CLOCK_MONOTONIC, &t) == 0 ? (uint64_t)t.tv_sec * 1000000000uLL + (uint64_t)t.tv_nsec : 0u;
+}
+
+static void hidden_step(const AppEvent *event) {
+    uint64_t now_ns = now();
+    sync_clock(g_handle, now_ns, g_reduce_motion);
+    // The clock runs the app's code as well, and another call would clear what went wrong in it.
+    uint32_t bits = blood_last_trap_code() != 0 ? 0u
+        : blood_android_event(g_handle, event->kind, event->mods | STEP_HIDDEN, event->a, event->b, now_ns, g_reduce_motion, event->text, event->len);
+    check_for_failure();
+    if (!g_failed) g_from_saved = false; // Out of sight, opening and hearing something is all there is.
+    if (!g_failed) phone_heard((bits & REQ_CHANGED) != 0u, bits >> 8);
+}
+
+bool venule_running(void) { return g_handle != 0u && !g_failed; }
+bool venule_busy(void) { return g_handle != 0u && phone_is_busy(g_handle); }
+void venule_hidden_tick(void) { if (is_hidden()) hidden_step(&(AppEvent){ .kind = BLOOD_ANDROID_EV_TICK }); }
+void venule_hidden_save(void) { if (is_hidden()) write_state(true); }
+
+static void end_app(void);
+static void *read_state(size_t *size, bool *unreadable);
+
+bool venule_hidden_open(JavaVM *vm, const char *folder) {
+    if (venule_running()) return true;
+    phone_prepare(vm, folder, on_replies);
+    size_t size = 0u;
+    bool unreadable = false;
+    void *saved = read_state(&size, &unreadable);
+    if (unreadable) return false; // It would start empty, and save that over what is there.
+    g_failed = false;
+    g_from_saved = size > 0u;
+    uint64_t handle = blood_android_open(saved, size);
+    free(saved);
+    if (handle == 0u || blood_last_trap_code() != 0) {
+        check_for_failure();
+        if (handle != 0u) (void)blood_android_close(handle);
+        return false;
+    }
+    g_handle = handle;
+    g_adrift = true;
+    venule_hidden_tick(); // Starts what it asks for as it opens.
+    return venule_running();
+}
+
+/// Only for an app without an activity.
+void venule_hidden_close(void) {
+    if (g_handle == 0u || !g_adrift || g_left_open > 0u) return;
+    uint64_t handle = g_handle;
+    end_app();
+    (void)blood_android_close(handle);
+}
+
+uint64_t venule_android_open(const uint8_t *saved, size_t length) {
+    if (!g_adrift || !venule_running()) return blood_android_open(saved, length);
+    g_adrift = false;
+    queue_event((AppEvent){ .kind = EV_NEW_WINDOW });
+    return g_handle;
+}
+
+bool venule_android_close(uint64_t handle) {
+    if (handle != 0u && handle == g_handle && g_left_open > 0u) {
+        g_left_open -= 1u;
+        return true; // It goes on.
+    }
+    return blood_android_close(handle);
 }
 
 // ---- Renderer -----------------------------------------------------------------------------------
@@ -807,18 +921,18 @@ static void start_trace(ANativeActivity *activity) {
 // Android only restores an activity's state if the system ended it. A file also covers the user
 // swiping the app away, so an app's `save` means the same on both platforms.
 
-static bool state_path(ANativeActivity *activity, const char *suffix, char *out, size_t size) {
-    if (activity->internalDataPath == NULL) return false;
-    int length = snprintf(out, size, "%s/venule-state%s", activity->internalDataPath, suffix);
+static bool state_path(const char *suffix, char *out, size_t size) {
+    if (phone_files_folder()[0] == '\0') return false;
+    int length = snprintf(out, size, "%s/venule-state%s", phone_files_folder(), suffix);
     return length > 0 && (size_t)length < size;
 }
 
 /// `for_good` also waits until it is on the disk, which survives the battery running out but takes a moment.
-static void write_state(ANativeActivity *activity, bool for_good) {
+static void write_state(bool for_good) {
     char path[512], partial[512];
     // A failed app has nothing to save, and must not lose what it saved before.
-    if (g_failed || g_handle == 0u || !state_path(activity, "", path, sizeof(path)) ||
-        !state_path(activity, ".partial", partial, sizeof(partial))) return;
+    if (g_failed || g_handle == 0u || !state_path("", path, sizeof(path)) ||
+        !state_path(".partial", partial, sizeof(partial))) return;
     size_t size = (size_t)blood_android_snapshot(g_handle, NULL, 0u);
     if (blood_last_trap_code() != 0) { check_for_failure(); return; } // The app's `save` failed, which isn't having nothing to keep.
     if (size == 0u) { (void)unlink(path); return; }
@@ -834,18 +948,23 @@ static void write_state(ANativeActivity *activity, bool for_good) {
     check_for_failure();
 }
 
-/// Returns the saved bytes, or NULL. The caller frees them.
-static void *read_state(ANativeActivity *activity, size_t *size) {
+/// Returns the saved bytes, or NULL. The caller frees them. `unreadable` says that there are some all the same.
+static void *read_state(size_t *size, bool *unreadable) {
     char path[512];
-    FILE *file = state_path(activity, "", path, sizeof(path)) ? fopen(path, "rb") : NULL;
+    errno = 0;
+    FILE *file = state_path("", path, sizeof(path)) ? fopen(path, "rb") : NULL;
+    *unreadable = file == NULL && errno != ENOENT;
     if (file == NULL) return NULL;
+    *unreadable = true;
     void *bytes = NULL;
     if (fseek(file, 0, SEEK_END) == 0) {
         long length = ftell(file);
         rewind(file);
         bytes = length > 0 ? malloc((size_t)length) : NULL;
+        *unreadable = length != 0;
         if (bytes != NULL && fread(bytes, 1u, (size_t)length, file) != (size_t)length) { free(bytes); bytes = NULL; }
         *size = bytes != NULL ? (size_t)length : 0u;
+        if (bytes != NULL) *unreadable = false;
     }
     fclose(file);
     return bytes;
@@ -864,10 +983,24 @@ static void on_pause(ANativeActivity *activity) {
     if (activity == g_activity && g_handle != 0u) {
         queue_event((AppEvent){ .kind = EV_BACKGROUND });
         flush_events();
-        write_state(activity, true);
+        write_state(true);
     }
     g_host.onPause(activity);
     venule_bench_android_record_suspend(&g_trace);
+}
+
+static void on_start(ANativeActivity *activity) {
+    g_host.onStart(activity);
+    if (activity == g_activity) g_stopped = false;
+}
+
+static void on_stop(ANativeActivity *activity) {
+    g_host.onStop(activity);
+    if (activity != g_activity) return;
+    g_stopped = true;
+    if (!is_hidden()) return;
+    flush_hidden(); // What came since the pause.
+    venule_hidden_tick(); // Says when its next timer is due.
 }
 
 static void on_window_created(ANativeActivity *activity, ANativeWindow *window) {
@@ -915,12 +1048,25 @@ static void end_app(void) {
     phone_close(g_handle);
     stop_typing();
     venule_free_images(); // Only the app knew their ids.
+    g_adrift = false;
+    g_left_open = 0u;
     g_handle = 0u; // Answers still to come must not reach the next app, which numbers its requests from 1 again.
+}
+
+/// Whether the app goes on without `activity`, because of sound, a run being followed, or work not finished.
+static bool outlives(ANativeActivity *activity) {
+    bool keeps = venule_running() && jni_bool(activity->env, activity->clazz, "appGoesOn", "()Z");
+    if (phone_jni_clear_exception(activity->env) || !keeps) return false;
+    if (!g_adrift) g_left_open += 1u; // It got as far as opening the app, so the host is going to close it.
+    g_adrift = true;
+    stop_typing();
+    return true;
 }
 
 static void on_destroy(ANativeActivity *activity) {
     if (activity == g_activity) {
-        end_app();
+        if (!outlives(activity)) end_app();
+        g_stopped = false;
         g_activity = NULL;
         g_window = NULL;
     }
@@ -941,14 +1087,20 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
 
     bool reopening = jni_bool(activity->env, activity->clazz, "reopening", "()Z");
     if (phone_jni_clear_exception(activity->env)) reopening = false;
-    if (reopening) { saved_state = NULL; saved_state_size = 0u; }
-    void *stored = saved_state == NULL ? read_state(activity, &saved_state_size) : NULL;
-    bool from_saved = stored != NULL || saved_state != NULL;
-    venule_ui_android_on_create(activity, stored != NULL ? stored : saved_state, saved_state_size);
+    phone_prepare(activity->vm, activity->internalDataPath, on_replies);
+    // The file comes first. What Android kept with the activity is as old as the last time it was seen, and the app
+    // may have gone on since. An app that still runs needs neither.
+    size_t stored_size = 0u;
+    bool unreadable = false;
+    void *stored = !g_adrift ? read_state(&stored_size, &unreadable) : NULL;
+    if (stored != NULL || reopening || g_adrift) { saved_state = stored; saved_state_size = stored_size; }
+    bool from_saved = saved_state != NULL;
+    venule_ui_android_on_create(activity, saved_state, saved_state_size);
     free(stored);
     if (activity->instance == NULL) return; // The host logged why it could not start.
 
-    if (g_activity != NULL) end_app(); // The previous activity is still being torn down.
+    if (g_activity != NULL && !outlives(g_activity)) end_app(); // The previous activity is still being torn down.
+    g_stopped = false;
     g_activity = activity;
     g_window = NULL;
     g_insets_px = (Edges){ 0 };
@@ -960,12 +1112,13 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     g_editing = false;
     attach_screen_reader(activity);
     read_reduced_motion(activity);
-    phone_on_replies(activity, on_replies);
     phone_java_attach(activity, (PhoneScreen){ .back = go_back, .back_gesture = back_gesture,
         .insets_changed = insets_changed, .typing_area = typing_area, .give_up_touch = give_up_touch, .typed = typed, .typed_return = typed_return });
     g_host = *activity->callbacks;
     activity->callbacks->onResume = on_resume;
     activity->callbacks->onPause = on_pause;
+    activity->callbacks->onStart = on_start;
+    activity->callbacks->onStop = on_stop;
     activity->callbacks->onDestroy = on_destroy;
     activity->callbacks->onNativeWindowCreated = on_window_created;
     activity->callbacks->onNativeWindowResized = on_window_resized;

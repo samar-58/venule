@@ -31,7 +31,29 @@ final class Native {
     static native void typed(byte[] text, int caretTop, int caretBottom, int height);
     static native void typedReturn();
 
+    // ---- While the app isn't on the screen. Only for dev.venule.Hidden. ----
+
+    /** Opens the app from what it saved in {@code folder}, unless it runs already. */
+    static native boolean open(String folder);
+    static native boolean running();
+    /** Lets the app see to its timers. */
+    static native void tick();
+    static native void save();
+    /** Closes an app without an activity. */
+    static native void close();
+    /** Whether the app waits for storage, a server or the like. */
+    static native boolean busy();
+
+    static boolean isLoaded() {
+        try { running(); return true; } catch (UnsatisfiedLinkError e) { return false; }
+    }
+    static boolean isRunning() { return isLoaded() && running(); }
+
     // ---- Called from C, on the UI thread ----
+
+    static void heard(boolean changed, int wakeMs) { Hidden.heard(changed, wakeMs); }
+    static void failed(String message) { Hidden.failed(message); }
+    static AssetManager assets() { return VenuleActivity.context().getApplicationContext().getAssets(); }
 
     /** The library was loaded, perhaps in place of an older build. */
     static void loaded() {
@@ -45,7 +67,6 @@ final class Native {
      */
     static void start(long id, int request, String service, byte[] args, byte[] body) {
         Call call = Call.start(id, request, service, args, body);
-        if (VenuleActivity.current() == null) { call.fail("unavailable"); return; }
         invoke(call, "", new Class<?>[] {Call.class}, call);
     }
 
@@ -64,6 +85,7 @@ final class Native {
             call.fail("unknown service: " + service);
         } catch (InvocationTargetException e) {
             Log.e("VenulePhone", service, e.getCause());
+            if (VenuleActivity.current() == null) { call.fail("unavailable"); return; } // What it needs a screen for.
             if (e.getCause() instanceof SecurityException) call.fail("permission denied");
             else call.fail(String.valueOf(e.getCause().getMessage()));
         } catch (IllegalAccessException e) {

@@ -86,8 +86,8 @@ static void decode(JNIEnv *env, PhoneCall *call) {
 }
 
 static void image_load(PhoneCall *call) {
-    if (phone_activity() == NULL) { phone_fail(call, "unavailable"); return; }
-    g_assets = phone_activity()->assetManager;
+    if (g_assets == NULL) g_assets = phone_assets();
+    if (g_assets == NULL) { phone_fail(call, "unavailable"); return; }
     phone_in_background(call, decode);
 }
 PHONE_SERVICE("image.load", image_load)

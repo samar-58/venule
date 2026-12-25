@@ -8,15 +8,20 @@ import android.app.job.JobScheduler;
 import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PersistableBundle;
 import dev.venule.Call;
+import dev.venule.Hidden;
 import dev.venule.VenuleActivity;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
@@ -38,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLException;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -51,9 +57,13 @@ public final class Background {
     private static final int JOB_ID_BASE = 20_000;
     private static final String EXTRA_TASK_ID = "task_id";
 
+    private static final Handler main = new Handler(Looper.getMainLooper());
     private static final Object lock = new Object();
     private static final Map<String, ActiveRefresh> activeRefreshes = new HashMap<>();
     private static final ExecutorService pool = Executors.newCachedThreadPool();
+    private static final List<Call> watchers = new ArrayList<>();
+    /** Set once the app has asked to hear of refreshes, which is what it is then started for. */
+    private static final String WATCHED = "refreshes";
 
     private Background() {}
 
@@ -168,7 +178,7 @@ public final class Background {
     }
 
     public static void status(Call call) {
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         if (checkManifest(app) != null) {
             call.reply("unavailable");
             return;
@@ -195,7 +205,7 @@ public final class Background {
         long rawMax = call.number(6);
         int maxBytes = rawMax <= 0 ? DEFAULT_MAX_BYTES : (int) Math.min(HARD_MAX_BYTES, rawMax);
 
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         String missing = checkManifest(app);
         if (missing != null) { call.fail(missing); return; }
 
@@ -258,7 +268,7 @@ public final class Background {
 
     public static void cancelRefresh(Call call) {
         String id = call.arg(0);
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
             synchronized (lock) {
                 JobScheduler scheduler = app.getSystemService(JobScheduler.class);
@@ -289,7 +299,7 @@ public final class Background {
     }
 
     public static void listRefreshes(Call call) {
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
             synchronized (lock) {
                 JSONObject root = readJsonFile(tasksFile(app));
@@ -314,43 +324,85 @@ public final class Background {
     public static void refreshResult(Call call) {
         String id = call.arg(0);
         if (!validId(id)) { call.fail("invalid refresh id"); return; }
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
             synchronized (lock) {
-                File metaFile = resultMetaFile(app, id);
-                if (!metaFile.isFile()) { call.reply("none"); return; }
-                JSONObject meta = readJsonFile(metaFile);
-                String kind = meta.optString("kind", "");
-                if ("ok".equals(kind)) {
-                    byte[] body = new byte[0];
-                    File bodyFile = resultBodyFile(app, id);
-                    if (bodyFile.isFile() && bodyFile.length() > 0 && bodyFile.length() <= HARD_MAX_BYTES) {
-                        try (FileInputStream in = new FileInputStream(bodyFile)) {
-                            ByteArrayOutputStream out = new ByteArrayOutputStream((int) bodyFile.length());
-                            byte[] buf = new byte[8192];
-                            int n;
-                            while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
-                            body = out.toByteArray();
-                        } catch (Exception ignored) {}
-                    }
-                    call.reply(body, "ok",
-                        String.valueOf(meta.optInt("status", 200)),
-                        String.valueOf(meta.optLong("fetchedAtMs", 0L)),
-                        meta.optBoolean("notModified", false) ? "true" : "false");
-                } else if ("error".equals(kind)) {
-                    call.reply("error",
-                        meta.optString("reason", "failed"),
-                        String.valueOf(meta.optLong("fetchedAtMs", 0L)));
-                } else {
-                    call.reply("none");
-                }
+                JSONObject meta = readJsonFile(resultMetaFile(app, id));
+                call.reply(body(app, id, meta), values(meta));
             }
         });
     }
 
+    static SharedPreferences watched(Context app) { return app.getSharedPreferences("venule-watched", Context.MODE_PRIVATE); }
+
+    public static void watchRefreshes(Call call) {
+        Context app = VenuleActivity.context().getApplicationContext();
+        call.onCancel(() -> { synchronized (lock) { watchers.remove(call); } });
+        call.inBackground(() -> {
+            watched(app).edit().putBoolean(WATCHED, true).apply();
+            synchronized (lock) {
+                watchers.add(call);
+                tellWatchers(app);
+            }
+        });
+    }
+
+    /** Tells of every refresh that no watcher was told of yet, oldest first. Hold the lock. */
+    private static void tellWatchers(Context app) {
+        File[] files = resultsDir(app).listFiles((dir, name) -> name.endsWith(".json"));
+        if (files == null || watchers.isEmpty()) return;
+        List<JSONObject> news = new ArrayList<>();
+        for (File file : files) {
+            JSONObject meta = readJsonFile(file);
+            if (!meta.has("kind") || meta.optBoolean("told", false)) continue;
+            try { meta.put("id", file.getName().substring(0, file.getName().length() - 5)); } catch (JSONException e) { continue; }
+            news.add(meta);
+        }
+        Collections.sort(news, (a, b) -> Long.compare(a.optLong("fetchedAtMs"), b.optLong("fetchedAtMs")));
+        for (JSONObject meta : news) {
+            String id = meta.optString("id");
+            List<String> values = new ArrayList<>();
+            values.add(id);
+            Collections.addAll(values, values(meta));
+            for (Call watcher : watchers) watcher.send(body(app, id, meta), values.toArray(new String[0]));
+            try { meta.put("told", true); } catch (JSONException e) { continue; }
+            writeAtomicBytes(resultMetaFile(app, id), meta.toString().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String[] values(JSONObject meta) {
+        String at = String.valueOf(meta.optLong("fetchedAtMs", 0L));
+        switch (meta.optString("kind", "")) {
+            case "ok": return new String[] {
+                "ok", String.valueOf(meta.optInt("status", 200)), at, meta.optBoolean("notModified", false) ? "true" : "false" };
+            case "error": return new String[] { "error", meta.optString("reason", "failed"), at };
+            default: return new String[] { "none" };
+        }
+    }
+
+    private static byte[] body(Context app, String id, JSONObject meta) {
+        File file = resultBodyFile(app, id);
+        if (!"ok".equals(meta.optString("kind")) || !file.isFile() || file.length() == 0 || file.length() > HARD_MAX_BYTES) return null;
+        try (FileInputStream in = new FileInputStream(file)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream((int) file.length());
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** The app hears of what has run, and Android lets it run until it has dealt with that. */
+    private static void tellApp(Context app, Runnable done) {
+        synchronized (lock) { tellWatchers(app); }
+        main.post(() -> { if (!watched(app).getBoolean(WATCHED, false) || !Hidden.run(app, done)) done.run(); });
+    }
+
     public static void clearRefreshResult(Call call) {
         String id = call.arg(0);
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
             synchronized (lock) {
                 if (id.isEmpty()) {
@@ -387,7 +439,7 @@ public final class Background {
                     runFetch(app, id, cfg, active);
                 } finally {
                     synchronized (lock) { activeRefreshes.remove(id); }
-                    jobFinished(params, false);
+                    tellApp(app, () -> jobFinished(params, false));
                 }
             });
             return true;

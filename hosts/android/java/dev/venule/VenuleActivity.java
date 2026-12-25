@@ -2,6 +2,7 @@ package dev.venule;
 
 import android.app.AlertDialog;
 import android.app.NativeActivity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
@@ -35,6 +36,8 @@ public final class VenuleActivity extends NativeActivity {
     public interface Lifecycle { void onBackground(); }
 
     private static VenuleActivity current;
+    private static Context app;
+    private static boolean seen;
     private static String unread;
     private static final List<Links> links = new ArrayList<>();
     private static final List<Lifecycle> lifecycle = new ArrayList<>();
@@ -48,10 +51,16 @@ public final class VenuleActivity extends NativeActivity {
     /** The app's activity, or null while it has none. UI thread only. */
     public static VenuleActivity current() { return current; }
 
+    /** For services that work without a screen too: the activity, or else the application. */
+    public static Context context() { return current != null ? current : app; }
+    static void remember(Context context) { app = context.getApplicationContext(); }
+    static boolean isSeen() { return seen; }
+
     @Override
     protected void onCreate(Bundle saved) {
         // The old activity of an app opened again at once is only destroyed later, and must then leave this one's alone.
-        if (current != null) endApp();
+        if (current != null && !current.appGoesOn()) endApp();
+        remember(this);
         current = this;
         Window window = getWindow();
         window.requestFeature(Window.FEATURE_NO_TITLE);
@@ -97,28 +106,41 @@ public final class VenuleActivity extends NativeActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        seen = true;
+        Hidden.seen();
+        if (recoverWhenSeen) recover();
         Embeds.onScreen(true);
     }
 
     @Override
     protected void onStop() {
+        if (current == this) seen = false;
         super.onStop();
         if (current != this) return; // The app was already opened again.
+        Hidden.left();
         Embeds.onScreen(false);
         for (Lifecycle listener : new ArrayList<>(lifecycle)) listener.onBackground();
     }
 
     @Override
     protected void onDestroy() {
+        boolean goesOn = appGoesOn();
         if (!isFinishing()) screens.clear(); // Another activity takes over, and closing the app must not close them.
         super.onDestroy();
         if (current == this) {
             current = null;
-            endApp();
+            seen = false;
+            if (goesOn) Typing.forget(); else endApp();
         }
         for (int i = 0; i < screens.size(); i++) Native.done(screens.valueAt(i).call, screens.valueAt(i).keep, RESULT_CANCELED, null);
         for (int i = 0; i < permissions.size(); i++) permissions.valueAt(i).done();
     }
+
+    /**
+     * Whether the app outlives this activity. Also called from C. Made again, it is a new app: after a failure, or
+     * for a new build under `venule dev`.
+     */
+    boolean appGoesOn() { return !isChangingConfigurations() && Native.isRunning() && Hidden.isWanted(); }
 
     private static void endApp() {
         Typing.forget();
@@ -179,6 +201,8 @@ public final class VenuleActivity extends NativeActivity {
     private static int failures;
     private static long lastFailure;
     private static boolean reopening;
+    private boolean recoverWhenSeen;
+    private boolean opening;
 
     /** Whether to open the app from its file, not from what Android kept for the last activity. Called from C, once per activity. */
     boolean reopening() {
@@ -190,9 +214,23 @@ public final class VenuleActivity extends NativeActivity {
     /** The app can't go on. {@code opening} if it never got as far as a drawing from its saved data. Called from C, in the middle of an event. */
     void failed(String message, boolean opening) {
         Crashes.record(this, message);
+        this.opening = opening;
+        // Out of sight it gets one more chance. Starting it empty, or asking, can wait for its user.
+        if (countFailure() > 1 && !seen) { recoverWhenSeen = true; return; }
+        if (!seen) Hidden.failedWithActivity();
+        recover();
+    }
+
+    /** Returns how often the app has failed in a row. */
+    static int countFailure() {
         long now = SystemClock.elapsedRealtime();
         failures = now - lastFailure < 10_000 ? failures + 1 : 1;
         lastFailure = now;
+        return failures;
+    }
+
+    private void recover() {
+        recoverWhenSeen = false;
         getWindow().getDecorView().post(() -> {
             if (isFinishing()) return;
             reopening = true;
@@ -275,7 +313,10 @@ public final class VenuleActivity extends NativeActivity {
         for (String key : all.keySet()) {
             int request = Integer.parseInt(key);
             Bundle one = all.getBundle(key);
-            screens.put(request, new Screen(Call.late(one), one.getString("keep")));
+            // An app that went on without its activity still waits for the answer itself.
+            Call waiting = Native.isRunning() ? Call.waiting(one) : null;
+            if (waiting != null) waiting.onCancel(() -> { if (screens.get(request) != null) finishActivity(request); });
+            screens.put(request, new Screen(waiting != null ? waiting : Call.late(one), one.getString("keep")));
             lastRequest = Math.max(lastRequest, request);
         }
     }

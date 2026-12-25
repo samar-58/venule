@@ -1,7 +1,19 @@
 Opens an app with all it saved. The package's limit is for what Android itself keeps, and app_host.c saves to a file.
+Also asks app_host.c to open and close the app, which may run without an activity.
 --- a/native_activity.c
 +++ b/native_activity.c
-@@ -41,6 +41,7 @@
+@@ -35,6 +35,10 @@
+ 
+ #include "../AndroidApp.h"
+ #include "android_renderer.h"
++uint64_t venule_android_open(const uint8_t *saved, size_t length);
++bool venule_android_close(uint64_t handle);
++#define blood_android_open venule_android_open
++#define blood_android_close venule_android_close
+ 
+ #define BLOOD_ANDROID_LOG_TAG            "BloodAndroid"
+ // Keep instance-state snapshots safely below Android's shared ~1 MiB per-process Binder
+@@ -41,6 +45,7 @@
  // transaction buffer (TransactionTooLargeException); persist larger state externally under
  // `activity->internalDataPath`.
  #define BLOOD_ANDROID_MAX_SNAPSHOT_BYTES    (512u * 1024u)
@@ -9,7 +21,7 @@ Opens an app with all it saved. The package's limit is for what Android itself k
  #define BLOOD_ANDROID_MAX_CONFIGURE_REPLAYS 4u
  #define BLOOD_ANDROID_DRAG_SLOP_DP          7.0f
  #define BLOOD_ANDROID_WHEEL_NOTCH_DP        24.0f
-@@ -2009,7 +2010,7 @@
+@@ -2009,7 +2014,7 @@
      }
  
      if (saved_state != NULL && saved_state_size > 0) {
@@ -18,7 +30,7 @@ Opens an app with all it saved. The package's limit is for what Android itself k
              host->saved_state = (uint8_t *)malloc(saved_state_size);
              if (host->saved_state != NULL) {
                  memcpy(host->saved_state, saved_state, saved_state_size);
-@@ -2027,7 +2028,7 @@
+@@ -2027,7 +2032,7 @@
                  BLOOD_ANDROID_LOG_TAG,
                  "Ignoring oversized saved state (%zu > %u bytes)",
                  saved_state_size,

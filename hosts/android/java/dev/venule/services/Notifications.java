@@ -116,7 +116,7 @@ public final class Notifications {
     }
 
     public static void schedule(Call call) throws JSONException {
-        Context context = VenuleActivity.current();
+        Context context = VenuleActivity.context();
         String id = call.arg(0);
         if (!checkReady(call, context, id)) return;
         remove(context, id);
@@ -138,7 +138,7 @@ public final class Notifications {
     }
 
     public static void scheduleAt(Call call) throws JSONException {
-        Context context = VenuleActivity.current();
+        Context context = VenuleActivity.context();
         String id = call.arg(0);
         if (!checkReady(call, context, id)) return;
         Long yearL = parseStrictLong(call.arg(3));
@@ -192,7 +192,7 @@ public final class Notifications {
     }
 
     public static void scheduleDaily(Call call) throws JSONException {
-        Context context = VenuleActivity.current();
+        Context context = VenuleActivity.context();
         String id = call.arg(0);
         if (!checkReady(call, context, id)) return;
         Long hourL = parseStrictLong(call.arg(3));
@@ -223,7 +223,7 @@ public final class Notifications {
     }
 
     public static void scheduleWeekly(Call call) throws JSONException {
-        Context context = VenuleActivity.current();
+        Context context = VenuleActivity.context();
         String id = call.arg(0);
         if (!checkReady(call, context, id)) return;
         Long weekdayL = parseStrictLong(call.arg(3));
@@ -261,7 +261,7 @@ public final class Notifications {
     }
 
     public static void list(Call call) {
-        Context context = VenuleActivity.current();
+        Context context = VenuleActivity.context();
         Map<String, ?> all = scheduled(context).getAll();
         List<String> ids = new ArrayList<>(all.keySet());
         Collections.sort(ids);
@@ -329,12 +329,12 @@ public final class Notifications {
 
     public static void cancel(Call call) {
         if (call.arg(0).isEmpty()) { call.fail("notification id is required"); return; }
-        remove(VenuleActivity.current(), call.arg(0));
+        remove(VenuleActivity.context(), call.arg(0));
         call.reply();
     }
 
     public static void cancelAll(Call call) {
-        Context context = VenuleActivity.current();
+        Context context = VenuleActivity.context();
         for (String id : new ArrayList<>(scheduled(context).getAll().keySet())) remove(context, id);
         context.getSystemService(NotificationManager.class).cancelAll();
         call.reply();

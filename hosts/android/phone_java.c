@@ -6,14 +6,18 @@
 #include "phone.h"
 #include "phone_jni.h"
 
+#include <android/api-level.h>
+#include <android/asset_manager_jni.h>
+#include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../../ui_host_abi.h"
 
 static jclass g_native; // dev.venule.Native, kept for as long as this library.
-static jmethodID g_start, g_cancel, g_font, g_show_keyboard, g_close_keyboard;
+static jmethodID g_start, g_cancel, g_font, g_show_keyboard, g_close_keyboard, g_heard, g_failed, g_assets;
 static PhoneScreen g_screen;
+static bool g_loaded; // Java has let go of what an older build of this library had started.
 
 // ---- What is on screen --------------------------------------------------------------------------
 
@@ -101,6 +105,63 @@ static void native_typed_return(JNIEnv *env, jclass type) {
     g_screen.typed_return();
 }
 
+// ---- While the app isn't on the screen ----------------------------------------------------------
+//
+// dev.venule.Hidden decides when; app_host.c does it.
+
+static void settle_loaded(JNIEnv *env) {
+    if (g_loaded) return;
+    g_loaded = true;
+    phone_abandon_java_calls();
+    jmethodID loaded = (*env)->GetStaticMethodID(env, g_native, "loaded", "()V");
+    if (loaded != NULL) (*env)->CallStaticVoidMethod(env, g_native, loaded);
+    (void)phone_jni_clear_exception(env);
+}
+
+static jboolean native_open(JNIEnv *env, jclass type, jstring folder) {
+    (void)type;
+    JavaVM *vm = NULL;
+    char *path = phone_jni_strdup(env, folder);
+    settle_loaded(env);
+    bool open = path != NULL && (*env)->GetJavaVM(env, &vm) == JNI_OK && venule_hidden_open(vm, path);
+    free(path);
+    return open;
+}
+
+static jboolean native_running(JNIEnv *env, jclass type) { (void)env; (void)type; return venule_running(); }
+static void native_tick(JNIEnv *env, jclass type) { (void)env; (void)type; venule_hidden_tick(); }
+static void native_save(JNIEnv *env, jclass type) { (void)env; (void)type; venule_hidden_save(); }
+static void native_close(JNIEnv *env, jclass type) { (void)env; (void)type; venule_hidden_close(); }
+static jboolean native_busy(JNIEnv *env, jclass type) { (void)env; (void)type; return venule_busy(); }
+
+void phone_heard(bool changed, uint32_t wake_ms) {
+    JNIEnv *env = phone_env();
+    if (g_native == NULL || env == NULL) return;
+    (*env)->CallStaticVoidMethod(env, g_native, g_heard, (jboolean)changed, (jint)wake_ms);
+    (void)phone_jni_clear_exception(env);
+}
+
+void phone_failed(const char *message) {
+    JNIEnv *env = phone_env();
+    if (g_native == NULL || env == NULL || (*env)->PushLocalFrame(env, 8) != JNI_OK) return;
+    (*env)->CallStaticVoidMethod(env, g_native, g_failed, phone_jni_new_string(env, message));
+    (void)phone_jni_clear_exception(env);
+    (void)(*env)->PopLocalFrame(env, NULL);
+}
+
+AAssetManager *phone_assets(void) {
+    static jobject kept; // The native manager lives as long as the Java one.
+    JNIEnv *env = phone_env();
+    if (g_native == NULL || env == NULL) return NULL;
+    if (kept == NULL) {
+        jobject assets = (*env)->CallStaticObjectMethod(env, g_native, g_assets);
+        if (phone_jni_clear_exception(env) || assets == NULL) return NULL;
+        kept = (*env)->NewGlobalRef(env, assets);
+        (*env)->DeleteLocalRef(env, assets);
+    }
+    return kept != NULL ? AAssetManager_fromJava(env, kept) : NULL;
+}
+
 void phone_keyboard(ANativeActivity *activity, bool open) {
     JNIEnv *env = activity->env;
     if (g_native == NULL || (*env)->ExceptionCheck(env)) return;
@@ -110,13 +171,8 @@ void phone_keyboard(ANativeActivity *activity, bool open) {
 
 // ---- Services -----------------------------------------------------------------------------------
 
-void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
-    g_screen = screen;
-    JNIEnv *env = activity->env;
-    if (g_native != NULL || (*env)->PushLocalFrame(env, 16) != JNI_OK) return;
-    // FindClass can't see the app's classes from here, but the activity's own loader can.
-    jobject type = jni_object(env, activity->clazz, "getClass", "()Ljava/lang/Class;");
-    jobject loader = jni_object(env, type, "getClassLoader", "()Ljava/lang/ClassLoader;");
+/// Connects dev.venule.Native, found through the app's class loader: FindClass can't see the app's classes from here.
+static void attach(JNIEnv *env, jobject loader) {
     jclass native = (jclass)jni_object(env, loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;",
         (*env)->NewStringUTF(env, "dev.venule.Native"));
     static const JNINativeMethod k_methods[] = {
@@ -129,6 +185,12 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
         { "giveUpTouch", "()V", (void *)native_give_up_touch },
         { "typed", "([BIII)V", (void *)native_typed },
         { "typedReturn", "()V", (void *)native_typed_return },
+        { "open", "(Ljava/lang/String;)Z", (void *)native_open },
+        { "running", "()Z", (void *)native_running },
+        { "tick", "()V", (void *)native_tick },
+        { "save", "()V", (void *)native_save },
+        { "close", "()V", (void *)native_close },
+        { "busy", "()Z", (void *)native_busy },
     };
     if (native != NULL && (*env)->RegisterNatives(env, native, k_methods, sizeof(k_methods) / sizeof(*k_methods)) == JNI_OK) {
         g_start = (*env)->GetStaticMethodID(env, native, "start", "(JILjava/lang/String;[B[B)V");
@@ -136,14 +198,42 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
         g_font = (*env)->GetStaticMethodID(env, native, "font", "(I)Landroid/graphics/Typeface;");
         g_show_keyboard = (*env)->GetStaticMethodID(env, native, "showKeyboard", "()V");
         g_close_keyboard = (*env)->GetStaticMethodID(env, native, "closeKeyboard", "()V");
-        jmethodID loaded = (*env)->GetStaticMethodID(env, native, "loaded", "()V");
-        if (!(*env)->ExceptionCheck(env)) {
-            phone_abandon_java_calls();
-            (*env)->CallStaticVoidMethod(env, native, loaded);
-            g_native = (*env)->NewGlobalRef(env, native);
-        }
+        g_heard = (*env)->GetStaticMethodID(env, native, "heard", "(ZI)V");
+        g_failed = (*env)->GetStaticMethodID(env, native, "failed", "(Ljava/lang/String;)V");
+        g_assets = (*env)->GetStaticMethodID(env, native, "assets", "()Landroid/content/res/AssetManager;");
+        if (!(*env)->ExceptionCheck(env)) g_native = (*env)->NewGlobalRef(env, native);
     }
     phone_jni_clear_exception(env);
+}
+
+void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
+    g_screen = screen;
+    JNIEnv *env = activity->env;
+    if (g_native == NULL && (*env)->PushLocalFrame(env, 16) == JNI_OK) {
+        jobject type = jni_object(env, activity->clazz, "getClass", "()Ljava/lang/Class;");
+        attach(env, jni_object(env, type, "getClassLoader", "()Ljava/lang/ClassLoader;"));
+        (void)(*env)->PopLocalFrame(env, NULL);
+    }
+    if (g_native != NULL) settle_loaded(env);
+}
+
+/// When dev.venule.Hidden loads the library there is no activity to hand over Java, and Java can't look for a
+/// function by name either: the library shows only what Blood code exports. So it looks for Java. Android has let
+/// apps do that since version 12; before it, an app can't run without an activity.
+__attribute__((constructor)) static void find_java(void) {
+    if (android_get_device_api_level() < 31) return;
+    void *helper = dlopen("libnativehelper.so", RTLD_NOW);
+    jint (*created)(JavaVM **, jsize, jsize *) =
+        helper != NULL ? (jint (*)(JavaVM **, jsize, jsize *))dlsym(helper, "JNI_GetCreatedJavaVMs") : NULL;
+    JavaVM *vm = NULL;
+    JNIEnv *env = NULL;
+    jsize count = 0;
+    if (created == NULL || created(&vm, 1, &count) != JNI_OK || count < 1 ||
+        (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || (*env)->PushLocalFrame(env, 16) != JNI_OK) return;
+    jobject thread = jni_static(env, "java/lang/Thread", "currentThread", "()Ljava/lang/Thread;");
+    jobject loader = jni_object(env, thread, "getContextClassLoader", "()Ljava/lang/ClassLoader;");
+    if (loader != NULL && !(*env)->ExceptionCheck(env)) attach(env, loader);
+    (void)phone_jni_clear_exception(env);
     (void)(*env)->PopLocalFrame(env, NULL);
 }
 
@@ -154,16 +244,15 @@ jobject venule_font(JNIEnv *env, uint32_t slot) {
 }
 
 static void cancel(PhoneCall *call) {
-    ANativeActivity *activity = phone_activity();
-    if (activity == NULL) return;
-    (*activity->env)->CallStaticVoidMethod(activity->env, g_native, g_cancel, (jlong)phone_call_id(call));
-    phone_jni_clear_exception(activity->env);
+    JNIEnv *env = phone_env();
+    if (env == NULL) return;
+    (*env)->CallStaticVoidMethod(env, g_native, g_cancel, (jlong)phone_call_id(call));
+    phone_jni_clear_exception(env);
 }
 
 void phone_java_start(PhoneCall *call, const char *service, const uint8_t *args, size_t args_length) {
-    ANativeActivity *activity = phone_activity();
-    if (g_native == NULL || activity == NULL) { phone_fail(call, "unavailable"); return; }
-    JNIEnv *env = activity->env;
+    JNIEnv *env = phone_env();
+    if (g_native == NULL || env == NULL) { phone_fail(call, "unavailable"); return; }
     if ((*env)->PushLocalFrame(env, 8) != JNI_OK) { phone_fail(call, "out of memory"); return; }
     size_t body_length = 0u;
     const uint8_t *body = phone_body(call, &body_length);

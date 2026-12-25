@@ -79,12 +79,12 @@ public final class Clock {
     }
 
     public static void info(Call call) {
-        Context context = VenuleActivity.current();
+        Context context = VenuleActivity.context();
         call.reply(infoValues(context, null));
     }
 
     public static void watch(Call call) {
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         String[] last = new String[2]; // The day and the zone.
         List<String> lastWords = new ArrayList<>();
 
@@ -296,7 +296,7 @@ public final class Clock {
         ZoneId zone = resolveZone(call.arg(2));
         if (zone == null) { call.fail("unknown time zone"); return; }
 
-        Context context = VenuleActivity.current();
+        Context context = VenuleActivity.context();
         boolean is24 = android.text.format.DateFormat.is24HourFormat(context);
         Locale locale = Languages.locale();
         DateFormat df = formatter(style, locale, is24, Calendar.getInstance(locale));

@@ -108,6 +108,16 @@ public final class Call {
         return out;
     }
 
+    /** The call {@link #save} was asked of, if it is still open, or null. */
+    static Call waiting(Bundle saved) {
+        synchronized (open) {
+            for (Call call : open.values()) {
+                if (call.id > 0 && call.request == saved.getInt("request") && call.service.equals(saved.getString("service"))) return call;
+            }
+            return null;
+        }
+    }
+
     /** Goes on with a call of the app that Android ended. The app opened since asks for its answer. */
     static Call late(Bundle saved) {
         Answers.expect();

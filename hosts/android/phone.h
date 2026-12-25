@@ -39,6 +39,9 @@ void phone_on_ui_thread(void (*work)(void *data), void *data);
 /// The app's private files folder, with no trailing slash. Any thread, once an activity has started.
 const char *phone_files_folder(void);
 
+/// Java, for the UI thread. An app can run without an activity.
+JNIEnv *phone_env(void);
+
 /// The current activity, or NULL while there is none. UI thread only.
 ANativeActivity *phone_activity(void);
 
@@ -67,8 +70,13 @@ bool phone_take_reply(uint64_t handle, uint32_t *request, PhoneState *state, uin
 /// Cancels everything the app behind `handle` is still waiting for.
 void phone_close(uint64_t handle);
 
-/// Called on the UI thread, from the looper, whenever replies are waiting.
-void phone_on_replies(ANativeActivity *activity, void (*ready)(void));
+/// Prepares services for an app whose private files are in `folder`. `ready` is called on the UI thread, from the
+/// looper, whenever replies are waiting. Call it on that thread, as often as there are activities.
+void phone_prepare(JavaVM *vm, const char *folder, void (*ready)(void));
+
+/// Whether the app behind `handle` waits for an answer that comes by itself within seconds, such as one from storage
+/// or a server. What people have to answer, and what is watched, doesn't count.
+bool phone_is_busy(uint64_t handle);
 
 /// What Java can tell the app. Distances are pixels.
 typedef struct PhoneScreen {
@@ -83,6 +91,24 @@ typedef struct PhoneScreen {
 
 /// Connects dev.venule.Native to this library. Once per activity.
 void phone_java_attach(ANativeActivity *activity, PhoneScreen screen);
+
+/// Tells dev.venule.Hidden that the app was given something to do while it isn't on the screen: whether it has to be
+/// saved, and in how many milliseconds its next timer is due, or 0.
+void phone_heard(bool changed, uint32_t wake_ms);
+
+/// Tells dev.venule.Hidden that the app's own code failed while it had no activity.
+void phone_failed(const char *message);
+
+/// The app's assets, which outlive its activities, or NULL. UI thread only.
+struct AAssetManager *phone_assets(void);
+
+// What dev.venule.Hidden asks of app_host.c.
+bool venule_hidden_open(JavaVM *vm, const char *folder);
+bool venule_running(void);
+bool venule_busy(void);
+void venule_hidden_tick(void);
+void venule_hidden_save(void);
+void venule_hidden_close(void);
 
 /// Opens or closes the keyboard for the field being typed in.
 void phone_keyboard(ANativeActivity *activity, bool open);

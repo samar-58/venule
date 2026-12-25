@@ -31,6 +31,8 @@ struct PhoneCall {
     uint32_t refs;     // 1 while active in g_active_calls, +1 while a cancel callback is running.
     bool finished;     // Set once a terminal reply or abandon has removed it from g_active_calls.
     bool java_owned;   // Handed to dev.venule.Native.
+    bool busy;         // Answers by itself, soon. See phone_is_busy.
+    bool is_sound;
     PhoneCall *next;   // Linked in g_active_calls, guarded by g_lock.
 };
 
@@ -96,6 +98,24 @@ static char *copy_text(const uint8_t *bytes, size_t length) {
     if (length > 0u) memcpy(text, bytes, length);
     text[length] = '\0';
     return text;
+}
+
+/// The same as on iOS: see isBusy in ios/PhoneServices.m.
+static bool answers_soon(const char *service) {
+    static const char *const k_quick[] = { "storage", "http.", "database.", "transfers.", "background.", "notifications.", "image.", "sound.play_background" };
+    if (strstr(service, "watch") != NULL) return false;
+    for (size_t i = 0u; i < sizeof(k_quick) / sizeof(*k_quick); i += 1u) {
+        if (strncmp(service, k_quick[i], strlen(k_quick[i])) == 0) return true;
+    }
+    return false;
+}
+
+bool phone_is_busy(uint64_t handle) {
+    bool busy = false;
+    pthread_mutex_lock(&g_lock);
+    for (PhoneCall *call = g_active_calls; call != NULL; call = call->next) busy = busy || (call->busy && call->handle == handle);
+    pthread_mutex_unlock(&g_lock);
+    return busy;
 }
 
 static void unpack_args(PhoneCall *call, const uint8_t *bytes, size_t length) {
@@ -275,7 +295,9 @@ static void finish_call_locked(PhoneCall *call, PhoneState state, uint8_t *bytes
     }
 
     bool should_free = false;
-    if (state != PHONE_MORE) {
+    if (state == PHONE_MORE) {
+        call->busy = call->busy && !call->is_sound; // It plays now, and that keeps the app running by itself.
+    } else {
         call->finished = true;
         call->cancel = NULL;
         call->java_owned = false;
@@ -373,9 +395,14 @@ static int on_wake(int fd, int events, void *data) {
     return 1; // Keep listening.
 }
 
-void phone_on_replies(ANativeActivity *activity, void (*ready)(void)) {
-    g_vm = activity->vm;
-    if (activity->internalDataPath != NULL) snprintf(g_files_folder, sizeof(g_files_folder), "%s", activity->internalDataPath);
+JNIEnv *phone_env(void) {
+    JNIEnv *env = NULL;
+    return g_vm != NULL && (*g_vm)->GetEnv(g_vm, (void **)&env, JNI_VERSION_1_6) == JNI_OK ? env : NULL;
+}
+
+void phone_prepare(JavaVM *vm, const char *folder, void (*ready)(void)) {
+    g_vm = vm;
+    if (folder != NULL) snprintf(g_files_folder, sizeof(g_files_folder), "%s", folder);
     g_ready = ready;
     if (g_wake >= 0) return; // The UI thread and its looper outlive every activity.
     int wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -494,6 +521,8 @@ void phone_start(uint64_t handle, uint32_t request, const uint8_t *service, size
     call->handle = handle;
     call->request = request;
     call->refs = 1u;
+    call->busy = answers_soon(name);
+    call->is_sound = strncmp(name, "sound.", 6u) == 0;
     unpack_args(call, args, args_length);
     if (body_length > 0u) {
         call->body = (uint8_t *)copy_text(body, body_length);

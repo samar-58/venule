@@ -30,6 +30,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 import dev.venule.Call;
+import dev.venule.Hidden;
 import dev.venule.VenuleActivity;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -69,6 +70,8 @@ public final class Sound {
     private static boolean lifecycleRegistered;
     private static boolean duckedActive;
     private static PlaybackService activeService;
+    /** Waits while the app, out of sight, picks the next track. Android would not let it start the service again. */
+    private static Runnable letGo;
 
     private static final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
         @Override
@@ -155,6 +158,17 @@ public final class Sound {
 
     private static void updateMediaService() {
         PlayerSession bg = activeBackgroundPlayer();
+        if (bg == null && Hidden.offScreen() && activeService != null) {
+            if (letGo != null) return;
+            letGo = Sound::letGo;
+            main.postDelayed(letGo, 10_000);
+            return;
+        }
+        if (bg != null && letGo != null) {
+            main.removeCallbacks(letGo);
+            letGo = null;
+        }
+        if (bg != null) Hidden.keep("sound", bg.isPlaying()); else Hidden.release("sound");
         if (bg == null) {
             // Android ends an app that stops a service before it showed its notification. One still starting stops itself then.
             if (activeService != null) activeService.shutdown();
@@ -162,6 +176,15 @@ public final class Sound {
         }
         PlaybackService svc = activeService;
         if (svc != null) svc.syncFromPlayer(bg);
+    }
+
+    private static void letGo() {
+        if (letGo != null) main.removeCallbacks(letGo);
+        letGo = null;
+        if (activeBackgroundPlayer() != null) return;
+        if (activeService != null) activeService.shutdown();
+        updateFocusIfIdle();
+        Hidden.release("sound");
     }
 
     private static String checkBackgroundManifest(Context app) {
@@ -231,7 +254,7 @@ public final class Sound {
     }
 
     private static void updateFocusIfIdle() {
-        if (players.isEmpty() && recorders.isEmpty()) abandonFocus();
+        if (players.isEmpty() && recorders.isEmpty() && letGo == null) abandonFocus();
     }
 
     private static boolean pauseAllPlayers(boolean byFocus, boolean includeBackground) {
@@ -269,6 +292,7 @@ public final class Sound {
         PlayerSession p = activeBackgroundPlayer();
         if (p == null) return;
         p.stopFromCommand();
+        letGo(); // Whoever stops it wants no other.
         emitEvent("command", "stop");
     }
 
@@ -298,6 +322,8 @@ public final class Sound {
         for (PlayerSession p : new ArrayList<>(players.values())) {
             if (p.background) p.stopFromCommand();
         }
+        letGo();
+        Hidden.end();
     }
 
     // ---- Playback -------------------------------------------------------------------------------
@@ -321,6 +347,7 @@ public final class Sound {
             @Override
             public void run() {
                 if (finished || !isPlaying()) return;
+                if (Hidden.offScreen()) { main.postDelayed(this, 1000); return; } // Nobody sees it move.
                 call.send("position", String.valueOf(positionMs()), String.valueOf(durationMs()));
                 main.postDelayed(this, 250);
             }
@@ -479,8 +506,9 @@ public final class Sound {
                 if (background) {
                     focusBgId = id;
                     try {
-                        Intent svc = new Intent(appContext, PlaybackService.class).setAction(ACTION_SYNC);
-                        appContext.startForegroundService(svc);
+                        if (activeService == null) {
+                            appContext.startForegroundService(new Intent(appContext, PlaybackService.class).setAction(ACTION_SYNC));
+                        }
                     } catch (SecurityException e) {
                         session.stopFromCancel();
                         call.fail("permission denied");
@@ -512,7 +540,7 @@ public final class Sound {
     }
 
     public static void play(Call call) {
-        VenuleActivity activity = VenuleActivity.current();
+        Context activity = VenuleActivity.context();
         ensureInit(activity);
         String name = call.arg(0);
         boolean loop = "true".equals(call.arg(1));
@@ -525,7 +553,7 @@ public final class Sound {
     }
 
     public static void playBackground(Call call) {
-        VenuleActivity activity = VenuleActivity.current();
+        Context activity = VenuleActivity.context();
         ensureInit(activity);
         String missing = checkBackgroundManifest(appContext);
         if (missing != null) { call.fail(missing); return; }
@@ -580,7 +608,7 @@ public final class Sound {
     }
 
     public static void watchEvents(Call call) {
-        VenuleActivity activity = VenuleActivity.current();
+        Context activity = VenuleActivity.context();
         ensureInit(activity);
         eventWatchers.add(call);
         call.onCancel(() -> main.post(() -> eventWatchers.remove(call)));
@@ -663,7 +691,7 @@ public final class Sound {
             }
             activeService = this;
             if (bg != null) syncMediaSession(bg);
-            else shutdown();
+            else if (letGo == null) shutdown();
             return START_NOT_STICKY;
         }
 
@@ -760,6 +788,7 @@ public final class Sound {
         }
 
         void shutdown() {
+            if (activeService == this) activeService = null;
             if (mediaSession != null) {
                 try { mediaSession.setActive(false); } catch (Exception ignored) {}
                 try { mediaSession.release(); } catch (Exception ignored) {}
@@ -771,7 +800,7 @@ public final class Sound {
 
         @Override
         public void onTaskRemoved(Intent rootIntent) {
-            main.post(Sound::stopAllBackgroundPlayers);
+            Sound.stopAllBackgroundPlayers();
             super.onTaskRemoved(rootIntent);
         }
 
@@ -864,7 +893,7 @@ public final class Sound {
     }
 
     public static void record(Call call) {
-        VenuleActivity activity = VenuleActivity.current();
+        Context activity = VenuleActivity.context();
         ensureInit(activity);
         if (!Permissions.granted(activity, "microphone")) { call.fail("permission denied"); return; }
 
