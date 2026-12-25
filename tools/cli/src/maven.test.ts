@@ -82,6 +82,14 @@ describe("POMs", () => {
     expect(resolve(want("a:one:1", "a:two:1"), libraries)).rejects.toThrow("a:one:1 only works with a:s 1.0, and a:two:1 needs 2.0");
   });
 
+  test("doesn't bring Kotlin's older parts twice", async () => {
+    const k = "org.jetbrains.kotlin:kotlin-stdlib";
+    const libraries = { "a:one:1": { deps: dep(`${k}:1.8.22`) }, "a:two:1": { deps: dep(`${k}-jdk7:1.6.21`) }, "a:old:1": { deps: dep(`${k}:1.6.21`) }, [`${k}:1.6.21`]: {}, [`${k}:1.8.22`]: {}, [`${k}-jdk7:1.6.21`]: {}, [`${k}-jdk7:1.8.0`]: {} };
+    expect(await resolve(want("a:one:1", "a:two:1"), libraries)).toEqual([`${k}:1.8.22`, "a:one:1", `${k}-jdk7:1.8.0`, "a:two:1"]);
+    expect(await resolve(want("a:old:1", "a:two:1"), libraries)).toContain(`${k}-jdk7:1.6.21`);
+    expect(await resolve(want("a:one:1"), libraries)).toEqual([`${k}:1.8.22`, "a:one:1"]);
+  });
+
   test("asks for a version instead of guessing one from a range", async () => {
     const libraries = { "a:one:1": { deps: dep("a:s:[1.0,2.0)") }, "a:s:1.5": {} };
     expect(resolve(want("a:one:1"), libraries)).rejects.toThrow("Add the one you want");

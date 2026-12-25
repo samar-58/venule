@@ -414,6 +414,12 @@ export async function resolveMaven(
       edge = reached.flat();
     }
 
+    // Kotlin's library has had what is in these since 1.8, when they became empty. An older one would bring it twice.
+    const kotlin = chosen.get("org.jetbrains.kotlin:kotlin-stdlib");
+    if (kotlin !== undefined && compareMavenVersions(kotlin, "1.8.0") >= 0) {
+      for (const part of ["jdk7", "jdk8"]) limits.push({ name: `org.jetbrains.kotlin:kotlin-stdlib-${part}`, version: "1.8.0", by: `org.jetbrains.kotlin:kotlin-stdlib:${kotlin}` });
+    }
+
     const next = new Map<string, string>();
     for (const [name, needs] of asked) {
       const all = [...needs, ...limits.filter((limit) => limit.name === name)];
