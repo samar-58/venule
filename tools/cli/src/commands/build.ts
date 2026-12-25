@@ -476,6 +476,7 @@ async function buildIos(ctx: BuildCommandContext, args: readonly string[], json:
   const ipaMatch = /^ipa:\s*(.+)$/m.exec(stdout);
   const artifact = format === "ipa" ? (ipaMatch?.[1]?.trim() ?? join(outDir, `${appName}.ipa`)) : join(outDir, "Venule.app");
   const signed = stdout.includes("signed: yes");
+  const leftOut = [...stdout.matchAll(/^left out: (.+)$/gm)].map((match) => match[1]!);
   output(
     {
       ok: exitCode === 0,
@@ -491,6 +492,7 @@ async function buildIos(ctx: BuildCommandContext, args: readonly string[], json:
             signed,
             ...(dsymMatch?.[1] ? { dsym: dsymMatch[1].trim() } : {}),
             ...(libraries === null ? {} : { libraries: libraries.names }),
+            ...(leftOut.length === 0 ? {} : { left_out: leftOut }),
             branding: {
               icon: branding.hasIcon,
               splash: branding.hasSplash,

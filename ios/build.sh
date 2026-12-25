@@ -134,13 +134,31 @@ add_entitlements() {
 # Sign a device build with a development identity and a provisioning profile that covers its
 # bundle ID. iOS refuses to install unsigned apps; the simulator needs none of this.
 sign_app() {
-    app=$1
-    tmp=$2
     if [ -z "${VENULE_IOS_SIGN_IDENTITY:-}" ] || [ -z "${VENULE_IOS_PROFILE:-}" ]; then
         echo "signed: no (set VENULE_IOS_SIGN_IDENTITY and VENULE_IOS_PROFILE to install on an iPhone)"
         return 0
     fi
-    security cms -D -i "$VENULE_IOS_PROFILE" -o "$tmp/profile.plist"
+    # Apple wants a profile for each extension, too. The app works without them.
+    for extension in "$1"/PlugIns/*.appex; do
+        [ -d "$extension" ] || continue
+        if [ -n "${VENULE_IOS_EXTENSION_PROFILE:-}" ]; then
+            sign_bundle "$extension" "$2" "$VENULE_IOS_EXTENSION_PROFILE"
+        else
+            echo "left out: $(basename "$extension" .appex)"
+            rm -rf "$extension"
+        fi
+    done
+    rmdir "$1/PlugIns" 2>/dev/null || true # An empty one is no use to Apple.
+    sign_bundle "$1" "$2" "$VENULE_IOS_PROFILE"
+    echo "signed: yes"
+}
+
+# Signs the app, or an extension in it, with this profile.
+sign_bundle() {
+    app=$1
+    tmp=$2
+    profile=$3
+    security cms -D -i "$profile" -o "$tmp/profile.plist"
     plutil -extract Entitlements xml1 -o "$tmp/entitlements.plist" "$tmp/profile.plist"
     # App Store profiles say get-task-allow is false, and an app for the store has to leave it out.
     if [ "$(plutil -extract get-task-allow raw -o - "$tmp/entitlements.plist" 2>/dev/null)" != true ]; then
@@ -173,17 +191,16 @@ sign_app() {
     if [ -n "$stage" ]; then
         plutil -remove 'com\.apple\.developer\.applesignin' "$tmp/entitlements.plist" >/dev/null 2>&1 || true
     fi
-    add_entitlements "$tmp/entitlements.plist" "$tmp/profile.plist" || return 1
+    case "$app" in *.appex) ;; *) add_entitlements "$tmp/entitlements.plist" "$tmp/profile.plist" || return 1 ;; esac
     if plutil -extract keychain-access-groups xml1 -o /dev/null "$tmp/entitlements.plist" 2>/dev/null; then
         plutil -replace keychain-access-groups -json "[\"$expected_app_id\"]" "$tmp/entitlements.plist"
     fi
-    cp "$VENULE_IOS_PROFILE" "$app/embedded.mobileprovision"
+    cp "$profile" "$app/embedded.mobileprovision"
     for framework in "$app"/Frameworks/*; do
         [ ! -e "$framework" ] || codesign --force --sign "$VENULE_IOS_SIGN_IDENTITY" "$framework"
     done
     codesign --force --sign "$VENULE_IOS_SIGN_IDENTITY" --entitlements "$tmp/entitlements.plist" "$app"
     codesign --verify --strict "$app"
-    echo "signed: yes"
 }
 
 # Sets an Info.plist key, unless the app has its own value for it.
@@ -376,6 +393,19 @@ EOF_STUB
         if [ -n "${VENULE_IOS_BUNDLE_ID:-}" ]; then
             plutil -replace CFBundleIdentifier -string "$VENULE_IOS_BUNDLE_ID" "$app/Info.plist"
         fi
+        for extension in "$app"/PlugIns/*.appex; do
+            [ -d "$extension" ] || continue
+            name=$(basename "$extension" .appex)
+            for key in CFBundleShortVersionString CFBundleVersion MinimumOSVersion; do
+                plutil -replace "$key" -string "$(plutil -extract "$key" raw -o - "$app/Info.plist")" "$extension/Info.plist"
+            done
+            plutil -replace CFBundleExecutable -string "$name" "$extension/Info.plist"
+            plutil -replace CFBundleName -string "$name" "$extension/Info.plist"
+            plutil -replace CFBundleIdentifier -string "$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist").$name" "$extension/Info.plist"
+            family=$(plutil -extract UIDeviceFamily json -o - "$app/Info.plist" 2>/dev/null || echo '[1]')
+            plutil -replace UIDeviceFamily -json "$family" "$extension/Info.plist"
+            if [ "$mode" = device ]; then (describe_build "$extension"); fi # Which sets `app`, too.
+        done
         if [ -n "${VENULE_IOS_RELEASE:-}" ] || [ "$mode" = device ]; then
             rm -rf "$out/Venule.app.dSYM"
             quietly xcrun dsymutil "$app/Venule" -o "$out/Venule.app.dSYM"
@@ -388,7 +418,7 @@ EOF_STUB
             sign_app "$app" "$tmp"
         fi
         if [ -n "${debug:-}" ]; then
-            for framework in "$app"/Frameworks/*; do [ ! -e "$framework" ] || quietly codesign --force --sign - "$framework"; done
+            for part in "$app"/Frameworks/* "$app"/PlugIns/*; do [ ! -e "$part" ] || quietly codesign --force --sign - "$part"; done
             quietly codesign --force --sign - --entitlements "$debug" "$app"
         fi
         if [ "${VENULE_IOS_FORMAT:-app}" = ipa ]; then

@@ -33,6 +33,9 @@
 /// api.sandbox.push.apple.com for `.ApnsSandbox`, with the headers `authorization: bearer <JWT signed with the key>`,
 /// `apns-topic: <bundle id>`, `apns-push-type: alert` and `apns-priority: 10`. What isn't in `aps` is the app's own:
 ///     { "aps": { "alert": { "title": "Ana", "body": "See you at 8?" }, "sound": "default", "badge": 3 }, "chat": "42" }
+/// With `"mutable-content": 1` in `aps` and `"image": "https://.."` beside it, the notification has a picture. A small
+/// program in the app adds it, which Apple wants to know by itself: make an identifier like the app's with .PushPictures
+/// after it, and a profile for that, and set VENULE_IOS_EXTENSION_PROFILE to it. Without, pushes come without pictures.
 /// Silent data has `apns-push-type: background` and `apns-priority: 5`:
 ///     { "aps": { "content-available": 1 }, "chat": "42" }
 ///

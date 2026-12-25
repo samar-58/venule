@@ -7,6 +7,7 @@ import { addLibrary, cached, loadLibraries, parseOrigin, readLock, writeLock } f
 import { completeManifest, embeddedRules, firebaseValues, lockAndroid, parseSymbols, renderR } from "./libraries_android.ts";
 import { buildErrors, mergePlists, renderPackage } from "./libraries_ios.ts";
 import { CENTRAL, sha256Of } from "./maven.ts";
+import { resultText } from "./report.ts";
 
 let root = "";
 let cache: string | undefined;
@@ -278,6 +279,12 @@ describe("iPhone", () => {
       { CFBundleName: "Shop", UIBackgroundModes: ["audio"], NSAppTransportSecurity: { A: true } },
       { CFBundleName: "Lib", UIBackgroundModes: ["audio", "fetch"], NSAppTransportSecurity: { A: false, B: true }, New: 1 },
     )).toEqual({ CFBundleName: "Shop", UIBackgroundModes: ["audio", "fetch"], NSAppTransportSecurity: { A: true, B: true }, New: 1 });
+  });
+
+  test("says what a signed app had to leave out", () => {
+    const text = resultText({ command: "build", ok: true, platform: "ios", target: "device", mode: "release", artifact: "/a/Shop.ipa", signed: true, left_out: ["PushPictures"] });
+    expect(text).toContain("Without PushPictures");
+    expect(text).toContain("VENULE_IOS_EXTENSION_PROFILE");
   });
 
   test("shows only the errors of a failed build", () => {

@@ -44,13 +44,14 @@ interface Built {
   readonly mode?: string;
   readonly signing?: string | null;
   readonly signed?: boolean;
+  readonly left_out?: readonly string[];
   readonly debug_symbols?: string | null;
   readonly dsym?: string | null;
   readonly mapping?: string;
   readonly library_permissions?: readonly string[];
 }
 
-function builtText({ artifact, platform, target, mode, signing, signed, debug_symbols, dsym, mapping, library_permissions = [] }: Built): string {
+function builtText({ artifact, platform, target, mode, signing, signed, debug_symbols, dsym, mapping, library_permissions = [], left_out = [] }: Built): string {
   const unsignedAndroid = platform === "android" && signing === null;
   const unsignedIos = platform === "ios" && target === "device" && signed === false;
   const extras = [
@@ -58,6 +59,7 @@ function builtText({ artifact, platform, target, mode, signing, signed, debug_sy
     ...(mapping ? [`Java mapping: ${relative(process.cwd(), mapping)}`] : []),
     ...(dsym ? [`dSYM: ${relative(process.cwd(), dsym)}`] : []),
     ...(library_permissions.length > 0 ? [`Its libraries also ask for ${library_permissions.join(", ")}`] : []),
+    ...left_out.map((name) => `Without ${name}, which needs a provisioning profile of its own, for the app's identifier with .${name} after it. Set VENULE_IOS_EXTENSION_PROFILE to add it.`),
     ...(unsignedAndroid ? ["It isn't signed, so a store or phone won't accept it. Add --keystore to sign it."] : []),
     ...(unsignedIos ? ["It isn't signed, so App Store Connect / TestFlight won't accept it. Set VENULE_IOS_SIGN_IDENTITY and VENULE_IOS_PROFILE to sign it."] : []),
   ];

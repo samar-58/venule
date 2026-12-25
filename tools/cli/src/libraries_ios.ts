@@ -146,6 +146,26 @@ async function readPlist(path: string): Promise<Json> {
   return JSON.parse(stdout) as Json;
 }
 
+// ---- App extensions ----
+
+/**
+ * Small programs of their own that iOS starts by itself, one for each folder in `extensions`: Objective-C and an
+ * Info.plist with what iOS runs it for. ios/build.sh gives them the app's version and an identifier under the app's.
+ */
+async function buildExtensions(folder: string, app: string, sdk: string, minimumOs: string, release: boolean): Promise<void> {
+  const from = join(folder, "extensions");
+  for (const name of existsSync(from) ? (await readdir(from)).filter((entry) => !entry.startsWith(".")).sort() : []) {
+    const target = join(app, "PlugIns", `${name}.appex`);
+    await mkdir(target, { recursive: true });
+    await cp(join(from, name, "Info.plist"), join(target, "Info.plist"));
+    await must([
+      "xcrun", "--sdk", sdk, "clang", "-target", `arm64-apple-ios${minimumOs}${sdk === "iphoneos" ? "" : "-simulator"}`,
+      "-std=c23", "-fobjc-arc", "-fmodules", "-fapplication-extension", ...(release ? ["-O2", "-DNDEBUG"] : []),
+      ...(await filesIn(join(from, name), /\.m$/)).map((file) => join(from, name, file)), "-e", "_NSExtensionMain", "-o", join(target, name),
+    ]);
+  }
+}
+
 // ---- Putting it together --------------------------------------------------------------------------
 
 /** Whether a framework's code is loaded when the app starts, rather than linked into it. */
@@ -205,7 +225,7 @@ export async function prepareIosLibraries({ root, device, release, infoPlist }: 
   await writeText(join(project, "all/All.swift"), "");
   const own: OwnCode[] = [];
   for (const { name, path } of folders) {
-    const code = { name, swift: await filesIn(path, /\.swift$/), objc: await filesIn(path, /\.(m|mm|c|cpp)$/) };
+    const code = { name, swift: await filesIn(path, /^(?!extensions\/).*\.swift$/), objc: await filesIn(path, /^(?!extensions\/).*\.(m|mm|c|cpp)$/) };
     if (code.swift.length + code.objc.length === 0) continue;
     await symlink(path, join(project, "own", name)); // Compiler errors then name the real files.
     own.push(code);
@@ -284,6 +304,7 @@ export async function prepareIosLibraries({ root, device, release, infoPlist }: 
   await writeText(join(out, "link.txt"), `${link.map((item) => `"${item.replaceAll(/["\\]/g, "\\$&")}"`).join("\n")}\n`);
 
   for (const { path } of folders) {
+    await buildExtensions(path, app, sdk, minimumOs, release);
     const files = join(path, "resources");
     if (existsSync(files)) await cp(files, app, { recursive: true });
     // What Xcode calls a StoreKit configuration: made-up products, for the simulator only.

@@ -400,7 +400,8 @@ whose answer is then in \`phone.reply\`, like that of the built-in ones.
     native/ios/Scanner.swift        import Venule; a class that follows PhoneServices and calls service("scanner.read") { call in .. }
     native/ios/Scanner.m            #import "PhoneServices.h"; PhoneRegister(@"scanner.read", ..) in a constructor
 Beside them, when needed: native/android/AndroidManifest.xml, res/, assets/, jni/arm64-v8a/ and rules.pro (for release builds),
-and native/ios/Info.plist (merged into the app's) and resources/ (copied into the app). Java reads its resources from dev.venule.R.
+and native/ios/Info.plist (merged into the app's), resources/ (copied into the app) and extensions/Name/ (an app extension:
+Objective-C and its Info.plist, signed with the profile in VENULE_IOS_EXTENSION_PROFILE). Java reads its resources from dev.venule.R.
 
 ## Other people's
     [libraries.android]
