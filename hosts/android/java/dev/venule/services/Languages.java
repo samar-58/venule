@@ -240,7 +240,7 @@ public final class Languages {
     }
 
     public static void words(Call call) {
-        Context app = VenuleActivity.current().getApplicationContext();
+        Context app = VenuleActivity.context().getApplicationContext();
         inTurn(call, () -> {
             Configuration language = new Configuration(app.getResources().getConfiguration());
             language.setLocale(locale());
