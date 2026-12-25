@@ -55,6 +55,8 @@ const SPARE: f32 = 160.0
 const ROOM: f32 = 20_000.0
 /// More rows than this are never drawn at once.
 const MOST_ROWS: u64 = 400u64
+/// How often one frame is made again at most until every feed is in place. Usually once, or not at all.
+const SETTLES: u64 = 6u64
 
 /// Notes left in a frame's declaration, like the ones in rows.blood. first = the feed's scrolling box.
 /// Before drawing: anchor = the row to keep in place, sticky.row = its element, sticky.y = how tall rows usually are,
@@ -214,8 +216,9 @@ priv struct Fed {
     down: u64 = 0u64
     usual: f32 = 0.0
     count: u64 = 0u64
-    /// Where it is scrolled, and whether that was further down than before.
+    /// Where it is scrolled and will come to rest, and whether that was further down than before.
     y: f32 = 0.0
+    rest: f32 = 0.0
     downward: bool = true
     at_end: bool = false
     went: u64 = 0u64
@@ -235,6 +238,9 @@ pub struct Feeds {
 /// Whether there has been a feed at all.
 pub fn Feeds.any(f: Feeds) -> bool { !f.all.is_empty() }
 
+/// What was laid out last says nothing about the screen: the app was drawn out of sight.
+pub fn Feeds.leave(mut feeds: Feeds) { for f in mut feeds.all { f.here = false } }
+
 /// Tells the feeds about to be drawn which rows to draw.
 pub fn note_feeds<Msg>(mut v: ui.View<Msg>, feeds: Feeds) {
     for f in feeds.all {
@@ -247,7 +253,7 @@ pub fn note_feeds<Msg>(mut v: ui.View<Msg>, feeds: Feeds) {
 
 /// Before each frame: notes where feeds have been scrolled to, and asks for rows that will be missing.
 pub fn Feeds.follow<Msg>(mut feeds: Feeds, mut w: ui.Scene<Msg>) {
-    for f in mut feeds.all { f.here = false }
+    feeds.leave()
     for i in 0u64..w.slab.v.decl.lists.len() {
         let note = w.slab.v.decl.lists[i]
         if note.end != NOTE_FEED { continue }
@@ -262,6 +268,7 @@ pub fn Feeds.follow<Msg>(mut feeds: Feeds, mut w: ui.Scene<Msg>) {
 /// whether the frame has to be made again.
 pub fn Feeds.settle<Msg>(mut feeds: Feeds, mut w: ui.Scene<Msg>, mut touch: Touch) -> bool {
     let again = false
+    let before = w.eph.scroll_clock
     for i in 0u64..w.slab.v.decl.lists.len() {
         let note = w.slab.v.decl.lists[i]
         if note.end != NOTE_FEED { continue }
@@ -279,7 +286,7 @@ pub fn Feeds.settle<Msg>(mut feeds: Feeds, mut w: ui.Scene<Msg>, mut touch: Touc
         feeds.all[at].new = false
         if feeds.all[at].jumping || short && feeds.lacks(w, at, node, note) || !feeds.pin(mut w, at) { w.invalidate(); again = true }
     }
-    again || w.eph.scroll_clock != w.last_commit_scroll_clock
+    again || w.eph.scroll_clock != before
 }
 
 priv fn Feeds.find(feeds: Feeds, list: u64) -> Option<u64> {
@@ -320,7 +327,7 @@ priv fn Feeds.look<Msg>(mut feeds: Feeds, w: ui.Scene<Msg>, at: u64, node: u64, 
     let y = w.eph.scroll_at(list, w.now_ns).x
     let n = feeds.rows.len()
     let downward = if y == f.y { f.downward } else { y > f.y }
-    let base = Fed { count: note.count, y, downward, at_end: w.eph.scroll_of(list) >= most - 1.0, ..f }
+    let base = Fed { count: note.count, y, rest: w.eph.scroll_of(list), downward, at_end: w.eph.scroll_of(list) >= most - 1.0, ..f }
     if n == 0u64 {
         feeds.all[at] = Fed { row: 0u64, id: 0u64, top: 0.0, from: 0.0, up: 0u64, down: rows_in(height + ONWARD, f.usual), at_end: true, ..base }
         return note.count > 0u64
@@ -367,6 +374,7 @@ priv fn Feeds.keep<Msg>(mut feeds: Feeds, mut w: ui.Scene<Msg>, mut touch: Touch
     let list = ui.Id { bits: f.list }
     let n = feeds.rows.len()
     let newest_last = note.top == 1.0
+    let (_height, most) = reach(w, node)
     let moved = false
     if n > 0u64 && !f.new && !f.jumping {
         let now = feeds.rows[n - 1u64]
@@ -375,12 +383,16 @@ priv fn Feeds.keep<Msg>(mut feeds: Feeds, mut w: ui.Scene<Msg>, mut touch: Touch
         if !f.here {
             place(mut w, list, ui.engine.Sprung.rest(now.y + f.y - f.top))
             moved = true
-        } else if std.f32.abs(now.y - f.top) > 0.01 {
-            shift(mut w, mut touch, list, now.y - f.top)
-            moved = true
+        } else {
+            let rest = w.eph.scroll_of(list)
+            // `ui` scrolls too while it makes a frame: to a field that is typed in, which is then right, and back to
+            // the end of a list that got shorter, which here only means that the room before the rows did.
+            let cut_off = rest != f.rest && f.rest > most && std.f32.abs(rest - most) < 0.01
+            if rest != f.rest && !cut_off { return true }
+            if cut_off { place(mut w, list, ui.engine.Sprung.rest(f.y)) }
+            if std.f32.abs(now.y - f.top) > 0.01 { shift(mut w, mut touch, list, now.y - f.top); moved = true }
         }
     }
-    let (_height, most) = reach(w, node)
     let is_all = n > 0u64 && feeds.rows[n - 1u64].row + 1u64 == note.count
     let go = go_of(w, f.list)
     let to_end = newest_last && (f.new || f.at_end && !touch.holds(list)) || go.times != f.went && go.row >= note.count

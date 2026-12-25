@@ -188,7 +188,7 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         return 0u32
     }
     follow_scrolling(mut r.surface.window, mut r.root.scrolled)
-    if !was_unseen { r.root.feeds.follow(mut r.surface.window) }
+    if was_unseen { r.root.feeds.leave() } else { r.root.feeds.follow(mut r.surface.window) }
     r.root.typing.follow(mut r.surface.window, finger)
     let pulled = r.touch.pulled(r.surface.window.now_ns)
     if pulled != r.root.pulled {
@@ -252,7 +252,14 @@ priv fn is_turned<A: MobileApp<Msg>, Msg>(app: A) -> bool {
 }
 
 priv fn show<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut r: Running<A, Msg>, handle: u64) needs { ui.WindowHost } {
-    show_frame(mut r.surface, mut r.root, handle, mut r.turned, mut r.touch)
+    if is_turned(r.root.app) { show_turned(mut r.surface, mut r.root, handle, mut r.turned, mut r.touch); return }
+    // `ui.ios.Surface.frame` in its two halves, with lists put in place between them.
+    r.surface.step_hidden(r.root, handle)
+    for _again in 0u64..SETTLES {
+        if !r.root.feeds.settle(mut r.surface.window, mut r.touch) { break }
+        r.surface.step_hidden(r.root, handle)
+    }
+    r.surface.show_single_line(handle, 0.0, 0u64)
 }
 
 priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(

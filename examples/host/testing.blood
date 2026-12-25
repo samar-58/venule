@@ -91,9 +91,8 @@ pub fn TestPhone.set_time<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.
 /// Draws a frame if one is needed, like `Padded` does on a phone.
 fn TestPhone.draw<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
     t.feeds.follow(mut t.scene)
-    let kind = t.draw_once()
-    if kind is .Idle | .Paint { return }
-    for _again in 0u64..6u64 {
+    let _ = t.draw_once()
+    for _again in 0u64..SETTLES {
         if !t.feeds.settle(mut t.scene, mut t.touch) { return }
         let _ = t.draw_once()
     }
