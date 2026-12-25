@@ -22,8 +22,8 @@ interface Failure {
 /** The compiler's own messages. A file that can't be read makes others fail too, so only its error is shown. */
 function diagnostics(result: unknown): string[] {
   if (typeof result === "string") return [result];
-  const all = (result as { diagnostics?: unknown } | null | undefined)?.diagnostics;
-  if (!Array.isArray(all)) return [];
+  const { diagnostics: all, message } = (result ?? {}) as { diagnostics?: unknown; message?: unknown };
+  if (!Array.isArray(all) || all.length === 0) return typeof message === "string" ? [message] : [];
   const messages = all.map(String);
   const syntax = messages.filter((message) => message.includes("syntax_error"));
   return syntax.length > 0 ? syntax : messages;
