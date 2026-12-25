@@ -121,7 +121,7 @@ async function trackedFiles(): Promise<string[]> {
 
 function forbiddenTrackedFiles(files: readonly string[]): string[] {
   const blocked = /(^|\/)(AGENTS\.md|docs|reference|notes)(\/|$)|\.(md|mdx|rst|adoc)$/i;
-  return files.filter((file) => blocked.test(file));
+  return files.filter((file) => file !== "README.md" && blocked.test(file));
 }
 
 interface DoctorCheck {

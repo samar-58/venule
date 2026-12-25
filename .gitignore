@@ -17,6 +17,7 @@ AGENTS.md
 **/AGENTS.md
 *.md
 *.mdx
+!/README.md
 *.rst
 *.adoc
 *.notes.*

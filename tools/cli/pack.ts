@@ -11,7 +11,7 @@ const out = join(root, "build/npm");
 
 /** The first app, and the framework that every build puts beside an app. Tests, and what is written afresh for each app, stay behind. */
 const SHIPPED = [
-  /^(LICENSE|\.gitattributes|blood-toolchain\.toml|package\.blood|package\.lock)$/,
+  /^(LICENSE|README\.md|\.gitattributes|blood-toolchain\.toml|package\.blood|package\.lock)$/,
   /^examples\/counter\/src\//,
   /^examples\/host\/(?!.*_tests\.blood$)/,
   /^hosts\/android\/(?!res\/|host\.json$|AndroidManifest\.xml$)/,
@@ -46,6 +46,9 @@ await writeFile(join(out, "package.json"), `${JSON.stringify({
   version,
   description: "Write iOS and Android apps in Blood, drawn with Metal and Vulkan",
   license,
+  homepage: "https://venule.dev",
+  repository: { type: "git", url: "git+https://github.com/samar-58/venule.git" },
+  bugs: "https://github.com/samar-58/venule/issues",
   type: "module",
   bin: { venule: "venule.js" },
   engines: { node: ">=22" },
