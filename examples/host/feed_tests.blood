@@ -560,3 +560,69 @@ test "the host's very first frame shows the newest message, turned around or not
         }
     }
 }
+
+/// Two hundred questions, each with a field for its answer.
+@derive(std.Json)
+pub struct Form { answers: Vec<str> = [] }
+pub enum Typed { Answer { i: u64, text: str } }
+
+impl venule.App<Typed> for Form {
+    fn on(mut s: Form, move msg: Typed, mut _phone: venule.Cmds<Typed>) {
+        match move msg { .Answer { i, text } => { s.answers[i] = text } }
+    }
+    fn draw(s: Form, mut v: venule.View<Typed>) {
+        v.feed(s.answers.len()) { v, i => v.card { v =>
+            for line in 0u64..i % 4u64 { v.text("Question $i, line $line") }
+            v.field("Answer $i", s.answers[i], { move text => .Answer { i, text } })
+        } }
+    }
+}
+
+/// The top and the height of the field for answer `i` on the screen, and where the feed is scrolled.
+fn field_at(handle: u64, i: u64) -> (f32, f32, f32) {
+    std.hot.try_with_box_mut<venule.Running<venule.Simple<Form, Typed>, Typed>, (f32, f32, f32)>(handle) { r =>
+        let w = r.surface.window
+        let scrolled: f32 = 0.0
+        for n in 0u64..w.slab.v.decl.len() { if w.slab.v.decl.kind[n] is .Scroll { scrolled = w.eph.scroll_at(w.slab.v.decl.id[n], w.now_ns).x } }
+        for e in venule.elements(w) { if e.label == "Answer $i" { return (e.at.y, e.at.h, scrolled) } }
+        (-1.0, 0.0, scrolled)
+    } ?? (-1.0, 0.0, 0.0)
+}
+
+test "a field in a feed is scrolled clear of the keyboard once, and then stays" {
+    provide { ui.WindowHost, Quiet } {
+        let none: Vec<u8> = []
+        let handle = venule.open_app<venule.Simple<Form, Typed>, Typed>(venule.Simple.open<Form, Typed>("", Form { answers: ["" for _i in 0u64..200u64] }))
+        let t_ns: u64 = 100_000_000u64
+        let _ = venule.step_app<venule.Simple<Form, Typed>, Typed>(handle, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 400 * 16, b: 800 * 16, t_ns }, true, none.view_of())
+        // The last one that can be seen whole.
+        let last = 0u64
+        for i in 0u64..20u64 { let (y, h, _) = field_at(handle, i); if y > 0.0 && y + h < 800.0 { last = i } }
+        let (y, h, _) = field_at(handle, last)
+        assert y > 500.0
+        for mods in [venule.TOUCH_DOWN, venule.TOUCH_UP] {
+            t_ns += 50_000_000u64
+            let _ = venule.step_app<venule.Simple<Form, Typed>, Typed>(handle, ui.engine.HostEvent { kind: venule.EV_TOUCH, mods, a: 200 * 16, b: ((y + h * 0.5) * 16.0).to_i32(), t_ns }, true, none.view_of())
+        }
+        assert venule.inset_app<venule.Simple<Form, Typed>, Typed>(handle, 0, 0, 0, 320 * 16)
+        let places: Vec<f32> = []
+        for _i in 0u64..90u64 {
+            t_ns += 16_000_000u64
+            let _ = venule.step_app<venule.Simple<Form, Typed>, Typed>(handle, ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0u32, a: 0, b: 0, t_ns }, true, none.view_of())
+            places.push(field_at(handle, last).2)
+        }
+        let (now, tall, _) = field_at(handle, last)
+        assert now >= 0.0 && now + tall <= 480.0
+        // Only ever down, and at rest in the end.
+        for k in 1u64..places.len() { assert places[k] >= places[k - 1u64] - 0.05 }
+        assert near(places[60], places[89])
+
+        // Typing draws the app again with every letter. The field stays where it is.
+        let text = std.bytes.of_str("Yes")
+        t_ns += 16_000_000u64
+        let _ = venule.step_app<venule.Simple<Form, Typed>, Typed>(handle, ui.engine.HostEvent { kind: venule.EV_EDIT, mods: 0u32, a: 0, b: 0, t_ns }, true, text.view_of())
+        assert near(field_at(handle, last).0, now)
+        assert (std.hot.try_with_box_mut<venule.Running<venule.Simple<Form, Typed>, Typed>, bool>(handle, { r => r.root.app.state.answers[last] == "Yes" }) ?? false)
+        assert venule.close_app<venule.Simple<Form, Typed>, Typed>(handle)
+    }
+}
