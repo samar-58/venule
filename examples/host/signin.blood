@@ -524,7 +524,8 @@ priv fn read_discovery(page: [u8], issuer: str) -> Result<Addresses, str> {
     let read: Result<Addresses, std.json.Bad> = try {
         let doc = std.json.Cursor.new(page)
         if doc.str_or("issuer", "")? != issuer { return .Err("the provider's page is for another issuer") }
-        if doc.opt_field("code_challenge_methods_supported")? is .Some(methods) {
+        if doc.opt_field("code_challenge_methods_supported")? is .Some(field) {
+            let methods = field // What a pattern names can't be changed.
             let safe = false
             while methods.next_elem()? is .Some(method) { if method.as_str()? == "S256" { safe = true } }
             if !safe { return .Err("the provider doesn't support PKCE with S256") }
@@ -828,7 +829,8 @@ priv fn read_id_token(token: str) -> Result<Claims, str> {
         let json = std.enc.base64_decode_vec(parts[1u64], .UrlNoPad)?
         let doc = std.json.Cursor.new(json.view_of())
         let audiences: Vec<str> = []
-        if doc.opt_field("aud")? is .Some(field) {
+        if doc.opt_field("aud")? is .Some(aud) {
+            let field = aud
             if field.kind()? is .Str { audiences.push(field.as_str()?) }
             else { while field.next_elem()? is .Some(one) { audiences.push(one.as_str()?) } }
         }

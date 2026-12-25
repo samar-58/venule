@@ -554,8 +554,6 @@ pub struct Simple<S, Msg> {
     priv dark: bool = true
     priv going: Vec<Going> = []
     priv answers: Vec<Came> = []
-    /// The messages of the last frame, while they are looked through, and those to send.
-    priv messages: Vec<Msg> = []
     priv found: Vec<Msg> = []
     /// What was drawn last wants these for going back and for pulling a list down.
     priv back: Option<Msg> = .None
@@ -675,16 +673,17 @@ impl<S: App<Msg> + std.Json + std.Clone + std.Storable, Msg: std.Clone + std.Sto
         // `ui` keeps the messages of a few frames. The last one's are taken here for a moment, because Blood lets
         // values move from one parameter to another, but not be copied.
         let .Some(last) = w.routing.current else { return [] }
-        std.mem.swap(mut s.messages, mut w.bindings[last].msgs)
+        let messages: Vec<Msg> = []
+        std.mem.swap(mut messages, mut w.bindings[last].msgs)
         for i in 0u64..w.slab.v.decl.lists.len() {
             let at = w.slab.v.decl.lists[i]
-            let has = at.count < s.messages.len()
+            let has = at.count < messages.len()
             match at.end {
-                NOTE_BACK if has => { s.back = .Some(s.messages[at.count].clone()) }
-                NOTE_REFRESH if has => { s.refresh = .Some(s.messages[at.count].clone()) }
+                NOTE_BACK if has => { s.back = .Some(messages[at.count].clone()) }
+                NOTE_REFRESH if has => { s.refresh = .Some(messages[at.count].clone()) }
                 NOTE_ASKED => { if s.find(at.first) is .Some(i) { s.going[i].drawn = true } }
                 NOTE_ANSWER if has => {
-                    if at.anchor < s.answers.len() && s.answers[at.anchor].id == at.first { s.found.push(s.messages[at.count].clone()) }
+                    if at.anchor < s.answers.len() && s.answers[at.anchor].id == at.first { s.found.push(messages[at.count].clone()) }
                 }
                 NOTE_START => {
                     if s.find(at.first) is .Some(_) { continue }
@@ -700,13 +699,13 @@ impl<S: App<Msg> + std.Json + std.Clone + std.Storable, Msg: std.Clone + std.Sto
                         let due_ns = w.now_ns + at.anchor * 1_000_000
                         while is_due(w, due_ns) || s.going.find_index({ one => one.due_ns == due_ns }) is .Some(_) { due_ns += 1 }
                         s.going[i].due_ns = due_ns
-                        s.cmds.later.push(Later { due_ns, msg: s.messages[at.count].clone() })
+                        s.cmds.later.push(Later { due_ns, msg: messages[at.count].clone() })
                     }
                 }
                 _ => ()
             }
         }
-        std.mem.swap(mut s.messages, mut w.bindings[last].msgs)
+        std.mem.swap(mut messages, mut w.bindings[last].msgs)
         for one in s.going {
             if one.drawn { continue }
             if one.request != 0 { s.cmds.raw.cancel(one.request) }

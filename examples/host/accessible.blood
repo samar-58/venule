@@ -45,7 +45,19 @@ pub fn text_limit<Msg>(mut v: ui.View<Msg>, most: f32) {
 
 /// The element drawn last: one that has just ended, or else the one that has just begun.
 fn drawn_last<Msg>(v: ui.View<Msg>) -> ui.Id {
-    if v.last_closed != ui.NO_NODE && v.last_closed.to_u64() < v.decl.len() { v.decl.id[v.last_closed.to_u64()] } else { v.last_id() }
+    if place_of_last(v) is .Some(i) { v.decl.id[i] } else { ui.Id.none() }
+}
+
+priv fn place_of_last<Msg>(v: ui.View<Msg>) -> Option<u64> {
+    if v.decl.len() == 0u64 { return .None }
+    let around = if v.open.is_empty() { ui.NO_NODE } else { v.open[v.open.len() - 1u64] }
+    let last = (v.decl.len() - 1u64).to_u32()
+    while last != around {
+        let parent = v.decl.parent[last.to_u64()]
+        if parent == around || parent == ui.NO_NODE { break }
+        last = parent
+    }
+    .Some(last.to_u64())
 }
 
 /// Says how large text should be, before the app is drawn.
@@ -268,10 +280,9 @@ priv fn remark<Msg>(mut v: ui.View<Msg>, kind: u64, about: ui.Id, anchor: u64, m
 
 /// The element drawn last as a screen reader knows it: of something `tappable`, its button.
 priv fn spoken_about<Msg>(v: ui.View<Msg>) -> ui.Id {
-    let last = drawn_last(v)
-    if v.last_closed == ui.NO_NODE { return last }
-    let button = v.last_closed.to_u64() + 1u64
-    if button < v.decl.len() && v.decl.id[button] == last.child("action") { v.decl.id[button] } else { last }
+    let .Some(i) = place_of_last(v) else { return ui.Id.none() }
+    let last = v.decl.id[i]
+    if i + 1u64 < v.decl.len() && v.decl.id[i + 1u64] == last.child("action") { v.decl.id[i + 1u64] } else { last }
 }
 
 /// Says more about the element drawn last. A row or column becomes one element, with all the text in it as its
