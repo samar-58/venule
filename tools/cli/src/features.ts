@@ -41,6 +41,8 @@ export interface Feature {
     readonly key?: string;
     /** Given without asking, so the build declares them. */
     readonly permissions?: readonly string[];
+    /** Asked for by the framework when it is needed, up to the Android version (as an API level) that no longer does. */
+    readonly until?: Readonly<Record<string, number>>;
     /** Hardware a permission would otherwise make Google Play insist on. */
     readonly hardware?: readonly string[];
     readonly component?: string;
@@ -103,6 +105,7 @@ export const FEATURES = {
   },
   photos: {
     name: "the photo library", services: /^files\.save_photo$/,
+    android: { until: { WRITE_EXTERNAL_STORAGE: 28 } },
     ios: { reason: "NSPhotoLibraryAddUsageDescription", key: "photos", code: "PHOTOS" },
   },
   calendar: {

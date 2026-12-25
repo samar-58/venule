@@ -46,7 +46,7 @@ pub fn Phone.share_file(mut p: Phone, name: str, mime_type: str, move bytes: Vec
     p.send("files.share", [name.clone(), mime_type.clone()], move bytes)
 }
 
-/// Saves a JPEG photo to the phone's photo library.
+/// Saves a JPEG photo to the phone's photo library. The iPhone, and Android up to version 9, ask people first.
 pub fn Phone.save_photo(mut p: Phone, move jpeg: Vec<u8>) -> u32 {
     p.send("files.save_photo", [], move jpeg)
 }

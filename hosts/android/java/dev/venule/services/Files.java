@@ -181,7 +181,7 @@ public final class Files {
         }
     }
 
-    private static void deleteTree(File file) {
+    static void deleteTree(File file) {
         File[] children = file.listFiles();
         if (children != null) for (File child : children) deleteTree(child);
         file.delete();
@@ -193,11 +193,18 @@ public final class Files {
             return;
         }
         VenuleActivity activity = VenuleActivity.current();
-        if (Build.VERSION.SDK_INT < 29 &&
-            activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            call.fail("permission denied");
+        String permission = Manifest.permission.WRITE_EXTERNAL_STORAGE; // Since Android 10 an app may add photos without.
+        if (Build.VERSION.SDK_INT >= 29 || activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            write(call, activity);
             return;
         }
+        activity.askFor(new String[] {permission}, () -> {
+            if (activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) call.fail("permission denied");
+            else if (call.isOpen()) write(call, activity);
+        });
+    }
+
+    private static void write(Call call, VenuleActivity activity) {
         ContentResolver resolver = activity.getApplicationContext().getContentResolver();
         call.inBackground(() -> {
             ContentValues row = new ContentValues();

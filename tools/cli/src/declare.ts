@@ -106,14 +106,16 @@ export function declareAndroid(xml: string, { active, declared, signIn }: Declar
     if (asks) return asks.some((permission) => declared.android.has(androidPermission(permission)));
     return everything || active.has(name);
   }).map((name) => feature(name).android ?? {});
-  const permissions = new Set([...declared.android, ...wanted.flatMap((need) => (need.permissions ?? []).map(androidPermission))]);
+  const until = new Map(wanted.flatMap((need) => Object.entries(need.until ?? {}).map(([name, version]) => [androidPermission(name), version] as const)));
+  for (const name of declared.android) until.delete(name); // Declared by the app, for whatever it does with it.
+  const permissions = new Set([...declared.android, ...until.keys(), ...wanted.flatMap((need) => (need.permissions ?? []).map(androidPermission))]);
 
   let out = xml.replace(/[ \t]*<uses-permission\b[^>]*?android:name="([^"]+)"[^>]*\/>[ \t]*\r?\n?/g, (line, name: string) =>
     permissions.delete(name) ? line : "");
   const hardware = new Set(wanted.flatMap((need) => need.hardware ?? []).map((name) => `android.hardware.${name}`));
   for (const name of namesIn(out, "uses-feature")) hardware.delete(name);
   const lines = [
-    ...[...permissions].sort().map((name) => `    <uses-permission android:name="${name}" />\n`),
+    ...[...permissions].sort().map((name) => `    <uses-permission android:name="${name}"${until.has(name) ? ` android:maxSdkVersion="${until.get(name)}"` : ""} />\n`),
     ...[...hardware].sort().map((name) => `    <uses-feature android:name="${name}" android:required="false" />\n`),
   ];
   if (lines.length > 0) out = out.replace(/<uses-sdk\b[^>]*\/>[ \t]*\r?\n/, (sdk) => `${sdk}\n${lines.join("")}`);

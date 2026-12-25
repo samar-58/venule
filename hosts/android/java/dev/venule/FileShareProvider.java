@@ -17,10 +17,12 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Minimal non-exported ContentProvider for sharing files via temporary read URI grants.
+ * Minimal non-exported ContentProvider for sharing files via temporary URI grants, and for the camera to leave a photo in.
  * Serves only files inside {@code <cacheDir>/venule-share/<token>/<name>}.
  */
 public final class FileShareProvider extends ContentProvider {
+    /** How the tokens of photos start. */
+    public static final String CAMERA = "camera-";
     private static final ConcurrentHashMap<String, String> mimeTypes = new ConcurrentHashMap<>();
 
     public static File shareRoot(Context context) {
@@ -66,8 +68,10 @@ public final class FileShareProvider extends ContentProvider {
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (!"r".equals(mode)) throw new SecurityException("read-only provider");
-        return ParcelFileDescriptor.open(resolve(uri), ParcelFileDescriptor.MODE_READ_ONLY);
+        File file = resolve(uri);
+        // Only the camera is let to write, and only its own photo.
+        if (!"r".equals(mode) && !uri.getPathSegments().get(0).startsWith(CAMERA)) throw new SecurityException("read-only");
+        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode));
     }
 
     @Override

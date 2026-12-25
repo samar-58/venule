@@ -253,6 +253,17 @@ describe("an app with declarations in its own files", () => {
     expect(xml).toContain('android:maxSdkVersion="28"');
   });
 
+  test("adding to the photo library is only a permission up to Android 9, and only in apps that do it", async () => {
+    await code("fn a(mut s: App) { s.phone.save_photo(jpeg) }");
+    expect((await built({ ios: NONE.ios + '\nphotos = "To keep your receipts."' })).xml)
+      .toContain('<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />');
+    await code("fn a(mut s: App) { s.phone.take_photo(0u32) }");
+    expect((await built({ android: 'permissions = ["camera"]' })).xml).not.toContain("WRITE_EXTERNAL_STORAGE");
+    await own('    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />');
+    await code("fn a(mut s: App) { s.phone.save_photo(jpeg) }");
+    expect((await built()).xml.match(/.*WRITE_EXTERNAL_STORAGE.*/g)).toEqual(['    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />']);
+  });
+
   test("a service it declares itself isn't declared twice", async () => {
     await edit("hosts/android/AndroidManifest.xml", (xml) => xml.replace("    </application>",
       '        <service android:name="dev.venule.services.Sound$PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="false" />\n    </application>'));
