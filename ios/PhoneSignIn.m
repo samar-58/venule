@@ -108,7 +108,15 @@ static VenuleSignIn *openFor(PhoneCall *call) {
 static void handleWeb(PhoneCall *call) {
     NSURL *url = [NSURL URLWithString:[call arg:0]];
     NSURL *redirect = [NSURL URLWithString:[call arg:1]];
-    if (![@[@"https", @"http"] containsObject:url.scheme.lowercaseString ?: @""] || !redirect.scheme.length) {
+    BOOL hasCredentials = url.user.length || url.password.length;
+    BOOL securePage = [url.scheme.lowercaseString isEqualToString:@"https"] && url.host.length && !hasCredentials;
+    BOOL httpLocalhost = [url.scheme.lowercaseString isEqualToString:@"http"] && !hasCredentials &&
+        ([url.host.lowercaseString isEqualToString:@"localhost"] || [url.host isEqualToString:@"127.0.0.1"] || [url.host isEqualToString:@"::1"]);
+    if (!securePage && !httpLocalhost) {
+        [call failWithReason:@"invalid url"];
+        return;
+    }
+    if (!redirect.scheme.length || [redirect.scheme.lowercaseString isEqualToString:@"http"]) {
         [call failWithReason:@"invalid url"];
         return;
     }

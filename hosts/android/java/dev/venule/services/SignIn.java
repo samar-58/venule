@@ -51,8 +51,10 @@ public final class SignIn {
         VenuleActivity activity = VenuleActivity.current();
         if (open != null) { call.fail("already open"); return; }
         Uri url = Uri.parse(call.arg(0));
-        if (!"https".equals(url.getScheme()) && !"http".equals(url.getScheme())) { call.fail("invalid url"); return; }
-        String missing = missing(activity, Uri.parse(call.arg(1)));
+        if (!safeWebUrl(url)) { call.fail("invalid url"); return; }
+        Uri redirect = Uri.parse(call.arg(1));
+        if ("http".equalsIgnoreCase(redirect.getScheme())) { call.fail("invalid url"); return; }
+        String missing = missing(activity, redirect);
         if (missing != null) { call.fail(missing); return; }
 
         // Only a browser may show it, not an app that opens this site's links. A browser with Custom Tabs shows one, over
@@ -72,6 +74,14 @@ public final class SignIn {
         open = opened;
         opened.app.registerActivityLifecycleCallbacks(opened);
         call.onCancel(() -> main.post(opened::forget)); // Android has no way to close the page.
+    }
+
+    /** Clear-text authorization is only safe for a loopback test server on this phone. */
+    private static boolean safeWebUrl(Uri url) {
+        String host = url.getHost();
+        if ("https".equalsIgnoreCase(url.getScheme())) return host != null && !host.isEmpty() && url.getUserInfo() == null;
+        if (!"http".equalsIgnoreCase(url.getScheme())) return false;
+        return url.getUserInfo() == null && ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host) || "[::1]".equals(host));
     }
 
     /** What the manifest lacks to be sent {@code redirect}, or null. */
