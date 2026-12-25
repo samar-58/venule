@@ -329,3 +329,29 @@ test "an app's own tests can swipe" {
     assert phone.tap("Delete 2")
     assert phone.app.events == ["turned 0", "delete 2"]
 }
+
+fn draw_sides(mut v: ui.View<DeckMsg>) {
+    venule.columns(mut v, "photos", ui.Box { w: .Fill, h: .Fixed(100.0) }, 10u64, 100.0, |mut v, i| draw_item(mut v, i))
+    venule.swipe_row(mut v, "row", ui.Box { w: .Fill, h: .Fixed(50.0) }, 80.0, |mut v| draw_delete(mut v, 0u64), |mut v| draw_mail(mut v, 0u64))
+}
+
+/// How wide the box around a text is, at a size of text.
+fn wide_at(scale: f32, id: str) -> f32 {
+    let w = ui.Scene.open<DeckMsg>(256u64, 400.0, 600.0)
+    venule.note_text_scale(mut w.slab.v, scale)
+    draw_sides(mut w.slab.v)
+    let d = w.slab.v.decl
+    for i in 0u64..d.len() {
+        let at = d.text_at[i].to_u64()
+        if std.text.from_utf8_lossy(d.bytes.view_of()[at..at + d.text_len[i].to_u64()]) != id { continue }
+        let .Fixed { pt } = d.w[d.parent[i].to_u64()] else { return 0.0 }
+        return pt
+    }
+    0.0
+}
+
+test "what is beside each other gets wider with larger text, and stays as it was with smaller" {
+    assert wide_at(1.0, "Item 0") == 100.0 && wide_at(1.0, "Delete 0") == 80.0
+    assert wide_at(2.0, "Item 0") == 200.0 && wide_at(2.0, "Delete 0") == 160.0
+    assert wide_at(0.8, "Item 0") == 100.0 && wide_at(0.8, "Delete 0") == 80.0
+}

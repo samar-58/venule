@@ -766,3 +766,65 @@ test "complete reference app end-to-end flow: tabs, stack, sheet, scroll, and ho
     assert w.scroll_of(root_scroll) == saved
     assert !app.handle_back()
 }
+
+// ---- Two columns ----------------------------------------------------------------------------------
+
+pub enum MailMsg { Open { id: u64 }, Deeper, Back }
+
+pub struct Mail { stack: venule.Stack<u64> = venule.Stack.new<u64>(0u64) }
+
+fn mail_title(id: u64) -> str { if id == 0u64 { "Inbox" } else { "Letter $id" } }
+
+fn draw_mail(mut v: ui.View<MailMsg>, id: u64) {
+    if id > 0u64 { v.button_box("deeper", "deeper", .Fill, .Fixed(50.0), ui.StyleId.none(), .Deeper); return }
+    for i in 1u64..4u64 { v.button_box("open-$i", "open $i", .Fill, .Fixed(50.0), ui.StyleId.none(), .Open { id: i }) }
+}
+
+impl ui.App<MailMsg> for Mail {
+    fn draw(s: Mail, mut v: ui.View<MailMsg>) {
+        if venule.is_wide(mut v) {
+            venule.nav_beside(mut v, "mail", s.stack, .Back, .Light, { id => mail_title(id) }, { mut v, id => draw_mail(mut v, id) }) { mut v => v.label("nothing open") }
+        } else {
+            venule.nav_stack(mut v, "mail", s.stack, .Back, .Light, { id => mail_title(id) }) { mut v, id => draw_mail(mut v, id) }
+        }
+    }
+    fn on(mut s: Mail, msg: MailMsg, mut _cmds: ui.Cmds<MailMsg>) {
+        match msg {
+            .Open { id } => s.stack.select(id)
+            .Deeper => s.stack.push(9u64)
+            .Back => { let _ = s.stack.pop() }
+        }
+    }
+}
+
+impl venule.MobileApp<MailMsg> for Mail {
+    fn save(_s: Mail) -> Vec<u8> { [] }
+    fn requests(mut _s: Mail) -> Vec<venule.Request> { [] }
+    fn receive(s: Mail, event: venule.PhoneEvent) -> Option<MailMsg> { if event is .Back && s.stack.can_pop() { .Some(.Back) } else { .None } }
+}
+
+test "a wide screen shows a list beside what it opens on a wide screen, and one after the other on a phone" {
+    let tablet = venule.TestPhone.start<Mail, MailMsg>(Mail {}, 1000.0, 700.0)
+    assert tablet.shows("Inbox") && tablet.shows("nothing open")
+    assert tablet.tap("open 1")
+    assert tablet.shows("Letter 1") && tablet.shows("open 2") && !tablet.shows("Back")
+    assert tablet.tap("open 2") // In place of the first, not on top of it.
+    assert tablet.shows("Letter 2") && tablet.app.stack.depth() == 2u64
+    assert tablet.tap("deeper")
+    assert tablet.shows("Letter 9") && tablet.shows("Inbox")
+    assert tablet.tap("Back")
+    assert tablet.shows("Letter 2")
+
+    let phone = venule.TestPhone.start<Mail, MailMsg>(Mail {}, 390.0, 844.0)
+    assert phone.shows("Inbox") && !phone.shows("nothing open")
+    assert phone.tap("open 1")
+    assert phone.shows("Letter 1") && !phone.shows("open 2")
+    assert phone.event(.Back)
+    assert phone.shows("open 2")
+
+    // Another app beside it on a tablet leaves room for one.
+    ui.dispatch(mut tablet.scene, mut tablet.app, .Open { id: 3u64 })
+    tablet.scene.input(mut tablet.app, .Resize { width: 420.0, height: 700.0 })
+    tablet.settle()
+    assert tablet.shows("Letter 3") && !tablet.shows("Inbox")
+}

@@ -103,6 +103,14 @@ pub fn Stack.push<Route>(mut s: Stack<Route>, move route: Route) {
     s.entries.push(StackEntry { id, route: move route })
 }
 
+/// Shows `route` as the screen after the first one, in place of whatever was there. For what a list opens, which on
+/// a wide screen is beside it: see `nav_beside`.
+pub fn Stack.select<Route>(mut s: Stack<Route>, move route: Route) {
+    s.forget_popped()
+    s.entries.truncate(1u64)
+    s.push(move route)
+}
+
 /// Pops the top route and returns `true`. At the root screen (`depth == 1`), does nothing and
 /// returns `false` so hosts can let Android close the app.
 pub fn Stack.pop<Route>(mut s: Stack<Route>) -> bool {
@@ -447,6 +455,46 @@ pub fn nav_stack<Route, Msg: std.Clone>(
         nav_header(mut v, "header", title_of(stack.entries[i].route), move back, theme) { mut _v => }
         v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_body(mut v, stack.entries[i].route) }
     }
+}
+
+/// From how many points of width there is room for two columns: on tablets, on unfolded phones and on some that are
+/// held sideways, but not on a tablet that shows another app beside this one.
+pub const WIDE: f32 = 600.0
+
+/// Whether there is room for two columns now. The app is drawn again when that changes.
+pub fn is_wide<Msg>(mut v: ui.View<Msg>) -> bool { v.width() >= WIDE }
+
+/// Draws a stack with its first screen beside the others: a list on one side, and what was opened from it on the
+/// other. `draw_empty` draws the other side while nothing is open. It is for when there is room:
+///
+///     if venule.is_wide(mut v) { venule.nav_beside(mut v, "mail", s.stack, .Back, ...) }
+///     else { venule.nav_stack(mut v, "mail", s.stack, .Back, ...) }
+///
+/// Open things from the list with `stack.select(...)`, which is right in both.
+@inline
+pub fn nav_beside<Route, Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, stack: Stack<Route>, move on_back: Msg, theme: ui.tokens.Theme,
+    title_of: Route -> str, draw_body: (mut ui.View<Msg>, Route) -> (), draw_empty: (mut ui.View<Msg>) -> (),
+) {
+    let top = stack.depth() - 1u64
+    // A list needs about as much as on a phone, however wide the rest is.
+    let side = if v.width() * 0.4 < 360.0 { v.width() * 0.4 } else { 360.0 }
+    v.row(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(nav_theme(theme).bg) }) }) { mut v =>
+        for column in 0u64..2u64 {
+            let i = if column == 0u64 { 0u64 } else { top }
+            if column == 1u64 { ui.kit.divider_v(mut v, "rule", theme) }
+            v.col_at(if column == 0u64 { "side" } else { "open" }, stack.entries[i].id, ui.Box { w: if column == 0u64 { .Fixed(side) } else { .Fill }, h: .Fill }) { mut v =>
+                if column == 1u64 { note_screen(mut v) }
+                if column == 1u64 && top == 0u64 { draw_empty(mut v) } else {
+                    // Beside the first screen there is nothing to go back to from the second.
+                    let back: Option<Msg> = if i > 1u64 { .Some(on_back.clone()) } else { .None }
+                    nav_header(mut v, "header", title_of(stack.entries[i].route), move back, theme) { mut _v => }
+                    v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_body(mut v, stack.entries[i].route) }
+                }
+            }
+        }
+    }
+    let _ = move on_back
 }
 
 /// Draws a bottom tab bar with equal-width icon + label tabs and >= 44 pt touch targets. Screen readers say

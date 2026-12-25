@@ -225,6 +225,8 @@ compile_assets() {
     xcassets=$3
     min_os=$(plutil -extract MinimumOSVersion raw -o - "$app/Info.plist" 2>/dev/null || echo "17.0")
     set -- "$xcassets" --compile "$app" --platform "$sdk" --target-device iphone --minimum-deployment-target "$min_os" --output-partial-info-plist "$tmp/asset-info.plist"
+    # An app is for iPads too when its Info.plist says so, with 2 in UIDeviceFamily.
+    case "$(plutil -extract UIDeviceFamily json -o - "$app/Info.plist" 2>/dev/null)" in *2*) set -- "$@" --target-device ipad ;; esac
     if [ -d "$xcassets/AppIcon.appiconset" ]; then
         set -- "$@" --app-icon AppIcon
     fi
