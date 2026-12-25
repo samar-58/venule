@@ -283,6 +283,14 @@ test "a wrong setup is explained instead of opened" {
     }
 }
 
+test "provider options cannot replace the fields that protect the attempt" {
+    for name in ["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method", "nonce"] {
+        let d = Desk {}
+        let _ = d.flow.start(mut d.phone, venule.Provider { options: [venule.SignInOption { name: name.clone(), value: "attacker" }], ..provider() })
+        assert said(answer(mut d, true, random_values("ios"), "")).starts_with("failed: the provider option")
+    }
+}
+
 test "Google has a client id for each phone" {
     let google = venule.google("12-abc.apps.googleusercontent.com", "34-def.apps.googleusercontent.com")
     let page = PAGE.replace("https://id.example.com", "https://accounts.google.com")

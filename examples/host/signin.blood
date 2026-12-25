@@ -442,6 +442,9 @@ priv fn read_prepared(reply: Reply) -> Option<Prepared> {
 priv fn prepared(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEvent> {
     let .Some(made) = read_prepared(reply) else { return failed("no random numbers: ${reply.error()}") }
     let .Some(provider) = s.provider else { return .None }
+    for option in provider.options {
+        if reserved_option(option.name) { return failed("the provider option ${option.name} is reserved") }
+    }
     s.now_ms = now_from(reply, 4u64)
     let client_id = if made.android && !provider.android_client_id.is_empty() { provider.android_client_id.clone() } else { provider.client_id.clone() }
     let redirect = if made.android && !provider.android_redirect.is_empty() { provider.android_redirect.clone() } else { provider.redirect.clone() }
@@ -463,6 +466,14 @@ priv fn prepared(mut s: SignIn, mut p: Phone, reply: Reply) -> Option<SignInEven
     if !is_safe_url(provider.issuer) { return failed("the provider needs an https issuer, or both authorize_url and token_url") }
     s.wait(.Discovering, p.http_get(discovery_address(provider.issuer)))
     .None
+}
+
+/// These fields bind the authorization response to this app and attempt. A provider-specific option may not replace one.
+priv fn reserved_option(name: str) -> bool {
+    match name {
+        "response_type" | "client_id" | "redirect_uri" | "scope" | "state" | "code_challenge" | "code_challenge_method" | "nonce" => true
+        _ => false
+    }
 }
 
 /// What is wrong with a client id and redirect address, if anything.
