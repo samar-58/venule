@@ -1,0 +1,85 @@
+/// What the journal looks like.
+namespace journal
+
+/// Warm paper by day, and a quiet dark at night.
+fn look(dark: bool) -> venule.Look {
+    let ink = if dark { ui.Color.srgb(240u8, 232u8, 222u8, 1.0) } else { ui.Color.srgb(52u8, 42u8, 36u8, 1.0) }
+    venule.Look {
+        page: if dark { ui.Color.srgb(24u8, 20u8, 18u8, 1.0) } else { ui.Color.srgb(250u8, 245u8, 238u8, 1.0) }
+        surface: if dark { ui.Color.srgb(38u8, 32u8, 29u8, 1.0) } else { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }
+        ink, muted: ink.with_alpha(0.68)
+        accent: if dark { ui.Color.srgb(240u8, 150u8, 110u8, 1.0) } else { ui.Color.srgb(170u8, 72u8, 38u8, 1.0) }
+        on_accent: if dark { ui.Color.srgb(24u8, 20u8, 18u8, 1.0) } else { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }
+        ..venule.Look.standard(dark)
+    }
+}
+
+fn draw_all(s: State, mut v: venule.View<Msg>) {
+    v.screen_with(v.translate("journal"), { v => v.icon_button("gearshape", v.translate("settings"), .Settings); v.icon_button("square.and.pencil", v.translate("new"), .New) }) { v =>
+        if s.entries.is_empty() && s.search.is_empty() {
+            if s.ready { v.empty("book", v.translate("empty"), v.translate("empty_about")) }
+            v.bar { v => draw_problem(s, mut v) }
+            return
+        }
+        v.bar { v =>
+            v.field_for(.Search, v.translate("search"), s.search, Msg.Search)
+            draw_problem(s, mut v)
+        }
+        if s.entries.is_empty() { v.empty("magnifyingglass", v.translate("none"), "") }
+        v.list(s.entries.len(), 76.0) { v, i =>
+            let entry = s.entries[i]
+            let when = v.format_time(entry.written_ms, .DateFull)
+            v.item_with(if entry.text.is_empty() { v.translate("photo.only") } else { entry.text.clone() }, when, .Open(i)) { v =>
+                if !entry.photo.is_empty() { v.picture(.Stored(entry.photo.clone()), "", 52.0, 52.0) }
+            }
+        }
+    }
+}
+
+fn draw_entry(s: State, mut v: venule.View<Msg>, entry: Entry) {
+    v.screen_with("", { v => v.icon_button("square.and.arrow.up", v.translate("share"), .Share); v.icon_button("pencil", v.translate("edit"), .Edit) }) { v =>
+        v.page { v =>
+            v.heading(v.format_time(entry.written_ms, .DateFull))
+            if !entry.photo.is_empty() { v.zoomable(.Stored(entry.photo.clone()), v.translate("photo.only"), 0.0, 320.0) }
+            if !entry.text.is_empty() { v.text(entry.text) }
+            draw_place(mut v, entry.place)
+            v.danger_button(v.translate("delete"), .Delete)
+        }
+    }
+}
+
+fn draw_writing(s: State, mut v: venule.View<Msg>) {
+    v.screen_with(v.translate("writing"), { v => v.text_button(v.translate("done"), .Back) }) { v =>
+        v.page { v =>
+            v.note(v.format_time(s.draft.written_ms, .DateFull))
+            v.text_area(v.translate("what"), s.draft.text, Msg.Text)
+            if s.draft.photo.is_empty() { v.quiet_button(v.translate("photo.add"), .AddPhoto) } else {
+                v.picture(.Stored(s.draft.photo.clone()), v.translate("photo.only"), 0.0, 220.0)
+                v.quiet_button(v.translate("photo.drop"), .DropPhoto)
+            }
+            if s.draft.place.is_empty() { v.quiet_button(v.translate("place.add"), .AddPlace) }
+            draw_place(mut v, s.draft.place)
+            draw_problem(s, mut v)
+        }
+    }
+}
+
+fn draw_place(mut v: venule.View<Msg>, place: str) {
+    if !place.is_empty() { v.row { v => v.icon("mappin.and.ellipse"); v.note(place) } }
+}
+
+fn draw_problem(s: State, mut v: venule.View<Msg>) {
+    if !s.problem.is_empty() { v.problem(v.translate(s.problem)) }
+}
+
+fn draw_settings(s: State, mut v: venule.View<Msg>) {
+    v.note(v.translate("shade.title"))
+    v.choices([v.translate("shade.phone"), v.translate("shade.light"), v.translate("shade.dark")], s.shade, Msg.Shade)
+    v.note(v.translate("language"))
+    let languages = v.languages()
+    let mine = v.language()
+    v.choices(languages.map({ one => one.name.clone() }), languages.find_index({ one => one.tag == mine }) ?? 0, Msg.Speak)
+    v.switch(v.translate("reminder.switch"), s.reminds, .Remind)
+    if s.reminds { v.quiet_button(v.translate_with("reminder.at", [("time", v.format_time_of_day(venule.LocalTime { hour: s.hour, minute: s.minute }))]), .PickTime) }
+    draw_problem(s, mut v)
+}

@@ -1,0 +1,16 @@
+{
+  "journal": "Dagboek", "new": "Nieuw", "search": "Zoeken", "none": "Niets gevonden", "nothing_open": "Kies een dag om te lezen.",
+  "empty": "Nog niets geschreven", "empty_about": "Tik op het potlood hierboven en schrijf één ding van vandaag op.",
+  "writing": "Dagboek", "what": "Wat is er gebeurd?", "done": "Klaar", "edit": "Wijzig", "share": "Deel", "cancel": "Annuleer",
+  "delete": "Verwijder", "delete_sure": "Dit verwijderen?",
+  "photo": { "add": "Voeg een foto toe", "drop": "Verwijder de foto", "take": "Maak een foto", "choose": "Kies een foto", "only": "Foto" },
+  "place": { "add": "Voeg deze plek toe" },
+  "settings": "Instellingen", "language": "Taal",
+  "shade": { "title": "Kleuren", "phone": "Automatisch", "light": "Licht", "dark": "Donker" },
+  "reminder": { "switch": "Herinner me elke dag", "at": "Om {time}", "title": "Je dagboek", "text": "Wat is er vandaag gebeurd?" },
+  "problem": {
+    "entries": "Je dagboek kan nu niet worden gelezen.", "space": "De foto kan niet worden bewaard. Is de telefoon vol?",
+    "photo": "Die foto kan niet worden gebruikt.", "camera": "Sta de camera toe in Instellingen om foto's te maken.",
+    "place": "De plek is niet gevonden. Mag de app je locatie zien?", "reminder": "Sta meldingen toe in Instellingen om herinnerd te worden."
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "journal": "Journal", "new": "New entry", "search": "Search", "none": "Nothing found", "nothing_open": "Choose an entry to read it.",
+  "empty": "Nothing here yet", "empty_about": "Tap the pencil above and write down one thing from today.",
+  "writing": "Entry", "what": "What happened?", "done": "Done", "edit": "Edit", "share": "Share", "cancel": "Cancel",
+  "delete": "Delete", "delete_sure": "Delete this entry?",
+  "photo": { "add": "Add a photo", "drop": "Remove the photo", "take": "Take a photo", "choose": "Choose a photo", "only": "Photo" },
+  "place": { "add": "Add this place" },
+  "settings": "Settings", "language": "Language",
+  "shade": { "title": "Colors", "phone": "Automatic", "light": "Light", "dark": "Dark" },
+  "reminder": { "switch": "Remind me every day", "at": "At {time}", "title": "Your journal", "text": "What happened today?" },
+  "problem": {
+    "entries": "Your entries can't be read right now.", "space": "The photo can't be saved. Is the phone full?",
+    "photo": "That photo can't be used.", "camera": "Allow the camera in Settings to take photos.",
+    "place": "The place can't be found. Is location allowed in Settings?", "reminder": "Allow notifications in Settings to be reminded."
+  }
+}

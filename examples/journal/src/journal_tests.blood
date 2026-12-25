@@ -1,0 +1,96 @@
+/// Tests go by the keys of the texts, so new words don't break them.
+namespace journal
+
+fn open(state: State) -> venule.TestPhone<venule.Simple<State, Msg>, Msg> {
+    let phone = venule.try_app<State, Msg>(state.clone())
+    assert phone.speak("en", "{}")
+    let .Some(opening) = phone.last_request("database.open") else { assert false; return phone }
+    assert phone.reply(opening.id, true, ["1"], [])
+    phone
+}
+
+/// What the database answers to the last search.
+fn found(mut phone: venule.TestPhone<venule.Simple<State, Msg>, Msg>, entries: [Entry]) {
+    let body = std.bytes.Bytes.new()
+    body.push_u32_le(entries.len().to_u32())
+    body.push_u32_le(5)
+    for e in entries {
+        let row = venule.encode_db_values([
+            venule.DbValue.int(e.id), venule.DbValue.int(e.written_ms), venule.DbValue.text(e.text), venule.DbValue.text(e.photo), venule.DbValue.text(e.place)
+        ])
+        body.push_bytes(row.view_of()[4..])
+    }
+    let .Some(query) = phone.last_request("database.query") else { assert false; return }
+    assert phone.reply(query.id, true, ["id", "written_ms", "text", "photo", "place"], std.bytes.Bytes.into_vec(move body))
+}
+
+/// The values of the last statement that was run, as text.
+fn put(phone: venule.TestPhone<venule.Simple<State, Msg>, Msg>) -> str {
+    if phone.last_request("database.run") is .Some(request) { std.text.from_utf8_lossy(request.body.view_of()) } else { "" }
+}
+
+test "an entry is written, kept on the way back, read and deleted" {
+    let phone = open(State {})
+    found(mut phone, [])
+    assert phone.shows("empty") && phone.tap("new") && phone.tap("what")
+    phone.type_text("Rain all day")
+    assert phone.tap("place.add")
+    let .Some(place) = phone.last_request("location.current") else { assert false; return }
+    assert phone.reply(place.id, true, ["19.0761", "72.8777", "5", "0"], []) && phone.shows("19.08, 72.88")
+    assert phone.tap("done") && put(phone).contains("Rain all day") && put(phone).contains("19.08, 72.88")
+
+    found(mut phone, [Entry { id: 1, text: "Rain all day" }])
+    assert phone.tap("Rain all day") && phone.tap("delete")
+    let .Some(sure) = phone.last_request("dialogs.alert") else { assert false; return }
+    assert phone.reply(sure.id, true, ["0"], [])
+    found(mut phone, [])
+    assert phone.shows("empty")
+}
+
+test "a photo is stored, and is there though the phone ended the app behind the camera" {
+    let phone = open(State {})
+    assert phone.tap("new") && phone.tap("photo.add")
+    let .Some(from) = phone.last_request("dialogs.action_sheet") else { assert false; return }
+    assert phone.reply(from.id, true, ["0"], []) && phone.last_request("camera.take") is .Some(_)
+
+    phone.restart(State {})
+    assert phone.speak("en", "{}")
+    let .Some(late) = phone.last_request("answers.late") else { assert false; return }
+    assert phone.reply(late.id, true, ["camera.take", "9", "1", "4", "3"], [0xFFu8, 0xD8u8])
+    let .Some(kept) = phone.last_request("storage") else { assert false; return }
+    assert kept.args[0] == "set" && kept.body.len() == 2 && phone.reply(kept.id, true, [], [])
+    assert phone.app.state.draft.photo == kept.args[1] && phone.shows("photo.drop")
+}
+
+test "what was half written is still there after the app was closed, and nothing is kept of nothing" {
+    let phone = open(State {})
+    assert phone.tap("new") && phone.tap("done") && !put(phone).contains("photo") && !put(phone).contains("INSERT")
+    assert phone.tap("new") && phone.tap("what")
+    phone.type_text("Half a thou")
+    phone.restart(State {})
+    assert phone.app.state.draft.text == "Half a thou" && phone.app.state.screens.top() is .Write
+}
+
+test "a search asks the database, and says when there is nothing" {
+    let phone = open(State {})
+    found(mut phone, [Entry { id: 1, text: "Rain" }])
+    assert phone.tap("search")
+    phone.type_text("sun")
+    let .Some(query) = phone.last_request("database.query") else { assert false; return }
+    assert std.text.from_utf8_lossy(query.body.view_of()).contains("sun")
+    found(mut phone, [])
+    assert phone.shows("none") && !phone.shows("Rain")
+}
+
+test "settings change the colors and the language, and remind people every day" {
+    let phone = open(State {})
+    assert phone.tap("settings") && phone.tap("shade.light")
+    assert venule.MobileApp.paper(phone.app) is .Some(page) && page == look(false).page
+    assert phone.tap("reminder.switch")
+    let .Some(asked) = phone.last_request("permissions.request") else { assert false; return }
+    assert phone.reply(asked.id, true, ["granted"], [])
+    let .Some(daily) = phone.last_request("notifications.schedule_daily") else { assert false; return }
+    assert daily.args == ["daily", "reminder.title", "reminder.text", "21", "0"]
+    assert phone.tap("reminder.switch") && phone.last_request("notifications.cancel") is .Some(_)
+    assert phone.event(.Back) && !phone.shows("shade.light")
+}

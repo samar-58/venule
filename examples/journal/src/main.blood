@@ -1,0 +1,166 @@
+/// A journal: what happened, with a photo and the place. It is searched, speaks three languages, reminds people to
+/// write, and loses nothing, not even when the phone ends it in the middle of a word or behind the camera.
+///
+/// This file is what it remembers and does. screens.blood is what it looks like, and entries.blood its database.
+namespace journal
+
+@derive(std.Json)
+pub enum Screen { All, Read(Entry), Write }
+
+@derive(std.Json)
+pub struct State {
+    screens: venule.Stack<Screen> = venule.Stack.new(.All)
+    entries: Vec<Entry> = []
+    /// Whether `entries` are here. See `forget`.
+    ready: bool = false
+    search: str = ""
+    /// What is being written. It goes in the database when people leave the screen.
+    draft: Entry = Entry {}
+    /// The key of a text that says what went wrong, or "".
+    problem: str = ""
+    settings: bool = false
+    /// 0 is like the phone, 1 light and 2 dark.
+    shade: u64 = 0
+    reminds: bool = false
+    hour: u8 = 21
+    minute: u8 = 0
+    db: venule.Db = venule.Db { id: 0 }
+}
+
+pub enum Msg {
+    Opened, Found, Search(str), Open(u64), Back
+    New, Edit, Text(str), AddPhoto, PhotoFrom, Photo, Kept(str), Late, DropPhoto, AddPlace, Placed
+    Share, Delete, Sure
+    Settings, Close, Shade(u64), Speak(u64), Remind, MayRemind, PickTime, Time
+}
+
+impl venule.App<Msg> for State {
+    fn main_language(_s: State) -> str { "en" }
+
+    fn look(s: State, dark: bool) -> venule.Look { look(if s.shade == 0 { dark } else { s.shade == 2 }) }
+
+    /// They come from the database again.
+    fn forget(mut s: State) { s.entries = []; s.ready = false }
+
+    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) {
+        let _ = phone.ask(phone.raw.db_open("journal"), .Opened)
+        // A photo that was taken while the phone had ended the app.
+        let _ = phone.ask(phone.raw.late_answer(), .Late)
+        let _ = phone.ask(phone.raw.watch_notification_taps(), .New)
+    }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Opened => match venule.db_open_reply(phone.reply) {
+                .Ok(db) => { s.db = db; let _ = phone.raw.db_run(db, MAKE, []); s.find(mut phone) }
+                .Err(_) => s.problem = "problem.entries"
+            }
+            .Found => match found_entries(phone.reply) {
+                .Ok(entries) => { s.entries = entries; s.ready = true }
+                .Err(_) => s.problem = "problem.entries"
+            }
+            .Search(text) => { s.search = text; s.find(mut phone) }
+            .Open(i) => s.screens.select(.Read(s.entries[i].clone()))
+            .Back => s.leave(mut phone)
+
+            .New => {
+                if s.screens.top() is .Write { return }
+                s.draft = Entry { written_ms: phone.now_ms }
+                s.screens.push(.Write)
+            }
+            .Edit => if s.screens.top() is .Read(entry) { s.draft = entry.clone(); s.screens.push(.Write) }
+            .Text(text) => s.draft.text = text
+            .AddPhoto => {
+                let from = [button(phone, "photo.take"), button(phone, "photo.choose"), venule.DialogButton { style: .Cancel, ..button(phone, "cancel") }]
+                phone.action_sheet("", from, .PhotoFrom)
+            }
+            .PhotoFrom => match venule.dialog_reply(phone.reply) {
+                .Ok(0) => phone.take_photo(1600, .Photo)
+                .Ok(1) => phone.pick_photo(1600, .Photo)
+                _ => ()
+            }
+            .Photo => s.keep_photo(phone.reply.clone(), mut phone)
+            .Late => if venule.late_answer_reply(phone.reply) is .Ok(.Some(late)) && late.service.starts_with("camera.") { s.keep_photo(late.reply, mut phone) }
+            .Kept(photo) => if phone.reply.ok { s.draft.photo = photo } else { s.problem = "problem.space" }
+            .DropPhoto => s.draft.photo = ""
+            .AddPlace => phone.current_location(15_000, .Placed)
+            .Placed => match venule.location_reply(phone.reply) {
+                .Ok(at) => s.draft.place = "${rough(at.latitude)}, ${rough(at.longitude)}"
+                .Err(_) => s.problem = "problem.place"
+            }
+
+            .Share => if s.screens.top() is .Read(entry) { phone.share(entry.text, "") }
+            .Delete => {
+                let sure = [venule.DialogButton { style: .Destructive, ..button(phone, "delete") }, venule.DialogButton { style: .Cancel, ..button(phone, "cancel") }]
+                phone.alert(phone.languages.translate("delete_sure"), "", sure, .Sure)
+            }
+            .Sure => if venule.dialog_reply(phone.reply) is .Ok(0) && s.screens.top() is .Read(entry) {
+                let _ = phone.raw.db_run(s.db, "DELETE FROM entries WHERE id = ?", [venule.DbValue.int(entry.id)])
+                if !entry.photo.is_empty() { let _ = phone.raw.store_delete(entry.photo) }
+                let _ = s.screens.pop()
+                s.find(mut phone)
+            }
+
+            .Settings => s.settings = true
+            .Close => s.settings = false
+            .Shade(which) => s.shade = which
+            .Speak(i) => { let tag = phone.languages.available[i].tag.clone(); phone.languages.choose(mut phone.raw, tag) }
+            .Remind => {
+                s.reminds = !s.reminds
+                if s.reminds { phone.permission_request(.Notifications, .MayRemind) } else { let _ = phone.raw.cancel_notification("daily") }
+            }
+            .MayRemind => if venule.permission_reply(phone.reply) is .Ok(.Granted) { s.remind(mut phone) } else { s.reminds = false; s.problem = "problem.reminder" }
+            .PickTime => phone.pick_date(.Time, .Some(venule.DateTime { year: 2000, month: 1, day: 1, hour: s.hour, minute: s.minute }), .Time)
+            .Time => if venule.date_reply(phone.reply) is .Ok(at) { s.hour = at.hour; s.minute = at.minute; s.remind(mut phone) }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screens_beside(s.screens, .Back, v.translate("nothing_open")) { v, screen =>
+            match screen {
+                .All => draw_all(s, mut v)
+                .Read(entry) => draw_entry(s, mut v, entry)
+                .Write => draw_writing(s, mut v)
+            }
+        }
+        v.sheet(s.settings, v.translate("settings"), .Close) { v => draw_settings(s, mut v) }
+    }
+}
+
+fn button(phone: venule.Cmds<Msg>, text: str) -> venule.DialogButton { venule.DialogButton { label: phone.languages.translate(text) } }
+
+/// Two decimals is about a kilometre: close enough to remember by, and no closer than it needs.
+fn rough(degrees: f64) -> f64 { (degrees * 100.0).round() / 100.0 }
+
+fn State.find(s: State, mut phone: venule.Cmds<Msg>) {
+    let _ = phone.ask(phone.raw.db_query(s.db, FIND, [venule.DbValue.text(s.search)]), .Found)
+}
+
+/// Goes back a screen. What was written is kept, unless there is nothing in it.
+fn State.leave(mut s: State, mut phone: venule.Cmds<Msg>) {
+    s.problem = ""
+    let writing = s.screens.top() is .Write
+    let _ = s.screens.pop()
+    if !writing || s.draft.is_blank() { return }
+    let _ = put_entry(mut phone.raw, s.db, s.draft)
+    if s.screens.top() is .Read(_) { s.screens.replace(.Read(s.draft.clone())) }
+    s.find(mut phone)
+}
+
+fn State.keep_photo(mut s: State, reply: venule.Reply, mut phone: venule.Cmds<Msg>) {
+    s.problem = ""
+    match venule.photo_reply(reply) {
+        .Ok(photo) => {
+            let name = "photo/${phone.now_ms}"
+            let _ = phone.ask(phone.raw.store_set(name, photo.jpeg.clone()), .Kept(name))
+        }
+        .Err(.Cancelled) => ()
+        .Err(.PermissionDenied { .. }) => s.problem = "problem.camera"
+        .Err(_) => s.problem = "problem.photo"
+    }
+}
+
+fn State.remind(s: State, mut phone: venule.Cmds<Msg>) {
+    if !s.reminds { return }
+    let _ = phone.raw.schedule_daily_notification("daily", phone.languages.translate("reminder.title"), phone.languages.translate("reminder.text"), s.hour, s.minute)
+}

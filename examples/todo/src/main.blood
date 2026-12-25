@@ -1,0 +1,92 @@
+/// A list of things to do. It is typed, ticked off and thrown away, and is still there tomorrow.
+namespace todo
+
+@derive(std.Json)
+pub struct Todo { title: str, done: bool = false }
+
+@derive(std.Json)
+pub struct State {
+    todos: Vec<Todo> = []
+    draft: str = ""
+    /// One of `SHOWN`.
+    showing: u64 = 0
+}
+
+const SHOWN: [str; 3] = ["All", "To do", "Done"]
+
+pub enum Msg { Draft(str), Add, Tick(u64), Delete(u64), Show(u64), ClearDone }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Draft(text) => s.draft = text
+            .Add => {
+                let title = s.draft.trim()
+                if !title.is_empty() { s.todos.push(Todo { title }) }
+                s.draft = ""
+            }
+            .Tick(i) => { s.todos[i].done = !s.todos[i].done; phone.haptic(.Selection) }
+            .Delete(i) => { let _ = try s.todos.remove(i) }
+            .Show(which) => s.showing = which
+            .ClearDone => s.todos.retain { todo => !todo.done }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        let left = s.todos.len() - s.done()
+        v.screen_with("To do", { v => if s.done() > 0 { v.text_button("Clear done", .ClearDone) } }) { v =>
+            v.bar { v =>
+                v.row { v =>
+                    v.field("What needs doing?", s.draft, Msg.Draft)
+                    v.on_return(.Add)
+                    v.icon_button("plus.circle.fill", "Add", .Add)
+                }
+                v.choices(SHOWN, s.showing, Msg.Show)
+            }
+            if s.todos.is_empty() { v.empty("checkmark.circle", "Nothing to do", "Type something above, or enjoy your day."); return }
+            v.page { v =>
+                v.card { v => draw_todos(s, mut v) }
+                v.note(if left == 1 { "1 thing left" } else { "$left things left" })
+            }
+        }
+    }
+}
+
+fn State.done(s: State) -> u64 {
+    let count: u64 = 0
+    for todo in s.todos { if todo.done { count += 1 } }
+    count
+}
+
+fn draw_todos(s: State, mut v: venule.View<Msg>) {
+    let none = true
+    for i in 0u64..s.todos.len() {
+        let todo = s.todos[i]
+        if s.showing != 0 && todo.done != (s.showing == 2) { continue }
+        none = false
+        v.row { v =>
+            v.check(todo.title, todo.done, .Tick(i))
+            v.icon_button("xmark", "Delete ${todo.title}", .Delete(i))
+        }
+    }
+    if none { v.note(if s.showing == 1 { "All done." } else { "Nothing done yet." }) }
+}
+
+test "what was typed is ticked off, shown and thrown away, and kept" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.shows("Nothing to do")
+    assert phone.tap("What needs doing?")
+    phone.type_text(" Water the plants ")
+    phone.press(.Enter)
+    phone.type_text("Call Ada")
+    assert phone.tap("Add") && phone.shows("2 things left")
+    assert phone.tap("Water the plants") && phone.shows("1 thing left")
+
+    assert phone.tap("To do") && !phone.shows("Water the plants") && phone.shows("Call Ada")
+    assert phone.tap("Done") && phone.shows("Water the plants") && !phone.shows("Call Ada")
+    phone.restart(State {})
+    assert phone.shows("Water the plants") && phone.tap("Clear done")
+    assert phone.shows("Nothing done yet.")
+    assert phone.tap("All") && phone.tap("Delete Call Ada")
+    assert phone.shows("Nothing to do")
+}

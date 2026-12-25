@@ -1,0 +1,37 @@
+/// The entries in their database. Photos are kept beside it, by the names in the rows, so that lists stay quick.
+namespace journal
+
+@derive(std.Json)
+pub struct Entry {
+    /// 0 until it is in the database.
+    id: i64 = 0
+    written_ms: i64 = 0
+    text: str = ""
+    photo: str = ""
+    place: str = ""
+}
+
+fn Entry.is_blank(e: Entry) -> bool { e.text.trim().is_empty() && e.photo.is_empty() }
+
+const MAKE: str = "CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY, written_ms INTEGER, text TEXT, photo TEXT, place TEXT)"
+const PUT: str = "INSERT OR REPLACE INTO entries (id, written_ms, text, photo, place) VALUES (?, ?, ?, ?, ?)"
+const FIND: str = "SELECT * FROM entries WHERE instr(lower(text), lower(?)) > 0 ORDER BY written_ms DESC"
+
+fn put_entry(mut phone: venule.Phone, db: venule.Db, e: Entry) -> u32 {
+    let id = if e.id == 0 { venule.DbValue.null() } else { venule.DbValue.int(e.id) }
+    phone.db_run(db, PUT, [id, venule.DbValue.int(e.written_ms), venule.DbValue.text(e.text.trim()), venule.DbValue.text(e.photo), venule.DbValue.text(e.place)])
+}
+
+fn found_entries(reply: venule.Reply) -> Result<Vec<Entry>, str> {
+    let table = match venule.db_query_reply(reply) { .Ok(table) => table, .Err(why) => return .Err(why) }
+    let entries: Vec<Entry> = []
+    for i in 0u64..table.len() {
+        if table.row(i) is .Some(row) {
+            entries.push(Entry {
+                id: row.int("id") ?? 0, written_ms: row.int("written_ms") ?? 0
+                text: row.text("text") ?? "", photo: row.text("photo") ?? "", place: row.text("place") ?? ""
+            })
+        }
+    }
+    .Ok(entries)
+}

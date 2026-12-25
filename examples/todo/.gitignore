@@ -1,0 +1,11 @@
+.DS_Store
+.env
+.env.*
+build/
+.blood/
+.idea/
+.vscode/
+node_modules/
+*.keystore
+*.jks
+*.mobileprovision

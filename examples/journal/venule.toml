@@ -1,0 +1,12 @@
+[app]
+name = "journal"
+
+[venule]
+version = "0.0.1"
+
+[targets.ios.permissions]
+camera = "Take photos for your journal."
+location = "Note where you wrote something."
+
+[targets.android]
+permissions = ["camera", "location", "notifications"]
