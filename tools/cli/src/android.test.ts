@@ -253,4 +253,19 @@ describe("Android host integration", () => {
     expect(phoneC).toContain("pthread_cond_wait");
     expect(phoneC).toContain("phone_reply_by_id(");
   });
+
+  test("draws every icon that the samples and the framework use", async () => {
+    // iPhones have thousands. An icon that Android doesn't know leaves an empty place.
+    const known = new Set([...(await Bun.file(join(root, "hosts/android/symbols.c")).text()).matchAll(/^    \{ "([^"]+)", "/gm)].map((found) => found[1]));
+    const missing: string[] = [];
+    for (const path of new Bun.Glob("examples/**/*.blood").scanSync(root)) {
+      if (path.endsWith("_tests.blood")) continue;
+      const code = (await Bun.file(join(root, path)).text()).replaceAll(/^\s*\/\/.*$/gm, "");
+      for (const [, name] of code.matchAll(/(?:v\.(?:icon|icon_button|empty)\(|icon: )(?:if [^{]*\{ )?"([a-z0-9.]+)"/g)) {
+        if (name !== undefined && !known.has(name)) missing.push(`${path}: ${name}`);
+      }
+    }
+    expect(known.size).toBeGreaterThan(70);
+    expect(missing).toEqual([]);
+  });
 });
