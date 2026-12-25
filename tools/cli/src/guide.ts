@@ -124,7 +124,7 @@ Nothing else holds state, and nothing blocks.
 - Ask the phone for something with a \`Phone\` method. It returns an id; track many in-flight requests with \`Pending<Tag>\` (\`s.pending.track(id, .Tag)\` and \`s.pending.take(reply)\`), or match a single one against \`Reply.id\`.
 - \`watch_\` requests reply many times. Stop one with \`s.phone.cancel(id)\`.
 - Ask for a permission before using the camera, microphone, location or notifications.
-- Use \`rows\` for a list that can grow long. Draw each row with a function of its own.
+- Use \`rows\` for a list that can grow long, and \`feed\` when its rows differ in height, as in a chat. Draw each row with a function of its own.
 - Colors and sizes go in \`v.style(ui.Style { .. })\`. Take colors from \`ui.Theme.light()\` or \`.dark()\`.
 - A button's text is its name for screen readers and tests. Use \`tappable\` to name a picture or a card.
 `;

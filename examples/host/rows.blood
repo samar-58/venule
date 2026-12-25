@@ -4,6 +4,8 @@
 ///     venule.rows(mut v, "songs", ui.Box { w: .Fill, h: .Fill }, s.songs.len(), 64.0, |mut v, i| {
 ///         draw_song(mut v, s.songs[i])
 ///     })
+///
+/// All rows are as tall as each other. For rows as tall as what is in them there is `feed`: see feed.blood.
 namespace venule
 
 /// How far past each edge of the screen rows are drawn, in points. More means drawing them less often.

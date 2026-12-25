@@ -557,7 +557,7 @@ pub fn View.spring<Msg>(mut v: View<Msg>, name: str, target: f32) -> f32 {
 
 // ---- Lists ------------------------------------------------------------------------------------------------
 
-/// A list of any length. `row` draws the row with a number, and only those near the screen are drawn.
+///     v.feed_of(venule.Feed { count: s.messages.len(), newest_last: true, gap: 8.0 }, { i => s.messages[i].id }) { v, i => v.text(s.messages[i].text) }
 pub fn View.list<Msg>(mut v: View<Msg>, count: u64, height: f32, row: (mut View<Msg>, u64) -> ()) {
     // Like `rows`, which can't be given a closure that draws on `v`.
     let own = hold(mut v.ui, v.place())

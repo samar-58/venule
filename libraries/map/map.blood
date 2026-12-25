@@ -1,6 +1,6 @@
 /// Maps: Apple's on iPhone, and MapLibre's on Android, which needs neither a key nor Google's services.
 ///
-///     map.view(mut v, 1, map.Map { camera: s.camera, markers: s.shops(), dark: v.dark }) { event => .Map(event) }
+///     map.view(mut v, 1, map.Map { camera: s.camera, markers: s.shops(), dark: v.dark }, Msg.Map)
 ///
 ///     .Map(event) => match event {
 ///         .Moved { camera, .. } => s.camera = camera      // So the map is there again next time.
@@ -114,7 +114,7 @@ pub enum Event {
 }
 
 /// Draws a map as wide as there is room.
-pub fn view<Msg: std.Storable>(mut v: venule.View<Msg>, slot: u32, m: Map, heard: move Event -> Msg) {
+pub fn view<Msg: std.Storable>(mut v: venule.View<Msg>, slot: u32, m: Map, heard: (move Event) -> Msg) {
     let open_key = "map ${slot}"
     v.ask(open_key, { mut phone => open(mut phone, slot, m) }) { reply => heard(event(reply)) }
     // Each is another request when what it says has changed.

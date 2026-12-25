@@ -26,9 +26,9 @@ impl venule.App<TownMsg> for Town {
         v.button("Home", .Home)
         v.text("Chosen: ${s.chosen}")
         if s.away { return }
-        let markers = [Marker { id: "a", at: Place { latitude: 52.5, longitude: 13.4 }, title: "Café \"Süd\"" }]
+        let markers: Vec<Marker> = [Marker { id: "a", at: Place { latitude: 52.5, longitude: 13.4 }, title: "Café \"Süd\"" }]
         if s.more { markers.push(Marker { id: "b", at: Place { latitude: 52.6, longitude: 13.5 }, color: BLUE }) }
-        view(mut v, 7, Map { camera: s.camera, markers: move markers, buttons: [Button { id: "me", label: "Me" }] }) { event => .Map(event) }
+        view(mut v, 7, Map { camera: s.camera, markers: move markers, buttons: [Button { id: "me", label: "Me" }] }, TownMsg.Map)
     }
 }
 
@@ -41,12 +41,11 @@ fn names(phone: venule.TestPhone<venule.Simple<Town, TownMsg>, TownMsg>, from: u
 test "a map is opened once, and told only what has changed" {
     let phone = venule.try_app<Town, TownMsg>(Town {})
     assert names(phone, 0) == ["map.open", "map.set", "map.show", "map.move"]
-    assert phone.requests[0].args == ["7", "52.5", "13.4", "12"]
+    assert phone.requests[0].args == ["7", "52.5", "13.4", "12.0"]
     let shown = std.text.from_utf8_lossy(phone.requests[2].body.view_of())
     assert shown == "{\"markers\":[{\"id\":\"a\",\"at\":{\"latitude\":52.5,\"longitude\":13.4},\"title\":\"Café \\\"Süd\\\"\",\"color\":15022389}],\"lines\":[],\"areas\":[]}"
     let looks = std.text.from_utf8_lossy(phone.requests[1].body.view_of())
     assert looks.contains("\"buttons\":[{\"id\":\"me\",\"label\":\"Me\",\"corner\":")
-    dbg(looks.clone())
     let open = phone.requests[0].id
 
     assert phone.tap("More")
@@ -64,11 +63,9 @@ test "a map that was moved by a finger isn't moved back, and moves when the app 
     let _ = phone.event(.Reply { reply: venule.Reply { id: open, ok: true, more: true, values: ["moved", "52.6", "13.5", "11", "52", "13", "53", "14", "true"], body: [] } })
     assert phone.app.state.camera == Camera { at: Place { latitude: 52.6, longitude: 13.5 }, zoom: 11.0 }
     assert phone.tap("Home")
-    let last = phone.requests.len() - 1
     let moves: Vec<Vec<str>> = []
     for one in phone.requests { if one.service == "map.move" { moves.push(one.args.clone()) } }
-    assert last > 0
-    assert moves[moves.len() - 1] == ["7", "-33.9", "18.4", "10"]
+    assert moves[moves.len() - 1] == ["7", "-33.9", "18.4", "10.0"]
 }
 
 test "a map that is no longer drawn is closed" {
