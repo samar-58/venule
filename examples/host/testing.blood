@@ -224,8 +224,12 @@ pub fn TestPhone.assist<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.St
     true
 }
 
-/// Whether an element labelled exactly `label` is visible.
-pub fn TestPhone.shows<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> bool { t.find(label) is .Some(_) }
+/// Whether an element labelled exactly `label` is visible, or one whose second line is that, as in `item`.
+pub fn TestPhone.shows<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> bool {
+    if t.find(label) is .Some(_) { return true }
+    for e in move elements(t.scene) { if e.seen && !e.value.is_empty() && e.value == label { return true } }
+    false
+}
 
 /// Taps the center of the element labelled `label`. False if it isn't visible.
 pub fn TestPhone.tap<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, label: str) -> bool {

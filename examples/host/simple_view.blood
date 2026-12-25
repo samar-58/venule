@@ -629,6 +629,7 @@ pub fn View.item_with<Msg>(mut v: View<Msg>, title: str, about: str, move msg: M
     let i = v.next_box()
     let g = v.ui.open_stack_ix(i, ui.Box { w: .Fill, h: .Fill })
     v.press_area(title, ui.Style { bg: .Some(look.page), pressed_bg: .Some(look.ink.with_alpha(0.1)) }, move msg)
+    if !about.is_empty() { spoken(mut v.ui, Spoken { value: about.clone() }) }
     let action = v.last
     let line = v.ui.open_row("line", ui.Box { w: .Fill, h: .Fill, gap: look.gap, align: .Center, pad: ui.Insets.xy(look.edge, 0.0) })
     v.ui.decorative()

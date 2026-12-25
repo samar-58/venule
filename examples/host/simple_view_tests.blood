@@ -243,3 +243,19 @@ test "a look reaches the edges of the screen" {
     let phone = open("form")
     assert venule.MobileApp.paper(phone.app) is .Some(paper) && paper == PAPER
 }
+
+@derive(std.Json)
+pub struct Trip { opened: bool = false }
+pub enum TripMsg { Open }
+
+impl venule.App<TripMsg> for Trip {
+    fn on(mut s: Trip, move _msg: TripMsg, mut _phone: venule.Cmds<TripMsg>) { s.opened = true }
+    fn draw(_s: Trip, mut v: venule.View<TripMsg>) { v.list(1, 64.0) { v, _i => v.item("Goa", "14 March", .Open) } }
+}
+
+test "both lines of a list's row are found and read out" {
+    let phone = venule.try_app<Trip, TripMsg>(Trip {})
+    assert phone.shows("Goa") && phone.shows("14 March") && !phone.shows("15 March")
+    assert phone.says("Goa").contains("14 March")
+    assert phone.tap("Goa") && phone.app.state.opened
+}

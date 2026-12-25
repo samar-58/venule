@@ -423,6 +423,11 @@ static void queue_edit(AppEvent event) {
 
 static void typing_area(int32_t left, int32_t top, int32_t right, int32_t bottom) {
     g_typing_area = (Edges){ left, top, right, bottom };
+    if (right > left) return;
+    // Nothing is typed in any more. The pinned host would only close the keyboard with its next event, which may be long
+    // in coming: until then people would type into a field that can't be seen.
+    g_hide_pending = true;
+    hide_if_released();
 }
 static void typed(uint8_t *text, size_t length, int32_t caret_top, int32_t caret_bottom, int32_t height) {
     queue_edit((AppEvent){ .kind = EV_EDIT, .mods = (uint32_t)fixed16(height), .a = fixed16(caret_top), .b = fixed16(caret_bottom),

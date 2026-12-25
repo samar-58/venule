@@ -107,7 +107,7 @@ describe("venule CLI", () => {
       checks: Array<{ name: string; ok: boolean; detail?: string }>;
     };
     expect(payload.ok).toBe(true);
-    expect(payload.version).toBe("0.0.1");
+    expect(payload.version).toBe("0.0.2");
     expect(payload.checks.every((check) => check.ok)).toBe(true);
     expect(payload.checks.find((check) => check.name === "bench_harness")?.detail).toContain("synthetic");
   });
