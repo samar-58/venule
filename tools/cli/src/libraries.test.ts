@@ -167,9 +167,9 @@ describe("venule add", () => {
 
   const ours = join(import.meta.dir, "../../../libraries");
 
-  test.each(["push", "purchases"])("knows Venule's own %s by its name", async (name) => {
+  test.each(["push", "purchases", "map"])("knows Venule's own %s by its name", async (name) => {
     const { library, path, files } = await addLibrary(root, name, ours);
-    expect({ library, path }).toEqual({ library: name, path: `examples/libraries/${name}` });
+    expect({ library, path }).toEqual({ library: name, path: `libraries/${name}` });
     expect(files).toContain(`${name}.blood`);
     expect(files.filter((file) => /_tests\.blood$|\.test\.ts$/.test(file))).toEqual([]);
     expect((await readLock(root)).added?.[name]?.from).toBe(name);
