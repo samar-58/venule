@@ -110,3 +110,14 @@ test "an unfinished title survives the app being closed" {
     assert phone.tap("New")
     assert std.text.from_utf8_lossy(venule.MobileApp.save(phone.app)[..]) == "Half a thou"
 }
+
+test "a photo taken while Android ended the app is still added to the entry" {
+    let phone = open("Half a thou", "")
+    phone.reply(last(phone, "answers.late").id, true, ["camera.take", "9", "1", "4", "3"], [0xFFu8, 0xD8u8, 1u8])
+    assert phone.shows("New entry")
+    phone.reply(last(phone, "image.load").id, true, ["7", "4", "3"], [])
+    assert phone.app.draft_preview is .Some(_)
+    assert phone.tap("Save")
+    assert phone.shows("Half a thou")
+    assert stored(phone, "photo/1") is .Some(_)
+}

@@ -36,6 +36,8 @@ pub enum Wait {
     /// Permission to use the camera, then a photo being taken or chosen for the new entry.
     MayTakePhoto
     NewPhoto
+    /// A photo that was taken when Android had ended the app behind the camera.
+    LateAnswer
     /// The same photo, decoded for its preview.
     Preview
     /// Permission to use the location, then the location itself.
@@ -104,6 +106,7 @@ pub fn App.open(saved: [u8]) -> App {
     let s = App {}
     if saved.len() > 0u64 { s.draft.value = std.text.from_utf8_lossy(saved) }
     s.pending.track(s.phone.store_get("entries"), .Entries)
+    s.pending.track(s.phone.late_answer(), .LateAnswer)
     s
 }
 
@@ -166,6 +169,20 @@ fn App.delete(mut s: App, id: u64) {
     let _ = s.stack.pop()
 }
 
+fn App.add_photo(mut s: App, reply: venule.Reply) {
+    match venule.photo_reply(reply) {
+        .Ok(photo) => {
+            s.notice = ""
+            s.draft_photo = photo.jpeg.clone()
+            s.pending.track(s.phone.load_image(photo.jpeg.clone(), 1200u32), .Preview)
+        }
+        .Err(.Cancelled) => ()
+        .Err(.PermissionDenied { .. }) => { s.notice = "Allow the camera in Settings to add photos." }
+        .Err(.Unavailable { .. }) => { s.notice = "This phone has no camera." }
+        .Err(.Failed { reason }) => { s.notice = "No photo: ${reason}" }
+    }
+}
+
 fn App.receive_reply(mut s: App, reply: venule.Reply) {
     let .Some(wait) = s.pending.take(reply) else { return }
     match wait {
@@ -184,17 +201,12 @@ fn App.receive_reply(mut s: App, reply: venule.Reply) {
                 if entry.has_photo { s.pending.track(s.phone.load_stored_image(photo_key(entry.id), 1200u32), .EntryPhoto { id: entry.id }) }
             }
         }
-        .NewPhoto => {
-            match venule.photo_reply(reply) {
-                .Ok(photo) => {
-                    s.notice = ""
-                    s.draft_photo = photo.jpeg.clone()
-                    s.pending.track(s.phone.load_image(photo.jpeg.clone(), 1200u32), .Preview)
-                }
-                .Err(.Cancelled) => ()
-                .Err(.PermissionDenied { .. }) => { s.notice = "Allow the camera in Settings to add photos." }
-                .Err(.Unavailable { .. }) => { s.notice = "This phone has no camera." }
-                .Err(.Failed { reason }) => { s.notice = "No photo: ${reason}" }
+        .NewPhoto => s.add_photo(reply)
+        .LateAnswer => {
+            // The title was saved, and the photo it goes with comes now.
+            if venule.late_answer_reply(reply) is .Ok(.Some(late)) && (late.service == "camera.take" || late.service == "camera.pick") {
+                s.composer.open(true)
+                s.add_photo(late.reply)
             }
         }
         .Preview => {
