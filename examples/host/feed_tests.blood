@@ -431,7 +431,13 @@ test "a feed can be pulled down to refresh it, also after coming back from far b
 // ---- On a phone ----------------------------------------------------------------------------------------------
 
 @derive(std.Json)
-pub struct Chat { texts: Vec<str> = [], go: venule.Go = venule.Go {}, end: bool = false, refreshed: u64 = 0 }
+pub struct Chat {
+    texts: Vec<str> = []
+    go: venule.Go = venule.Go {}
+    end: bool = false
+    refreshed: u64 = 0
+    languages: venule.Languages = venule.Languages.new()
+}
 pub enum Said { Send, Top, Refresh }
 
 impl venule.App<Said> for Chat {
@@ -442,6 +448,7 @@ impl venule.App<Said> for Chat {
             .Refresh => s.refreshed += 1
         }
     }
+    fn language(s: Chat) -> Option<view venule.Languages> { if s.languages.right_to_left { .Some(s.languages) } else { .None } }
     fn draw(s: Chat, mut v: venule.View<Said>) {
         v.button("Send", .Send)
         v.button("Top", .Top)
@@ -498,4 +505,58 @@ test "a feed draws without a host, as in a test of the app's own" {
     let texts = 0u64
     for kind in w.slab.v.decl.kind { if kind is .Text { texts += 1u64 } }
     assert texts == 3u64
+}
+
+layer Quiet: venule.Requests { fn start(_handle: u64, _request: venule.Request) {} }
+
+/// Where message `i` is after the last frame the host made: its top and its bottom, or -1 when it isn't drawn.
+fn on_phone(handle: u64, i: u64) -> (f32, f32) {
+    std.hot.try_with_box_mut<venule.Running<venule.Simple<Chat, Said>, Said>, (f32, f32)>(handle) { r =>
+        let d = r.surface.window.slab.v.decl
+        for n in 0u64..d.len() {
+            let from = d.text_at[n].to_u64()
+            if d.text_len[n] == 0u32 || std.text.from_utf8_lossy(d.bytes.view_of()[from..from + d.text_len[n].to_u64()]) != "Message ${i}" { continue }
+            let at = r.surface.window.slab.shown.presented[n]
+            return (at.y, at.y + at.h)
+        }
+        (-1.0, -1.0)
+    } ?? (-1.0, -1.0)
+}
+
+test "the host's very first frame shows the newest message, turned around or not, and out of sight changes nothing" {
+    provide { ui.WindowHost, Quiet } {
+        let none: Vec<u8> = []
+        for turned in [false, true] {
+            let chat = Chat { texts: texts(3_000u64), end: true }
+            chat.languages.right_to_left = turned
+            let handle = venule.open_app<venule.Simple<Chat, Said>, Said>(venule.Simple.open<Chat, Said>("", move chat))
+            let send = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 400 * 16, b: 800 * 16, t_ns: 1u64 }
+            let _ = venule.step_app<venule.Simple<Chat, Said>, Said>(handle, send, true, none.view_of())
+            assert near(on_phone(handle, 2_999u64).1, 792.0) // 800 without the gap under it.
+            assert on_phone(handle, 0u64).0 == -1.0
+
+            let t_ns: u64 = 100_000_000u64
+            for i in 0u64..12u64 {
+                t_ns += 16_000_000u64
+                let mods = if i == 0u64 { venule.TOUCH_DOWN } else if i == 11u64 { venule.TOUCH_UP } else { venule.TOUCH_MOVE }
+                let y = 300 + std.num.min<u64>(i, 10u64).to_i32() * 30
+                let _ = venule.step_app<venule.Simple<Chat, Said>, Said>(handle, ui.engine.HostEvent { kind: venule.EV_TOUCH, mods, a: 200 * 16, b: y * 16, t_ns }, true, none.view_of())
+            }
+            for _i in 0u64..200u64 {
+                t_ns += 16_000_000u64
+                let _ = venule.step_app<venule.Simple<Chat, Said>, Said>(handle, ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0u32, a: 0, b: 0, t_ns }, true, none.view_of())
+            }
+            let seen = 0u64
+            for i in 2_900u64..3_000u64 { if on_phone(handle, i).0 > 300.0 && seen == 0u64 { seen = i } }
+            let before = on_phone(handle, seen)
+            assert seen > 2_900u64 && seen < 2_990u64
+
+            for mods in [venule.STEP_HIDDEN, 0u32] {
+                t_ns += 16_000_000u64
+                let _ = venule.step_app<venule.Simple<Chat, Said>, Said>(handle, ui.engine.HostEvent { kind: venule.EV_FOREGROUND, mods, a: 0, b: 0, t_ns }, true, none.view_of())
+            }
+            assert near(on_phone(handle, seen).0, before.0)
+            assert venule.close_app<venule.Simple<Chat, Said>, Said>(handle)
+        }
+    }
 }
