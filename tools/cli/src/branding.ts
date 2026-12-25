@@ -7,6 +7,7 @@ import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadAndroidHostConfig } from "./android.ts";
 import { declarations, declareAndroid, declareIos, MANAGED_IOS, withoutXmlComments } from "./declare.ts";
+import { appLanguages, localeConfig } from "./languages.ts";
 import type { MobileManifest } from "./manifest.ts";
 import { decodePng, encodePng, flattenImage, normalizeHexRgb, padToCanvas, parseHexColor, resizeImage } from "./png.ts";
 import { isFile, readText, writeText } from "./sys.ts";
@@ -294,6 +295,11 @@ export async function prepareAndroidBranding(
     ].join("\n");
     xml = xml.replace("</activity>", `${filter}\n        </activity>`);
   }
+  const languages = await appLanguages(root, manifest);
+  if (languages !== null) {
+    await writeText(join(resDir, "xml/venule_languages.xml"), localeConfig(languages));
+    xml = updateTag(xml, "application", (tag) => setXmlAttr(setXmlAttr(tag, "android:localeConfig", "@xml/venule_languages"), "android:supportsRtl", "true"));
+  }
   xml = declareAndroid(xml, await declarations(root, manifest), everything);
 
   const manifestPath = join(outDir, "AndroidManifest.xml");
@@ -447,6 +453,12 @@ export async function prepareIosBranding(
     for (const [key, description] of Object.entries(manifest.targets.ios.permissions)) {
       plist = upsertPlistKey(plist, key, `<string>${escapeXml(description)}</string>`);
     }
+  }
+
+  const languages = await appLanguages(root, manifest);
+  if (languages !== null) {
+    if (!plist.includes("<key>CFBundleLocalizations</key>")) plist = upsertPlistKey(plist, "CFBundleLocalizations", plistArray(languages.tags));
+    if (!plist.includes("<key>CFBundleDevelopmentRegion</key>")) plist = upsertPlistKey(plist, "CFBundleDevelopmentRegion", `<string>${languages.main}</string>`);
   }
 
   // App Review turns down background modes an app doesn't use, so they are only in apps that do.
