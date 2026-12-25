@@ -307,14 +307,16 @@ void blood_android_native_activity_on_create(uint8_t *activity, uint8_t *saved_s
 EOF_STUB
         SDK=$(xcrun --sdk "$sdk" --show-sdk-path)
         # Every ios/Phone*.m registers its own services, so adding a file is enough to ship one.
+        # The ui package is in the shared cache at an app's first build and in its .blood later. Debug information, and
+        # the id made from it, get one name for both.
         objects=
         set -- "$root/ios/main.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$ui_package/mac/metal_mac.m"
         if [ "$mode" = dev ]; then set -- "$@" "$root/ios/VenuleDev.m"; fi
         for source in "$@"; do
             object="$tmp/$(basename "$source" .m).o"
             # shellcheck disable=SC2086
-            xcrun --sdk "$sdk" clang $clang_args -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
-                -c "$source" -o "$object"
+            xcrun --sdk "$sdk" clang $clang_args "-fdebug-prefix-map=$ui_package=ui" \
+                -I "$out" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" -c "$source" -o "$object"
             objects="$objects $object"
         done
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" -c "$tmp/android_stub.c" -o "$tmp/android_stub.o"
