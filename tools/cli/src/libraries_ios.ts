@@ -270,6 +270,9 @@ export async function prepareIosLibraries({ root, device, release, infoPlist }: 
   link.push(
     "-L", join(sdkPath, "usr/lib/swift"), "-L", join(developer, "Toolchains/XcodeDefault.xctoolchain/usr/lib/swift", sdk),
     "-ObjC", // Loads categories out of static libraries, which many of them count on.
+    // Swift calls objc_msgSend directly and Objective-C through stubs. In one app the linker then lists it twice, in
+    // either order, and the same code makes two different files. Small stubs share the one entry.
+    "-Wl,-objc_stubs_small",
     "-Wl,-rpath,@executable_path/Frameworks", ...(own.some(({ objc }) => objc.some((name) => /\.(mm|cpp)$/.test(name))) ? ["-lc++"] : []),
     ...ios.linkerFlags,
   );
