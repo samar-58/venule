@@ -1,0 +1,245 @@
+namespace venule_simple_view_tests
+
+@derive(std.Json)
+pub enum Room { List, Note(u64), Deeper }
+
+/// Draws one of everything, a screen at a time.
+@derive(std.Json)
+pub struct State {
+    part: str = ""
+    warned: bool = false
+    name: str = ""
+    news: bool = false
+    done: bool = false
+    choice: u64 = 0
+    tab: u64 = 0
+    page: u64 = 0
+    adding: bool = false
+    rooms: venule.Stack<Room> = venule.Stack.new(.List)
+    said: str = ""
+    items: Vec<str> = ["one", "two", "three"]
+    big: bool = false
+}
+
+pub enum Msg {
+    Name(str), News, Done, Choose(u64), Tab(u64), Page(u64), Add, Close, Open(u64), Deeper, Back
+    Said(str), Remove(u64), Ask, Asked, Pick, Picked
+}
+
+const ACCENT: ui.Color = ui.Color { r: 0.1, g: 0.4, b: 0.9, a: 1.0 }
+const PAPER: ui.Color = ui.Color { r: 0.2, g: 0.1, b: 0.1, a: 1.0 }
+
+impl venule.App<Msg> for State {
+    fn main_language(s: State) -> str { if s.part == "words" { "en" } else { "" } }
+
+    fn look(_s: State, dark: bool) -> venule.Look { venule.Look { accent: ACCENT, page: PAPER, ..venule.Look.standard(dark) } }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Name(text) => { s.name = text; s.warned = true }
+            .News => s.news = !s.news
+            .Done => s.done = !s.done
+            .Choose(i) => s.choice = i
+            .Tab(i) => s.tab = i
+            .Page(i) => s.page = i
+            .Add => s.adding = true
+            .Close => s.adding = false
+            .Open(i) => s.rooms.select(.Note(i))
+            .Deeper => s.rooms.push(.Deeper)
+            .Back => { let _ = s.rooms.pop() }
+            .Said(text) => s.said = text
+            .Remove(i) => { let _ = try s.items.remove(i) }
+            .Ask => phone.alert("Sure?", "", [venule.DialogButton { label: "Yes" }], .Asked)
+            .Asked => s.said = if venule.dialog_reply(phone.reply) is .Ok(0) { "yes" } else { "no" }
+            .Pick => phone.pick_date(.Date, .None, .Picked)
+            .Picked => { if venule.date_reply(phone.reply) is .Ok(day) { s.said = "day ${day.day}" } }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        match s.part {
+            "form" => draw_form(s, mut v)
+            "tabs" => v.tabs([venule.TabItem { icon: "house", label: "Home" }, venule.TabItem { icon: "gear", label: "More" }], s.tab, Msg.Tab) { v, tab => v.text("tab $tab") }
+            "rooms" => v.screens_beside(s.rooms, .Back, "Choose one") { v, room => draw_room(s, mut v, room) }
+            "lists" => draw_lists(s, mut v)
+            "pictures" => v.page { v =>
+                v.picture(.Asset("logo.png"), "Our logo", 100.0, 50.0)
+                if s.big { v.zoomable(.Web("https://example.com/a.jpg"), "", 0.0, 200.0) }
+            }
+            "words" => {
+                v.text(v.translate("hello"))
+                v.text(v.translate_count("left", 2, []))
+                v.text(v.format_time(0, .DateShort))
+            }
+            _ => {
+                v.screen_with("Sheets", { v => v.icon_button("plus", "Add", .Add) }) { v => v.page { v => v.text("under") } }
+                v.sheet(s.adding, "New", .Close) { v => v.field("What", s.name, Msg.Name) }
+            }
+        }
+    }
+}
+
+fn draw_form(s: State, mut v: venule.View<Msg>) {
+    v.page { v =>
+        if s.warned { v.card { v => v.row { v => v.problem("Careful"); v.icon("star") } } }
+        v.card { v =>
+            v.field("Name", s.name, Msg.Name)
+            v.on_return(.Ask)
+            v.switch("News", s.news, .News)
+            v.check("Done", s.done, .Done)
+            v.choices(["A", "B"], s.choice, Msg.Choose)
+        }
+        v.tap("All of it", .Said("tapped")) { v => v.heading("A card"); v.note("to tap") }
+        v.on_long_press(.Said("held"))
+        v.text_button("Date", .Pick)
+        v.text(s.said)
+    }
+}
+
+fn draw_room(s: State, mut v: venule.View<Msg>, room: Room) {
+    match room {
+        .List => v.screen("Rooms") { v => v.list(s.items.len(), 60.0) { v, i => v.item(s.items[i], "", .Open(i)) } }
+        .Note(i) => v.screen("Room $i") { v => v.page { v => v.text("inside $i"); v.button("Deeper", .Deeper) } }
+        .Deeper => v.screen("Deeper") { v => v.text("deep") }
+    }
+}
+
+fn draw_lists(s: State, mut v: venule.View<Msg>) {
+    v.columns("small", 40, 90.0, 60.0) { v, i => v.text("c$i") }
+    v.pages("large", 3, s.page, 120.0, Msg.Page) { v, i => v.text("p$i") }
+    v.list(s.items.len(), 60.0) { v, i =>
+        v.swipe_row("Remove ${s.items[i]}", .Remove(i)) { v => v.item_with(s.items[i], "more", .Said(s.items[i].clone())) { v => v.icon("star") } }
+    }
+}
+
+fn open(part: str) -> venule.TestPhone<venule.Simple<State, Msg>, Msg> { venule.try_app<State, Msg>(State { part: part.clone() }) }
+
+fn wide(part: str) -> venule.TestPhone<venule.Simple<State, Msg>, Msg> {
+    venule.TestPhone.start<venule.Simple<State, Msg>, Msg>(venule.Simple.open<State, Msg>("", State { part: part.clone() }), 1000.0, 700.0)
+}
+
+test "a field keeps the keyboard when something appears above it" {
+    let phone = open("form")
+    assert phone.tap("Name")
+    let before = phone.scene.eph.focus
+    assert !before.is_none()
+    phone.type_text("A")
+    assert phone.shows("Careful")
+    assert phone.scene.eph.focus == before
+    phone.type_text("da")
+    assert phone.app.state.name == "Ada"
+}
+
+test "a form's controls send what they say" {
+    let phone = open("form")
+    assert phone.tap("News") && phone.tap("Done") && phone.tap("B") && phone.tap("All of it")
+    let s = phone.app.state.clone()
+    assert s.news && s.done && s.choice == 1 && s.said == "tapped"
+    assert phone.tap("Date")
+    let .Some(picker) = phone.last_request("dialogs.pick_date") else { assert false; return }
+    assert phone.reply(picker.id, true, ["2026", "12", "25", "0", "0"], [])
+    assert phone.shows("day 25")
+    assert phone.tap("Name")
+    phone.press(.Enter)
+    let .Some(alert) = phone.last_request("dialogs.alert") else { assert false; return }
+    assert phone.reply(alert.id, true, ["0"], []) && phone.shows("yes")
+}
+
+test "tabs are at the bottom, or at the side where there is room" {
+    let phone = open("tabs")
+    assert phone.shows("tab 0") && phone.tap("More") && phone.shows("tab 1")
+    assert phone.find("Home") is .Some(low) && low.y > 700.0
+    let tablet = wide("tabs")
+    assert tablet.find("Home") is .Some(side) && side.x < 100.0 && side.y < 100.0
+    assert tablet.tap("More") && tablet.shows("tab 1")
+}
+
+test "a list is beside what it opens on a tablet, and under it on a phone" {
+    let phone = open("rooms")
+    assert !phone.shows("Choose one")
+    assert phone.tap("two") && phone.shows("inside 1") && !phone.shows("one")
+    assert phone.tap("Back") && phone.shows("one")
+
+    let tablet = wide("rooms")
+    assert tablet.shows("Choose one") && tablet.tap("two")
+    assert tablet.shows("inside 1") && tablet.shows("one") && !tablet.shows("Back")
+    assert tablet.tap("three") && tablet.shows("inside 2")
+    assert tablet.tap("Deeper") && tablet.shows("deep") && tablet.event(.Back) && tablet.shows("inside 2")
+}
+
+test "a sheet is over everything, and closes by its button, by going back and beside it" {
+    let phone = open("")
+    assert phone.tap("Add") && phone.shows("New")
+    let .Some(field) = phone.find("What") else { assert false; return }
+    // At the bottom of the screen, though it is drawn in a screen that fills it.
+    assert field.y > 600.0 && field.w > 300.0
+    assert !phone.tap("Add") || phone.app.state.adding // Nothing under it can be pressed.
+    assert phone.tap("What")
+    phone.type_text("x")
+    assert phone.app.state.name == "x"
+    assert phone.tap("Close") && !phone.shows("New")
+    assert phone.tap("Add") && phone.event(.Back) && !phone.shows("New")
+    assert !phone.event(.Back)
+}
+
+test "lists sideways, pages and rows to pull aside" {
+    let phone = open("lists")
+    assert phone.shows("c0") && !phone.shows("c30") && phone.shows("p0")
+    assert phone.swipe("p0", -300.0, 0.0)
+    assert phone.app.state.page == 1 && phone.shows("p1")
+    assert phone.swipe("two", -200.0, 0.0)
+    assert phone.tap("Remove two")
+    assert !phone.shows("two") && phone.app.state.items.len() == 2
+    assert phone.tap("three") && phone.app.state.said == "three"
+}
+
+test "a picture is loaded once when it is drawn, and drawn when it is here" {
+    let phone = open("pictures")
+    let .Some(load) = phone.last_request("image.load") else { assert false; return }
+    assert load.args == ["logo.png", "300", "asset"]
+    phone.wait(100)
+    assert phone.reply(load.id, true, ["7", "200", "100"], [])
+    let said = false
+    for e in venule.elements(phone.scene) { if e.says().contains("Our logo") { said = true } }
+    assert said
+    assert phone.scene.slab.v.decl.images.len() == 1 && phone.scene.slab.v.decl.images[0].image.raw == 7
+    phone.wait(100)
+    let count: u64 = 0
+    for request in phone.requests { if request.service == "image.load" { count += 1 } }
+    assert count == 1
+}
+
+test "a picture from the internet is fetched, then made" {
+    let phone = venule.try_app<State, Msg>(State { part: "pictures", big: true })
+    assert phone.last_request("http.fetch") is .Some(get) && get.args[1] == "https://example.com/a.jpg"
+    assert phone.reply_http(200, "jpeg")
+    let .Some(load) = phone.last_request("image.load") else { assert false; return }
+    assert load.args == ["", "2148"] && load.body == std.bytes.of_str("jpeg")
+    assert phone.reply(load.id, true, ["9", "400", "300"], [])
+    assert phone.scene.slab.v.decl.images.len() == 1
+    // One that isn't there says so, and isn't asked for again and again.
+    let gone = venule.try_app<State, Msg>(State { part: "pictures", big: true })
+    assert gone.reply_http(404, "")
+    gone.wait(100)
+    let fetches: u64 = 0
+    for request in gone.requests { if request.service == "http.fetch" { fetches += 1 } }
+    assert fetches == 1
+}
+
+test "what a screen without a button asks for starts too" {
+    let phone = open("words")
+    assert phone.last_request("languages.watch") is .Some(_) && phone.last_request("clock.watch") is .Some(_)
+}
+
+test "one line puts an app in the person's language" {
+    let phone = open("words")
+    assert phone.speak("pt", "{\"hello\":\"Olá\",\"left\":{\"one\":\"falta {count}\",\"other\":\"faltam {count}\"}}")
+    assert phone.shows("Olá") && phone.shows("faltam 2")
+    // Times are written the phone's way once something shows one.
+    assert phone.last_request("clock.watch") is .Some(_)
+}
+
+test "a look reaches the edges of the screen" {
+    let phone = open("form")
+    assert venule.MobileApp.paper(phone.app) is .Some(paper) && paper == PAPER
+}

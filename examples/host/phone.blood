@@ -157,6 +157,10 @@ pub trait MobileApp<Msg> {
     /// The app's languages, as `.Some(s.languages)`. Then the screen is turned around for those written from right
     /// to left, and what the framework itself says is in the language of the app. See mirror.blood.
     fn language(s: Self) -> Option<view Languages> from { s } { .None }
+    /// Gives back what the app keeps outside itself, when it is closed.
+    fn closed(mut _s: Self) {}
+    /// The color of the edges of the screen, around the app. `.None` leaves it to the phone's look.
+    fn paper(_s: Self) -> Option<ui.Color> { .None }
     /// Whether the app would handle `Back` now.
     fn goes_back(s: Self) -> bool { MobileApp.receive(s, .Back) is .Some(_) }
     /// For a layer that draws an app of its own, such as simple.blood. It sees each event first, and may

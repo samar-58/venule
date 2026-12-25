@@ -1,0 +1,1005 @@
+/// What an app draws with, as `v` in simple.blood. Each thing has a look that suits light and dark, larger text and
+/// both directions of writing, and `App.look` changes the colors and sizes of all of them.
+///
+///     v.screen("Notes") { v =>
+///         v.page { v =>
+///             v.card { v =>
+///                 v.field("Title", s.title, Msg.Title)
+///                 v.text_area("Note", s.note, Msg.Note)
+///             }
+///             v.button("Save", .Save)
+///         }
+///     }
+///
+/// Most things need no name. A field, a switch and what scrolls sideways have one, which tells two on a screen apart,
+/// and keep their text, their place and the keyboard by it whatever appears around them.
+///
+/// `v.now_ms` is the time, `v.look` the colors, and `v.ui` Blood's own view, for all that has no short form here.
+namespace venule
+
+/// Notes left in a frame's declaration, like the ones in rows.blood. first = the request or timer.
+/// It is drawn.
+const NOTE_ASKED: u64 = 0xB1000000_A5CED000u64
+/// It must be started. anchor, count = where in `bytes` it is, packed; top = one of `FOR_`.
+const NOTE_START: u64 = 0xB1000000_57A27000u64
+/// count = where in `msgs` the message for its reply is.
+const NOTE_ANSWER: u64 = 0xB1000000_A2502E00u64
+/// anchor = milliseconds, count = where in `msgs` its message is, top = 1 to repeat it.
+const NOTE_TIMER: u64 = 0xB1000000_713E2000u64
+/// count = where in `msgs` the message is for going back, and for pulling a list down.
+const NOTE_BACK: u64 = 0xB1000000_BAC40000u64
+const NOTE_REFRESH: u64 = 0xB1000000_2EF2E500u64
+/// first = a picture that is on the screen, anchor = its longest side in pixels.
+const NOTE_SHOWN: u64 = 0xB1000000_54033000u64
+/// first = a sheet, which is moved over everything when the app has been drawn.
+const NOTE_LIFT: u64 = 0xB1000000_11F70000u64
+
+/// Whom a drawn request is for: the app, or one of the things that are looked after here.
+const FOR_APP: f32 = 0.0
+const FOR_PICTURE: f32 = 1.0
+const FOR_CLOCK: f32 = 2.0
+
+pub struct View<Msg> {
+    /// Blood's own view, for what has no short form here.
+    pub ui: ui.View<Msg>
+    pub look: Look
+    pub dark: bool
+    /// The time, in Unix epoch milliseconds. `every` draws the app again as it passes.
+    pub now_ms: i64
+    /// Where the app's texts are: see `Simple.keep_words`.
+    priv words_at: u64
+    priv local: Option<LocalClock>
+    /// Requests that run already, replies that wait for their message, and pictures that are here.
+    priv going: Vec<Going>
+    priv answers: Vec<Came>
+    priv pictures: Vec<Shown>
+    /// How many boxes each open box has so far, which names the next one.
+    priv boxes: Vec<u64>
+    /// What names of things are looked up under: the screen, the row or the page they are on, and not the boxes
+    /// around them, which are named by their place and may change it.
+    priv places: Vec<ui.Id>
+    /// How wide what is drawn next can be.
+    priv room: f32
+    /// What the header's back button sends.
+    priv back: Option<Msg> = .None
+    /// What was drawn last.
+    priv last: ui.Id = ui.Id.none()
+}
+
+priv fn View.leave<Msg>(mut v: View<Msg>, kind: u64, id: u64, anchor: u64, top: f32, count: u64) {
+    v.ui.decl.lists.push(ui.ListAt { first: id, end: kind, anchor, top, sticky: .None, count })
+}
+
+priv fn View.leave_message<Msg>(mut v: View<Msg>, kind: u64, id: u64, anchor: u64, top: f32, move msg: Msg) {
+    v.leave(kind, id, anchor, top, v.ui.msgs.len())
+    v.ui.msgs.push(move msg)
+}
+
+/// Lets what is drawn next be named under `place` instead of the box it is in. Returns the box's own name for `release`.
+priv fn hold<Msg>(mut u: ui.View<Msg>, place: ui.Id) -> ui.Id {
+    let node = u.open[u.open.len() - 1].to_u64()
+    let own = u.decl.id[node]
+    u.decl.id[node] = place
+    own
+}
+
+priv fn release<Msg>(mut u: ui.View<Msg>, own: ui.Id) { u.decl.id[u.open[u.open.len() - 1].to_u64()] = own }
+
+priv fn View.place<Msg>(v: View<Msg>) -> ui.Id { v.places[v.places.len() - 1] }
+
+/// Makes the box just opened a place of its own, until `leave_place`.
+priv fn View.enter_place<Msg>(mut v: View<Msg>) {
+    v.places.push(v.ui.scope_id())
+    v.boxes.push(0u64)
+}
+
+priv fn View.leave_place<Msg>(mut v: View<Msg>) {
+    v.boxes.truncate(v.boxes.len() - 1)
+    v.places.truncate(v.places.len() - 1)
+}
+
+// ---- Text ------------------------------------------------------------------------------------------------
+// Each is named by its place among its neighbours, so none needs a key.
+
+pub fn View.text<Msg>(mut v: View<Msg>, text: str) { v.words(text, v.look.text, ui.FACE_REGULAR, v.look.ink) }
+pub fn View.title<Msg>(mut v: View<Msg>, text: str) {
+    v.words(text, v.look.title, ui.FACE_SEMIBOLD, v.look.ink)
+    spoken(mut v.ui, Spoken { role: .Some(.Heading) })
+}
+pub fn View.heading<Msg>(mut v: View<Msg>, text: str) {
+    v.words(text, v.look.heading, ui.FACE_SEMIBOLD, v.look.ink)
+    spoken(mut v.ui, Spoken { role: .Some(.Heading) })
+}
+/// Small and quiet, for details.
+pub fn View.note<Msg>(mut v: View<Msg>, text: str) { v.words(text, v.look.small, ui.FACE_REGULAR, v.look.muted) }
+pub fn View.problem<Msg>(mut v: View<Msg>, text: str) { v.words(text, v.look.small, ui.FACE_REGULAR, v.look.danger) }
+/// Text in a style of the app's own.
+pub fn View.styled<Msg>(mut v: View<Msg>, text: str, style: ui.Style) {
+    v.ui.label_styled(text, v.ui.style(style))
+    v.last = v.ui.last_id()
+}
+
+priv fn View.words<Msg>(mut v: View<Msg>, text: str, size: f32, face: u8, color: ui.Color) {
+    v.styled(text, ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+}
+
+/// The app's text for `key`, in the person's language. See `App.main_language`.
+pub fn View.translate<Msg>(v: View<Msg>, key: str) -> str { v.in_words(key) { l => l.translate(key) } }
+pub fn View.translate_with<Msg>(v: View<Msg>, key: str, values: [(str, str)]) -> str { v.in_words(key) { l => l.translate_with(key, values) } }
+pub fn View.translate_count<Msg>(v: View<Msg>, key: str, count: i64, values: [(str, str)]) -> str {
+    v.in_words(key) { l => l.translate_count(key, count, values) }
+}
+/// An amount as it is written where the person is, such as "€ 12,50".
+pub fn View.money<Msg>(v: View<Msg>, amount: f64, currency: str) -> str { v.in_words("$amount $currency") { l => l.money(amount, currency) } }
+pub fn View.number<Msg>(v: View<Msg>, x: f64) -> str { v.in_words("$x") { l => l.number(x) } }
+
+/// The languages there are files for, each with its name in itself, for people to choose from.
+pub fn View.languages<Msg>(v: View<Msg>) -> Vec<Language> {
+    std.hot.try_with_box<Languages, Vec<Language>>(v.words_at, { l => l.available.clone() }) ?? []
+}
+/// The one the app is in, such as "pt".
+pub fn View.language<Msg>(v: View<Msg>) -> str { v.in_words("") { l => l.language.clone() } }
+
+/// What `say` makes of the app's texts, or `without` in an app that has none.
+priv fn View.in_words<Msg>(v: View<Msg>, without: str, say: Languages -> str) -> str {
+    std.hot.try_with_box<Languages, str>(v.words_at, say) ?? without.clone()
+}
+
+/// A moment as it is written where the person is, in the phone's time zone.
+pub fn View.format_time<Msg>(mut v: View<Msg>, epoch_ms: i64, style: FormatStyle) -> str {
+    v.ask_for(FOR_CLOCK, ui.key("clock").bits) { mut phone => phone.watch_clock() }
+    if v.local is .Some(local) { local.format(epoch_ms, style) } else { LocalClock.new().format(epoch_ms, style) }
+}
+
+/// A time of day as the phone writes it, such as "9:30 PM" or "21:30".
+pub fn View.format_time_of_day<Msg>(mut v: View<Msg>, time: LocalTime) -> str {
+    v.ask_for(FOR_CLOCK, ui.key("clock").bits) { mut phone => phone.watch_clock() }
+    if v.local is .Some(local) { local.format_time_of_day(time) } else { LocalClock.new().format_time_of_day(time) }
+}
+
+/// The same moment's date and time of day.
+pub fn View.local_time<Msg>(mut v: View<Msg>, epoch_ms: i64) -> LocalDateTime {
+    v.ask_for(FOR_CLOCK, ui.key("clock").bits) { mut phone => phone.watch_clock() }
+    if v.local is .Some(local) { local.local(epoch_ms) } else { LocalClock.new().local(epoch_ms) }
+}
+
+// ---- Icons and pictures ----------------------------------------------------------------------------------
+
+/// A symbol, by the names Apple gives them, such as "star.fill". Both phones have them.
+pub fn View.icon<Msg>(mut v: View<Msg>, name: str) { v.symbol(name, 22.0, v.look.accent) }
+
+priv fn View.symbol<Msg>(mut v: View<Msg>, name: str, size: f32, color: ui.Color) {
+    let i = v.next_box()
+    let g = v.ui.open_col_ix(i, ui.Box { w: .Fixed { pt: size * 1.3 }, h: .Fixed { pt: size * 1.3 }, align: .Center, justify: .Center })
+    v.ui.system_symbol("symbol", name, size * 1.2, size, ui.FACE_MEDIUM, ui.IconTint.Color { color })
+    v.ui.decorative()
+    v.ui.end(move g)
+    v.last = v.ui.last_id()
+}
+
+/// Where a picture is.
+pub enum PictureFrom {
+    /// A file in the app's `assets`, such as "logo.png".
+    Asset(str)
+    /// What the app saved with `store_set`, by its key.
+    Stored(str)
+    /// An address on the internet.
+    Web(str)
+}
+
+priv fn PictureFrom.name(from: PictureFrom) -> str {
+    match from { .Asset(name) => "asset $name", .Stored(key) => "stored $key", .Web(url) => "web $url" }
+}
+
+/// A picture in a box of `width` by `height` points, which it fills. A width of 0 is as wide as there is room
+/// for. It is loaded when it is drawn, and its memory is given back when it has been off the screen for a while.
+/// `about` is what screen readers say of it, or "" for one that says nothing new.
+pub fn View.picture<Msg>(mut v: View<Msg>, from: PictureFrom, about: str, width: f32, height: f32) {
+    v.pictured(from, about, width, height, false)
+}
+
+/// The same, whole, for two fingers or two taps to make larger.
+pub fn View.zoomable<Msg>(mut v: View<Msg>, from: PictureFrom, about: str, width: f32, height: f32) {
+    v.pictured(from, about, width, height, true)
+}
+
+priv fn View.pictured<Msg>(mut v: View<Msg>, from: PictureFrom, about: str, width: f32, height: f32, zooms: bool) {
+    let w = if width > 0.0 { width } else { v.room }
+    // Three pixels to a point is as sharp as phones are. A picture that can be made larger has some to spare.
+    let side = ((if w > height { w } else { height }) * (if zooms { 6.0 } else { 3.0 })).to_u32()
+    let id = ui.key(from.name()).index(side.to_u64()).bits
+    let name = v.place().child(from.name())
+    let own = hold(mut v.ui, name)
+    let style = v.ui.style(ui.Style { bg: .Some(v.look.ink.with_alpha(0.07)), radius: v.look.radius, clip_children: true })
+    let shown: Option<Picture> = .None
+    let broken = false
+    for one in v.pictures { if one.id == id { shown = one.picture; broken = one.picture is .None } }
+    v.leave(NOTE_SHOWN, id, side.to_u64(), 0.0, 0u64)
+    let box = v.ui.open_stack("picture", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: height }, style })
+    v.last = v.ui.scope_id()
+    if shown is .Some(picture) {
+        if zooms { zoomable(mut v.ui, "whole", w, height, picture, 4.0) } else {
+            // As large as covers the box, with the middle in the middle.
+            let fit = picture.fit(w, height)
+            let more = std.f32.max(w / fit.w, height / fit.h)
+            let size = ui.Size { w: fit.w * more, h: fit.h * more }
+            let down = v.ui.open_col("down", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center })
+            v.ui.image("image", size, picture.image)
+            v.ui.end(move down)
+        }
+    } else if broken {
+        let middle = v.ui.open_col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center })
+        v.ui.system_symbol("broken", "photo", 26.0, 22.0, ui.FACE_REGULAR, ui.IconTint.Color { color: v.look.muted })
+        v.ui.decorative()
+        v.ui.end(move middle)
+    }
+    v.ui.end(move box)
+    release(mut v.ui, own)
+    if about.is_empty() { v.ui.decorative() } else { spoken(mut v.ui, Spoken { label: about.clone(), role: .Some(.Image) }) }
+    if shown is .Some(_) || broken { return }
+    v.ask_for(FOR_PICTURE, id) { mut phone =>
+        match from {
+            .Asset(name) => phone.load_asset_image(name, side)
+            .Stored(key) => phone.load_stored_image(key, side)
+            .Web(url) => phone.http_get(url)
+        }
+    }
+}
+
+// ---- Things to press and type in --------------------------------------------------------------------------
+
+/// The main thing to do on a screen, as wide as there is room.
+pub fn View.button<Msg>(mut v: View<Msg>, label: str, move msg: Msg) {
+    v.button_in(label, v.look.accent, v.look.accent.with_alpha(0.7), v.look.on_accent, move msg)
+}
+/// Other things to do.
+pub fn View.quiet_button<Msg>(mut v: View<Msg>, label: str, move msg: Msg) {
+    v.button_in(label, v.look.accent.with_alpha(0.14), v.look.accent.with_alpha(0.3), v.look.accent, move msg)
+}
+/// Things that can't be undone.
+pub fn View.danger_button<Msg>(mut v: View<Msg>, label: str, move msg: Msg) {
+    v.button_in(label, v.look.danger.with_alpha(0.14), v.look.danger.with_alpha(0.3), v.look.danger, move msg)
+}
+
+priv fn View.button_in<Msg>(mut v: View<Msg>, label: str, fill: ui.Color, pressed: ui.Color, ink: ui.Color, move msg: Msg) {
+    let style = v.ui.style(ui.Style {
+        font: ui.Font.sized(v.look.text, ui.FACE_SEMIBOLD), text_align: .Some(.Center), pad: ui.Insets.xy(16.0, 14.0)
+        radius: v.look.radius, bg: .Some(fill), pressed_bg: .Some(pressed), color: .Some(ink)
+    })
+    v.ui.action_styled(label, style, move msg)
+    v.ui.decl.w[v.ui.decl.len() - 1] = .Fill
+    v.last = v.ui.last_id()
+}
+
+/// A few words to press in a header or a row, no wider than they are.
+pub fn View.text_button<Msg>(mut v: View<Msg>, label: str, move msg: Msg) {
+    let style = v.ui.style(ui.Style {
+        font: ui.Font.sized(v.look.text, ui.FACE_SEMIBOLD), pad: ui.Insets.xy(10.0, 11.0), radius: 8.0, color: .Some(v.look.accent)
+        bg: .Some(ui.Color.clear()), pressed_bg: .Some(v.look.accent.with_alpha(0.2))
+    })
+    v.ui.action_styled(label, style, move msg)
+    v.last = v.ui.last_id()
+}
+
+/// A symbol to press. `label` is what screen readers and tests call it.
+pub fn View.icon_button<Msg>(mut v: View<Msg>, icon: str, label: str, move msg: Msg) {
+    let look = v.look
+    let i = v.next_box()
+    let g = v.ui.open_stack_ix(i, ui.Box { w: .Fixed { pt: TOUCH_MIN }, h: .Fixed { pt: TOUCH_MIN } })
+    v.press_area(label, ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), pressed_bg: .Some(look.accent.with_alpha(0.2)) }, move msg)
+    let middle = v.ui.open_col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center })
+    v.ui.decorative()
+    v.ui.system_symbol("icon", icon, 24.0, 20.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: look.accent })
+    v.ui.end(move middle)
+    v.ui.end(move g)
+}
+
+/// Makes the stack just opened one button. Screen readers say `label` in place of what is drawn over it.
+priv fn View.press_area<Msg>(mut v: View<Msg>, label: str, style: ui.Style, move msg: Msg) {
+    let action = v.ui.scope_id().child("action")
+    // Its text is only its name, so it is of a size that draws nothing.
+    let quiet = v.ui.style(ui.Style { font: ui.Font.sized(0.0, 0u8), pad: ui.Insets.zero(), focus_for: action, ..style })
+    v.ui.button_box("action", label, .Fill, .Fill, quiet, move msg)
+    v.last = action
+}
+
+/// Makes everything `body` draws one button, which `label` names.
+pub fn View.tap<Msg>(mut v: View<Msg>, label: str, move msg: Msg, body: (mut View<Msg>) -> ()) {
+    let i = v.next_box()
+    let g = v.ui.open_stack_ix(i, ui.Box { w: .Fill, h: .Hug })
+    v.press_area(label, ui.Style { radius: v.look.radius, bg: .Some(ui.Color.clear()), pressed_bg: .Some(v.look.ink.with_alpha(0.1)) }, move msg)
+    let action = v.last
+    let over = v.ui.open_col("over", ui.Box { w: .Fill, h: .Hug, gap: v.look.gap })
+    v.ui.decorative()
+    v.enter_place()
+    body(mut v)
+    v.leave_place()
+    v.ui.end(move over)
+    v.ui.end(move g)
+    v.last = action
+}
+
+/// Something that is on or off. All of it can be pressed, and `label` is its name, as for fields.
+pub fn View.switch<Msg>(mut v: View<Msg>, label: str, on: bool, move msg: Msg) {
+    let look = v.look
+    let own = hold(mut v.ui, v.place())
+    let box = v.ui.open_stack(label, ui.Box { w: .Fill, h: .Fixed { pt: TOUCH_MIN } })
+    v.press_area(label, ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()) }, move msg)
+    v.ui.describe_switch(on)
+    let line = v.ui.open_row("line", ui.Box { w: .Fill, h: .Fill, gap: look.gap, align: .Center })
+    v.ui.decorative()
+    v.ui.text_box("label", label, .Fill, .Hug, v.ui.style(ui.Style { font: ui.Font.sized(look.text, ui.FACE_REGULAR), color: .Some(look.ink) }))
+    let fill = if on { look.accent } else { look.ink.with_alpha(0.2) }
+    let track = v.ui.open_row("track", ui.Box {
+        w: .Fixed { pt: 50.0 }, h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets.all(2.0), style: v.ui.style(ui.Style { bg: .Some(fill), radius: 15.0 })
+    })
+    v.ui.spacer("gone", .Fixed { pt: v.ui.spring("knob", if on { 20.0 } else { 0.0 }, ui.motion.SETTLE) }, .Fill)
+    let knob = v.ui.style(ui.Style { bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)), radius: 13.0 })
+    v.ui.rect("knob", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, style: knob })
+    v.ui.end(move track)
+    v.ui.end(move line)
+    v.ui.end(move box)
+    release(mut v.ui, own)
+}
+
+/// Something to tick off, with a round box before it.
+pub fn View.check<Msg>(mut v: View<Msg>, label: str, done: bool, move msg: Msg) {
+    let look = v.look
+    let i = v.next_box()
+    let box = v.ui.open_stack_ix(i, ui.Box { w: .Fill, h: .Hug, min_h: TOUCH_MIN })
+    v.press_area(label, ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), pressed_bg: .Some(look.ink.with_alpha(0.1)) }, move msg)
+    v.ui.describe(if done { ui.CHECKED } else { 0u8 }, "")
+    let line = v.ui.open_row("line", ui.Box { w: .Fill, h: .Hug, min_h: TOUCH_MIN, gap: look.gap, align: .Center, pad: ui.Insets.xy(0.0, 6.0) })
+    v.ui.decorative()
+    v.ui.system_symbol("box", if done { "checkmark.circle.fill" } else { "circle" }, 26.0, 22.0, ui.FACE_REGULAR, ui.IconTint.Color { color: if done { look.accent } else { look.muted } })
+    v.ui.text_box("label", label, .Fill, .Hug, v.ui.style(ui.Style { font: ui.Font.sized(look.text, ui.FACE_REGULAR), color: .Some(if done { look.muted } else { look.ink }) }))
+    v.ui.end(move line)
+    v.ui.end(move box)
+}
+
+/// A few choices beside each other, of which one is taken. `pick` makes the message for another one.
+pub fn View.choices<Msg>(mut v: View<Msg>, labels: [str], taken: u64, pick: u64 -> Msg) {
+    let look = v.look
+    let i = v.next_box()
+    let style = v.ui.style(ui.Style { bg: .Some(look.ink.with_alpha(0.07)), radius: 10.0 })
+    let row = v.ui.open_row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: TOUCH_MIN }, gap: 2.0, pad: ui.Insets.all(3.0), style })
+    for i in 0u64..labels.len() {
+        let on = i == taken
+        let g = v.ui.open_stack_at("choice", i, ui.Box { w: .Fill, h: .Fill })
+        let fill = if on { look.accent } else { ui.Color.clear() }
+        v.press_area(labels[i], ui.Style { radius: 8.0, bg: .Some(fill), pressed_bg: .Some(if on { fill } else { look.ink.with_alpha(0.1) }) }, pick(i))
+        v.ui.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        let middle = v.ui.open_col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center })
+        v.ui.decorative()
+        v.ui.text("label", labels[i], v.ui.style(ui.Style { font: ui.Font.sized(look.small, ui.FACE_SEMIBOLD), color: .Some(if on { look.on_accent } else { look.ink }) }))
+        text_limit(mut v.ui, 1.5)
+        v.ui.end(move middle)
+        v.ui.end(move g)
+    }
+    v.ui.end(move row)
+}
+
+/// A field for one line of `value`. `changed` makes the message from the new text. `label` is shown while it is
+/// empty, and is its name: two on one screen need different ones.
+pub fn View.field<Msg>(mut v: View<Msg>, label: str, value: str, changed: (move str) -> Msg) { v.field_for(.Text, label, value, changed) }
+
+/// The same for a kind of text, such as `.Email`, `.Password` or `.Search`, which picks the keyboard.
+pub fn View.field_for<Msg>(mut v: View<Msg>, kind: InputKind, label: str, value: str, changed: (move str) -> Msg) {
+    let style = v.field_style()
+    // Made anew from the text each time, like in `text_area`.
+    let bytes = std.bytes.of_str(value)
+    let f = ui.TextField {
+        value: value.clone(), rev: std.hash.fnv1a_from(std.hash.FNV_BASIS, bytes.view_of())
+        selection: ui.FieldSelection { anchor: value.len, caret: value.len }
+    }
+    let own = hold(mut v.ui, v.place())
+    text_field(mut v.ui, label, label, f, kind, ui.FieldSpec { h: .Fixed { pt: 48.0 }, style }) { move change => changed(edited(value, change)) }
+    v.last = v.ui.last_id()
+    release(mut v.ui, own)
+}
+
+/// Sends `msg` when Return is pressed in the field drawn last.
+pub fn View.on_return<Msg>(mut v: View<Msg>, move msg: Msg) { v.ui.on_key(.Enter, ui.Mods {}, move msg) }
+
+/// A field of several lines, which grows with its text.
+pub fn View.text_area<Msg>(mut v: View<Msg>, label: str, value: str, changed: (move str) -> Msg) {
+    let style = v.field_style()
+    let own = hold(mut v.ui, v.place())
+    venule.text_area(mut v.ui, label, label, value, Area { style }, changed)
+    v.last = v.ui.last_id()
+    release(mut v.ui, own)
+}
+
+priv fn View.field_style<Msg>(mut v: View<Msg>) -> ui.StyleId {
+    v.ui.style(ui.Style {
+        font: ui.Font.sized(v.look.text, ui.FACE_REGULAR), pad: ui.Insets.xy(14.0, 12.0), radius: v.look.radius
+        bg: .Some(v.look.ink.with_alpha(0.07)), color: .Some(v.look.ink) // Shows on a page and on a card.
+    })
+}
+
+/// Sends `msg` when a finger rests on what was drawn last. Lifting it then isn't a tap.
+pub fn View.on_long_press<Msg>(mut v: View<Msg>, move msg: Msg) { v.gesture(NOTE_HOLD, move msg) }
+/// Sends `msg` for the second of two quick taps on what was drawn last.
+pub fn View.on_double_tap<Msg>(mut v: View<Msg>, move msg: Msg) { v.gesture(NOTE_DOUBLE, move msg) }
+
+priv fn View.gesture<Msg>(mut v: View<Msg>, kind: u64, move msg: Msg) {
+    leave(mut v.ui, kind, v.last.bits, 0u64, 0.0, 0u64, v.ui.msgs.len())
+    v.ui.msgs.push(move msg)
+}
+
+// ---- Boxes ------------------------------------------------------------------------------------------------
+
+/// The number that names the next box in the open one.
+priv fn View.next_box<Msg>(mut v: View<Msg>) -> u64 {
+    let depth = v.boxes.len() - 1
+    let i = v.boxes[depth]
+    v.boxes[depth] = i + 1
+    i
+}
+
+priv fn View.open<Msg>(mut v: View<Msg>, down: bool, b: ui.Box) -> ui.Group {
+    let i = v.next_box()
+    v.boxes.push(0u64)
+    if down { v.ui.open_col_ix(i, b) } else { v.ui.open_row_ix(i, b) }
+}
+
+priv fn View.shut<Msg>(mut v: View<Msg>, move g: ui.Group) {
+    // `ui` takes a field in another box for another field, and the keyboard goes. So a box with one is named by it.
+    let node = v.ui.open[v.ui.open.len() - 1]
+    for field in v.ui.fields {
+        if field.node > node { v.ui.decl.id[node.to_u64()] = field.id.child("around").index(v.boxes.len()); break }
+    }
+    v.last = v.ui.scope_id()
+    v.boxes.truncate(v.boxes.len() - 1)
+    v.ui.end(move g)
+}
+
+/// Things under each other.
+pub fn View.col<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
+    let g = v.open(true, ui.Box { gap: v.look.gap })
+    body(mut v)
+    v.shut(move g)
+}
+
+/// Things beside each other.
+pub fn View.row<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
+    let g = v.open(false, ui.Box { gap: v.look.gap, align: .Center })
+    body(mut v)
+    v.shut(move g)
+}
+
+/// Things that belong together, on a surface of their own.
+pub fn View.card<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
+    let style = v.ui.style(ui.Style { bg: .Some(v.look.surface), radius: v.look.radius })
+    let g = v.open(true, ui.Box { gap: v.look.gap, pad: ui.Insets.all(v.look.edge), style })
+    v.room -= v.look.edge * 2.0
+    body(mut v)
+    v.room += v.look.edge * 2.0
+    v.shut(move g)
+}
+
+/// Things in the middle of the room that is left.
+pub fn View.center<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
+    let g = v.open_center()
+    v.room -= v.look.edge * 2.0
+    body(mut v)
+    v.room += v.look.edge * 2.0
+    v.shut(move g)
+}
+
+priv fn View.open_center<Msg>(mut v: View<Msg>) -> ui.Group {
+    v.open(true, ui.Box { h: .Fill, gap: v.look.gap, align: .Center, justify: .Center, pad: ui.Insets.all(v.look.edge) })
+}
+
+/// Things with room around them that don't scroll, such as a field over a list.
+pub fn View.bar<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
+    let g = v.open(true, ui.Box { gap: v.look.gap, pad: ui.Insets.xy(v.look.edge, v.look.gap) })
+    v.room -= v.look.edge * 2.0
+    body(mut v)
+    v.room += v.look.edge * 2.0
+    v.shut(move g)
+}
+
+/// The longest lines that are good to read, in points.
+const READABLE: f32 = 640.0
+
+/// Things under each other that scroll when there are too many. A screen has one. On a tablet it stays as narrow as
+/// is good to read.
+pub fn View.page<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
+    let own = hold(mut v.ui, v.place())
+    let room = v.room
+    v.room = std.f32.min(room - v.look.edge * 2.0, READABLE)
+    let g = v.ui.open_scroll("page", ui.Box { h: .Fill, pad: ui.Insets.xy((room - v.room) / 2.0, v.look.edge) })
+    let column = v.ui.open_col("column", ui.Box { w: .Fill, h: .Hug, gap: v.look.gap })
+    v.boxes.push(0u64)
+    body(mut v)
+    v.boxes.truncate(v.boxes.len() - 1)
+    v.room = room
+    v.ui.end(move column)
+    v.ui.end(move g)
+    release(mut v.ui, own)
+}
+
+/// Takes the room that is left, and so pushes what follows away.
+pub fn View.space<Msg>(mut v: View<Msg>) { v.ui.space() }
+
+/// Says that there is nothing yet, and what to do about it.
+pub fn View.empty<Msg>(mut v: View<Msg>, icon: str, title: str, about: str) {
+    let look = v.look
+    let g = v.open_center()
+    v.symbol(icon, 40.0, look.muted)
+    v.heading(title)
+    v.styled(about, ui.Style { font: ui.Font.sized(look.small, ui.FACE_REGULAR), color: .Some(look.muted), text_align: .Some(.Center) })
+    v.shut(move g)
+}
+
+priv fn View.nothing_open<Msg>(mut v: View<Msg>, about: str) {
+    let g = v.open_center()
+    v.note(about)
+    v.shut(move g)
+}
+
+/// Shows that something is going on.
+pub fn View.busy<Msg>(mut v: View<Msg>) {
+    let i = v.next_box()
+    let g = v.ui.open_row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, justify: .Center })
+    ui.kit.spinner(mut v.ui, "spinner", 20.0, v.look.muted)
+    v.ui.end(move g)
+}
+
+/// A number that moves to `target` by itself, such as a size or how much of something shows.
+pub fn View.spring<Msg>(mut v: View<Msg>, name: str, target: f32) -> f32 {
+    let own = hold(mut v.ui, v.place())
+    let now = v.ui.spring(name, target, ui.motion.MORPH)
+    release(mut v.ui, own)
+    now
+}
+
+// ---- Lists ------------------------------------------------------------------------------------------------
+
+/// A list of any length. `row` draws the row with a number, and only those near the screen are drawn.
+pub fn View.list<Msg>(mut v: View<Msg>, count: u64, height: f32, row: (mut View<Msg>, u64) -> ()) {
+    // Like `rows`, which can't be given a closure that draws on `v`.
+    let own = hold(mut v.ui, v.place())
+    let height = height * growth(v.ui)
+    let id = v.ui.scope_id().child("list").bits
+    let from = noted_offset(v.ui.decl.lists, id) - AHEAD
+    let first = index_at(from, height, count)
+    let end = index_at(from + v.ui.vp().h + AHEAD * 2.0 + height, height, count)
+    let ready_from = if first == 0 { 0.0 - std.f32.MAX } else { first.to_f32() * height }
+    note_drawn(mut v.ui, id, ready_from, if end == count { std.f32.MAX } else { end.to_f32() * height })
+    note_rows(mut v.ui, id, first, 1u64, count)
+    let scroll = v.ui.open_scroll("list", ui.Box { w: .Fill, h: .Fill })
+    v.ui.spacer("before", .Fill, .Fixed { pt: first.to_f32() * height })
+    for i in first..end {
+        let line = v.ui.open_row_at("row", i, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center })
+        v.enter_place()
+        row(mut v, i)
+        v.leave_place()
+        v.ui.end(move line)
+    }
+    v.ui.spacer("after", .Fill, .Fixed { pt: (count - end).to_f32() * height })
+    v.ui.end(move scroll)
+    release(mut v.ui, own)
+}
+
+/// A row of a list that opens something: a title, a line about it, and an arrow.
+pub fn View.item<Msg>(mut v: View<Msg>, title: str, about: str, move msg: Msg) { v.item_with(title, about, move msg) { _v => } }
+
+/// The same with something before the title, such as a picture.
+pub fn View.item_with<Msg>(mut v: View<Msg>, title: str, about: str, move msg: Msg, before: (mut View<Msg>) -> ()) {
+    let look = v.look
+    let i = v.next_box()
+    let g = v.ui.open_stack_ix(i, ui.Box { w: .Fill, h: .Fill })
+    v.press_area(title, ui.Style { bg: .Some(look.page), pressed_bg: .Some(look.ink.with_alpha(0.1)) }, move msg)
+    let action = v.last
+    let line = v.ui.open_row("line", ui.Box { w: .Fill, h: .Fill, gap: look.gap, align: .Center, pad: ui.Insets.xy(look.edge, 0.0) })
+    v.ui.decorative()
+    v.enter_place()
+    before(mut v)
+    v.leave_place()
+    let words = v.ui.open_col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 })
+    v.ui.text_box("title", title, .Fill, .Fixed { pt: look.text * 1.3 }, v.ui.style(ui.Style { font: ui.Font.sized(look.text, ui.FACE_REGULAR), color: .Some(look.ink) }))
+    if !about.is_empty() {
+        v.ui.text_box("about", about, .Fill, .Fixed { pt: look.small * 1.3 }, v.ui.style(ui.Style { font: ui.Font.sized(look.small, ui.FACE_REGULAR), color: .Some(look.muted) }))
+    }
+    v.ui.end(move words)
+    v.ui.system_symbol("more", if right_to_left(v.ui) { "chevron.left" } else { "chevron.right" }, 14.0, 14.0, ui.FACE_MEDIUM, ui.IconTint.Color { color: look.muted })
+    v.ui.end(move line)
+    v.ui.end(move g)
+    v.last = action
+}
+
+/// A row that a finger can pull aside, for a button behind it, such as "Delete". Draw it in the row of a list.
+pub fn View.swipe_row<Msg>(mut v: View<Msg>, label: str, move msg: Msg, front: (mut View<Msg>) -> ()) {
+    // Like `swipe_row` in gestures.blood, which can't be given a closure that draws on `v`.
+    let look = v.look
+    let own = hold(mut v.ui, v.place())
+    let strip = v.ui.scope_id().child("swiped").bits
+    let width = 96.0 * growth(v.ui)
+    leave(mut v.ui, NOTE_STRIP, strip, 0u64, width, ROW, 0u64)
+    let outer = v.ui.open_stack("swiped", ui.Box { w: .Fill, h: .Fill })
+    clip(mut v.ui)
+    let under = v.ui.open_row("under", ui.Box { w: .Fill, h: .Fill })
+    v.ui.spacer("rest", .Fill, .Fill)
+    let white = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+    let style = v.ui.style(ui.Style {
+        font: ui.Font.sized(look.small, ui.FACE_SEMIBOLD), text_align: .Some(.Center), bg: .Some(look.danger), pressed_bg: .Some(look.danger.with_alpha(0.7))
+        color: .Some(white), pad: ui.Insets.zero()
+    })
+    v.ui.button_box("behind", label, .Fixed { pt: width }, .Fill, style, move msg)
+    v.ui.end(move under)
+    let over = v.ui.open_col("front", ui.Box { w: .Fill, h: .Fill, style: v.ui.style(ui.Style { bg: .Some(look.page) }) })
+    leave(mut v.ui, NOTE_LANE, strip, v.ui.scope_id().bits, 0.0, 0u64, 0u64)
+    v.enter_place()
+    front(mut v)
+    v.leave_place()
+    v.ui.end(move over)
+    v.ui.end(move outer)
+    release(mut v.ui, own)
+}
+
+/// Things side by side that a finger moves, `width` by `height` points each. Only those near the screen are drawn.
+/// `name` tells two on one screen apart.
+pub fn View.columns<Msg>(mut v: View<Msg>, name: str, count: u64, width: f32, height: f32, item: (mut View<Msg>, u64) -> ()) {
+    // Like `columns` in gestures.blood, which can't be given a closure that draws on `v`.
+    let own = hold(mut v.ui, v.place())
+    let strip = v.ui.scope_id().child(name).bits
+    let width = width * growth(v.ui)
+    let from = noted_offset(v.ui.decl.lists, strip) - AHEAD
+    let first = index_at(from, width, count)
+    let end = index_at(from + v.ui.vp().w + AHEAD * 2.0 + width, width, count)
+    note_drawn(mut v.ui, strip, if first == 0 { 0.0 - std.f32.MAX } else { first.to_f32() * width }, if end == count { std.f32.MAX } else { end.to_f32() * width })
+    leave(mut v.ui, NOTE_STRIP, strip, 0u64, count.to_f32() * width, FREE, 0u64)
+    let outer = v.ui.open_col(name, ui.Box { w: .Fill, h: .Fixed { pt: height } })
+    clip(mut v.ui)
+    let lane = v.ui.open_row("lane", ui.Box { w: .Fixed { pt: count.to_f32() * width }, h: .Fill })
+    leave(mut v.ui, NOTE_LANE, strip, v.ui.scope_id().bits, 0.0, 0u64, 0u64)
+    let room = v.room
+    v.ui.spacer("before", .Fixed { pt: first.to_f32() * width }, .Fill)
+    for i in first..end {
+        let cell = v.ui.open_col_at("item", i, ui.Box { w: .Fixed { pt: width }, h: .Fill })
+        v.enter_place()
+        v.room = width
+        item(mut v, i)
+        v.leave_place()
+        v.ui.end(move cell)
+    }
+    v.room = room
+    v.ui.end(move lane)
+    v.ui.end(move outer)
+    release(mut v.ui, own)
+}
+
+/// `count` pages, of which `page` shows. A finger turns them one at a time, which sends `turned`, and when the app
+/// sets another `page`, it slides there. A height of 0 is all the room that is left.
+pub fn View.pages<Msg>(mut v: View<Msg>, name: str, count: u64, page: u64, height: f32, turned: u64 -> Msg, draw: (mut View<Msg>, u64) -> ()) {
+    if count == 0 { return }
+    // Like `pages` in gestures.blood, which can't be given a closure that draws on `v`.
+    let own = hold(mut v.ui, v.place())
+    let strip = v.ui.scope_id().child(name).bits
+    let now = if page < count { page } else { count - 1 }
+    leave(mut v.ui, NOTE_STRIP, strip, count, 0.0, PAGES, 0u64)
+    leave(mut v.ui, NOTE_PAGE, strip, now, 0.0, 0u64, v.ui.msgs.len())
+    for to in [if now == 0 { 0u64 } else { now - 1 }, now, now + 1] { v.ui.msgs.push(turned(to)) }
+    let outer = v.ui.open_stack(name, ui.Box { w: .Fill, h: if height > 0.0 { .Fixed { pt: height } } else { .Fill } })
+    clip(mut v.ui)
+    let placed = noted(v.ui.decl.lists, strip, NOTE_OFFSET) is .Some(_)
+    let first = if placed && now > 0 { now - 1 } else { now }
+    let end = if placed && now + 1 < count { now + 2 } else { now + 1 }
+    for i in first..end {
+        let one = v.ui.open_col_at("page", i, ui.Box { w: .Fill, h: .Fill })
+        leave(mut v.ui, NOTE_LANE, strip, v.ui.scope_id().bits, i.to_f32(), 0u64, 0u64)
+        v.enter_place()
+        draw(mut v, i)
+        v.leave_place()
+        v.ui.end(move one)
+    }
+    v.ui.end(move outer)
+    release(mut v.ui, own)
+}
+
+/// Lets a list or a page be pulled down to send `msg`, and shows that it is `busy`. Draw it before the list.
+pub fn View.refresh<Msg>(mut v: View<Msg>, busy: bool, move msg: Msg) {
+    v.leave_message(NOTE_REFRESH, 0u64, 0u64, 0.0, move msg)
+    if busy { v.busy() }
+}
+
+// ---- Screens -----------------------------------------------------------------------------------------------
+
+/// A screen with a title above it, and a back button when there is a screen to go back to.
+pub fn View.screen<Msg: std.Clone>(mut v: View<Msg>, title: str, body: (mut View<Msg>) -> ()) { v.screen_with(title, { _v => }, body) }
+
+/// The same with buttons at the end of the header:
+///
+///     v.screen_with("Notes", { v => v.icon_button("plus", "New note", .New) }) { v => ... }
+pub fn View.screen_with<Msg: std.Clone>(mut v: View<Msg>, title: str, buttons: (mut View<Msg>) -> (), body: (mut View<Msg>) -> ()) {
+    let look = v.look
+    let top = v.ui.open_col("header", ui.Box { w: .Fill, h: .Hug, style: v.ui.style(ui.Style { bg: .Some(look.page) }) })
+    let bar = v.ui.open_row("bar", ui.Box { w: .Fill, h: .Fixed { pt: HEADER_HEIGHT }, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 4.0) })
+    v.boxes.push(0u64)
+    if v.back.clone() is .Some(back) {
+        v.icon_button(if right_to_left(v.ui) { "chevron.right" } else { "chevron.left" }, word(v.ui, "back", "Back"), back)
+    } else { v.ui.spacer("lead", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 }) }
+    v.ui.text_box("title", title, .Fill, .Hug, v.ui.style(ui.Style { font: ui.Font.sized(look.text, ui.FACE_SEMIBOLD), color: .Some(look.ink) }))
+    text_limit(mut v.ui, TITLE_GROWS)
+    spoken(mut v.ui, Spoken { role: .Some(.Heading) })
+    buttons(mut v)
+    v.boxes.truncate(v.boxes.len() - 1)
+    v.ui.end(move bar)
+    v.rule("rule")
+    v.ui.end(move top)
+    v.boxes.push(0u64)
+    let g = v.ui.open_col("body", ui.Box { w: .Fill, h: .Fill })
+    body(mut v)
+    v.shut(move g)
+}
+
+priv fn View.rule<Msg>(mut v: View<Msg>, key: str) {
+    v.ui.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.ui.style(ui.Style { bg: .Some(v.look.ink.with_alpha(0.1)) }) })
+    v.ui.decorative()
+}
+
+/// Shows the top one of `screens`, which slide over each other. `draw` gets the one to draw. The back button,
+/// the phone's own way back and a finger from the edge all send `back`, which should `screens.pop()`.
+pub fn View.screens<Screen, Msg: std.Clone + std.Storable>(
+    mut v: View<Msg>, screens: Stack<Screen>, move back: Msg, draw: (mut View<Msg>, Screen) -> (),
+) {
+    let depth = screens.depth()
+    if depth > 1 { v.leave_message(NOTE_BACK, 0u64, 0u64, 0.0, back.clone()) }
+    let shape = StackShape {
+        depth, steps: screens.steps, leaving: screens.leaving
+        popped_id: if screens.leaving { screens.entries[depth].id } else { 0u64 }
+        top_id: screens.top_id()
+        under_id: if depth > 1 { screens.entries[depth - 2].id } else { 0u64 }
+    }
+    let page = v.look.page
+    let own = hold(mut v.ui, v.place())
+    let raw = ui.View.new<Msg>(0u64, 0.0, 0.0) // Blood's view changes places with it, as the closure uses `v`.
+    std.mem.swap(mut raw, mut v.ui)
+    slide_screens(mut raw, "screens", shape, page) { mut r, i =>
+        std.mem.swap(mut r, mut v.ui)
+        v.back = if i > 0 { .Some(back.clone()) } else { .None }
+        v.enter_place()
+        draw(mut v, screens.entries[i].route)
+        v.leave_place()
+        std.mem.swap(mut r, mut v.ui)
+    }
+    std.mem.swap(mut raw, mut v.ui)
+    release(mut v.ui, own)
+    v.back = .None
+}
+
+/// The same with the first screen beside the others where there is room, as on a tablet: a list, and what was opened
+/// from it. `nothing` is said there until something is. Open things from the list with `screens.select(...)`.
+pub fn View.screens_beside<Screen, Msg: std.Clone + std.Storable>(
+    mut v: View<Msg>, screens: Stack<Screen>, move back: Msg, nothing: str, draw: (mut View<Msg>, Screen) -> (),
+) {
+    if v.ui.width() < WIDE { v.screens(screens, move back, draw); return }
+    let look = v.look
+    let top = screens.depth() - 1
+    if top > 1 { v.leave_message(NOTE_BACK, 0u64, 0u64, 0.0, back.clone()) }
+    // A list needs about as much as on a phone, however wide the rest is.
+    let room = v.room
+    let side = std.f32.min(room * 0.4, 360.0)
+    let own = hold(mut v.ui, v.place())
+    let both = v.ui.open_row("beside", ui.Box { w: .Fill, h: .Fill })
+    let list = v.ui.open_col_at("side", screens.entries[0].id, ui.Box { w: .Fixed { pt: side }, h: .Fill })
+    v.back = .None
+    v.room = side
+    v.enter_place()
+    draw(mut v, screens.entries[0].route)
+    v.leave_place()
+    v.ui.end(move list)
+    v.ui.rect("rule", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: v.ui.style(ui.Style { bg: .Some(look.ink.with_alpha(0.1)) }) })
+    v.ui.decorative()
+    let open = v.ui.open_col_at("open", screens.entries[top].id, ui.Box { w: .Fill, h: .Fill })
+    note_screen(mut v.ui)
+    v.back = if top > 1 { .Some(back.clone()) } else { .None }
+    v.room = room - side - 1.0
+    v.enter_place()
+    if top == 0 { v.nothing_open(nothing) } else { draw(mut v, screens.entries[top].route) }
+    v.leave_place()
+    v.ui.end(move open)
+    v.room = room
+    v.ui.end(move both)
+    release(mut v.ui, own)
+    v.back = .None
+}
+
+/// How wide the tabs are where they are at the side.
+const SIDE_BAR: f32 = 92.0
+
+/// Tabs at the bottom, or at the side where there is room. `pick` makes the message for another one, and `draw` draws
+/// the one that shows:
+///
+///     v.tabs([venule.TabItem { icon: "house", label: "Home" }, ...], s.tab, Msg.Tab) { v, tab => ... }
+pub fn View.tabs<Msg>(mut v: View<Msg>, items: [TabItem], shown: u64, pick: u64 -> Msg, draw: (mut View<Msg>, u64) -> ()) {
+    let look = v.look
+    let beside = v.ui.width() >= WIDE
+    let own = hold(mut v.ui, v.place())
+    let all = if beside { v.ui.open_row("tabs", ui.Box { w: .Fill, h: .Fill }) } else { v.ui.open_col("tabs", ui.Box { w: .Fill, h: .Fill }) }
+    let bar = v.ui.style(ui.Style { bg: .Some(look.page) })
+    if beside { v.tab_bar(items, shown, true, bar, pick) }
+    let g = v.ui.open_col_at("shown", shown, ui.Box { w: .Fill, h: .Fill })
+    v.enter_place()
+    if beside { v.room -= SIDE_BAR }
+    draw(mut v, shown)
+    if beside { v.room += SIDE_BAR }
+    v.leave_place()
+    v.ui.end(move g)
+    if !beside {
+        v.rule("rule")
+        v.tab_bar(items, shown, false, bar, pick)
+    }
+    v.ui.end(move all)
+    release(mut v.ui, own)
+}
+
+priv fn View.tab_bar<Msg>(mut v: View<Msg>, items: [TabItem], shown: u64, down: bool, style: ui.StyleId, pick: u64 -> Msg) {
+    let look = v.look
+    let bar = if down { v.ui.open_col("bar", ui.Box { w: .Fixed { pt: SIDE_BAR }, h: .Fill, gap: 8.0, pad: ui.Insets.xy(6.0, 12.0), style }) }
+        else { v.ui.open_row("bar", ui.Box { w: .Fill, h: .Fixed { pt: TAB_BAR_HEIGHT }, gap: 4.0, align: .Center, pad: ui.Insets.xy(4.0, 4.0), style }) }
+    for i in 0u64..items.len() {
+        let on = i == shown
+        let ink = if on { look.accent } else { look.muted }
+        let face = if on { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+        let g = v.ui.open_stack_at("tab", i, ui.Box { w: .Fill, h: if down { .Fixed { pt: 60.0 } } else { .Fill } })
+        v.press_area(items[i].label, ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), pressed_bg: .Some(look.ink.with_alpha(0.1)) }, pick(i))
+        v.ui.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        spoken(mut v.ui, Spoken { role: .Some(.Tab), position: i.to_u32() + 1u32, count: items.len().to_u32() })
+        let middle = v.ui.open_col("middle", ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .Center, justify: .Center })
+        v.ui.decorative()
+        v.ui.system_symbol("icon", items[i].icon, 24.0, 20.0, face, ui.IconTint.Color { color: ink })
+        v.ui.text("label", items[i].label, v.ui.style(ui.Style { font: ui.Font.sized(11.0, face), color: .Some(ink) }))
+        text_limit(mut v.ui, TAB_GROWS)
+        v.ui.end(move middle)
+        v.ui.end(move g)
+    }
+    v.ui.end(move bar)
+}
+
+/// Something that comes up over the rest while `open`, with a button to close it, which sends `close`, as going back
+/// does. Draw it last: nothing can follow it.
+pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move close: Msg, body: (mut View<Msg>) -> ()) {
+    if !open { return }
+    let look = v.look
+    v.leave_message(NOTE_BACK, 0u64, 0u64, 0.0, close.clone())
+    leave_note(mut v.ui, NOTE_SHEET, 0.0)
+    let own = hold(mut v.ui, ui.key("sheet"))
+    let scrim = v.ui.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.45)) })
+    let over = v.ui.open_stack(title, ui.Box { w: .Fill, h: .Fill, style: scrim })
+    v.leave(NOTE_LIFT, v.ui.scope_id().bits, 0u64, 0.0, 0u64)
+    v.ui.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: v.ui.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+    v.ui.on_click(close.clone())
+    v.ui.decorative()
+    let anchor = v.ui.open_col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center })
+    v.ui.spacer("above", .Fixed { pt: 0.0 }, .Fill)
+    let panel = v.ui.open_col("panel", ui.Box {
+        w: .Fill, h: .Hug, max_w: READABLE, max_h: v.ui.vp().h * 0.85, gap: look.gap
+        style: v.ui.style(ui.Style {
+            overlay: true, blocks_input: true, bg: .Some(look.surface), radii: .Some(ui.CornerRadii.new(18.0, 18.0, 0.0, 0.0))
+            pad: ui.Insets.all(look.edge), shadow_blur: 24.0, shadow_alpha: 0.24
+        })
+    })
+    v.ui.describe_dialog()
+    v.ui.key(.Escape, ui.Mods {}, close.clone())
+    v.boxes.push(0u64)
+    let bar = v.ui.open_row("bar", ui.Box { w: .Fill, h: .Hug, min_h: TOUCH_MIN, gap: 8.0, align: .Center })
+    v.ui.text_box("title", title, .Fill, .Hug, v.ui.style(ui.Style { font: ui.Font.sized(look.heading, ui.FACE_SEMIBOLD), color: .Some(look.ink) }))
+    text_limit(mut v.ui, TITLE_GROWS)
+    spoken(mut v.ui, Spoken { role: .Some(.Heading) })
+    v.icon_button("xmark", word(v.ui, "close", "Close"), move close)
+    v.ui.end(move bar)
+    // Larger text may need more than the sheet has room for.
+    let around = if growth(v.ui) > 1.0 { v.ui.open_scroll("body", ui.Box { w: .Fill, h: .Fill, gap: look.gap }) }
+        else { v.ui.open_col("body", ui.Box { w: .Fill, h: .Hug, gap: look.gap }) }
+    v.room = std.f32.min(v.ui.vp().w, READABLE) - look.edge * 2.0
+    v.enter_place()
+    body(mut v)
+    v.leave_place()
+    v.ui.end(move around)
+    v.boxes.truncate(v.boxes.len() - 1)
+    v.ui.end(move panel)
+    v.ui.end(move anchor)
+    v.ui.end(move over)
+    release(mut v.ui, own)
+}
+
+/// Moves the sheets that were drawn out of the boxes they are in and over all of them. `all` is the box around
+/// everything, which is still open.
+priv fn lift_sheets<Msg>(mut u: ui.View<Msg>, all: u32) {
+    for i in 0u64..u.decl.lists.len() {
+        if u.decl.lists[i].end != NOTE_LIFT { continue }
+        let .Some(sheet) = u.decl.find(ui.Id { bits: u.decl.lists[i].first }) else { continue }
+        // The boxes around it end where it begins, which only works for what comes last. See `View.sheet`.
+        let drawn_last = u.decl.end[sheet.to_u64()].to_u64() == u.decl.len()
+        assert drawn_last
+        let around = u.decl.parent[sheet.to_u64()]
+        while around != all {
+            u.decl.end[around.to_u64()] = sheet
+            around = u.decl.parent[around.to_u64()]
+        }
+        u.decl.parent[sheet.to_u64()] = all
+    }
+}
+
+// ---- What goes on while something is drawn ---------------------------------------------------------------
+//
+// A request is named by its key, wherever it is drawn. Drawn again it goes on, and no longer drawn it is
+// cancelled. When its reply comes, the app is drawn once more and `then` is called right there, which is why
+// it may use everything around it.
+
+/// Loads JSON from `url`. What comes back is what the message carries, or a sentence saying what went wrong.
+///
+///     .Loaded(Result<Vec<Song>, str>)                       // In Msg.
+///     if s.loading { v.load_json(SONGS, Msg.Loaded) }       // In draw.
+pub fn View.load_json<T: std.Json, Msg>(mut v: View<Msg>, url: str, then: (move Result<T, str>) -> Msg) {
+    v.ask(url, { mut phone => phone.load_json(url) }) { reply => then(read_json<T>(http_reply(reply))) }
+}
+
+/// Asks a server for JSON. `read_json` reads the reply.
+pub fn Phone.load_json(mut p: Phone, url: str) -> u32 {
+    p.http(HttpRequest { url: url.clone(), headers: [Header { name: "Accept", value: "application/json" }] })
+}
+
+/// Gets `url`, for the whole answer of the server.
+pub fn View.http_get<Msg>(mut v: View<Msg>, url: str, then: (move Result<HttpResponse, HttpError>) -> Msg) {
+    v.ask(url, { mut phone => phone.http_get(url) }) { reply => then(http_reply(reply)) }
+}
+
+/// Any request. `start` makes it, and `then` turns each reply to it into a message. `key` names it: two at once
+/// need different ones, and another key is another request.
+///
+///     v.ask("place", { phone => phone.watch_location(50) }) { r => .Moved(venule.location_reply(r)) }
+pub fn View.ask<Msg>(mut v: View<Msg>, key: str, start: (mut Phone) -> u32, then: Reply -> Msg) {
+    let id = ui.key("ask").child(key).bits
+    for i in 0u64..v.answers.len() {
+        if v.answers[i].id == id { v.leave_message(NOTE_ANSWER, id, i, 0.0, then(v.answers[i].reply)) }
+    }
+    v.ask_for(FOR_APP, id, start)
+}
+
+/// Says that a request is drawn, and has it started if it isn't running.
+priv fn View.ask_for<Msg>(mut v: View<Msg>, whom: f32, id: u64, start: (mut Phone) -> u32) {
+    v.leave(NOTE_ASKED, id, 0u64, 0.0, 0u64)
+    for one in v.going { if one.id == id { return } }
+    let phone = Phone.new()
+    let _ = start(mut phone)
+    for request in phone.take() {
+        let packed = std.bytes.Bytes.new()
+        pack_strings([request.service.clone()], mut packed)
+        pack_strings(request.args.view_of(), mut packed)
+        packed.push_bytes(request.body.view_of())
+        v.leave(NOTE_START, id, v.ui.decl.bytes.len(), whom, packed.len())
+        v.ui.decl.bytes.append_copy(std.bytes.Bytes.into_vec(move packed))
+        return
+    }
+}
+
+/// Sends `msg` every `ms` milliseconds while this is drawn.
+pub fn View.every<Msg>(mut v: View<Msg>, key: str, ms: u64, move msg: Msg) {
+    v.leave_message(NOTE_TIMER, ui.key("every").child(key).bits, ms, 1.0, move msg)
+}
+
+/// Sends `msg` once, when this has been drawn for `ms` milliseconds.
+pub fn View.after<Msg>(mut v: View<Msg>, key: str, ms: u64, move msg: Msg) {
+    v.leave_message(NOTE_TIMER, ui.key("after").child(key).bits, ms, 0.0, move msg)
+}
+
+/// JSON from a server's answer, or a sentence for people about what went wrong.
+pub fn read_json<T: std.Json>(result: Result<HttpResponse, HttpError>) -> Result<T, str> {
+    match result {
+        .Ok(response) => {
+            if !response.succeeded() { return .Err("The server answered with status ${response.status}.") }
+            let read: Option<T> = try std.json.decode_bytes<T>(response.body[..])
+            match move read {
+                .Some(value) => .Ok(move value)
+                .None => .Err("The server's answer can't be read.")
+            }
+        }
+        .Err(.Unreachable) => .Err("You appear to be offline.")
+        .Err(.Timeout) => .Err("The server took too long.")
+        .Err(_) => .Err("The server can't be reached.")
+    }
+}

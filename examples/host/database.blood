@@ -25,7 +25,7 @@
 ///               -> ok [total_changes]  (runs atomically in a transaction; rolls back on error)
 namespace venule
 
-@derive(Eq, Show, Copy)
+@derive(Eq, Show, Copy, std.Json)
 pub struct Db {
     pub id: u32
 }

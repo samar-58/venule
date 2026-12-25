@@ -86,17 +86,25 @@ impl<A: ui.App<Msg> + MobileApp<Msg>, Msg> ui.App<Msg> for Padded<A> {
         note_typing(mut v, s.typing)
         note_pulled(mut v, s.pulled)
         let paper: Option<ui.Color> = if s.theme is .Light { .Some(ui.Theme.light().bg) } else { .None } // Dark is black.
-        let page = v.style(ui.Style { bg: paper })
+        let page = v.style(ui.Style { bg: if MobileApp.paper(s.app) is .Some(own) { .Some(own) } else { paper } })
         let edges = if right_to_left(v) { turned_insets(s.insets) } else { s.insets }
         v.col("safe-area", ui.Box { h: .Fill, pad: edges, style: page }, |mut v| { ui.App.draw(s.app, mut v) })
         scale_text(mut v)
-        finish_fields(mut v, s.typing.field, s.theme)
+        finish_fields(mut v, s.typing.field, s.shade())
     }
 
     fn on(mut s: Padded<A>, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         s.changed = true
         ui.App.on(mut s.app, msg, mut cmds)
     }
+}
+
+/// Whether the status bar and the keyboard are those for a light page or a dark one. An app may have a page of its own
+/// that isn't like the phone's.
+priv fn Padded.shade<A: MobileApp<Msg>, Msg>(s: Padded<A>) -> ui.tokens.Theme {
+    let .Some(page) = MobileApp.paper(s.app) else { return s.theme }
+    // As light as black and white stand out against equally.
+    if page.r * 0.2126 + page.g * 0.7152 + page.b * 0.0722 > 0.18 { .Light } else { .Dark }
 }
 
 /// One running app and its drawing surface.
@@ -124,7 +132,11 @@ pub fn open_app<A: MobileApp<Msg> + std.Storable, Msg: std.Storable>(move app: A
     std.hot.try_box_new<Running<A, Msg>>(move running).ok() ?? 0u64
 }
 
-pub fn close_app<A: std.Storable, Msg: std.Storable>(handle: u64) -> bool { std.hot.try_box_drop<Running<A, Msg>>(handle) }
+pub fn close_app<A: MobileApp<Msg> + std.Storable, Msg: std.Storable>(handle: u64) -> bool {
+    let .Some(running) = std.hot.try_box_into_inner<Running<A, Msg>>(handle) else { return false }
+    MobileApp.closed(mut running.root.app)
+    true
+}
 
 /// Handles one host event, draws, and returns the `ui.ios.Surface.requests` bits.
 pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
@@ -194,14 +206,15 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     fit_labels(mut r.surface.window, mut r.root.fitted)
     let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
     let turned = is_turned(r.root.app)
+    let shade = r.root.shade()
     r.touch.follow(mut r.surface.window, mut r.root.slid)
     r.root.typing.reveal(mut r.surface.window, r.touch.scrolling())
     if turned { r.turned.turn(mut r.surface.window) } // The phone has to know where things are on the screen.
-    place_typing(handle, r.surface.window, mut r.root.typing, r.root.theme)
+    place_typing(handle, r.surface.window, mut r.root.typing, shade)
     place_embeds(handle, r.surface.window.slab.shown.surfaces.view_of(), mut r.placed)
     let back = if MobileApp.goes_back(r.root.app) { REQ_HANDLES_BACK } else { 0u32 }
     let bits = r.surface.requests(if r.root.typing.field.is_none() { 0u32 } else { 1u32 }, r.root.changed) | back
-        | (if r.root.theme is .Light { REQ_LIGHT } else { 0u32 }) | (if turned { REQ_TURNED } else { 0u32 })
+        | (if shade is .Light { REQ_LIGHT } else { 0u32 }) | (if turned { REQ_TURNED } else { 0u32 })
         | (if r.touch.moving(r.surface.window.now_ns) { REQ_WANTS_FRAME } else { 0u32 })
     let wanted: Option<Vec<u8>> = if ev.kind == EV_ASSIST && ev.mods == ASK_ELEMENTS { .Some(pack_elements(r.surface.window)) } else { .None }
     if turned { r.turned.back(mut r.surface.window) }
