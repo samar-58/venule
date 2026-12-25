@@ -223,14 +223,3 @@ static inline void venule_bench_android_record_frame(
         venule_bench_android_emit_line(trace, ev);
     }
 }
-
-static inline void venule_bench_android_close(VenuleBenchAndroidTrace *trace) {
-    if (trace == NULL) return;
-    venule_bench_android_record_suspend(trace);
-    if (trace->file != NULL) {
-        fflush(trace->file);
-        fclose(trace->file);
-        trace->file = NULL;
-    }
-    trace->enabled = false;
-}

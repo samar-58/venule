@@ -15,9 +15,6 @@ final class Native {
     static native void reply(long call, int state, byte[] packed);
     /** Whether to call {@link VenuleActivity#elementsChanged} when they change. */
     static native void watch(boolean on);
-    static native void press(long element);
-    /** Moves the content under the point down by {@code amount}, all in pixels. */
-    static native void scroll(float x, float y, float amount);
 
     /** Sends the app Back. False when it has nothing to go back from. */
     static native boolean back();

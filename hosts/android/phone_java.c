@@ -64,16 +64,6 @@ static void native_watch(JNIEnv *env, jclass type, jboolean on) {
     g_watched = on;
 }
 
-static void native_press(JNIEnv *env, jclass type, jlong element) {
-    (void)env; (void)type;
-    g_screen.press((uint64_t)element);
-}
-
-static void native_scroll(JNIEnv *env, jclass type, jfloat x, jfloat y, jfloat amount) {
-    (void)env; (void)type;
-    g_screen.scroll(x, y, amount);
-}
-
 static jboolean native_back(JNIEnv *env, jclass type) {
     (void)env; (void)type;
     return g_screen.back();
@@ -132,8 +122,6 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
     static const JNINativeMethod k_methods[] = {
         { "reply", "(JI[B)V", (void *)native_reply },
         { "watch", "(Z)V", (void *)native_watch },
-        { "press", "(J)V", (void *)native_press },
-        { "scroll", "(FFF)V", (void *)native_scroll },
         { "back", "()Z", (void *)native_back },
         { "backGesture", "(IF)V", (void *)native_back_gesture },
         { "insetsChanged", "()V", (void *)native_insets_changed },

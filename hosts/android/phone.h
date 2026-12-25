@@ -70,10 +70,8 @@ void phone_close(uint64_t handle);
 /// Called on the UI thread, from the looper, whenever replies are waiting.
 void phone_on_replies(ANativeActivity *activity, void (*ready)(void));
 
-/// What an accessibility service can do to the app. Elements are ui node ids; distances are pixels.
+/// What Java can tell the app. Distances are pixels.
 typedef struct PhoneScreen {
-    void (*press)(uint64_t element);
-    void (*scroll)(float x, float y, float amount);
     bool (*back)(void); // False when the app has nothing to go back from.
     void (*back_gesture)(uint32_t phase, float part);
     void (*insets_changed)(void);

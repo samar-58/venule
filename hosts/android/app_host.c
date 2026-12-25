@@ -270,13 +270,6 @@ static void on_replies(void) {
 
 ANativeActivity *phone_activity(void) { return g_activity; }
 
-static void press_element(uint64_t element) {
-    queue_event((AppEvent){
-        .kind = BLOOD_ANDROID_EV_A11Y_ACTION, .mods = UI_A11Y_ACT_PRESS, .a = (int32_t)element, .b = (int32_t)(element >> 32),
-    });
-    flush_events();
-}
-
 // ---- Screen readers -----------------------------------------------------------------------------
 
 /// Asks the app, which answers with `keep_elements` before `flush_events` returns. While it is paused, the last
@@ -334,12 +327,6 @@ static void set_handles_back(bool on) {
     g_handles_back = on;
     jni_void(g_activity->env, g_activity->clazz, "handlesBack", "(Z)V", (jint)on);
     (void)phone_jni_clear_exception(g_activity->env);
-}
-
-static void scroll_screen(float x, float y, float amount) {
-    queue_event((AppEvent){ .kind = BLOOD_ANDROID_EV_MOVE, .a = fixed16_exact(x), .b = fixed16_exact(y) });
-    queue_event((AppEvent){ .kind = BLOOD_ANDROID_EV_SCROLL, .b = fixed16_exact(amount) });
-    flush_events();
 }
 
 static void keep_elements(const uint8_t *bytes, size_t length) {
@@ -949,7 +936,7 @@ void blood_android_native_activity_on_create(ANativeActivity *activity, void *sa
     attach_screen_reader(activity);
     read_reduced_motion(activity);
     phone_on_replies(activity, on_replies);
-    phone_java_attach(activity, (PhoneScreen){ .press = press_element, .scroll = scroll_screen, .back = go_back, .back_gesture = back_gesture,
+    phone_java_attach(activity, (PhoneScreen){ .back = go_back, .back_gesture = back_gesture,
         .insets_changed = insets_changed, .typing_area = typing_area, .give_up_touch = give_up_touch, .typed = typed, .typed_return = typed_return });
     g_host = *activity->callbacks;
     activity->callbacks->onResume = on_resume;
