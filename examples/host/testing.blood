@@ -21,6 +21,7 @@ pub struct TestPhone<A, Msg> {
     /// The app isn't on the screen. See `hide`.
     hidden: bool = false
     fitted: Vec<Fitted> = []
+    feeds: Feeds = Feeds {}
 }
 
 /// Opens `app` on a screen `width` by `height` points and draws it once. Motion is reduced, so
@@ -89,28 +90,37 @@ pub fn TestPhone.set_time<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.
 
 /// Draws a frame if one is needed, like `Padded` does on a phone.
 fn TestPhone.draw<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
-    if t.draws_plainly() {
-        let _ = t.scene.step(t.app, mut t.shell, ui.OutlineText {})
-        return
+    t.feeds.follow(mut t.scene)
+    let kind = t.draw_once()
+    if kind is .Idle | .Paint { return }
+    for _again in 0u64..6u64 {
+        if !t.feeds.settle(mut t.scene, mut t.touch) { return }
+        let _ = t.draw_once()
     }
+}
+
+fn TestPhone.draw_once<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) -> ui.engine.FrameKind {
+    if t.draws_plainly() { return t.scene.step(t.app, mut t.shell, ui.OutlineText {}) }
     // Taken out while the rest of the phone is lent to `draw_changed`.
     let scene = std.mem.replace(mut t.scene, ui.Scene.open<Msg>(1u64, 1.0, 1.0))
     let shell = std.mem.replace(mut t.shell, ui.Window.headless(.Dark))
-    let _ = scene.step_with(t, mut shell, ui.OutlineText {}, draw_changed)
+    let kind = scene.step_with(t, mut shell, ui.OutlineText {}, draw_changed)
     t.scene = move scene
     t.shell = move shell
     fit_labels(mut t.scene, mut t.fitted)
+    kind
 }
 
 /// Whether the phone leaves what the app draws as it is.
 fn TestPhone.draws_plainly<A: ui.App<Msg> + MobileApp<Msg>, Msg>(t: TestPhone<A, Msg>) -> bool {
-    allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) == 1.0 && MobileApp.language(t.app) is .None
+    allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) == 1.0 && MobileApp.language(t.app) is .None && !t.feeds.any()
 }
 
 fn draw_changed<A: ui.App<Msg> + MobileApp<Msg>, Msg>(t: TestPhone<A, Msg>, mut v: ui.View<Msg>) {
     note_text_scale(mut v, allowed_scale(t.text_scale, MobileApp.largest_text(t.app)))
     note_fitted(mut v, t.fitted)
     if MobileApp.language(t.app) is .Some(l) { note_language(mut v, l) }
+    note_feeds(mut v, t.feeds)
     ui.App.draw(t.app, mut v)
     scale_text(mut v)
 }

@@ -68,6 +68,8 @@ pub struct Padded<A> {
     pub fitted: Vec<Fitted> = []
     /// Where its long lists are scrolled. See rows.blood.
     pub scrolled: Vec<Scrolled> = []
+    /// The same for lists whose rows differ in height. See feed.blood.
+    pub feeds: Feeds = Feeds {}
     /// The same for what moves sideways. See gestures.blood.
     pub slid: Vec<Scrolled> = []
     /// The field the phone is showing instead of Blood. See typing.blood.
@@ -83,6 +85,7 @@ impl<A: ui.App<Msg> + MobileApp<Msg>, Msg> ui.App<Msg> for Padded<A> {
         if MobileApp.language(s.app) is .Some(l) { note_language(mut v, l) }
         note_offsets(mut v, s.scrolled)
         note_offsets(mut v, s.slid)
+        note_feeds(mut v, s.feeds)
         note_typing(mut v, s.typing)
         note_pulled(mut v, s.pulled)
         let paper: Option<ui.Color> = if s.theme is .Light { .Some(ui.Theme.light().bg) } else { .None } // Dark is black.
@@ -173,6 +176,7 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         for request in requests { Requests.start(handle, request) }
         return bits
     }
+    let was_unseen = r.unseen
     if r.unseen {
         r.unseen = false
         r.surface.window.invalidate() // What it was drawn with out of sight isn't how the phone's text looks.
@@ -184,6 +188,7 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         return 0u32
     }
     follow_scrolling(mut r.surface.window, mut r.root.scrolled)
+    if !was_unseen { r.root.feeds.follow(mut r.surface.window) }
     r.root.typing.follow(mut r.surface.window, finger)
     let pulled = r.touch.pulled(r.surface.window.now_ns)
     if pulled != r.root.pulled {
@@ -247,7 +252,7 @@ priv fn is_turned<A: MobileApp<Msg>, Msg>(app: A) -> bool {
 }
 
 priv fn show<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut r: Running<A, Msg>, handle: u64) needs { ui.WindowHost } {
-    if is_turned(r.root.app) { show_turned(mut r.surface, r.root, handle, mut r.turned) } else { r.surface.frame(r.root, handle) }
+    show_frame(mut r.surface, mut r.root, handle, mut r.turned, mut r.touch)
 }
 
 priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(

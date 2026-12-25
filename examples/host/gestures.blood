@@ -46,7 +46,7 @@ priv fn leave<Msg>(mut v: ui.View<Msg>, kind: u64, first: u64, anchor: u64, top:
 }
 
 /// Hides what is outside the box just opened.
-priv fn clip<Msg>(mut v: ui.View<Msg>) {
+fn clip<Msg>(mut v: ui.View<Msg>) {
     let node = v.decl.len() - 1u64
     let style = v.decl.styles[v.decl.style[node].to_u64()]
     v.decl.style[node] = v.decl.intern_style(ui.engine.NO_SLOT, ui.Style { clip_children: true, ..style })
@@ -243,7 +243,7 @@ pub struct Moved {
 }
 
 /// Puts a part of the screen where it was moved to, and asks for a frame if that is somewhere else.
-priv fn put<Msg>(mut w: ui.Scene<Msg>, id: u64, prop: ui.Prop, x: f32) {
+fn put<Msg>(mut w: ui.Scene<Msg>, id: u64, prop: ui.Prop, x: f32) {
     let node = ui.Id { bits: id }
     if w.motion.is_pinned(node, prop) && w.motion.at(node, prop, w.now_ns).x == x { return }
     w.motion.animate(node, prop, ui.motion.Pose { x, v: 0.0 }, x, w.now_ns, .Inherit)

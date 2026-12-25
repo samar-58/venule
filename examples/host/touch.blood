@@ -126,6 +126,16 @@ pub fn Touch.follow<Msg>(mut t: Touch, mut w: ui.Scene<Msg>, mut offsets: Vec<Sc
 /// Whether a finger is moving a list, or let go of one that still moves.
 pub fn Touch.scrolling(t: Touch) -> bool { t.finger is .Scrolling || t.fling is .Some(_) }
 
+/// The same for one list.
+fn Touch.holds(t: Touch, list: ui.Id) -> bool { t.scrolling() && t.list == list && !t.sideways }
+
+/// Goes on as before with a list whose content has moved by `by`: see feed.blood.
+fn Touch.shift(mut t: Touch, list: ui.Id, by: f32) {
+    if t.list != list || t.sideways { return }
+    t.offset += by
+    if t.fling is .Some(fling) { t.fling = .Some(Fling { from: fling.from + by, ..fling }) }
+}
+
 /// How many points the top screen is pulled aside, for `note_pulled`. Once the app has been told to go back it is
 /// where that screen was let go of, as -1 minus the points.
 pub fn Touch.pulled(t: Touch, now_ns: u64) -> Option<f32> {

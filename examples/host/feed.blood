@@ -1,0 +1,471 @@
+/// Lists whose rows are as tall as what is in them: chats, feeds, comments. Only the rows near the screen exist, and
+/// nothing is remembered or worked out for the others, so 100,000 rows cost what 100 do.
+///
+///     venule.feed(mut v, "chat", ui.Box.fill(), venule.Feed { count: s.messages.len(), newest_last: true, go: s.go },
+///         |i| s.messages[i].id, |mut v, i| { draw_message(mut v, s.messages[i]) })
+///
+/// What is on the screen stays where it is when rows above it are added, removed, or turn out taller than guessed.
+/// For that each row has a number of its own, which it keeps when others come before it: a message's id, not its place.
+/// `row_id` makes one out of text. Two rows with the same number are an error.
+///
+/// `newest_last` opens at the end, and follows new rows and the keyboard unless its user has scrolled away.
+///
+/// To scroll from `on`, keep a `Go` in the app and give it to the feed. `s.go.to(40)` shows row 40, `s.go.to_end()` the end.
+///
+/// To load more when an end is near, ask for it when that row is drawn: `if i == 0 { ... }`.
+///
+/// `heads` are the rows that stay at the top while what they head is scrolled past. Give them a background.
+///
+/// Pulling a feed down sends what pulling any list does. For rows that are all as tall, `rows` does a little less work.
+namespace venule
+
+pub struct Feed {
+    pub count: u64
+    pub newest_last: bool = false
+    /// Points under each row.
+    pub gap: f32 = 0.0
+    pub go: Go = Go {}
+    /// The numbers of rows that stay at the top, lowest first.
+    pub heads: Vec<u64> = []
+    /// About how tall a row is, for the very first frame. After that the feed knows better.
+    pub guess: f32 = 80.0
+}
+
+/// Where the app last sent a feed. It goes there once, and starts there when it is first shown.
+@derive(Eq, Show, Copy, std.Json)
+pub struct Go {
+    row: u64 = 0u64
+    times: u64 = 0u64
+}
+
+/// Shows row `row` at the top, or as near to it as the feed can go.
+pub fn Go.to(mut g: Go, row: u64) { g = Go { row, times: g.times + 1u64 } }
+pub fn Go.to_end(mut g: Go) { g.to(std.u32.MAX.to_u64()) }
+
+/// A row's number from its name.
+pub fn row_id(name: str) -> u64 { ui.key(name).bits }
+
+/// How far past the edges of the screen rows are drawn, in points: more where the feed is going to. They are drawn again
+/// when fewer than `SPARE` are left.
+const ONWARD: f32 = 560.0
+const BEHIND: f32 = 200.0
+const SPARE: f32 = 160.0
+/// Rows that don't exist only take up room, at most this much. A list as long as its rows would be so long that its
+/// positions, which have 24 bits, get coarse.
+const ROOM: f32 = 20_000.0
+/// More rows than this are never drawn at once.
+const MOST_ROWS: u64 = 400u64
+
+/// Notes left in a frame's declaration, like the ones in rows.blood. first = the feed's scrolling box.
+/// Before drawing: anchor = the row to keep in place, sticky.row = its element, sticky.y = how tall rows usually are,
+/// count = how many rows to draw before it and from it on, top = where the first of them is.
+const NOTE_PLAN: u64 = 0xB1000000_FEED0100u64
+/// Before drawing: count = how many rows there were.
+const NOTE_WERE: u64 = 0xB1000000_FEED0200u64
+/// After it: anchor, sticky.row = the first row drawn and the one after the last, count = how many there are,
+/// top = 1 to follow the end.
+const NOTE_FEED: u64 = 0xB1000000_FEED0300u64
+/// anchor, count = `Go`.
+const NOTE_GO: u64 = 0xB1000000_FEED0400u64
+/// anchor = the row pinned to the top, or `NO_ROW`, count = the next that will be, sticky.row = the pinned element.
+const NOTE_PIN: u64 = 0xB1000000_FEED0500u64
+
+const NO_ROW: u64 = std.u64.MAX
+
+// ---- Drawing ------------------------------------------------------------------------------------------------
+
+pub fn feed<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, f: Feed, id: |u64| -> u64, row: |mut ui.View<Msg>, u64| -> ()) {
+    let part = part_of(v, v.scope_id().child(key), f, id)
+    let outer = v.open_stack(key, around(b))
+    let scroll = open_feed(mut v, b, f, part)
+    // Opened and closed by hand, so that `row` may itself contain rows and columns.
+    for i in part.first..part.end {
+        let line = v.open_col_at("row", id(i), line_box(f))
+        row(mut v, i)
+        v.end(move line)
+    }
+    v.spacer("after", .Fill, .Fixed { pt: part.after })
+    v.end(move scroll)
+    if part.pin != NO_ROW {
+        let (pins, pin) = open_pin(mut v, b)
+        row(mut v, part.pin)
+        v.end(move pin)
+        v.end(move pins)
+    }
+    v.end(move outer)
+}
+
+/// The rows to draw, and the room for those before and after them.
+@derive(Copy)
+struct Part {
+    first: u64
+    end: u64
+    before: f32
+    after: f32
+    pin: u64
+    next_pin: u64
+}
+
+fn part_of<Msg>(v: ui.View<Msg>, outer: ui.Id, f: Feed, id: |u64| -> u64) -> Part {
+    let list = outer.child("rows")
+    let usual = f.guess * growth(v)
+    let (row, up, down) = (0u64, 0u64, rows_in(v.vp().h + ONWARD, usual))
+    if f.newest_last { row = f.count; up = down; down = 0u64 }
+    let top: f32 = 0.0
+    let were = f.count
+    for note in v.decl.lists { if note.end == NOTE_WERE && note.first == list.bits { were = note.count } }
+    for note in v.decl.lists {
+        if note.end != NOTE_PLAN || note.first != list.bits { continue }
+        let kept = note.sticky ?? ui.Sticky { row: 0u64, y: usual }
+        row = find_row(list.child("row"), kept.row, note.anchor, were, f.count, id)
+        up = note.count >> 32u64
+        down = note.count & 0xFFFF_FFFFu64
+        usual = kept.y
+        top = note.top
+    }
+    let first = if row > up { row - up } else { 0u64 }
+    let end = std.num.min<u64>(row + down, f.count)
+    let room = std.num.min<f32>(first.to_f32() * usual, ROOM)
+    let pin = NO_ROW
+    let next_pin = NO_ROW
+    for head in f.heads { // A few, in most apps. The rows between them aren't looked at.
+        if head > row { next_pin = head; break }
+        if head < f.count { pin = head }
+    }
+    Part {
+        first, end, pin, next_pin
+        before: if first == 0u64 { 0.0 } else if top >= room * 0.5 && top <= ROOM * 3.0 { top } else { room }
+        after: std.num.min<f32>((f.count - end).to_f32() * usual, ROOM)
+    }
+}
+
+/// Where the row that was number `was` of `were` is now. It is looked for among all rows only when it isn't where rows
+/// added or removed before it, or after it, would have left it. A row that is gone is taken for the one in its place.
+priv fn find_row(rows: ui.Id, element: u64, was: u64, were: u64, count: u64, id: |u64| -> u64) -> u64 {
+    if count == 0u64 || was == were { return std.num.min<u64>(was, count) }
+    let last = count - 1u64
+    if element == 0u64 { return std.num.min<u64>(was, last) }
+    if was < count && rows.index(id(was)).bits == element { return was }
+    let moved = if count > were { was + (count - were) } else if was > were - count { was - (were - count) } else { 0u64 }
+    if moved < count && rows.index(id(moved)).bits == element { return moved }
+    for step in 1u64..count {
+        if step > was && was + step > last { break }
+        if step <= was && was - step < count && rows.index(id(was - step)).bits == element { return was - step }
+        if was + step < count && rows.index(id(was + step)).bits == element { return was + step }
+    }
+    std.num.min<u64>(was, last)
+}
+
+priv fn rows_in(room: f32, usual: f32) -> u64 {
+    if !(room > 0.0) { return 1u64 }
+    std.num.min<u64>((room / (if usual > 8.0 { usual } else { 8.0 })).to_u64() + 1u64, MOST_ROWS)
+}
+
+/// The box around a feed and what is pinned over it. The room around the rows is inside, and scrolls.
+fn around(b: ui.Box) -> ui.Box { ui.Box { pad: ui.Insets.zero(), ..b } }
+
+fn line_box(f: Feed) -> ui.Box { ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { bottom: f.gap, ..ui.Insets.zero() } } }
+
+fn open_feed<Msg>(mut v: ui.View<Msg>, b: ui.Box, f: Feed, part: Part) -> ui.Group {
+    let list = v.scope_id().child("rows").bits
+    tell(mut v, NOTE_FEED, list, part.first, if f.newest_last { 1.0 } else { 0.0 }, part.end, f.count)
+    tell(mut v, NOTE_GO, list, f.go.times, 0.0, 0u64, f.go.row)
+    if !f.heads.is_empty() { tell(mut v, NOTE_PIN, list, part.pin, 0.0, v.scope_id().child("pins").child("pin").bits, part.next_pin) }
+    note_rows(mut v, list, part.first, 1u64, f.count)
+    let scroll = v.open_scroll("rows", ui.Box { w: .Fill, h: .Fill, pad: b.pad })
+    v.spacer("before", .Fill, .Fixed { pt: part.before })
+    scroll
+}
+
+/// Opens the box for a copy of the row that is pinned. A screen reader keeps to the row itself.
+fn open_pin<Msg>(mut v: ui.View<Msg>, b: ui.Box) -> (ui.Group, ui.Group) {
+    let sides = if b.pad.specified { ui.Insets { top: 0.0, bottom: 0.0, ..b.pad } } else { ui.Insets.zero() }
+    let pins = v.open_col("pins", ui.Box { w: .Fill, h: .Hug, pad: sides })
+    clip(mut v)
+    v.decorative()
+    (move pins, v.open_col("pin", ui.Box { w: .Fill, h: .Hug }))
+}
+
+priv fn tell<Msg>(mut v: ui.View<Msg>, kind: u64, list: u64, anchor: u64, top: f32, more: u64, count: u64) {
+    v.decl.lists.push(ui.ListAt { first: list, end: kind, anchor, top, sticky: .Some(ui.Sticky { row: more, y: 0.0 }), count })
+}
+
+// ---- Keeping it in place --------------------------------------------------------------------------------------
+//
+// Positions are points from the top of what scrolls, as `ui` has it: the room for rows that don't exist, then the rows.
+// How large that room is can change with every frame. What counts is the row at the top of the screen: after a frame
+// is laid out and before it is shown, `settle` scrolls by as much as that row has moved.
+
+/// A row of a feed, as it was last laid out.
+@derive(Copy)
+priv struct Placed { row: u64, id: u64, y: f32, h: f32 }
+
+/// A feed as it was last on the screen.
+@derive(Copy)
+priv struct Fed {
+    list: u64
+    /// The first row that can be seen, its element, and where its top was.
+    row: u64 = 0u64
+    id: u64 = 0u64
+    top: f32 = 0.0
+    /// What to draw next: see `NOTE_PLAN`.
+    from: f32 = 0.0
+    up: u64 = 0u64
+    down: u64 = 0u64
+    usual: f32 = 0.0
+    count: u64 = 0u64
+    /// Where it is scrolled, and whether that was further down than before.
+    y: f32 = 0.0
+    downward: bool = true
+    at_end: bool = false
+    went: u64 = 0u64
+    /// It was in the last frame. It hasn't been in any yet. It was sent to a row that didn't exist.
+    here: bool = false
+    new: bool = true
+    jumping: bool = false
+}
+
+/// Every feed the host knows. One that comes back to the screen is where it was.
+pub struct Feeds {
+    priv all: Vec<Fed> = []
+    /// The rows of the one being looked at.
+    priv rows: Vec<Placed> = []
+}
+
+/// Whether there has been a feed at all.
+pub fn Feeds.any(f: Feeds) -> bool { !f.all.is_empty() }
+
+/// Tells the feeds about to be drawn which rows to draw.
+pub fn note_feeds<Msg>(mut v: ui.View<Msg>, feeds: Feeds) {
+    for f in feeds.all {
+        v.decl.lists.push(ui.ListAt {
+            first: f.list, end: NOTE_PLAN, anchor: f.row, top: f.from, sticky: .Some(ui.Sticky { row: f.id, y: f.usual }), count: (f.up << 32u64) | f.down
+        })
+        tell(mut v, NOTE_WERE, f.list, 0u64, 0.0, 0u64, f.count)
+    }
+}
+
+/// Before each frame: notes where feeds have been scrolled to, and asks for rows that will be missing.
+pub fn Feeds.follow<Msg>(mut feeds: Feeds, mut w: ui.Scene<Msg>) {
+    for f in mut feeds.all { f.here = false }
+    for i in 0u64..w.slab.v.decl.lists.len() {
+        let note = w.slab.v.decl.lists[i]
+        if note.end != NOTE_FEED { continue }
+        let .Some(at) = feeds.find(note.first) else { continue }
+        let .Some(node) = feeds.read(w, note) else { continue }
+        feeds.all[at].here = true
+        if feeds.look(w, at, node, note) || !feeds.pin(mut w, at) { w.invalidate() }
+    }
+}
+
+/// After a frame is laid out, and before it is shown: puts feeds back where they were, or where they should go. Returns
+/// whether the frame has to be made again.
+pub fn Feeds.settle<Msg>(mut feeds: Feeds, mut w: ui.Scene<Msg>, mut touch: Touch) -> bool {
+    let again = false
+    for i in 0u64..w.slab.v.decl.lists.len() {
+        let note = w.slab.v.decl.lists[i]
+        if note.end != NOTE_FEED { continue }
+        let .Some(node) = feeds.read(w, note) else { continue }
+        let known = feeds.find(note.first)
+        if known is .None {
+            if feeds.all.len() >= 64u64 { let _ = try feeds.all.remove(0u64) }
+            feeds.all.push(Fed { list: note.first })
+        }
+        let at = known ?? feeds.all.len() - 1u64
+        if feeds.keep(mut w, mut touch, at, node, note) { again = true }
+        // Where it now is may need other rows than were drawn, or another one pinned.
+        let short = feeds.look(w, at, node, note)
+        feeds.all[at].here = true
+        feeds.all[at].new = false
+        if feeds.all[at].jumping || short && feeds.lacks(w, at, node, note) || !feeds.pin(mut w, at) { w.invalidate(); again = true }
+    }
+    again || w.eph.scroll_clock != w.last_commit_scroll_clock
+}
+
+priv fn Feeds.find(feeds: Feeds, list: u64) -> Option<u64> {
+    for i in 0u64..feeds.all.len() { if feeds.all[i].list == list { return .Some(i) } }
+    .None
+}
+
+/// Reads where a feed's rows are, and returns its node.
+priv fn Feeds.read<Msg>(mut feeds: Feeds, w: ui.Scene<Msg>, note: ui.ListAt) -> Option<u64> {
+    feeds.rows.clear()
+    let d = w.slab.v.decl
+    let .Some(found) = d.find(ui.Id { bits: note.first }) else { return .None }
+    let node = found.to_u64()
+    if node >= w.slab.laid.target.len() { return .None }
+    let origin = w.slab.laid.target[node].y
+    let j = d.end[node + 1u64].to_u64() // After the room before the rows.
+    let end = (note.sticky ?? ui.Sticky { row: 0u64, y: 0.0 }).row
+    for row in note.anchor..end {
+        let at = w.slab.laid.target[j]
+        feeds.rows.push(Placed { row, id: d.id[j].bits, y: at.y - origin, h: at.h })
+        j = d.end[j].to_u64()
+    }
+    .Some(node)
+}
+
+/// How much of a feed is seen at once, and how far it can move.
+priv fn reach<Msg>(w: ui.Scene<Msg>, node: u64) -> (f32, f32) {
+    let height = ui.engine.scroll_viewport_h(w.slab.v.decl, node, w.slab.laid.target[node])
+    (height, ui.nonneg_f32(ui.engine.content_h_laid(w.slab.v.decl, node, w.slab.laid.target) - height))
+}
+
+/// Notes what is seen of a feed, and plans what to draw of it next. Returns whether that is needed soon.
+priv fn Feeds.look<Msg>(mut feeds: Feeds, w: ui.Scene<Msg>, at: u64, node: u64, note: ui.ListAt) -> bool {
+    let f = feeds.all[at]
+    if f.jumping { return true }
+    let list = ui.Id { bits: f.list }
+    let (height, most) = reach(w, node)
+    let y = w.eph.scroll_at(list, w.now_ns).x
+    let n = feeds.rows.len()
+    let downward = if y == f.y { f.downward } else { y > f.y }
+    let base = Fed { count: note.count, y, downward, at_end: w.eph.scroll_of(list) >= most - 1.0, ..f }
+    if n == 0u64 {
+        feeds.all[at] = Fed { row: 0u64, id: 0u64, top: 0.0, from: 0.0, up: 0u64, down: rows_in(height + ONWARD, f.usual), at_end: true, ..base }
+        return note.count > 0u64
+    }
+    let first = feeds.rows[0]
+    let last = feeds.rows[n - 1u64]
+    let bottom = last.y + last.h
+    let usual = (bottom - first.y) / n.to_f32()
+    let k = 0u64
+    while k + 1u64 < n && feeds.rows[k].y + feeds.rows[k].h <= y { k += 1u64 }
+    let kept = feeds.rows[k]
+
+    let wanted_from = y - (if downward { BEHIND } else { ONWARD })
+    let up = k
+    while up > 0u64 && feeds.rows[k - up].y + feeds.rows[k - up].h <= wanted_from { up -= 1u64 }
+    let from = feeds.rows[k - up].y
+    if from > wanted_from && first.row > 0u64 {
+        let more = std.num.min<u64>(rows_in(from - wanted_from, usual), first.row)
+        up += more
+        from -= more.to_f32() * usual
+    }
+    let wanted_to = y + height + (if downward { ONWARD } else { BEHIND })
+    let end = k + 1u64
+    while end < n && feeds.rows[end - 1u64].y + feeds.rows[end - 1u64].h < wanted_to { end += 1u64 }
+    let down = end - k
+    if end == n && bottom < wanted_to { down += rows_in(wanted_to - bottom, usual) }
+    feeds.all[at] = Fed { row: kept.row, id: kept.id, top: kept.y, from, up, down, usual, ..base }
+    first.row > 0u64 && y - first.y < SPARE || last.row + 1u64 < note.count && bottom - (y + height) < SPARE
+}
+
+/// Whether part of the screen has no rows, although there are more.
+priv fn Feeds.lacks<Msg>(feeds: Feeds, w: ui.Scene<Msg>, at: u64, node: u64, note: ui.ListAt) -> bool {
+    let n = feeds.rows.len()
+    if n == 0u64 { return note.count > 0u64 }
+    let (height, _most) = reach(w, node)
+    let y = feeds.all[at].y
+    let last = feeds.rows[n - 1u64]
+    feeds.rows[0].row > 0u64 && feeds.rows[0].y > y || last.row + 1u64 < note.count && last.y + last.h < y + height
+}
+
+/// Puts a feed that was just laid out where it belongs. Returns whether that moved it.
+priv fn Feeds.keep<Msg>(mut feeds: Feeds, mut w: ui.Scene<Msg>, mut touch: Touch, at: u64, node: u64, note: ui.ListAt) -> bool {
+    let f = feeds.all[at]
+    let list = ui.Id { bits: f.list }
+    let n = feeds.rows.len()
+    let newest_last = note.top == 1.0
+    let moved = false
+    if n > 0u64 && !f.new && !f.jumping {
+        let now = feeds.rows[n - 1u64]
+        for one in feeds.rows { if one.row == f.row { now = one } }
+        for one in feeds.rows { if one.id == f.id { now = one } }
+        if !f.here {
+            place(mut w, list, ui.engine.Sprung.rest(now.y + f.y - f.top))
+            moved = true
+        } else if std.f32.abs(now.y - f.top) > 0.01 {
+            shift(mut w, mut touch, list, now.y - f.top)
+            moved = true
+        }
+    }
+    let (_height, most) = reach(w, node)
+    let is_all = n > 0u64 && feeds.rows[n - 1u64].row + 1u64 == note.count
+    let go = go_of(w, f.list)
+    let to_end = newest_last && (f.new || f.at_end && !touch.holds(list)) || go.times != f.went && go.row >= note.count
+    if note.count == 0u64 {
+        feeds.all[at].went = go.times
+        feeds.all[at].jumping = false
+        if w.eph.scroll_of(list) != 0.0 { return go_to(mut w, list, 0.0, false) }
+    } else if go.times != f.went && go.row < note.count {
+        for one in feeds.rows {
+            if one.row != go.row { continue }
+            feeds.all[at].went = go.times
+            feeds.all[at].jumping = false
+            return go_to(mut w, list, ui.engine.clamp(one.y - pinned_over(w, f.list, go.row), most), !f.new && !f.jumping) || moved
+        }
+        feeds.jump(at, go.row, reach(w, node).0)
+    } else if to_end {
+        if !is_all { feeds.jump(at, note.count - 1u64, reach(w, node).0); return moved }
+        feeds.all[at].went = go.times
+        feeds.all[at].jumping = false
+        let slides = !f.new && f.here && !f.jumping && (note.count > f.count || go.times != f.went)
+        return go_to(mut w, list, most, slides) || moved
+    } else if w.eph.scroll_of(list) > most && !touch.holds(list) {
+        return go_to(mut w, list, most, false) || moved
+    }
+    moved
+}
+
+/// Has the next frame drawn around another row.
+priv fn Feeds.jump(mut feeds: Feeds, at: u64, row: u64, height: f32) {
+    let usual = feeds.all[at].usual
+    if !(usual > 0.0) { usual = 40.0 }
+    feeds.all[at] = Fed { row, id: 0u64, from: 0.0, up: rows_in(height + BEHIND, usual), down: rows_in(height + ONWARD, usual), usual, jumping: true, ..feeds.all[at] }
+}
+
+/// Scrolls a feed to `y`. Every movement of its own is made here.
+priv fn go_to<Msg>(mut w: ui.Scene<Msg>, list: ui.Id, y: f32, slides: bool) -> bool {
+    if std.f32.abs(w.eph.scroll_of(list) - y) < 0.01 { return false }
+    let from = w.eph.scroll_at(list, w.now_ns)
+    place(mut w, list, if slides { ui.engine.Sprung.from(w.motion.spring(.Scroll), from, y, w.now_ns, 0.1) } else { ui.engine.Sprung.rest(y) })
+    true
+}
+
+/// Moves a feed without anybody seeing it, because what is in it has moved as much. Whatever it is doing goes on.
+priv fn shift<Msg>(mut w: ui.Scene<Msg>, mut touch: Touch, list: ui.Id, by: f32) {
+    let now = ui.engine.Sprung.rest(0.0)
+    for one in w.eph.scroll { if one.id == list { now = one.y } }
+    place(mut w, list, ui.engine.Sprung { seg: ui.motion.Segment { target: now.seg.target + by, x0: now.seg.x0 + by, ..now.seg }, ..now })
+    touch.shift(list, by)
+}
+
+priv fn go_of<Msg>(w: ui.Scene<Msg>, list: u64) -> Go {
+    for note in w.slab.v.decl.lists { if note.end == NOTE_GO && note.first == list { return Go { row: note.count, times: note.anchor } } }
+    Go {}
+}
+
+priv fn pin_of<Msg>(w: ui.Scene<Msg>, list: u64) -> Option<ui.ListAt> {
+    for note in w.slab.v.decl.lists { if note.end == NOTE_PIN && note.first == list { return .Some(note) } }
+    .None
+}
+
+priv fn height_of<Msg>(w: ui.Scene<Msg>, id: u64) -> f32 {
+    if w.slab.v.decl.find(ui.Id { bits: id }) is .Some(node) { w.slab.laid.target[node.to_u64()].h } else { 0.0 }
+}
+
+/// How much of row `row` a pinned one would hide.
+priv fn pinned_over<Msg>(w: ui.Scene<Msg>, list: u64, row: u64) -> f32 {
+    let .Some(note) = pin_of(w, list) else { return 0.0 }
+    if row == note.anchor || row == note.count { return 0.0 } // It is one itself.
+    height_of(w, (note.sticky ?? ui.Sticky { row: 0u64, y: 0.0 }).row)
+}
+
+/// Puts what is pinned at the top, or as far above it as the next one has pushed it. False if another one should be
+/// pinned, which has to be drawn first.
+priv fn Feeds.pin<Msg>(feeds: Feeds, mut w: ui.Scene<Msg>, at: u64) -> bool {
+    let f = feeds.all[at]
+    let .Some(note) = pin_of(w, f.list) else { return true }
+    if note.anchor != NO_ROW && f.row < note.anchor || f.row >= note.count { return false }
+    if note.anchor == NO_ROW { return true }
+    let id = (note.sticky ?? ui.Sticky { row: 0u64, y: 0.0 }).row
+    let height = height_of(w, id)
+    let y: f32 = 0.0
+    for one in feeds.rows {
+        if one.row == note.count && one.y - f.y < height { y = one.y - f.y - height }
+        if one.row == note.anchor && one.y >= f.y { y = 0.0 - height - 1.0 } // It can be seen itself.
+    }
+    put(mut w, id, .Y, y)
+    true
+}

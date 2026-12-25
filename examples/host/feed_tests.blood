@@ -1,0 +1,501 @@
+namespace venule_feed_tests
+
+@derive(Copy)
+struct Post { id: u64, h: f32 }
+
+struct Wall {
+    posts: Vec<Post> = []
+    newest_last: bool = false
+    go: venule.Go = venule.Go {}
+    heads: Vec<u64> = []
+    pulled: u64 = 0u64
+    left: bool = false
+    below: f32 = 0.0
+}
+
+enum Msg { Pulled }
+
+impl ui.App<Msg> for Wall {
+    fn draw(s: Wall, mut v: ui.View<Msg>) {
+        if s.left { v.label("Elsewhere"); return }
+        v.vstack_box(ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            venule.feed(mut v, "wall", ui.Box { w: .Fill, h: .Fill },
+                venule.Feed { count: s.posts.len(), newest_last: s.newest_last, go: s.go, heads: s.heads.clone() },
+                |i| s.posts[i].id, |mut v, i| { v.rect("post", ui.Box { w: .Fill, h: .Fixed { pt: s.posts[i].h } }) })
+            if s.below > 0.0 { v.rect("keyboard", ui.Box { w: .Fill, h: .Fixed { pt: s.below } }) }
+        }
+    }
+    fn on(mut s: Wall, _msg: Msg, mut _cmds: ui.Cmds<Msg>) { s.pulled += 1u64 }
+}
+
+impl venule.MobileApp<Msg> for Wall {
+    fn save(_s: Wall) -> Vec<u8> { [] }
+    fn requests(mut _s: Wall) -> Vec<venule.Request> { [] }
+    fn receive(_s: Wall, event: venule.PhoneEvent) -> Option<Msg> { if event is .Pulled { .Some(.Pulled) } else { .None } }
+}
+
+/// Between 20 and 300 points, always the same for one post.
+fn height(id: u64) -> f32 { 20.0 + (id * 7919u64 % 281u64).to_f32() }
+
+fn posts(from: u64, to: u64) -> Vec<Post> {
+    let all: Vec<Post> = []
+    for id in from..to { all.push(Post { id, h: height(id) }) }
+    all
+}
+
+/// A 400 by 600 screen with one finger on it, drawing 60 frames a second as the hosts do.
+struct Hand {
+    scene: ui.Scene<Msg>
+    shell: ui.Window
+    root: venule.Padded<Wall>
+    touch: venule.Touch = venule.Touch.new()
+    now_ns: u64 = 1_000_000_000u64
+    /// Frames that were laid out, and those that had to be made again.
+    built: u64 = 0u64
+    again: u64 = 0u64
+}
+
+fn Hand.open(move wall: Wall) -> Hand {
+    let h = Hand {
+        scene: ui.Scene.open<Msg>(256u64, 400.0, 600.0), shell: ui.Window.headless(.Dark)
+        root: venule.Padded<Wall> { app: move wall, insets: ui.Insets.zero() }
+    }
+    h.frame()
+    h
+}
+
+fn Hand.frame(mut h: Hand) {
+    h.root.feeds.follow(mut h.scene)
+    let kind = h.scene.step(h.root, mut h.shell, ui.OutlineText {})
+    if kind is .Idle | .Paint { return }
+    h.built += 1u64
+    let tries = 0u64
+    while h.root.feeds.settle(mut h.scene, mut h.touch) {
+        h.again += 1u64
+        tries += 1u64
+        assert tries < 6u64
+        let _ = h.scene.step(h.root, mut h.shell, ui.OutlineText {})
+    }
+}
+
+/// Draws after the app has changed.
+fn Hand.redraw(mut h: Hand) { h.scene.invalidate(); h.frame() }
+
+fn Hand.frames(mut h: Hand, count: u64) {
+    for _i in 0u64..count {
+        h.now_ns += 16_666_667u64
+        h.scene.input(mut h.root, .Tick { now_ns: h.now_ns })
+        h.touch.tick(mut h.scene, mut h.root)
+        h.frame()
+        h.check()
+    }
+}
+
+fn Hand.send(mut h: Hand, phase: u32, y: f32) {
+    h.now_ns += 16_666_667u64
+    let ev = ui.engine.HostEvent { kind: venule.EV_TOUCH, mods: phase, a: 200 * 16, b: (y * 16.0).to_i32(), t_ns: h.now_ns }
+    if h.touch.route(mut h.scene, mut h.root, ev) is .Some(event) && event is .Pulled { h.root.app.pulled += 1u64 }
+    h.frame()
+}
+
+/// Moves a finger in ten steps, and leaves it down.
+fn Hand.drag(mut h: Hand, from: f32, to: f32) {
+    h.send(venule.TOUCH_DOWN, from)
+    for i in 1u64..11u64 { h.send(venule.TOUCH_MOVE, from + (to - from) * i.to_f32() / 10.0) }
+}
+
+fn Hand.fling(mut h: Hand, from: f32, to: f32) { h.drag(from, to); h.send(venule.TOUCH_UP, to) }
+
+/// The posts as they are on the screen, from the top: which, where, and how tall.
+@derive(Eq, Show, Copy)
+struct Seen { i: u64, y: f32, h: f32 }
+
+fn Hand.seen(h: Hand) -> Vec<Seen> {
+    let all: Vec<Seen> = []
+    let d = h.scene.slab.v.decl
+    for note in d.lists {
+        if note.end != 0xB1000000_FEED0300u64 { continue }
+        let .Some(node) = d.find(ui.Id { bits: note.first }) else { continue }
+        let j = node.to_u64() + 2u64
+        for i in note.anchor..(note.sticky ?? ui.Sticky { row: 0u64, y: 0.0 }).row {
+            let at = h.scene.slab.shown.presented[j]
+            if at.y < 600.0 - h.root.app.below && at.y + at.h > 0.0 { all.push(Seen { i, y: at.y, h: at.h }) }
+            j = d.end[j].to_u64()
+        }
+    }
+    all
+}
+
+/// Where post `id` is on the screen, or -9999 if it isn't.
+fn Hand.place_of(h: Hand, id: u64) -> f32 {
+    for one in h.seen() { if h.root.app.posts[one.i].id == id { return one.y } }
+    -9999.0
+}
+
+/// The rows on the screen follow each other, are as tall as they should be, and leave nothing empty.
+fn Hand.check(h: Hand) {
+    let all = h.seen()
+    let posts = h.root.app.posts.len()
+    assert !all.is_empty()
+    assert h.scene.slab.v.decl.len() < 160u64
+    for k in 0u64..all.len() {
+        assert all[k].h == h.root.app.posts[all[k].i].h
+        if k > 0u64 {
+            assert all[k].i == all[k - 1u64].i + 1u64
+            assert std.f32.abs(all[k].y - all[k - 1u64].y - all[k - 1u64].h) < 0.02
+        }
+    }
+    let last = all[all.len() - 1u64]
+    assert all[0].i == 0u64 || all[0].y <= 0.0
+    assert last.i + 1u64 == posts || last.y + last.h >= 600.0 - h.root.app.below
+}
+
+fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.05 }
+
+test "rows of any height fill the screen wherever a feed is flung, and few exist" {
+    for count in [100u64, 10_000u64, 100_000u64] {
+        let h = Hand.open(Wall { posts: posts(0u64, count) })
+        h.check()
+        assert h.seen()[0] == Seen { i: 0u64, y: 0.0, h: height(0u64) }
+        for _i in 0u64..12u64 { h.fling(590.0, 60.0); h.check(); h.frames(12u64) }
+        h.frames(300u64)
+        assert h.seen()[0].i > 40u64
+        for _i in 0u64..30u64 { h.fling(60.0, 590.0); h.check(); h.frames(20u64) }
+        h.frames(300u64)
+        assert near(h.seen()[0].y, 0.0) && h.seen()[0].i == 0u64
+    }
+}
+
+test "a finger moves what is under it by exactly as much as it moves, where rows were never seen before" {
+    let h = Hand.open(Wall { posts: posts(0u64, 100_000u64) })
+    h.root.app.go.to(50_000u64)
+    h.redraw()
+    h.frames(60u64)
+    h.check()
+    assert h.seen()[0].i == 50_000u64 && near(h.seen()[0].y, 0.0)
+    for _i in 0u64..30u64 {
+        h.send(venule.TOUCH_DOWN, 100.0)
+        h.send(venule.TOUCH_MOVE, 120.0) // Of which 8 tell it from a tap.
+        for step in 1u64..12u64 {
+            let before = h.seen()[0]
+            let under = h.root.app.posts[before.i].id
+            h.send(venule.TOUCH_MOVE, 120.0 + step.to_f32() * 40.0)
+            h.check()
+            if h.place_of(under) != -9999.0 { assert near(h.place_of(under), before.y + 40.0) }
+        }
+        h.frames(6u64)
+        h.send(venule.TOUCH_UP, 560.0)
+    }
+    assert h.seen()[0].i < 49_950u64
+}
+
+test "what is on the screen stays when rows above it come, go or change" {
+    let h = Hand.open(Wall { posts: posts(1_000u64, 2_000u64) })
+    h.root.app.go.to(300u64)
+    h.redraw()
+    h.drag(400.0, 350.0)
+    h.frames(6u64)
+    h.send(venule.TOUCH_UP, 350.0)
+    let kept = h.root.app.posts[h.seen()[1].i].id
+    let y = h.place_of(kept)
+
+    let more = posts(900u64, 1_000u64) // Older ones, as when a chat's history is loaded.
+    more.append_move(std.mem.take(mut h.root.app.posts))
+    h.root.app.posts = move more
+    h.redraw()
+    h.check()
+    assert near(h.place_of(kept), y)
+
+    h.root.app.posts = h.root.app.posts[50u64..].to_vec()
+    h.redraw()
+    assert near(h.place_of(kept), y)
+
+    h.root.app.posts.append_move(posts(5_000u64, 5_100u64))
+    h.redraw()
+    assert near(h.place_of(kept), y)
+
+    // A picture above has loaded, and is taller than was thought. It is drawn, but not seen.
+    let at = h.seen()[0].i
+    h.root.app.posts[at - 1u64].h += 500.0
+    h.redraw()
+    h.check()
+    assert near(h.place_of(kept), y)
+
+    let _ = try h.root.app.posts.remove(at - 1u64) // Between two that exist.
+    h.redraw()
+    h.check()
+    assert near(h.place_of(kept), y)
+}
+
+test "a fling goes on through rows that come above" {
+    let h = Hand.open(Wall { posts: posts(1_000u64, 3_000u64) })
+    h.root.app.go.to(1_000u64)
+    h.redraw()
+    h.fling(150.0, 550.0)
+    h.frames(3u64)
+    let one = h.root.app.posts[h.seen()[1].i].id
+    let before = h.place_of(one)
+    h.frames(1u64)
+    let step = h.place_of(one) - before
+    assert step > 10.0
+    let more = posts(0u64, 1_000u64)
+    more.append_move(std.mem.take(mut h.root.app.posts))
+    h.root.app.posts = move more
+    h.scene.invalidate()
+    let two = h.root.app.posts[h.seen()[0].i + 1_000u64].id
+    let was = h.place_of_moved(two, 1_000u64)
+    h.frames(1u64)
+    assert h.touch.moving(h.now_ns)
+    assert std.f32.abs(h.place_of(two) - was - step) < 3.0
+}
+
+/// Where a post is in the last frame, which was drawn before `by` others came above it.
+fn Hand.place_of_moved(h: Hand, id: u64, by: u64) -> f32 {
+    for one in h.seen() { if h.root.app.posts[one.i + by].id == id { return one.y } }
+    -9999.0
+}
+
+test "a chat opens at its newest message and follows new ones" {
+    let h = Hand.open(Wall { posts: posts(0u64, 5_000u64), newest_last: true })
+    h.check()
+    let last = h.seen()[h.seen().len() - 1u64]
+    assert last.i == 4_999u64 && near(last.y + last.h, 600.0)
+
+    h.root.app.posts.push(Post { id: 5_000u64, h: 90.0 })
+    h.redraw()
+    h.check()
+    assert near(h.place_of(4_999u64), last.y) // It slides from there.
+    h.frames(90u64)
+    assert near(h.place_of(5_000u64), 510.0)
+
+    // The keyboard comes up, and the last message grows as it is written.
+    h.root.app.below = 250.0
+    h.redraw()
+    assert near(h.place_of(5_000u64), 260.0)
+    h.root.app.posts[5_000u64].h = 130.0
+    h.redraw()
+    h.frames(90u64)
+    assert near(h.place_of(5_000u64), 220.0)
+    h.root.app.below = 0.0
+    h.redraw()
+    assert near(h.place_of(5_000u64), 470.0)
+
+    // Many at once, more than are drawn past the edge.
+    h.root.app.posts.append_move(posts(6_000u64, 6_500u64))
+    h.redraw()
+    h.frames(90u64)
+    h.check()
+    let end = h.seen()[h.seen().len() - 1u64]
+    assert end.i == 5_500u64 && near(end.y + end.h, 600.0)
+}
+
+test "a chat whose user reads older messages isn't moved by new ones" {
+    let h = Hand.open(Wall { posts: posts(0u64, 5_000u64), newest_last: true })
+    h.fling(100.0, 500.0)
+    h.frames(300u64)
+    let seen = h.seen()
+    h.root.app.posts.push(Post { id: 5_000u64, h: 90.0 })
+    h.redraw()
+    h.frames(30u64)
+    assert h.seen() == seen
+    h.root.app.go.to_end()
+    h.redraw()
+    h.frames(90u64)
+    assert near(h.place_of(5_000u64), 510.0)
+    h.root.app.posts.push(Post { id: 5_001u64, h: 40.0 })
+    h.redraw()
+    h.frames(90u64)
+    assert near(h.place_of(5_001u64), 560.0) // And it follows again.
+}
+
+test "a short chat starts at the top and grows into the end" {
+    let h = Hand.open(Wall { newest_last: true })
+    assert h.seen().is_empty()
+    for i in 0u64..12u64 {
+        h.root.app.posts.push(Post { id: i, h: 80.0 })
+        h.redraw()
+        h.frames(60u64)
+        assert near(h.place_of(i), if i < 7u64 { i.to_f32() * 80.0 } else { 520.0 })
+    }
+    h.root.app.posts.clear()
+    h.redraw()
+    assert h.seen().is_empty()
+}
+
+test "a feed scrolls to a row, near or far, and no further than its end" {
+    let h = Hand.open(Wall { posts: posts(0u64, 20_000u64) })
+    let first = h.seen()[0]
+    h.root.app.go.to(3u64)
+    h.redraw()
+    assert h.seen()[0] == first // It is near enough to be slid to.
+    h.frames(90u64)
+    assert near(h.place_of(3u64), 0.0)
+    for row in [12_345u64, 40u64, 19_999u64, 0u64, 777u64] {
+        h.root.app.go.to(row)
+        h.redraw()
+        h.frames(90u64)
+        h.check()
+        assert if row == 19_999u64 { near(h.place_of(row) + height(row), 600.0) } else { near(h.place_of(row), 0.0) }
+    }
+    // It goes there once. Then its user can leave.
+    h.fling(500.0, 200.0)
+    h.frames(200u64)
+    h.redraw()
+    assert h.place_of(777u64) != 0.0 && h.seen()[0].i > 777u64
+}
+
+test "a feed that comes back to the screen is where it was" {
+    let h = Hand.open(Wall { posts: posts(0u64, 20_000u64) })
+    h.root.app.go.to(9_000u64)
+    h.redraw()
+    h.fling(500.0, 200.0)
+    h.frames(300u64)
+    let seen = h.seen()
+    h.root.app.left = true
+    h.redraw()
+    h.redraw()
+    h.root.app.left = false
+    h.redraw()
+    h.check()
+    assert h.seen()[0].i == seen[0].i && near(h.seen()[0].y, seen[0].y)
+}
+
+/// Where what is pinned is, and how tall it is, or -9999.
+fn Hand.pinned(h: Hand) -> (f32, f32) {
+    let d = h.scene.slab.v.decl
+    for note in d.lists {
+        if note.end != 0xB1000000_FEED0500u64 { continue }
+        let .Some(node) = d.find(ui.Id { bits: (note.sticky ?? ui.Sticky { row: 0u64, y: 0.0 }).row }) else { continue }
+        let at = h.scene.slab.shown.presented[node.to_u64()]
+        return (at.y, at.h)
+    }
+    (-9999.0, 0.0)
+}
+
+test "the head of what is at the top stays there until the next one pushes it out" {
+    let all: Vec<Post> = []
+    let heads: Vec<u64> = []
+    for i in 0u64..2_000u64 {
+        if i % 20u64 == 0u64 { heads.push(i) }
+        all.push(Post { id: i, h: if i % 20u64 == 0u64 { 30.0 + (i / 20u64 % 3u64).to_f32() } else { 100.0 } })
+    }
+    let h = Hand.open(Wall { posts: move all, heads: move heads })
+    assert h.pinned().0 < -30.0 // The row itself is there.
+    h.send(venule.TOUCH_DOWN, 500.0)
+    h.send(venule.TOUCH_MOVE, 492.0)
+    let y = 500.0f32
+    for _step in 0u64..900u64 {
+        if y < 60.0 { h.frames(6u64); h.send(venule.TOUCH_UP, y); y = 500.0; h.send(venule.TOUCH_DOWN, y); h.send(venule.TOUCH_MOVE, 492.0) }
+        y -= 7.0
+        h.send(venule.TOUCH_MOVE, y)
+        h.check()
+        let seen = h.seen()
+        let head = seen[0].i / 20u64 * 20u64
+        let (at, tall) = h.pinned()
+        if seen[0].i == head && seen[0].y >= 0.0 { continue }
+        assert tall == h.root.app.posts[head].h
+        let next: f32 = 9999.0
+        for one in seen { if one.i == head + 20u64 { next = one.y } }
+        assert near(at, if next < tall { next - tall } else { 0.0 })
+    }
+    assert h.seen()[0].i > 40u64
+    // A row that is scrolled to isn't under it.
+    h.root.app.go.to(1_005u64)
+    h.redraw()
+    h.frames(90u64)
+    assert near(h.place_of(1_005u64), h.pinned().1)
+    h.root.app.go.to(1_020u64)
+    h.redraw()
+    h.frames(90u64)
+    assert near(h.place_of(1_020u64), 0.0)
+}
+
+test "a feed can be pulled down to refresh it, also after coming back from far below" {
+    let h = Hand.open(Wall { posts: posts(0u64, 3_000u64) })
+    h.root.app.go.to(200u64)
+    h.redraw()
+    for _i in 0u64..60u64 { h.fling(60.0, 590.0); h.frames(20u64) }
+    h.frames(300u64)
+    h.root.app.pulled = 0u64
+    h.drag(100.0, 500.0)
+    assert h.seen()[0].i == 0u64 && h.seen()[0].y > 60.0
+    let y = h.seen()[0].y
+    h.redraw()
+    assert near(h.seen()[0].y, y)
+    h.send(venule.TOUCH_UP, 500.0)
+    assert h.root.app.pulled == 1u64
+    h.frames(120u64)
+    assert near(h.seen()[0].y, 0.0)
+}
+
+// ---- On a phone ----------------------------------------------------------------------------------------------
+
+@derive(std.Json)
+pub struct Chat { texts: Vec<str> = [], go: venule.Go = venule.Go {}, end: bool = false, refreshed: u64 = 0 }
+pub enum Said { Send, Top, Refresh }
+
+impl venule.App<Said> for Chat {
+    fn on(mut s: Chat, move msg: Said, mut _phone: venule.Cmds<Said>) {
+        match msg {
+            .Send => s.texts.push("Message ${s.texts.len()}")
+            .Top => s.go.to(0)
+            .Refresh => s.refreshed += 1
+        }
+    }
+    fn draw(s: Chat, mut v: venule.View<Said>) {
+        v.button("Send", .Send)
+        v.button("Top", .Top)
+        v.refresh(false, .Refresh)
+        if s.end {
+            v.feed_of(venule.Feed { count: s.texts.len(), newest_last: true, gap: 8.0, go: s.go }, { i => i }) { v, i => v.text(s.texts[i]) }
+        } else {
+            v.feed_of(venule.Feed { count: s.texts.len(), go: s.go }, { i => i }) { v, i => v.card { v => v.text(s.texts[i]); if i % 3 == 0 { v.note("With a second line ${i}") } } }
+        }
+    }
+}
+
+fn texts(count: u64) -> Vec<str> { ["Message ${i}" for i in 0u64..count] }
+
+test "the simple layer draws a feed as easily as a list" {
+    let phone = venule.try_app<Chat, Said>(Chat { texts: texts(200u64) })
+    assert phone.shows("Message 0")
+    assert phone.shows("With a second line 0")
+    assert !phone.shows("Message 40")
+    assert phone.says("Message 2") == "Message 2, 3 of 200"
+    assert phone.swipe("Message 5", 0.0, -400.0)
+    assert !phone.shows("Message 0")
+    assert phone.tap("Top")
+    phone.wait(1000u64)
+    assert phone.shows("Message 0")
+    assert phone.swipe("Message 1", 0.0, 420.0)
+    assert phone.app.state.refreshed == 1u64
+}
+
+test "in larger text a chat still ends at its newest message" {
+    for scale in [1.0f32, 2.0, 3.1] {
+        let phone = venule.try_app<Chat, Said>(Chat { texts: texts(300u64), end: true })
+        phone.set_text_size(scale)
+        let .Some(at) = phone.find("Message 299") else { assert false; return }
+        assert near(at.y + at.h, 836.0) // 844 without the gap under it.
+        assert phone.tap("Send")
+        phone.wait(1000u64)
+        let .Some(new) = phone.find("Message 300") else { assert false; return }
+        assert near(new.y + new.h, 836.0)
+        assert phone.says("Message 300") == "Message 300, 301 of 301"
+    }
+}
+
+struct Plain {}
+impl ui.App<Msg> for Plain {
+    fn draw(_s: Plain, mut v: ui.View<Msg>) { venule.feed(mut v, "f", ui.Box.fill(), venule.Feed { count: 3u64 }, |i| i, |mut v, i| { v.label("Row $i") }) }
+    fn on(mut _s: Plain, _msg: Msg, mut _cmds: ui.Cmds<Msg>) {}
+}
+
+test "a feed draws without a host, as in a test of the app's own" {
+    let w = ui.Scene.open<Msg>(256u64, 400.0, 600.0)
+    let shell = ui.Window.headless(.Dark)
+    let _ = w.step(Plain {}, mut shell, ui.OutlineText {})
+    let texts = 0u64
+    for kind in w.slab.v.decl.kind { if kind is .Text { texts += 1u64 } }
+    assert texts == 3u64
+}

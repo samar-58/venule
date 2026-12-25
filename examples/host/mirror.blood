@@ -170,9 +170,11 @@ priv fn Turned.turn_looks<Msg>(t: Turned, mut w: ui.Scene<Msg>) {
     }
 }
 
-/// What `ui.ios.Surface.frame` does, for a screen that is turned around: everything up to the finished frame as
-/// usual, and then this turns it before it is made into what the GPU draws.
-pub fn show_turned<A: ui.App<Msg>, Msg>(mut s: ui.ios.Surface<Msg>, app: A, handle: u64, mut t: Turned) needs { ui.WindowHost } {
+/// What `ui.ios.Surface.frame` does, and between the finished frame and making it into what the GPU draws, this puts
+/// feeds in place (feed.blood) and turns a screen that has to be turned around.
+pub fn show_frame<A: ui.App<Msg> + MobileApp<Msg>, Msg>(
+    mut s: ui.ios.Surface<Msg>, mut app: Padded<A>, handle: u64, mut t: Turned, mut touch: Touch,
+) needs { ui.WindowHost } {
     let text = ui.engine.HostText { handle }
     let _ = s.shell.swap_defer_encode(true)
     let kind = s.window.step_host_text(app, mut s.shell, text)
@@ -180,13 +182,22 @@ pub fn show_turned<A: ui.App<Msg>, Msg>(mut s: ui.ios.Surface<Msg>, app: A, hand
         s.window.pending = .Paint
         let _ = s.window.step_host_text(app, mut s.shell, text)
     }
+    if !(kind is .Idle | .Paint) {
+        for _again in 0u64..6u64 {
+            if !app.feeds.settle(mut s.window, mut touch) { break }
+            let _ = s.window.step_host_text(app, mut s.shell, text)
+        }
+    }
     let _ = s.shell.swap_defer_encode(false)
     if kind is .Idle { return }
 
-    t.turn(mut s.window)
-    place_canvases(mut s.window)
+    let turned = right_to_left(s.window.slab.v)
+    if turned {
+        t.turn(mut s.window)
+        place_canvases(mut s.window)
+    }
     s.shell.core.encode(s.window.slab.v.decl, s.window.slab.shown, kind)
-    t.back(mut s.window)
+    if turned { t.back(mut s.window) }
 
     // The phones take this as news that there is something new to read, and ask for it: see accessible.blood.
     let _ = ui.WindowHost.a11y_update(handle, [], [], [], s.window.eph.focus.bits, 0u64)
