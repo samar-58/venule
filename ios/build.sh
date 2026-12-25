@@ -367,6 +367,12 @@ EOF_STUB
         fi
         if [ -d "$root/assets" ]; then cp -R "$root/assets" "$app/assets"; fi
         if [ -n "$libraries" ]; then cp -R "$libraries/app/." "$app/"; fi
+        # Apple's test store, which sells what this file has, only serves apps that may be debugged. Xcode signs its own so.
+        if [ "$mode" != device ] && [ -f "$app/Purchases.storekit" ]; then
+            plutil -create xml1 "$tmp/debug.plist"
+            plutil -insert 'com\.apple\.security\.get-task-allow' -bool true "$tmp/debug.plist"
+            debug=$tmp/debug.plist
+        fi
         if [ -n "${VENULE_IOS_BUNDLE_ID:-}" ]; then
             plutil -replace CFBundleIdentifier -string "$VENULE_IOS_BUNDLE_ID" "$app/Info.plist"
         fi
@@ -380,6 +386,10 @@ EOF_STUB
             if [ -n "${VENULE_IOS_RELEASE:-}" ]; then quietly xcrun strip -S -x "$app/Venule"; fi
             describe_build "$app"
             sign_app "$app" "$tmp"
+        fi
+        if [ -n "${debug:-}" ]; then
+            for framework in "$app"/Frameworks/*; do [ ! -e "$framework" ] || quietly codesign --force --sign - "$framework"; done
+            quietly codesign --force --sign - --entitlements "$debug" "$app"
         fi
         if [ "${VENULE_IOS_FORMAT:-app}" = ipa ]; then
             ipa_name=${VENULE_IOS_IPA_NAME:-Venule}

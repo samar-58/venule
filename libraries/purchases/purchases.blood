@@ -1,0 +1,304 @@
+/// Selling things and subscriptions with StoreKit 2 on iPhones and Play Billing on Android.
+///
+/// The store knows what somebody owns, not the app. Watch that from the start, and each time take over the whole list:
+/// what isn't in it any more was refunded or has ended. Then hand over what is new, and say so with `finish`:
+///
+///     fn start(mut _s: State, mut phone: venule.Cmds<Msg>) { let _ = phone.ask(purchases.watch(mut phone.raw), .Owned) }
+///
+///     .Buy => { let _ = phone.ask(purchases.buy(mut phone.raw, "pro"), .Bought) }
+///     .Bought => { s.waiting = purchases.buy_reply(phone.reply) is .Ok(.Pending) }    // Unlocks nothing.
+///     .Owned => if purchases.owned_reply(phone.reply) is .Ok(owned) {
+///         s.pro = owned.has("pro")
+///         for one in owned.purchases {
+///             if one.finished { continue }
+///             if one.product == "coins" && !s.counted.contains(one.id) { s.coins += 100; s.counted.push(one.id.clone()) }
+///             let _ = purchases.finish(mut phone.raw, one, one.product == "coins")
+///         }
+///     }
+///
+/// Until `finish`, a purchase comes back at every start, so one that was paid for just as the app ended isn't lost.
+/// Google pays back what isn't finished within three days. A failed `watch` doesn't say that nothing is owned: keep
+/// what the app knew.
+///
+/// `buy` never says what to unlock, because people also buy outside it: with a gift code, on another phone, or after a
+/// parent has agreed. All of it comes to `watch`, and nothing does before the store has said yes.
+///
+/// Setting up:
+/// - Give a product the same id in both stores, with letters, digits, `_` and `.`. A subscription that is paid monthly
+///   or yearly is two products, `pro_monthly` and `pro_yearly`: Google also has base plans for that, of which this uses
+///   the first, with the first offer the person can have.
+/// - iPhone: App Store Connect needs a signed Paid Apps agreement and the products. The simulator doesn't: copy
+///   testing/Purchases.storekit to native/ios/ in your app and write your products in it. It is only in builds for the
+///   simulator, where everything in it can be bought for nothing.
+/// - Android: Play Console needs a payments profile, the products, and one build uploaded to any track. Testers on its
+///   License testing list pay nothing. An emulator needs Google Play and such an account.
+///
+/// With a server, so that a changed app can't take what it hasn't paid for: send it `product` and `proof`, let it
+/// check them, and hand over when it says so, before `finish`. It must check that the purchase is for this app and
+/// product, is paid and not refunded, and wasn't handed over before.
+/// - Apple: `proof` is signed. Verify that with the App Store Server Library, or ask
+///   GET https://api.storekit.itunes.apple.com/inApps/v1/transactions/<id>, and for subscriptions /inApps/v1/subscriptions/<id>.
+///   Compare bundleId, productId, environment, revocationDate and expiresDate; remember transactionId.
+///   https://developer.apple.com/documentation/appstoreserverapi
+/// - Google: `proof` is a purchase token. Ask with a service account
+///   GET https://androidpublisher.googleapis.com/androidpublisher/v3/applications/<app>/purchases/productsv2/tokens/<proof>
+///   or, for subscriptions, .../purchases/subscriptionsv2/tokens/<proof>. Compare the product and the state, which is
+///   PURCHASED or SUBSCRIPTION_STATE_ACTIVE (also _IN_GRACE_PERIOD, and _CANCELED until its expiryTime); remember the token.
+///   https://developer.android.com/google/play/billing/security
+/// - Both tell a server of renewals and refunds: App Store Server Notifications V2, and Real-time developer notifications.
+///
+/// The rules:
+/// - What is used in the app is sold with these, and things and services outside it are not. Where links to other ways
+///   of paying are allowed depends on the country, and both want to be asked first.
+///   https://developer.apple.com/app-store/review/guidelines/#in-app-purchase
+///   https://support.google.com/googleplay/android-developer/answer/9858738
+/// - Show the store's own `price`, never one written in the app. Say what a subscription gives, how long it lasts and that
+///   it renews, and what follows a free time, where it is bought, with links to the terms and the privacy policy.
+///   https://developer.apple.com/app-store/subscriptions/
+///   https://support.google.com/googleplay/android-developer/answer/9900533
+/// - Have a button that calls `restore`, which Apple looks for, and one that calls `manage`, to cancel as easily as to buy.
+/// - Chances for sale have to say how likely each thing is. What somebody bought may not run out, if it is a currency.
+///
+/// Wire formats, implemented in ios/Purchases.swift and android/Purchases.java:
+/// - `purchases.products`: args = [id...] -> ok [id, title, about, price, micros, currency, period, offer price,
+///   offer micros, offer period, offer times, ...], eleven for each product the store has, in the order asked
+/// - `purchases.buy`: args = [product, account, instead of] -> ok ["bought" | "pending"]
+/// - `purchases.watch`: args = [] -> partial replies as for `restore`, at once and whenever something changes
+/// - `purchases.restore`: args = [] -> ok [count, suspended product...(count), id, product, proof, quantity, finished,
+///   bought at in Unix ms, shared, renewal, until in Unix ms, ...], nine for each purchase
+///   finished, shared: "true" | "false"; renewal: "" | "renews" | "ends" | "failing"; until: "" when not known
+/// - `purchases.finish`: args = [id, "keep" | "use up"] -> ok []
+/// - `purchases.manage`: args = [] -> ok []
+///   Failure reasons: "cancelled", "unreachable" (the store, for now), "unavailable" (this phone or account can't buy), "permission restricted"
+///   (a parent or company doesn't let it), "not for sale", "already owned", "busy" (another purchase is open),
+///   "bad account" and "refused"
+namespace purchases
+
+/// Something for sale, in the words and money of the person's store.
+@derive(Eq, Show)
+pub struct Product {
+    pub id: str
+    pub title: str
+    pub about: str
+    /// Such as "2,99 €", to show as it is.
+    pub price: str
+    /// The same as a number, in millionths, only to compare prices with.
+    pub micros: i64
+    /// Such as "EUR".
+    pub currency: str
+    /// How long a subscription lasts before it renews, such as "P1M" or "P1Y". Empty for what is bought once.
+    pub period: str
+    /// What a new subscriber pays first, if this person can still have it.
+    pub offer: Option<Offer>
+}
+
+/// `price` for each `period`, `times` in a row.
+@derive(Eq, Show)
+pub struct Offer {
+    pub price: str
+    pub micros: i64
+    pub period: str
+    pub times: u32
+}
+
+pub fn Offer.is_free(o: Offer) -> bool { o.micros == 0 }
+
+@derive(Eq, Show, Copy)
+pub enum Renewal {
+    Renews
+    /// It was cancelled, and lasts until its end.
+    Ends
+    /// A payment failed, and the store gives some days to repair it. Only iPhones say so.
+    Failing
+}
+
+@derive(Eq, Show)
+pub struct Subscription {
+    pub renewal: Renewal
+    /// When it renews or ends, in Unix milliseconds. Only iPhones know; elsewhere a server can ask.
+    pub until_ms: Option<i64>
+}
+
+/// Something bought that the person may use now.
+@derive(Eq, Show)
+pub struct Purchase {
+    /// Different for every purchase, and on iPhones for every renewal.
+    pub id: str
+    pub product: str
+    /// For your server to ask the store about.
+    pub proof: str
+    pub quantity: u32
+    /// Whether `finish` was called for it.
+    pub finished: bool
+    pub bought_ms: i64
+    /// Someone in the person's family pays for it. Only for products that Apple is told to share.
+    pub shared: bool
+    pub subscription: Option<Subscription>
+}
+
+@derive(Eq, Show)
+pub struct Owned {
+    pub purchases: Vec<Purchase>
+    /// Subscriptions that stopped because a payment failed, or were paused. Unlock nothing for them; offer `manage`.
+    pub suspended: Vec<str>
+}
+
+/// Whether `product` is among what the person may use.
+pub fn Owned.has(o: Owned, product: str) -> bool {
+    for one in o.purchases { if one.product == product { return true } }
+    false
+}
+
+@derive(Eq, Show, Copy)
+pub enum Bought {
+    /// Paid. It comes to `watch`, or has already.
+    Done
+    /// Somebody has to agree or to pay in a shop first. If they do it comes to `watch`, perhaps days later.
+    Pending
+}
+
+@derive(Eq, Show)
+pub enum Refusal {
+    /// The person changed their mind. Say nothing.
+    Cancelled
+    /// Without a network, or the store has a problem. Trying again later may work.
+    Unreachable
+    /// This phone or account can't buy.
+    Unavailable
+    /// A parent or company doesn't allow it.
+    Restricted
+    /// The store doesn't have the product, or not in this country.
+    NotForSale
+    AlreadyOwned
+    Other { reason: str }
+}
+
+/// What to buy, and more about it.
+@derive(Eq, Show)
+pub struct Order {
+    pub product: str
+    /// Whose it is on your server, as a UUID. It comes back in what the server sees of the purchase.
+    pub account: str = ""
+    /// The product of a subscription this one replaces. Without it Google charges for both. Apple goes by the products'
+    /// subscription group.
+    pub instead_of: str = ""
+}
+
+/// Asks the store about products. Those it doesn't know, or doesn't sell here, are missing from the reply.
+pub fn products(mut phone: venule.Phone, ids: [str]) -> u32 {
+    let args: Vec<str> = []
+    for id in ids { args.push(id.clone()) }
+    phone.send("purchases.products", move args, [])
+}
+
+/// Opens the store's own sheet to buy one product.
+pub fn buy(mut phone: venule.Phone, product: str) -> u32 { order(mut phone, Order { product: product.clone() }) }
+
+pub fn order(mut phone: venule.Phone, order: Order) -> u32 {
+    phone.send("purchases.buy", [order.product.clone(), order.account.clone(), order.instead_of.clone()], [])
+}
+
+/// Reports everything the person owns, now and whenever that changes, until cancelled.
+pub fn watch(mut phone: venule.Phone) -> u32 { phone.send("purchases.watch", [], []) }
+
+/// Says that the person has what they paid for. `use_up` is for things that can be bought again, such as coins.
+pub fn finish(mut phone: venule.Phone, purchase: Purchase, use_up: bool) -> u32 {
+    phone.send("purchases.finish", [purchase.id.clone(), if use_up { "use up" } else { "keep" }], [])
+}
+
+/// Looks again for what the person owns, for a button. Apple may ask them to sign in, so don't call it by yourself.
+pub fn restore(mut phone: venule.Phone) -> u32 { phone.send("purchases.restore", [], []) }
+
+/// Opens the store's page to change or cancel subscriptions.
+pub fn manage(mut phone: venule.Phone) -> u32 { phone.send("purchases.manage", [], []) }
+
+priv fn number(text: str) -> Option<i64> {
+    let read: Option<i64> = try std.num.parse_i64(text)
+    read
+}
+
+priv fn count(text: str) -> Option<u32> {
+    let .Some(n) = number(text) else { return .None }
+    if n < 0 || n > 1_000_000 { .None } else { .Some(n.to_u32()) }
+}
+
+/// Decodes a reply from `products`.
+pub fn products_reply(reply: venule.Reply) -> Result<Vec<Product>, Refusal> {
+    if !reply.ok { return .Err(refusal(reply)) }
+    let v = reply.values.view_of()
+    let bad = Refusal.Other { reason: "malformed products reply" }
+    if v.len() % 11 != 0 { return .Err(move bad) }
+    let found: Vec<Product> = []
+    for i in 0..v.len() / 11 {
+        let at = i * 11
+        let .Some(micros) = number(v[at + 4]) else { return .Err(move bad) }
+        let offer: Option<Offer> = .None
+        if !v[at + 7].is_empty() {
+            let .Some(first) = number(v[at + 8]) else { return .Err(move bad) }
+            let .Some(times) = count(v[at + 10]) else { return .Err(move bad) }
+            offer = .Some(Offer { price: v[at + 7].clone(), micros: first, period: v[at + 9].clone(), times })
+        }
+        found.push(Product {
+            id: v[at].clone(), title: v[at + 1].clone(), about: v[at + 2].clone(), price: v[at + 3].clone(), micros
+            currency: v[at + 5].clone(), period: v[at + 6].clone(), offer: move offer
+        })
+    }
+    .Ok(move found)
+}
+
+/// Decodes a reply from `watch` or `restore`.
+pub fn owned_reply(reply: venule.Reply) -> Result<Owned, Refusal> {
+    if !reply.ok { return .Err(refusal(reply)) }
+    let v = reply.values.view_of()
+    let bad = Refusal.Other { reason: "malformed purchases reply" }
+    if v.len() == 0 { return .Err(move bad) }
+    let .Some(stopped) = count(v[0]) else { return .Err(move bad) }
+    let from = 1 + stopped.to_u64()
+    if from > v.len() || (v.len() - from) % 9 != 0 { return .Err(move bad) }
+    let owned = Owned { purchases: [], suspended: [] }
+    for i in 1..from { owned.suspended.push(v[i].clone()) }
+    for i in 0..(v.len() - from) / 9 {
+        let at = from + i * 9
+        let .Some(quantity) = count(v[at + 3]) else { return .Err(move bad) }
+        let .Some(bought_ms) = number(v[at + 5]) else { return .Err(move bad) }
+        let until_ms = number(v[at + 8])
+        let subscription: Option<Subscription> = match v[at + 7] {
+            "" => .None
+            "renews" => .Some(Subscription { renewal: .Renews, until_ms })
+            "ends" => .Some(Subscription { renewal: .Ends, until_ms })
+            "failing" => .Some(Subscription { renewal: .Failing, until_ms })
+            _ => { return .Err(move bad) }
+        }
+        owned.purchases.push(Purchase {
+            id: v[at].clone(), product: v[at + 1].clone(), proof: v[at + 2].clone(), quantity, finished: v[at + 4] == "true"
+            bought_ms, shared: v[at + 6] == "true", subscription: move subscription
+        })
+    }
+    .Ok(move owned)
+}
+
+/// Decodes a reply from `buy` or `order`.
+pub fn buy_reply(reply: venule.Reply) -> Result<Bought, Refusal> {
+    if !reply.ok { return .Err(refusal(reply)) }
+    if reply.values.len() != 1 { return .Err(.Other { reason: "malformed purchase reply" }) }
+    match reply.values[0] {
+        "bought" => .Ok(.Done)
+        "pending" => .Ok(.Pending)
+        _ => .Err(.Other { reason: "malformed purchase reply" })
+    }
+}
+
+/// Decodes a reply from `finish` or `manage`.
+pub fn done_reply(reply: venule.Reply) -> Result<(), Refusal> { if reply.ok { .Ok(()) } else { .Err(refusal(reply)) } }
+
+priv fn refusal(reply: venule.Reply) -> Refusal {
+    match reply.error() {
+        "cancelled" => .Cancelled
+        "unreachable" => .Unreachable
+        "unavailable" => .Unavailable
+        "permission restricted" => .Restricted
+        "not for sale" => .NotForSale
+        "already owned" => .AlreadyOwned
+        why => .Other { reason: why.clone() }
+    }
+}

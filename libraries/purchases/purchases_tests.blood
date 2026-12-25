@@ -1,0 +1,162 @@
+namespace purchases
+
+@derive(std.Json)
+struct Shop { price: str = "", pro: bool = false, coins: u32 = 0, counted: Vec<str> = [], note: str = "", waiting: bool = false }
+
+enum ShopMsg { Look, Prices, Buy, Coins, Bought, Owned, Finished, Restore }
+
+impl venule.App<ShopMsg> for Shop {
+    fn start(mut _s: Shop, mut phone: venule.Cmds<ShopMsg>) { let _ = phone.ask(watch(mut phone.raw), .Owned) }
+
+    fn on(mut s: Shop, move msg: ShopMsg, mut phone: venule.Cmds<ShopMsg>) {
+        match move msg {
+            .Look => { let _ = phone.ask(products(mut phone.raw, ["pro", "coins"]), .Prices) }
+            .Prices => if products_reply(phone.reply) is .Ok(found) { for one in found { if one.id == "pro" { s.price = one.price.clone() } } }
+            .Buy => { let _ = phone.ask(buy(mut phone.raw, "pro"), .Bought) }
+            .Coins => { let _ = phone.ask(buy(mut phone.raw, "coins"), .Bought) }
+            .Bought => match buy_reply(phone.reply) {
+                .Ok(how) => { s.waiting = how == .Pending }
+                .Err(.Cancelled) => ()
+                .Err(.NotForSale) => { s.note = "Not sold here" }
+                .Err(_) => { s.note = "The store refused" }
+            }
+            .Restore => { let _ = phone.ask(restore(mut phone.raw), .Owned) }
+            .Owned => if owned_reply(phone.reply) is .Ok(owned) {
+                s.pro = owned.has("pro")
+                for one in owned.purchases {
+                    if one.finished { continue }
+                    if one.product == "coins" && !s.counted.contains(one.id) {
+                        s.coins += 100
+                        s.counted.push(one.id.clone())
+                    }
+                    let _ = phone.ask(finish(mut phone.raw, one, one.product == "coins"), .Finished)
+                }
+            }
+            .Finished => ()
+        }
+    }
+
+    fn draw(s: Shop, mut v: venule.View<ShopMsg>) {
+        v.text(if s.pro { "Pro" } else { "Free" })
+        v.text("${s.coins} coins")
+        v.text("costs ${s.price}")
+        if s.waiting { v.text("Waiting") }
+        if !s.note.is_empty() { v.text(s.note) }
+        v.button("Look", .Look)
+        v.button("Buy Pro", .Buy)
+        v.button("Buy coins", .Coins)
+        v.button("Restore", .Restore)
+    }
+}
+
+fn tell(mut phone: venule.TestPhone<venule.Simple<Shop, ShopMsg>, ShopMsg>, move values: Vec<str>) {
+    let .Some(request) = phone.last_request("purchases.watch") else { return }
+    let _ = phone.event(.Reply { reply: venule.Reply { id: request.id, ok: true, values: move values, body: [], more: true } })
+}
+
+test "shows the store's price" {
+    let phone = venule.try_app<Shop, ShopMsg>(Shop {})
+    assert phone.tap("Look")
+    let .Some(request) = phone.last_request("purchases.products") else { assert false; return }
+    assert request.args == ["pro", "coins"]
+    assert phone.reply(request.id, true, ["pro", "Pro", "All of it", "2,99 €", "2990000", "EUR", "", "", "", "", ""], [])
+    assert phone.shows("costs 2,99 €")
+}
+
+test "unlocks when the store says so, not when the sheet closes" {
+    let phone = venule.try_app<Shop, ShopMsg>(Shop {})
+    tell(mut phone, ["0"])
+    assert phone.tap("Buy Pro")
+    let .Some(request) = phone.last_request("purchases.buy") else { assert false; return }
+    assert request.args == ["pro", "", ""]
+    assert phone.reply(request.id, true, ["bought"], [])
+    assert phone.shows("Free")
+    tell(mut phone, ["0", "7", "pro", "jws", "1", "false", "1700000000000", "false", "", ""])
+    assert phone.shows("Pro")
+    let .Some(done) = phone.last_request("purchases.finish") else { assert false; return }
+    assert done.args == ["7", "keep"]
+}
+
+test "a purchase that waits for a parent unlocks nothing until it is paid" {
+    let phone = venule.try_app<Shop, ShopMsg>(Shop {})
+    assert phone.tap("Buy Pro")
+    let .Some(request) = phone.last_request("purchases.buy") else { assert false; return }
+    assert phone.reply(request.id, true, ["pending"], [])
+    assert phone.shows("Waiting")
+    assert phone.shows("Free")
+    assert phone.last_request("purchases.finish") is .None
+}
+
+test "someone changes their mind, or the store refuses" {
+    let phone = venule.try_app<Shop, ShopMsg>(Shop {})
+    assert phone.tap("Buy Pro")
+    let .Some(request) = phone.last_request("purchases.buy") else { assert false; return }
+    assert phone.reply(request.id, false, ["cancelled"], [])
+    assert !phone.shows("The store refused")
+    assert phone.tap("Buy Pro")
+    let .Some(again) = phone.last_request("purchases.buy") else { assert false; return }
+    assert phone.reply(again.id, false, ["not for sale"], [])
+    assert phone.shows("Not sold here")
+    assert phone.shows("Free")
+}
+
+test "coins that weren't finished come back at the next start, and count once" {
+    let phone = venule.try_app<Shop, ShopMsg>(Shop {})
+    tell(mut phone, ["0", "9", "coins", "p", "1", "false", "1", "false", "", ""])
+    assert phone.shows("100 coins")
+    phone.restart(Shop {})
+    tell(mut phone, ["0", "9", "coins", "p", "1", "false", "1", "false", "", ""])
+    assert phone.shows("100 coins")
+    let .Some(done) = phone.last_request("purchases.finish") else { assert false; return }
+    assert done.args == ["9", "use up"]
+}
+
+test "a refund takes it away, and a failed look doesn't" {
+    let phone = venule.try_app<Shop, ShopMsg>(Shop { pro: true })
+    let .Some(request) = phone.last_request("purchases.watch") else { assert false; return }
+    assert phone.tap("Restore")
+    let .Some(restored) = phone.last_request("purchases.restore") else { assert false; return }
+    assert phone.reply(restored.id, false, ["unreachable"], [])
+    assert phone.shows("Pro")
+    assert request.args.len() == 0
+    tell(mut phone, ["0"])
+    assert phone.shows("Free")
+}
+
+fn owned(move values: Vec<str>) -> Result<Owned, Refusal> { owned_reply(venule.Reply { id: 1, ok: true, values: move values, body: [] }) }
+
+test "reads subscriptions with their state" {
+    let .Ok(o) = owned([
+        "1", "old", "5", "pro_monthly", "jws", "1", "true", "1700000000000", "true", "failing", "1700600000000"
+        "6", "pro_yearly", "token", "1", "true", "1700000000000", "false", "ends", ""
+    ]) else { assert false; return }
+    assert o.suspended == ["old"]
+    assert !o.has("old")
+    assert o.purchases[0].shared && o.purchases[0].finished
+    assert o.purchases[0].subscription == .Some(Subscription { renewal: .Failing, until_ms: .Some(1700600000000) })
+    assert o.purchases[1].subscription == .Some(Subscription { renewal: .Ends, until_ms: .None })
+}
+
+test "refuses what it can't read" {
+    assert owned([]) is .Err(_)
+    assert owned(["2", "a"]) is .Err(_)
+    assert owned(["0", "7", "pro"]) is .Err(_)
+    assert owned(["0", "7", "pro", "p", "one", "false", "1", "false", "", ""]) is .Err(_)
+    assert owned(["0", "7", "pro", "p", "1", "false", "1", "false", "maybe", ""]) is .Err(_)
+    assert buy_reply(venule.Reply { id: 1, ok: true, values: ["perhaps"], body: [] }) is .Err(_)
+    assert products_reply(venule.Reply { id: 1, ok: true, values: ["pro"], body: [] }) is .Err(_)
+}
+
+test "reads a free first week" {
+    let values: Vec<str> = ["m", "Monthly", "", "$4.99", "4990000", "USD", "P1M", "$0.00", "0", "P1W", "1"]
+    let .Ok(found) = products_reply(venule.Reply { id: 1, ok: true, values: move values, body: [] }) else { assert false; return }
+    let .Some(offer) = found[0].offer else { assert false; return }
+    assert offer.is_free() && offer.period == "P1W" && offer.times == 1
+    assert found[0].period == "P1M"
+}
+
+test "one subscription can replace another" {
+    let phone = venule.Phone.new()
+    let _ = order(mut phone, Order { product: "pro_yearly", instead_of: "pro_monthly" })
+    assert phone.take()[0].args == ["pro_yearly", "", "pro_monthly"]
+}
