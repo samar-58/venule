@@ -234,8 +234,11 @@ private func reason(_ error: Error) -> String {
 @MainActor private func openTestStore() {
     guard let file = Bundle.main.url(forResource: "Purchases", withExtension: "storekit") else { return }
     dlopen("/Developer/Library/Frameworks/StoreKitTest.framework/StoreKitTest", RTLD_NOW)
-    guard let type = NSClassFromString("SKTestSession") as? NSObject.Type,
-          let made = type.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue(),
+    let type = NSClassFromString("SKTestSession") as? NSObject.Type
+    // It asks XCTest which app is tested, and ends the app when there is no XCTest, as in one that was just opened.
+    let own: @convention(block) (AnyObject) -> NSString = { _ in (Bundle.main.bundleIdentifier ?? "") as NSString }
+    if let type { class_replaceMethod(type, NSSelectorFromString("bundleID"), imp_implementationWithBlock(own), "@@:") }
+    guard let type, let made = type.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue(),
           let session = made.perform(NSSelectorFromString("initWithContentsOfURL:error:"), with: file, with: nil)?.takeUnretainedValue() else {
         NSLog("Venule: Purchases.storekit can't be used: %@", dlerror().map { String(cString: $0) } ?? "it isn't a StoreKit configuration")
         return

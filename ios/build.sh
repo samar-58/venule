@@ -358,6 +358,10 @@ EOF_STUB
             plutil -create xml1 "$tmp/simulator.plist"
             plutil -insert application-identifier -string "SIMULATOR.$bundle_id" "$tmp/simulator.plist"
             add_entitlements "$tmp/simulator.plist"
+            # Apple's test store asks here, too, whether the app is being developed.
+            if [ -n "$libraries" ] && [ -f "$libraries/app/Purchases.storekit" ]; then
+                plutil -insert get-task-allow -bool true "$tmp/simulator.plist"
+            fi
             entitlements="-Wl,-sectcreate,__TEXT,__entitlements,$tmp/simulator.plist"
         fi
         # Frameworks nothing uses would still be listed in the app. Code loaded later by `dev` may want them.
