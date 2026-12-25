@@ -424,6 +424,9 @@ A folder with library.toml, Blood files in a namespace of their own, and android
 library.toml takes the same [libraries..] sections. Add one with
     venule add github:owner/repository@v1.0.0
 which copies it into libraries/ in your Blood sources. To remove it, delete that folder.
+Its functions take the phone. With \`qr.make(mut phone: venule.Phone, text: str) -> u32\`, an app calls
+    s.request = qr.make(mut s.phone, "hello")                    // and gets the Reply with that id
+    let _ = phone.ask(qr.make(mut phone.raw, "hello"), .Made)    // written the short way, and gets .Made
 
 ## What it asks people for
 Permissions and reasons in native/ count like those in venule.toml, and so does what its code uses: a build stops when that
