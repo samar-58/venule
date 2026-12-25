@@ -55,6 +55,8 @@ export interface LibrarySettings {
     readonly packages: readonly SwiftPackage[];
     readonly frameworks: readonly XcFramework[];
     readonly linkerFlags: readonly string[];
+    /** What the app has to be signed for. The app's own values win. */
+    readonly entitlements: Readonly<Record<string, TomlScalar>>;
   };
 }
 
@@ -147,13 +149,15 @@ function readSections(table: TomlTable, folder: string, file: string): Omit<Libr
   );
 
   const ios = section("libraries.ios", ["linker_flags"]);
+  // Quoted in the file, because TOML takes a plain dot for the way into a table.
+  const entitlements = Object.fromEntries(Object.entries(table["libraries.ios.entitlements"] ?? {}).map(([name, value]) => [name.replace(/^"(.*)"$/, "$1"), value]));
   const packages: SwiftPackage[] = [];
   const frameworks: XcFramework[] = [];
   for (const name of Object.keys(table)) {
     if (!name.startsWith("libraries.")) continue;
     const library = /^libraries\.ios\.([\w-]+)$/.exec(name)?.[1];
-    if (library === undefined) {
-      if (!["libraries.android", "libraries.android.placeholders", "libraries.ios"].includes(name)) fail(`[${name}] isn't a section Venule knows`);
+    if (library === undefined || library === "entitlements") {
+      if (!["libraries.android", "libraries.android.placeholders", "libraries.ios", "libraries.ios.entitlements"].includes(name)) fail(`[${name}] isn't a section Venule knows`);
       continue;
     }
     const settings = section(name, ["package", "version", "products", "xcframework", "checksum"]);
@@ -175,7 +179,7 @@ function readSections(table: TomlTable, folder: string, file: string): Omit<Libr
   }
   return {
     android: { maven, repositories: list(android["repositories"], "repositories").map((url) => url.replace(/\/$/, "")), files, placeholders },
-    ios: { packages, frameworks, linkerFlags: list(ios["linker_flags"], "linker_flags") },
+    ios: { packages, frameworks, linkerFlags: list(ios["linker_flags"], "linker_flags"), entitlements },
   };
 }
 
@@ -203,10 +207,15 @@ export async function loadLibraries(root: string): Promise<LibrarySettings | nul
       files: all((part) => part.android.files),
       placeholders: Object.assign({}, ...parts.map((part) => part.android.placeholders).reverse()) as Record<string, string>,
     },
-    ios: { packages: samePackages(all((part) => part.ios.packages)), frameworks: all((part) => part.ios.frameworks), linkerFlags: all((part) => part.ios.linkerFlags) },
+    ios: {
+      packages: samePackages(all((part) => part.ios.packages)),
+      frameworks: all((part) => part.ios.frameworks),
+      linkerFlags: all((part) => part.ios.linkerFlags),
+      entitlements: Object.assign({}, ...parts.map((part) => part.ios.entitlements).reverse()) as Record<string, TomlScalar>,
+    },
   };
   const { android, ios } = settings;
-  const nothing = folders.length + android.maven.length + android.files.length + ios.packages.length + ios.frameworks.length + ios.linkerFlags.length === 0;
+  const nothing = folders.length + android.maven.length + android.files.length + ios.packages.length + ios.frameworks.length + ios.linkerFlags.length + Object.keys(ios.entitlements).length === 0;
   return nothing ? null : settings;
 }
 
@@ -327,12 +336,16 @@ async function git(folder: string, ...args: string[]): Promise<string> {
   return stdout.trim();
 }
 
-/** Copies a Venule library into the app, in place of an older version of it that nobody edited. */
-export async function addLibrary(root: string, from: string): Promise<AddResult> {
+/**
+ * Copies a Venule library into the app, in place of an older version of it that nobody edited. `ours` holds the ones
+ * that come with Venule, which go by their name alone.
+ */
+export async function addLibrary(root: string, from: string, ours?: string): Promise<AddResult> {
   const origin = parseOrigin(from);
+  const named = ours !== undefined && /^\w+$/.test(from) && !existsSync(resolve(root, from)) && existsSync(join(ours, from)) ? join(ours, from) : from;
   const temporary = await mkdtemp(join(tmpdir(), "venule-add-"));
   try {
-    let folder = origin === null ? resolve(root, from) : join(temporary, origin.folder);
+    let folder = origin === null ? resolve(root, named) : join(temporary, origin.folder);
     let commit: string | undefined;
     if (origin !== null) {
       await git(temporary, "init", "-q");
@@ -409,6 +422,9 @@ and native/ios/Info.plist (merged into the app's) and resources/ (copied into th
 
     [libraries.ios]
     linker_flags = ["-lsqlite3"]
+
+    [libraries.ios.entitlements]                    # what the app is signed for, as Apple's lists have it
+    "com.apple.developer.healthkit" = true
 The first build downloads them and writes libraries.lock. Commit it: later builds use exactly those files, without a network.
 
 ## Packages of Blood code
@@ -425,6 +441,7 @@ A folder with library.toml, Blood files in a namespace of their own, and android
     version = "1.0.0"
 library.toml takes the same [libraries..] sections. Add one with
     venule add github:owner/repository@v1.0.0
+    venule add push                                 # Venule's own: push, purchases, map. How to use them is in their .blood file.
 which copies it into libraries/ in the app. To remove it, delete that folder.
 Its functions take the phone. With \`qr.make(mut phone: venule.Phone, text: str) -> u32\`, an app calls
     let _ = phone.ask(qr.make(mut phone.raw, "hello"), .Made)    // and gets .Made, with the answer in phone.reply

@@ -171,6 +171,6 @@ export function declareIos({ active, declared, signIn, native }: Declarations, e
       return kept ? [] : [ios.code];
     }),
     refresh: on("background_refresh"),
-    entitlements: signIn.apple ? { "com.apple.developer.applesignin": ["Default"] } : {},
+    entitlements: { ...(signIn.apple ? { "com.apple.developer.applesignin": ["Default"] } : {}), ...native.entitlements },
   };
 }

@@ -16,6 +16,7 @@ const SHIPPED = [
   /^examples\/host\/(?!.*_tests\.blood$)/,
   /^hosts\/android\/(?!res\/|host\.json$|AndroidManifest\.xml$)/,
   /^ios\/(?!.*\.test\.ts$)/,
+  /^libraries\/(?!.*(?:_tests\.blood|\.test\.ts)$)/,
   /^modules\/haptics\/module\.json$/,
 ];
 

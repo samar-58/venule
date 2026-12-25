@@ -94,6 +94,8 @@ export interface NativeDeclarations {
   /** Usage descriptions in native Info.plist files. */
   readonly plistReasons: ReadonlySet<string>;
   readonly backgroundModes: readonly string[];
+  /** What libraries need the app to be signed for. */
+  readonly entitlements: Readonly<Record<string, unknown>>;
   /** Permissions that come with Maven libraries, and the first library that has each. */
   readonly brought: ReadonlyMap<string, string>;
 }
@@ -145,9 +147,9 @@ export async function nativeDeclarations(root: string): Promise<NativeDeclaratio
   };
   const { android } = await readLock(root);
   for (const { name, permissions: asks = [] } of android?.libraries ?? []) bring(name, asks);
-  const files = existsSync(join(root, "venule.toml")) ? (await loadLibraries(root))?.android.files ?? [] : [];
-  for (const file of files) bring(basename(file), await aarPermissions(file));
-  return { uses: [...uses.values()], reasons, permissions, plistReasons, backgroundModes: [...backgroundModes], brought };
+  const settings = existsSync(join(root, "venule.toml")) ? await loadLibraries(root) : null;
+  for (const file of settings?.android.files ?? []) bring(basename(file), await aarPermissions(file));
+  return { uses: [...uses.values()], reasons, permissions, plistReasons, backgroundModes: [...backgroundModes], entitlements: settings?.ios.entitlements ?? {}, brought };
 }
 
 /** What compiled code would be asked a reason for, by the classes it refers to. Apple looks at the same. */

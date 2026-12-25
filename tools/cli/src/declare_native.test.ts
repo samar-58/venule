@@ -54,6 +54,24 @@ const aar = async (path: string, xml: string) => {
   await Bun.$`mkdir -p ${join(app, "native/android")} && zip -q -j ${join(app, path)} ${join(app, "aar/AndroidManifest.xml")}`.quiet();
 };
 
+describe("Venule's own libraries", () => {
+  const stage = async (name: string) => (await prepareIosBranding(app, await manifest(), join(app, "build/ios")), Bun.file(join(app, "build/ios/ios-stage", name)).text());
+
+  test("push is signed for, runs the app for silent ones, and asks to show notifications", async () => {
+    await cp(join(root, "libraries/push"), join(app, "examples/libraries/push"), { recursive: true });
+    expect(await undeclaredFeatures(app, await manifest())).toEqual([]);
+    expect(await stage("entitlements")).toBe('aps-environment\t"development"\n');
+    expect(await stage("Info.plist")).toContain("<string>remote-notification</string>");
+    expect(await androidXml(await manifest())).toContain("android.permission.POST_NOTIFICATIONS");
+  });
+
+  test("an app without them has nothing of theirs", async () => {
+    expect(await stage("entitlements")).toBe("");
+    expect(await stage("Info.plist")).not.toContain("remote-notification");
+    expect(await androidXml(await manifest())).not.toContain("POST_NOTIFICATIONS");
+  });
+});
+
 describe("native code of the app's own", () => {
   test("has to declare what it uses, and says where that is", async () => {
     await file("native/ios/Scan.swift", 'import Venule\n// CLLocationManager in a comment\nlet text = "LAContext"\nlet camera = AVCaptureDevice.default(for: .video)\n');

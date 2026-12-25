@@ -286,6 +286,8 @@ export async function prepareIosLibraries({ root, device, release, infoPlist }: 
   for (const { path } of folders) {
     const files = join(path, "resources");
     if (existsSync(files)) await cp(files, app, { recursive: true });
+    // What Xcode calls a StoreKit configuration: made-up products, for the simulator only.
+    if (!device) for (const name of await filesIn(path, /^[^/]+\.storekit$/)) await cp(join(path, name), join(app, name));
   }
   const licenses = await packageLicenses(pins, join(work, "xcode/SourcePackages/checkouts"));
   if (licenses !== "") await writeText(join(app, "assets/library-licenses.txt"), licenses);

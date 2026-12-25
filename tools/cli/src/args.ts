@@ -50,7 +50,7 @@ export const COMMANDS = [
   {
     name: "add",
     summary: "Add a library to the app",
-    options: [{ name: "--from", value: "library", summary: "github:owner/repository@v1.0.0, a folder, or one of Blood's own packages such as csv, also as `venule add <library>`" }],
+    options: [{ name: "--from", value: "library", summary: "github:owner/repository@v1.0.0, a folder, push, purchases or map, or one of Blood's own packages such as csv, also as `venule add <library>`" }],
   },
   {
     name: "guide",

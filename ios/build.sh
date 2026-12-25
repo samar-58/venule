@@ -123,6 +123,10 @@ add_entitlements() {
             echo "The provisioning profile doesn't allow $name. Turn it on for this app's identifier on developer.apple.com, and download the profile again." >&2
             return 1
         fi
+        # Only this one differs between test builds and the store, and the profile knows which it is.
+        if [ -n "$allowed" ] && [ "$name" = aps-environment ]; then
+            value="\"$(plutil -extract Entitlements.aps-environment raw -o - "$allowed")\""
+        fi
         plutil -replace "$key" -json "$value" "$file"
     done < "$stage/entitlements"
 }

@@ -285,7 +285,8 @@ async function add(args: readonly string[], json: boolean): Promise<number> {
   const from = optionValue(args, "--from", "");
   if (from === "") throw new UsageError("E_USAGE", "Say which library to add, such as github:owner/repository@v1.0.0", "add");
   try {
-    if (/^[a-z][a-z0-9_.]*$/.test(from) && !existsSync(resolve(home, from))) {
+    const own = join(toolRoot, "libraries"); // Such as push.
+    if (/^[a-z][a-z0-9_.]*$/.test(from) && !existsSync(resolve(home, from)) && !existsSync(join(own, from))) {
       const compiler = await findBlood();
       if (compiler === null) throw new Error(await missingBlood(root));
       await addPackage(opened, compiler, from);
@@ -293,7 +294,7 @@ async function add(args: readonly string[], json: boolean): Promise<number> {
       else console.log(`Added ${from}, one of Blood's own packages. Commit package.blood and package.lock with your app.`);
       return 0;
     }
-    const result = await addLibrary(home, from);
+    const result = await addLibrary(home, from, own);
     if (json) output(result, true);
     else console.log(addText(result));
     return 0;

@@ -191,6 +191,21 @@ async function metadata(layer: Layer): Promise<ReadonlyMap<string, string>> {
   }));
 }
 
+/** What Google's Gradle plugin reads from google-services.json for one app, as placeholders. Empty if it isn't in there. */
+export function firebaseValues(text: string, applicationId: string): Record<string, string> {
+  const services = JSON.parse(text) as {
+    readonly project_info?: { readonly project_id?: string };
+    readonly client?: ReadonlyArray<{
+      readonly client_info?: { readonly mobilesdk_app_id?: string; readonly android_client_info?: { readonly package_name?: string } };
+      readonly api_key?: ReadonlyArray<{ readonly current_key?: string }>;
+    }>;
+  };
+  const client = services.client?.find((one) => one.client_info?.android_client_info?.package_name === applicationId);
+  if (client === undefined) return {};
+  const values = { firebase_app_id: client.client_info?.mobilesdk_app_id, firebase_api_key: client.api_key?.[0]?.current_key, firebase_project_id: services.project_info?.project_id };
+  return Object.fromEntries(Object.entries(values).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""));
+}
+
 // ---- Manifests ------------------------------------------------------------------------------------
 
 /**
@@ -209,17 +224,20 @@ async function mergeManifests(options: AndroidLibraryOptions, layers: readonly L
   }
   const jars = (await filesIn(home, /\.jar$/)).filter((path) => !path.endsWith("-classpath.jar"));
   const applicationId = /<manifest\b[^>]*\bpackage="([^"]+)"/.exec(await readText(manifestPath))?.[1] ?? "";
+  const services = join(options.root, "google-services.json");
+  const firebase = existsSync(services) ? firebaseValues(await readText(services), applicationId) : {};
   const merged = join(options.outDir, "AndroidManifest-merged.xml");
   await rm(merged, { force: true });
   await must([
     javaTool("java"), "-cp", jars.join(":"), "com.android.manifmerger.Merger", "--main", manifestPath,
     "--libs", manifests.join(":"), // The first wins.
     "--remove-tools-declarations", "--out", merged,
-    ...Object.entries({ applicationId, ...placeholders }).flatMap(([name, value]) => ["--placeholder", `${name}=${value}`]),
+    ...Object.entries({ applicationId, ...firebase, ...placeholders }).flatMap(([name, value]) => ["--placeholder", `${name}=${value}`]),
   ]);
   const missing = /\$\{(\w+)\}/.exec(await readText(merged))?.[1];
   if (missing !== undefined) {
-    throw new Error(`A library's manifest needs a value for ${missing}. Add ${missing} = "..." to [libraries.android.placeholders] in venule.toml.`);
+    const file = missing.startsWith("firebase_") ? `Put a google-services.json that has ${applicationId} in it beside venule.toml, or add` : "Add";
+    throw new Error(`A library's manifest needs a value for ${missing}. ${file} ${missing} = "..." to [libraries.android.placeholders] in venule.toml.`);
   }
   return merged;
 }

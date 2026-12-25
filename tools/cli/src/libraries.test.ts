@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copyAndroidAppSources } from "./android.ts";
 import { addLibrary, cached, loadLibraries, parseOrigin, readLock, writeLock } from "./libraries.ts";
-import { completeManifest, embeddedRules, lockAndroid, parseSymbols, renderR } from "./libraries_android.ts";
+import { completeManifest, embeddedRules, firebaseValues, lockAndroid, parseSymbols, renderR } from "./libraries_android.ts";
 import { buildErrors, mergePlists, renderPackage } from "./libraries_ios.ts";
 import { CENTRAL, sha256Of } from "./maven.ts";
 
@@ -48,6 +48,9 @@ version = "0.9.20"
 xcframework = "native/ios/Vendor.xcframework"
 [libraries.ios]
 linker_flags = ["-lz"]
+[libraries.ios.entitlements]
+aps-environment = "development"
+"com.apple.developer.healthkit" = true
 `);
     expect(await loadLibraries(root)).toEqual({
       folders: [{ name: "app", path: join(root, "native") }],
@@ -56,6 +59,7 @@ linker_flags = ["-lz"]
         packages: [{ url: "https://github.com/weichsel/ZIPFoundation", version: "0.9.20", products: ["ZIPFoundation"] }],
         frameworks: [{ name: "Vendor", source: join(root, "native/ios/Vendor.xcframework") }],
         linkerFlags: ["-lz"],
+        entitlements: { "aps-environment": "development", "com.apple.developer.healthkit": true },
       },
     });
   });
@@ -160,6 +164,21 @@ describe("venule add", () => {
     }
   });
 
+  const ours = join(import.meta.dir, "../../../libraries");
+
+  test.each(["push"])("knows Venule's own %s by its name", async (name) => {
+    const { library, path, files } = await addLibrary(root, name, ours);
+    expect({ library, path }).toEqual({ library: name, path: `examples/libraries/${name}` });
+    expect(files).toContain(`${name}.blood`);
+    expect(files.filter((file) => /_tests\.blood$|\.test\.ts$/.test(file))).toEqual([]);
+    expect((await readLock(root)).added?.[name]?.from).toBe(name);
+  });
+
+  test("a folder of the app's comes before a library of Venule's", async () => {
+    await library(join(root, "push"), "3.0.0");
+    expect((await addLibrary(root, "push", ours)).library).toBe("qr");
+  });
+
   test("its Blood code is part of the Android build", async () => {
     for (const path of ["shop/main.blood", "shop/android.blood", "host/app.blood", "libraries/qr/qr.blood"]) await Bun.write(join(root, "examples", path), "");
     await copyAndroidAppSources(root, join(root, "stage"));
@@ -224,6 +243,13 @@ public final class R {
     expect(completeManifest(complete, "app", 28)).toBe(complete);
   });
 
+  test("finds an app's values in google-services.json", () => {
+    const client = (name: string, id: string) => ({ client_info: { mobilesdk_app_id: id, android_client_info: { package_name: name } }, api_key: [{ current_key: `key-${id}` }] });
+    const text = JSON.stringify({ project_info: { project_id: "shop-1" }, client: [client("org.other", "1:1:android:a"), client("org.shop", "1:1:android:b")] });
+    expect(firebaseValues(text, "org.shop")).toEqual({ firebase_app_id: "1:1:android:b", firebase_api_key: "key-1:1:android:b", firebase_project_id: "shop-1" });
+    expect(firebaseValues(text, "org.shop.dev")).toEqual({});
+  });
+
   test("uses the shrinking rules meant for this R8, or the general ones", () => {
     const general = "META-INF/proguard/okhttp3.pro";
     const newer = "META-INF/com.android.tools/r8-from-8.0.0/a.pro";
@@ -238,7 +264,7 @@ public final class R {
 describe("iPhone", () => {
   test("puts Swift and Objective-C in targets of their own, which see the outside packages", () => {
     const text = renderPackage("17.0", [{ name: "app", swift: ["A.swift"], objc: ["B.m"] }], {
-      packages: [{ url: "https://x.org/Swift-Zip.git", version: "1.2.3", products: ["Zip"] }], frameworks: [{ name: "Vendor", source: "/v" }], linkerFlags: [],
+      packages: [{ url: "https://x.org/Swift-Zip.git", version: "1.2.3", products: ["Zip"] }], frameworks: [{ name: "Vendor", source: "/v" }], linkerFlags: [], entitlements: {},
     });
     expect(text).toContain('.package(url: "https://x.org/Swift-Zip.git", exact: "1.2.3")');
     expect(text).toContain('.binaryTarget(name: "Vendor", path: "frameworks/Vendor.xcframework")');
