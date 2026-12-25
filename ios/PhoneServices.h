@@ -85,6 +85,12 @@ void PhoneSetHiddenApp(void (^run)(void (^done)(void)));
 void PhoneLocationPrepare(void);
 void PhoneLocationEnd(void);
 
+/// Lets a library hear what iOS only tells the app delegate, such as `application:didReceiveRemoteNotification:..`.
+/// Call it from a constructor or `registerServices`: iOS asks what the app listens to once, as it starts. What the
+/// host answers itself stays with the host, and of two libraries that want the same the first gets it.
+void PhoneAddAppDelegate(id<UIApplicationDelegate> part);
+NSArray<id<UIApplicationDelegate>> *PhoneAppDelegates(void);
+
 /// Tells the app a link opened it. Implemented in PhoneDevice.m.
 void PhoneLinkOpened(NSURL *url);
 

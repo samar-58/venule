@@ -179,6 +179,13 @@ static void cancelCall(id<PhoneSurface> surface, PhoneCall *cancel) {
     [cancel replyWithValues:@[] body:nil];
 }
 
+static NSMutableArray<id<UIApplicationDelegate>> *appDelegates;
+void PhoneAddAppDelegate(id<UIApplicationDelegate> part) {
+    if (!appDelegates) appDelegates = [NSMutableArray array];
+    [appDelegates addObject:part];
+}
+NSArray<id<UIApplicationDelegate>> *PhoneAppDelegates(void) { return appDelegates; }
+
 static void (^hiddenApp)(void (^)(void));
 void PhoneSetHiddenApp(void (^run)(void (^)(void))) { hiddenApp = [run copy]; }
 void PhoneRunHidden(void (^done)(void)) { if (hiddenApp) hiddenApp(done); else done(); }

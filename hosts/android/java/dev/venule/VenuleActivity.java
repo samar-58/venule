@@ -34,13 +34,16 @@ import java.util.List;
 public final class VenuleActivity extends NativeActivity {
     public interface Permissions { void done(); }
     public interface Links { void opened(String url); }
+    public interface Intents { void opened(Intent intent); }
     public interface Lifecycle { void onBackground(); }
 
     private static VenuleActivity current;
     private static Context app;
     private static boolean seen;
     private static String unread;
+    private static Intent unreadIntent;
     private static final List<Links> links = new ArrayList<>();
+    private static final List<Intents> intents = new ArrayList<>();
     private static final List<Lifecycle> lifecycle = new ArrayList<>();
 
     private final SparseArray<Screen> screens = new SparseArray<>();
@@ -354,6 +357,8 @@ public final class VenuleActivity extends NativeActivity {
     private static void receive(Intent intent) {
         if (intent == null) return;
         dev.venule.services.Notifications.onIntent(intent);
+        unreadIntent = intents.isEmpty() ? intent : null;
+        for (Intents listener : new ArrayList<>(intents)) listener.opened(intent);
         if (!Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
         String url = intent.getData().toString();
         if (links.isEmpty()) unread = url;
@@ -368,6 +373,14 @@ public final class VenuleActivity extends NativeActivity {
     }
 
     public static void removeLinks(Links listener) { links.remove(listener); }
+
+    /** For libraries: every intent that opens the app, starting with the one that launched it. */
+    public static void addIntents(Intents listener) {
+        intents.add(listener);
+        Intent first = unreadIntent;
+        unreadIntent = null;
+        if (first != null) listener.opened(first);
+    }
 
     public static void addLifecycle(Lifecycle listener) { lifecycle.add(listener); }
     public static void removeLifecycle(Lifecycle listener) { lifecycle.remove(listener); }

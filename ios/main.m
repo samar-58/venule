@@ -50,6 +50,14 @@ static VenuleViewController *theApp(void) {
 @end
 
 @implementation VenuleAppDelegate
+/// The library that wants to hear this, if any. The host itself doesn't mention pushes and the like, because Apple
+/// asks every app that does to have them.
+static id listenerFor(SEL selector) {
+    for (id<UIApplicationDelegate> part in PhoneAppDelegates()) if ([part respondsToSelector:selector]) return part;
+    return nil;
+}
+- (BOOL)respondsToSelector:(SEL)selector { return [super respondsToSelector:selector] || listenerFor(selector) != nil; }
+- (id)forwardingTargetForSelector:(SEL)selector { return listenerFor(selector) ?: [super forwardingTargetForSelector:selector]; }
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     (void)application;
     PhoneSetHiddenApp(^(void (^done)(void)) { [theApp() runHidden:done]; });
