@@ -60,4 +60,4 @@ bun test                        # the command line tool
 blood pkg fetch && blood test   # the framework
 ```
 
-Licensed under [Apache 2.0](LICENSE).
+Licensed under the [MIT License](LICENSE).
