@@ -92,6 +92,8 @@ void phone_keyboard(ANativeActivity *activity, bool open);
 
 /// Opaque non-zero call identifier safe to pass across JNI instead of a raw pointer.
 uint64_t phone_call_id(const PhoneCall *call);
+/// The app's own number for `call`.
+uint32_t phone_call_request(const PhoneCall *call);
 
 /// Marks `call` as owned by Java so library reload cleanup can release abandoned calls cleanly.
 void phone_mark_java_owned(PhoneCall *call);

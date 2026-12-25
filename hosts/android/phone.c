@@ -141,6 +141,7 @@ static void unlink_active_locked(PhoneCall *call) {
 }
 
 uint64_t phone_call_id(const PhoneCall *call) { return call != NULL ? call->id : 0u; }
+uint32_t phone_call_request(const PhoneCall *call) { return call->request; }
 const char *phone_arg(const PhoneCall *call, size_t index) { return index < call->arg_count ? call->args[index] : ""; }
 size_t phone_arg_count(const PhoneCall *call) { return call->arg_count; }
 

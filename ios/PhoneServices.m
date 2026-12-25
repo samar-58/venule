@@ -170,6 +170,11 @@ void PhoneClose(id<PhoneSurface> surface) {
     PhoneDatabaseCloseAll();
 }
 
+/// iOS closes its pickers together with the app, so there is never one. See examples/host/answers.blood.
+__attribute__((constructor)) static void registerAnswers(void) {
+    PhoneRegister(@"answers.late", ^(PhoneCall *call) { [call replyWithValues:@[] body:nil]; });
+}
+
 void PhoneStart(id<PhoneSurface> surface, uint32_t request, NSString *service, NSData *args, NSData *body) {
     PhoneCall *call = [[PhoneCall alloc] initWithSurface:surface request:request args:unpackStrings(args) body:body];
     if (request) [openCalls() addObject:call]; // Nobody waits for an answer to request 0.

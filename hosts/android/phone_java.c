@@ -137,7 +137,7 @@ void phone_java_attach(ANativeActivity *activity, PhoneScreen screen) {
         { "typedReturn", "()V", (void *)native_typed_return },
     };
     if (native != NULL && (*env)->RegisterNatives(env, native, k_methods, sizeof(k_methods) / sizeof(*k_methods)) == JNI_OK) {
-        g_start = (*env)->GetStaticMethodID(env, native, "start", "(JLjava/lang/String;[B[B)V");
+        g_start = (*env)->GetStaticMethodID(env, native, "start", "(JILjava/lang/String;[B[B)V");
         g_cancel = (*env)->GetStaticMethodID(env, native, "cancel", "(J)V");
         g_font = (*env)->GetStaticMethodID(env, native, "font", "(I)Landroid/graphics/Typeface;");
         g_show_keyboard = (*env)->GetStaticMethodID(env, native, "showKeyboard", "()V");
@@ -184,7 +184,7 @@ void phone_java_start(PhoneCall *call, const char *service, const uint8_t *args,
         uint64_t call_id = phone_call_id(call);
         phone_mark_java_owned(call);
         phone_on_cancel(call, cancel);
-        (*env)->CallStaticVoidMethod(env, g_native, g_start, (jlong)call_id, name, java_args, java_body);
+        (*env)->CallStaticVoidMethod(env, g_native, g_start, (jlong)call_id, (jint)phone_call_request(call), name, java_args, java_body);
         if (phone_jni_clear_exception(env)) phone_reply_by_id(call_id, PHONE_FAILED, calloc(1u, 4u), 4u); // No values.
     }
     (void)(*env)->PopLocalFrame(env, NULL);

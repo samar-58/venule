@@ -18,6 +18,8 @@ import java.util.UUID;
 
 /** Taking and choosing photos. Wire formats are in examples/host/camera.blood. */
 public final class Camera {
+    private static final String PHOTO = "photo.jpg";
+
     private Camera() {}
 
     public static void take(Call call) {
@@ -28,7 +30,7 @@ public final class Camera {
         }
         // It leaves the photo in a folder of ours, which needs no permission and keeps it out of the photo library.
         String token = FileShareProvider.CAMERA + UUID.randomUUID();
-        File folder = new File(FileShareProvider.shareRoot(activity), token), photo = new File(folder, "photo.jpg");
+        File folder = new File(FileShareProvider.shareRoot(activity), token), photo = new File(folder, PHOTO);
         try {
             if (!folder.mkdirs() || !photo.createNewFile()) throw new IOException("could not make room for the photo");
         } catch (IOException e) {
@@ -39,17 +41,20 @@ public final class Camera {
             .putExtra(MediaStore.EXTRA_OUTPUT, FileShareProvider.uriFor(activity, token, photo.getName(), "image/jpeg"))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         try {
-            activity.startForResult(intent, call, (code, data) -> {
-                if (code == VenuleActivity.RESULT_OK) {
-                    read(call, ImageDecoder.createSource(photo), folder);
-                } else {
-                    Files.deleteTree(folder);
-                    call.fail("cancelled");
-                }
-            });
+            activity.startForResult(intent, call, folder.getPath());
         } catch (ActivityNotFoundException e) {
             Files.deleteTree(folder);
             call.fail("unavailable");
+        }
+    }
+
+    public static void takeDone(Call call, String keep, int code, Intent data) {
+        File folder = new File(keep);
+        if (code == VenuleActivity.RESULT_OK) {
+            read(call, ImageDecoder.createSource(new File(folder, PHOTO)), folder);
+        } else {
+            Files.deleteTree(folder);
+            call.fail("cancelled");
         }
     }
 
@@ -60,15 +65,17 @@ public final class Camera {
             ? new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*")
             : new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
         try {
-            activity.startForResult(intent, call, (code, data) -> {
-                if (code == VenuleActivity.RESULT_OK && data != null && data.getData() != null) {
-                    read(call, ImageDecoder.createSource(activity.getContentResolver(), data.getData()), null);
-                } else {
-                    call.fail("cancelled");
-                }
-            });
+            activity.startForResult(intent, call, null);
         } catch (ActivityNotFoundException e) {
             call.fail("unavailable");
+        }
+    }
+
+    public static void pickDone(Call call, String keep, int code, Intent data) {
+        if (code == VenuleActivity.RESULT_OK && data != null && data.getData() != null) {
+            read(call, ImageDecoder.createSource(VenuleActivity.current().getContentResolver(), data.getData()), null);
+        } else {
+            call.fail("cancelled");
         }
     }
 

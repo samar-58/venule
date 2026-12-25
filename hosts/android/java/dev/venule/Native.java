@@ -1,5 +1,6 @@
 package dev.venule;
 
+import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Typeface;
 import android.util.Log;
@@ -42,13 +43,23 @@ final class Native {
      * Runs the service {@code camera.take_photo} as {@code services.Camera.takePhoto(call)}, so adding a
      * class is enough to add a service.
      */
-    static void start(long id, String service, byte[] args, byte[] body) {
-        Call call = Call.start(id, args, body);
+    static void start(long id, int request, String service, byte[] args, byte[] body) {
+        Call call = Call.start(id, request, service, args, body);
         if (VenuleActivity.current() == null) { call.fail("unavailable"); return; }
+        invoke(call, "", new Class<?>[] {Call.class}, call);
+    }
+
+    /** What another app's screen answered: see {@link VenuleActivity#startForResult}. */
+    static void done(Call call, String keep, int code, Intent data) {
+        invoke(call, "Done", new Class<?>[] {Call.class, String.class, int.class, Intent.class}, call, keep, code, data);
+    }
+
+    private static void invoke(Call call, String suffix, Class<?>[] types, Object... values) {
+        String service = call.service;
         try {
             int dot = service.indexOf('.');
             Class<?> type = Class.forName("dev.venule.services." + camel(service.substring(0, dot), true));
-            type.getMethod(camel(service.substring(dot + 1), false), Call.class).invoke(null, call);
+            type.getMethod(camel(service.substring(dot + 1), false) + suffix, types).invoke(null, values);
         } catch (ClassNotFoundException | NoSuchMethodException | StringIndexOutOfBoundsException e) {
             call.fail("unknown service: " + service);
         } catch (InvocationTargetException e) {

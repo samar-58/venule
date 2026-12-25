@@ -1,5 +1,7 @@
 package dev.venule;
 
+import android.os.Bundle;
+import dev.venule.services.Answers;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -20,16 +22,22 @@ public final class Call {
 
     private static final int FAILED = 0, DONE = 1, MORE = 2;
     private static final Map<Long, Call> open = new HashMap<>();
+    private static long lateCalls;
     private static final ExecutorService background = Executors.newCachedThreadPool();
 
-    private final long id;
+    private final long id; // Below 0 for a late one, which no longer has one in C.
+    /** The app's own number for it. */
+    private final int request;
+    final String service;
     private final String[] args;
     public final byte[] body;
     private Runnable cancel;
 
-    private Call(long id, byte[] args, byte[] body) {
+    private Call(long id, int request, String service, String[] args, byte[] body) {
         this.id = id;
-        this.args = unpack(args);
+        this.request = request;
+        this.service = service;
+        this.args = args;
         this.body = body;
     }
 
@@ -69,6 +77,11 @@ public final class Call {
     }
 
     private void finish(int state, byte[] body, String... values) {
+        if (id < 0) {
+            synchronized (open) { if (!open.remove(id, this)) return; }
+            Answers.add(service, request, state == DONE, values, body);
+            return;
+        }
         byte[] packed = pack(values, body); // First, so that the call can still fail if this takes too much memory.
         synchronized (open) {
             if (open.get(id) != this) return; // Already finished, or cancelled.
@@ -77,10 +90,28 @@ public final class Call {
         }
     }
 
-    static Call start(long id, byte[] args, byte[] body) {
-        Call call = new Call(id, args, body);
-        synchronized (open) { open.put(id, call); }
+    static Call start(long id, int request, String service, byte[] args, byte[] body) {
+        return opened(new Call(id, request, service, unpack(args), body));
+    }
+
+    private static Call opened(Call call) {
+        synchronized (open) { open.put(call.id, call); }
         return call;
+    }
+
+    /** What {@link #late} needs, without the body. */
+    Bundle save() {
+        Bundle out = new Bundle();
+        out.putInt("request", request);
+        out.putString("service", service);
+        out.putStringArray("args", args);
+        return out;
+    }
+
+    /** Goes on with a call of the app that Android ended. The app opened since asks for its answer. */
+    static Call late(Bundle saved) {
+        Answers.expect();
+        return opened(new Call(-++lateCalls, saved.getInt("request"), saved.getString("service"), saved.getStringArray("args"), new byte[0]));
     }
 
     static void cancel(long id) {

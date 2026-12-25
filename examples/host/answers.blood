@@ -1,0 +1,52 @@
+/// What the camera, a picker, a file dialog or a share sheet answered after Android had ended the app.
+///
+/// While one of those covers the app, Android may end the app to free memory, mostly on phones with little of it. When
+/// people come back, the app is opened again from what it saved, but its request is gone: the reply would have nobody to
+/// go to. So the app asks for it when it opens. `reply` is what it would have got, for the usual function to read, and
+/// `reply.id` the number the request had. What the photo was for is something only the app knows, so it saves that:
+///
+///     .TakePhoto => { s.photo_for = .Avatar; let _ = s.phone.take_photo(1600u32) } // `save` keeps photo_for.
+///
+///     // In `App.open`:
+///     s.late = s.phone.late_answer()
+///     // When the reply to that comes:
+///     if venule.late_answer_reply(reply) is .Ok(.Some(late)) && late.service == "camera.take" {
+///         s.use_photo(venule.photo_reply(late.reply))
+///     }
+///
+/// Usually there is none, and the answer is `.None` at once. If a photo is still being read, it comes when that is done.
+/// An app that opened more than one screen can ask again for the next.
+///
+/// To try it, turn on "Don't keep activities" in Android's developer options. iOS closes its pickers with the app, so
+/// there it is always `.None`. For signing in, see `resume` in signin.blood.
+///
+/// Implemented in ios/PhoneServices.m and services/Answers.java.
+///
+/// Wire format:
+/// - `answers.late`: args = [] -> ok [] for none, or ok [service, id, "1" or "0" for its `ok`, its values...], body = its body
+namespace venule
+
+@derive(Eq, Show)
+pub struct LateAnswer {
+    /// What was asked for: "camera.take", "camera.pick", "files.pick", "files.share", "contacts.pick", "device.share" or
+    /// "biometrics.authenticate".
+    pub service: str
+    pub reply: Reply
+}
+
+/// Asks for an answer that came when the app wasn't there. Ask when the app opens.
+pub fn Phone.late_answer(mut p: Phone) -> u32 { p.send("answers.late", [], []) }
+
+pub fn late_answer_reply(reply: Reply) -> Result<Option<LateAnswer>, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.is_empty() { return .Ok(.None) }
+    if reply.values.len() < 3u64 { return .Err("malformed late answer") }
+    let id: Option<u32> = try std.num.parse_u32(reply.values[1u64])
+    let .Some(id) = id else { return .Err("malformed late answer") }
+    let values: Vec<str> = []
+    for value in reply.values.view_of()[3u64..] { values.push(value.clone()) }
+    .Ok(.Some(LateAnswer {
+        service: reply.values[0u64].clone()
+        reply: Reply { id, ok: reply.values[2u64] == "1", values: move values, body: reply.body.clone() }
+    }))
+}

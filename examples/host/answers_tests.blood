@@ -1,0 +1,32 @@
+namespace venule_answers_tests
+
+fn answered(ok: bool, move values: Vec<str>, move body: Vec<u8>) -> venule.Reply {
+    venule.Reply { id: 1u32, ok, values: move values, body: move body }
+}
+
+test "a late photo is read like any other" {
+    let phone = venule.Phone.new()
+    assert phone.late_answer() == 1u32
+    assert phone.take()[0].service == "answers.late"
+    let reply = answered(true, ["camera.take", "7", "1", "4", "3"], [0xFFu8, 0xD8u8, 9u8])
+    let .Ok(.Some(late)) = venule.late_answer_reply(reply) else { assert false }
+    assert late.service == "camera.take"
+    assert late.reply.id == 7u32
+    let .Ok(photo) = venule.photo_reply(late.reply) else { assert false }
+    assert photo.width == 4u32
+    assert photo.height == 3u32
+    assert photo.jpeg.len() == 3u64
+}
+
+test "a late answer can be a failure, or a success without values" {
+    let .Ok(.Some(late)) = venule.late_answer_reply(answered(true, ["files.pick", "2", "0", "cancelled"], [])) else { assert false }
+    assert venule.picked_file_reply(late.reply) == .Err(.Cancelled)
+    let .Ok(.Some(shared)) = venule.late_answer_reply(answered(true, ["files.share", "3", "1"], [])) else { assert false }
+    assert venule.file_ack_reply(shared.reply) is .Ok(_)
+}
+
+test "usually there is no late answer" {
+    assert venule.late_answer_reply(answered(true, [], [])) == .Ok(.None)
+    assert venule.late_answer_reply(answered(true, ["camera.take"], [])) == .Err("malformed late answer")
+    assert venule.late_answer_reply(answered(false, ["unavailable"], [])) == .Err("unavailable")
+}

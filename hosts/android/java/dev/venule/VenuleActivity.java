@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.window.SplashScreenView;
+import dev.venule.services.Answers;
 import dev.venule.services.Crashes;
 import dev.venule.services.Embeds;
 import dev.venule.services.Typing;
@@ -29,7 +30,6 @@ import java.util.List;
  * native code, so nothing here runs while an app is scrolling or animating.
  */
 public final class VenuleActivity extends NativeActivity {
-    public interface Result { void done(int code, Intent data); }
     public interface Permissions { void done(); }
     public interface Links { void opened(String url); }
     public interface Lifecycle { void onBackground(); }
@@ -39,7 +39,7 @@ public final class VenuleActivity extends NativeActivity {
     private static final List<Links> links = new ArrayList<>();
     private static final List<Lifecycle> lifecycle = new ArrayList<>();
 
-    private final SparseArray<Result> results = new SparseArray<>();
+    private final SparseArray<Screen> screens = new SparseArray<>();
     private final SparseArray<Permissions> permissions = new SparseArray<>();
     private final ArrayDeque<Runnable> askNext = new ArrayDeque<>();
     private int lastRequest;
@@ -56,6 +56,8 @@ public final class VenuleActivity extends NativeActivity {
         Window window = getWindow();
         window.requestFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(saved); // Loads the app.
+        Answers.reopened(saved != null);
+        if (saved != null) takeOver(saved.getBundle(SCREENS));
         // Opened from the recent apps, it comes with the link or notification it was first opened by, long since dealt with.
         boolean again = (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
         if (saved == null && !again) receive(getIntent()); // Now that an app closed just before no longer listens.
@@ -108,12 +110,13 @@ public final class VenuleActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        if (!isFinishing()) screens.clear(); // Another activity takes over, and closing the app must not close them.
         super.onDestroy();
         if (current == this) {
             current = null;
             endApp();
         }
-        for (int i = 0; i < results.size(); i++) results.valueAt(i).done(RESULT_CANCELED, null);
+        for (int i = 0; i < screens.size(); i++) Native.done(screens.valueAt(i).call, screens.valueAt(i).keep, RESULT_CANCELED, null);
         for (int i = 0; i < permissions.size(); i++) permissions.valueAt(i).done();
     }
 
@@ -215,22 +218,57 @@ public final class VenuleActivity extends NativeActivity {
 
     // ---- Other apps' screens ----
 
+    /** Another app's screen, and what the service that opened it has to remember. */
+    private static final class Screen {
+        final Call call;
+        final String keep;
+
+        Screen(Call call, String keep) { this.call = call; this.keep = keep; }
+    }
+
     /**
-     * Opens another app's screen for {@code call}, and closes it when the call is cancelled. {@code done} gets
-     * RESULT_CANCELED then, and if this activity goes away first.
+     * Opens another app's screen for {@code call}, and closes it when the call is cancelled. For a call of
+     * {@code camera.take}, {@code services.Camera.takeDone(call, keep, code, data)} then gets the answer. It is found by
+     * name because Android may end the app behind that screen: the call then goes on in the app opened after it, with
+     * nothing left of this one. See services/Answers.java.
      */
-    public void startForResult(Intent intent, Call call, Result done) {
+    public void startForResult(Intent intent, Call call, String keep) {
         int request = ++lastRequest;
         startActivityForResult(intent, request);
-        results.put(request, done);
-        call.onCancel(() -> { if (results.get(request) != null) finishActivity(request); });
+        screens.put(request, new Screen(call, keep));
+        call.onCancel(() -> { if (screens.get(request) != null) finishActivity(request); });
     }
 
     @Override
     protected void onActivityResult(int request, int code, Intent data) {
-        Result done = results.get(request);
-        results.remove(request);
-        if (done != null) done.done(code, data);
+        Screen screen = screens.get(request);
+        screens.remove(request);
+        if (screen != null) Native.done(screen.call, screen.keep, code, data);
+    }
+
+    private static final String SCREENS = "venule.screens";
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        Bundle all = new Bundle();
+        for (int i = 0; i < screens.size(); i++) {
+            Bundle one = screens.valueAt(i).call.save();
+            one.putString("keep", screens.valueAt(i).keep);
+            all.putBundle(String.valueOf(screens.keyAt(i)), one);
+        }
+        out.putBundle(SCREENS, all);
+    }
+
+    /** Takes over the screens the last activity left open. Their answers come right after this. */
+    private void takeOver(Bundle all) {
+        if (all == null) return;
+        for (String key : all.keySet()) {
+            int request = Integer.parseInt(key);
+            Bundle one = all.getBundle(key);
+            screens.put(request, new Screen(Call.late(one), one.getString("keep")));
+            lastRequest = Math.max(lastRequest, request);
+        }
     }
 
     /** Asks for permissions. {@code done} runs once there is an answer; check what was granted then. */

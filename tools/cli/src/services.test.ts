@@ -32,3 +32,15 @@ test("every service an app can ask for exists on both platforms", async () => {
   }
   expect(missing).toEqual([]);
 });
+
+test("what opens another app's screen on Android has a method for the answer, which is found by name", async () => {
+  let opened = 0;
+  for (const source of await sources("hosts/android/java/dev/venule/services", /\.java$/)) {
+    const calls = source.match(/\.startForResult\(.*call, /g)?.length ?? 0;
+    const done = [...source.matchAll(/public static void (\w+)Done\(Call call, String keep, int code, Intent data\)/g)].map((match) => match[1]!);
+    expect(done).toHaveLength(calls);
+    for (const name of done) expect(source).toContain(`public static void ${name}(Call call)`);
+    opened += calls;
+  }
+  expect(opened).toBeGreaterThan(5);
+});

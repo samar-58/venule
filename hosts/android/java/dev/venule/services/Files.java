@@ -67,8 +67,6 @@ public final class Files {
 
     public static void pick(Call call) {
         VenuleActivity activity = VenuleActivity.current();
-        long limit = call.number(0) > 0 ? call.number(0) : DEFAULT_PICK_LIMIT;
-
         ArrayList<String> mimes = new ArrayList<>();
         boolean any = false;
         for (int i = 1; i < call.argCount(); i++) {
@@ -89,18 +87,20 @@ public final class Files {
         }
 
         try {
-            activity.startForResult(intent, call, (code, data) -> {
-                if (code != VenuleActivity.RESULT_OK || data == null || data.getData() == null) {
-                    call.fail("cancelled");
-                    return;
-                }
-                Uri uri = data.getData();
-                ContentResolver resolver = activity.getApplicationContext().getContentResolver();
-                call.inBackground(() -> readPicked(call, resolver, uri, limit));
-            });
+            activity.startForResult(intent, call, null);
         } catch (ActivityNotFoundException e) {
             call.fail("unavailable");
         }
+    }
+
+    public static void pickDone(Call call, String keep, int code, Intent data) {
+        if (code != VenuleActivity.RESULT_OK || data == null || data.getData() == null) {
+            call.fail("cancelled");
+            return;
+        }
+        ContentResolver resolver = VenuleActivity.current().getApplicationContext().getContentResolver();
+        long limit = call.number(0) > 0 ? call.number(0) : DEFAULT_PICK_LIMIT;
+        call.inBackground(() -> readPicked(call, resolver, data.getData(), limit));
     }
 
     private static void readPicked(Call call, ContentResolver resolver, Uri uri, long limit) throws Exception {
@@ -163,14 +163,16 @@ public final class Files {
                 Intent chooser = Intent.createChooser(send, null)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 try {
-                    current.startActivity(chooser);
-                    call.reply();
+                    current.startForResult(chooser, call, null);
                 } catch (ActivityNotFoundException e) {
                     call.fail("unavailable");
                 }
             });
         });
     }
+
+    /** The file stays for the app it was given to, which may only be starting to read it. */
+    public static void shareDone(Call call, String keep, int code, Intent data) { call.reply(); }
 
     private static void pruneOldShares(File root) {
         File[] dirs = root.listFiles();

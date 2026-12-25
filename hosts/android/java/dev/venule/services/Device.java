@@ -73,9 +73,10 @@ public final class Device {
         if (text.isEmpty() && url.isEmpty()) { call.fail("nothing to share"); return; }
         Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, text.isEmpty() || url.isEmpty() ? text + url : text + "\n" + url);
-        VenuleActivity.current().startActivity(Intent.createChooser(send, null));
-        call.reply();
+        VenuleActivity.current().startForResult(Intent.createChooser(send, null), call, null);
     }
+
+    public static void shareDone(Call call, String keep, int code, Intent data) { call.reply(); }
 
     public static void info(Call call) {
         int mode = VenuleActivity.current().getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
