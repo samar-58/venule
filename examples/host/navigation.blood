@@ -47,7 +47,7 @@ priv fn find_note(notes: Vec<ui.ListAt>, kind: u64) -> Option<f32> {
     .None
 }
 
-/// Says how many points the top screen is pulled aside, before the app is drawn.
+/// Says how many points the top screen is pulled aside, before the app is drawn. See `Touch.pulled`.
 pub fn note_pulled<Msg>(mut v: ui.View<Msg>, pulled: Option<f32>) {
     if pulled is .Some(x) { leave_note(mut v, NOTE_PULLED, x) }
 }
@@ -380,7 +380,9 @@ priv fn slide_screens<Msg>(
     mut v: ui.View<Msg>, key: str, stack: StackShape, page: ui.Color, draw_screen: (mut ui.View<Msg>, u64) -> (),
 ) {
     let width = v.width()
-    let pulled = find_note(v.decl.lists, NOTE_PULLED)
+    let note = find_note(v.decl.lists, NOTE_PULLED)
+    let pulled: Option<f32> = if note is .Some(x) && x >= 0.0 { .Some(x) } else { .None }
+    let left_at = if note is .Some(x) && x < 0.0 { 0.0 - 1.0 - x } else { 0.0 } // Where a finger let go of the one that leaves.
     let depth = stack.depth
     if depth > 1u64 { leave_note(mut v, NOTE_STACK, 0.0) }
 
@@ -389,16 +391,16 @@ priv fn slide_screens<Msg>(
         let left = steps - v.spring("slide", steps, SLIDE)
         let sliding = if left < 0.001 { 0.0 } else if left > 1.0 { 1.0 } else { left }
         // How far aside the upper of two screens is, or 0 when only the top one is visible.
-        let aside = if stack.leaving {
-            let from = pulled ?? 0.0 // Where a finger let go of it.
+        // A finger that pulls the next one doesn't wait for the last to have left.
+        let leaving = stack.leaving && sliding > 0.0 && pulled is .None
+        let aside = if leaving {
             // It starts out covering the other one completely, which is still two screens.
-            if sliding > 0.0 && from < width { from + (width - from) * (1.0 - sliding) + 0.01 } else { 0.0 }
+            if left_at < width { left_at + (width - left_at) * (1.0 - sliding) + 0.01 } else { 0.0 }
         } else if depth > 1u64 {
-            // Pulled all the way out and still there: the app chose to stay.
-            if pulled is .Some(x) && x < width { x } else { width * sliding }
+            if pulled is .Some(x) { if x < width { x } else { 0.0 } } else if stack.leaving { 0.0 } else { width * sliding }
         } else { 0.0 }
 
-        let upper = if stack.leaving && aside > 0.0 { depth } else { depth - 1u64 }
+        let upper = if leaving && aside > 0.0 { depth } else { depth - 1u64 }
         let lower = if aside > 0.0 { upper - 1u64 } else { upper }
         for i in lower..upper + 1u64 {
             let moved = if i == upper { aside } else { 0.0 }

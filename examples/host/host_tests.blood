@@ -410,3 +410,48 @@ test "with a sheet open, Android's Back gesture closes only the sheet" {
         assert venule.close_app<Deep, DeepMsg>(handle)
     }
 }
+
+/// Like `Deep`, with the finger's part played by the test.
+struct Pulled { stack: venule.Stack<u64>, pull: Option<f32> = .None }
+
+enum PulledMsg { Back }
+
+impl venule.MobileApp<PulledMsg> for Pulled {
+    fn save(_s: Pulled) -> Vec<u8> { [] }
+    fn requests(mut _s: Pulled) -> Vec<venule.Request> { [] }
+    fn receive(_s: Pulled, event: venule.PhoneEvent) -> Option<PulledMsg> { if event is .Back { .Some(.Back) } else { .None } }
+}
+
+impl ui.App<PulledMsg> for Pulled {
+    fn draw(s: Pulled, mut v: ui.View<PulledMsg>) {
+        venule.note_pulled(mut v, s.pull)
+        venule.nav_stack(mut v, "deep", s.stack, .Back, .Dark, { depth => "Screen ${depth}" }) { mut v, depth => v.label("This is ${depth}") }
+    }
+    fn on(mut s: Pulled, _msg: PulledMsg, mut _cmds: ui.Cmds<PulledMsg>) { let _ = s.stack.pop() }
+}
+
+fn pull(mut phone: venule.TestPhone<Pulled, PulledMsg>, to: Option<f32>, ms: u64) {
+    phone.app.pull = to
+    phone.scene.invalidate()
+    phone.wait(ms)
+}
+
+fn left_of(phone: venule.TestPhone<Pulled, PulledMsg>, label: str) -> f32 { if phone.find(label) is .Some(at) { at.x } else { -1.0 } }
+
+test "after going back, the next screen follows the finger as well" {
+    let phone = venule.TestPhone.start<Pulled, PulledMsg>(Pulled { stack: deep(false).stack }, 400.0, 800.0)
+    let rest = left_of(phone, "This is 3")
+    pull(mut phone, .Some(120.0), 50u64)
+    assert left_of(phone, "This is 3") == rest + 120.0
+    // It went all the way, and the app hears that it is gone.
+    phone.app.pull = .Some(-1.0 - 2000.0)
+    assert phone.event(.Back)
+    phone.wait(20u64)
+    assert left_of(phone, "This is 2") == rest && !phone.shows("This is 3")
+    // Before the app is done with the last one, and long after.
+    for wait in [20u64, 2000u64] {
+        pull(mut phone, .Some(90.0), wait)
+        assert left_of(phone, "This is 2") == rest + 90.0 && !phone.shows("This is 3")
+        pull(mut phone, .None, 20u64)
+    }
+}
