@@ -20,6 +20,7 @@ pub struct State {
     seen: str = ""
     woken: bool = false
     token: str = ""
+    started_ms: i64 = 0
 }
 
 pub enum Msg {
@@ -39,7 +40,7 @@ pub enum Msg {
 }
 
 impl venule.App<Msg> for State {
-    fn start(mut s: State, mut _phone: venule.Cmds<Msg>) { s.token = "fresh" }
+    fn start(mut s: State, mut phone: venule.Cmds<Msg>) { s.token = "fresh"; s.started_ms = phone.now_ms }
 
     fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
         match move msg {
@@ -243,4 +244,14 @@ test "state survives a change of its shape" {
     assert s.places == [Place { name: "Pier", stars: 3 }]
     assert s.ticks == 0 && s.seen == "yes"
     assert restored("").ticks == 0
+}
+
+test "an app knows the time when it starts, and starts once" {
+    let phone = venule.try_app<State, Msg>(State {})
+    let started = phone.app.state.started_ms
+    assert started > 0 && started == phone.now_ms()
+    phone.wait(5000)
+    assert phone.app.state.started_ms == started
+    phone.restart(State {})
+    assert phone.app.state.started_ms == phone.now_ms()
 }

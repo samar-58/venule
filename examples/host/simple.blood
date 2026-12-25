@@ -45,7 +45,7 @@ namespace venule
 pub trait App<Msg> {
     fn on(mut s: Self, move msg: Msg, mut phone: Cmds<Msg>)
     fn draw(s: Self, mut v: View<Msg>)
-    /// Called once when the app starts, after the saved state is back.
+    /// Called once when the app starts, after the saved state is back and before anything is drawn.
     fn start(mut _s: Self, mut _phone: Cmds<Msg>) {}
     /// The message for something the phone tells every app, such as `.Foreground`.
     fn event(_s: Self, _event: PhoneEvent) -> Option<Msg> from {} { .None }
@@ -213,6 +213,8 @@ const KEPT_PIXELS: u64 = 12_000_000u64
 pub struct Simple<S, Msg> {
     pub state: S
     pub cmds: Cmds<Msg> = Cmds<Msg> {}
+    /// `App.start` was called.
+    priv started: bool = false
     priv dark: bool = true
     priv going: Vec<Going> = []
     priv answers: Vec<Came> = []
@@ -233,7 +235,6 @@ pub fn Simple.open<S: App<Msg> + std.Json, Msg>(saved: [u8], move fresh: S) -> S
     let s = Simple<S, Msg> { state: restored(saved, move fresh) }
     let main = App.main_language(s.state)
     if !main.is_empty() { s.cmds.languages.start(mut s.cmds.raw, main); s.keep_words() }
-    App.start(mut s.state, mut s.cmds)
     s
 }
 
@@ -304,7 +305,11 @@ impl<S: App<Msg> + std.Json + std.Clone + std.Storable, Msg: std.Clone + std.Sto
 
     fn requests(mut s: Simple<S, Msg>) -> Vec<Request> { s.cmds.raw.take() }
 
-    fn clock(mut s: Simple<S, Msg>, now_ms: i64) { s.cmds.now_ms = now_ms }
+    /// The phone tells the time before anything else, so the app starts here, where it can use it.
+    fn clock(mut s: Simple<S, Msg>, now_ms: i64) {
+        s.cmds.now_ms = now_ms
+        if !std.mem.replace(mut s.started, true) { App.start(mut s.state, mut s.cmds) }
+    }
 
     fn language(s: Simple<S, Msg>) -> Option<view Languages> { if App.main_language(s.state).is_empty() { App.language(s.state) } else { .Some(s.cmds.languages) } }
 
