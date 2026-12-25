@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { encodeBundleConfig, encodeNativeLibraries, packAab, packNativeDebugSymbols, signAab } from "./aab.ts";
+import { encodeBundleConfig, encodeNativeLibraries, packAab, packNativeDebugSymbols, signAab, privateKeyAliases } from "./aab.ts";
 import { KEYSTORE_PASSWORD_ENV } from "./android.ts";
 import { run, which } from "./sys.ts";
 
@@ -22,6 +22,11 @@ describe("Android App Bundle (AAB) packaging", () => {
     // From `bundletool build-bundle` 1.18.3. Without this file Google Play neither splits by ABI nor aligns to 16 KB.
     expect(Buffer.from(encodeNativeLibraries("arm64-v8a")).toString("hex")).toBe("0a150a0d6c69622f61726d36342d76386112040a020803");
     expect(() => encodeNativeLibraries("mips")).toThrow("mips");
+  });
+
+  test("finds a key's name whichever way the country writes dates", () => {
+    expect(privateKeyAliases("upload, Dec 26, 2026, PrivateKeyEntry, \nroot, Dec 26, 2026, trustedCertEntry, \n")).toEqual(["upload"]);
+    expect(privateKeyAliases("upload, 26-Dec-2026, PrivateKeyEntry, \n")).toEqual(["upload"]);
   });
 
   test("assembles a standard AAB zip layout, signs it with jarsigner, and emits Play Console debug symbols", async () => {

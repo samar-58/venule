@@ -199,6 +199,11 @@ async function resolveJdkBinary(name: string, env: Env = process.env): Promise<s
   return found;
 }
 
+/** The names of the private keys in what `keytool -list` prints. Between a name and its kind is a date, which has a comma in some countries. */
+export function privateKeyAliases(listed: string): string[] {
+  return [...listed.matchAll(/^([^,\n]+),.*,\s*PrivateKeyEntry,/gm)].map((match) => match[1]!.trim());
+}
+
 /** Finds the sole PrivateKeyEntry alias inside a keystore when `--key-alias` was omitted. */
 async function inferKeystoreAlias(keytool: string, keystore: string, env: Env): Promise<string> {
   const { stdout, stderr, exitCode } = await run(
@@ -208,7 +213,7 @@ async function inferKeystoreAlias(keytool: string, keystore: string, env: Env): 
   if (exitCode !== 0) {
     throw new Error(`Could not inspect keystore aliases: ${stderr.trim() || stdout.trim()}`);
   }
-  const aliases = [...stdout.matchAll(/^([^,\n]+),[^,\n]*,\s*PrivateKeyEntry,/gm)].map((match) => match[1]!.trim());
+  const aliases = privateKeyAliases(stdout);
   if (aliases.length === 1) return aliases[0]!;
   if (aliases.length === 0) throw new Error("Keystore contains no PrivateKeyEntry key. Generate an upload key first.");
   throw new Error(`Keystore has multiple keys (${aliases.join(", ")}). Pass --key-alias to choose one.`);
