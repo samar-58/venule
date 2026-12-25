@@ -53,7 +53,9 @@ public final class Location {
 
     private Location() {}
 
-    public static void current(Call call) {
+    public static void current(Call call) { asking(call, () -> find(call)); }
+
+    private static void find(Call call) {
         LocationManager manager = manager(call);
         if (manager == null) return;
         Handler handler = new Handler(Looper.getMainLooper());
@@ -82,7 +84,9 @@ public final class Location {
     }
 
     /** One partial reply for every move of at least the given meters, until cancelled. */
-    public static void watch(Call call) {
+    public static void watch(Call call) { asking(call, () -> follow(call)); }
+
+    private static void follow(Call call) {
         LocationManager manager = manager(call);
         if (manager == null) return;
         LocationListener listener = new Listener(fix -> call.send(describe(fix)));
@@ -91,7 +95,9 @@ public final class Location {
     }
 
     /** Follows location in the background inside a visible foreground service until cancelled. */
-    public static void watchBackground(Call call) {
+    public static void watchBackground(Call call) { asking(call, () -> followInBackground(call)); }
+
+    private static void followInBackground(Call call) {
         LocationManager manager = manager(call);
         if (manager == null) return;
         Context app = VenuleActivity.context().getApplicationContext();
@@ -342,6 +348,15 @@ public final class Location {
     }
 
     /** Fails the call and returns null when location can't be used. */
+    /** Asks for the permission first, unless there is one or nobody to ask. {@code then} finds out what the answer was. */
+    private static void asking(Call call, Runnable then) {
+        VenuleActivity activity = VenuleActivity.current();
+        if (activity == null || Hidden.offScreen() || Permissions.granted(activity, "location")) { then.run(); return; }
+        boolean[] cancelled = {false};
+        call.onCancel(() -> cancelled[0] = true);
+        Permissions.ask(activity, "location", () -> { if (!cancelled[0]) then.run(); });
+    }
+
     private static LocationManager manager(Call call) {
         Context context = VenuleActivity.context();
         if (!Permissions.granted(context, "location")) { call.fail("permission denied"); return null; }

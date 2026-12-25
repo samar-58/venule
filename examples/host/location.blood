@@ -51,7 +51,7 @@ pub struct BackgroundLocation {
     pub text: str = "Tracking location in the background"
 }
 
-/// Finds the phone once. Ask for `.Location` with `permission_request` first.
+/// Finds the phone once. Nobody having been asked for that yet, they are now.
 pub fn Phone.current_location(mut p: Phone, timeout_ms: u64) -> u32 {
     p.send("location.current", ["${timeout_ms}"], [])
 }

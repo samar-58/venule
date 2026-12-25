@@ -22,7 +22,14 @@ public final class Camera {
 
     private Camera() {}
 
+    /** Asks for the camera first, as an iPhone does by itself. */
     public static void take(Call call) {
+        boolean[] cancelled = {false};
+        call.onCancel(() -> cancelled[0] = true);
+        Permissions.ask(VenuleActivity.current(), "camera", () -> { if (!cancelled[0]) takeNow(call); });
+    }
+
+    private static void takeNow(Call call) {
         VenuleActivity activity = VenuleActivity.current();
         if (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             call.fail("permission denied");

@@ -29,7 +29,7 @@ pub enum CameraError {
     Failed { reason: str }
 }
 
-/// Opens the camera. Ask for `.Camera` with `permission_request` first; Android refuses without it.
+/// Opens the camera. Nobody having been asked for that yet, they are now.
 pub fn Phone.take_photo(mut p: Phone, max_side: u32) -> u32 {
     p.send("camera.take", ["${max_side}"], [])
 }

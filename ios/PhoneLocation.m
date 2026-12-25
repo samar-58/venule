@@ -21,6 +21,7 @@ void PhoneLocationEnd(void) {}
 @property(nonatomic) BOOL watching; // Report every fix instead of finishing with the first.
 @property(nonatomic) BOOL background; // Keep tracking in the background with visible indicator.
 @property(nonatomic, copy) void (^onFinish)(VenuleLocationSession *session);
+@property(nonatomic, copy) void (^begin)(VenuleLocationSession *session); // Until the app may use the location.
 @end
 
 @implementation VenuleLocationSession
@@ -37,6 +38,7 @@ void PhoneLocationEnd(void) {}
     _manager.delegate = nil;
     _manager = nil;
     _call = nil;
+    _begin = nil;
     void (^done)(VenuleLocationSession *) = _onFinish;
     _onFinish = nil;
     if (done) done(self);
@@ -94,6 +96,10 @@ void PhoneLocationEnd(void) {}
         [self finishWithError:@"permission denied"];
     } else if (status == kCLAuthorizationStatusRestricted) {
         [self finishWithError:@"permission restricted"];
+    } else if (status != kCLAuthorizationStatusNotDetermined && _begin) {
+        void (^begin)(VenuleLocationSession *) = _begin;
+        _begin = nil;
+        begin(self);
     }
 }
 @end
@@ -142,17 +148,24 @@ void PhoneLocationPrepare(void) {
 
 void PhoneLocationEnd(void) { relaunchOnMove(NO); }
 
-/// Starts a session, or fails the call and returns nil when location can't be used.
-static VenuleLocationSession *startSession(PhoneCall *call) {
+/// Runs `begin` once the app may use the location, after asking for that if nobody has been asked yet. Fails the call
+/// when it may not.
+static void startSession(PhoneCall *call, void (^begin)(VenuleLocationSession *session)) {
     CLLocationManager *manager = [[CLLocationManager alloc] init];
     CLAuthorizationStatus status = manager.authorizationStatus;
     if (status == kCLAuthorizationStatusRestricted) {
         [call failWithReason:@"permission restricted"];
-        return nil;
+        return;
     }
-    if (status != kCLAuthorizationStatusAuthorizedWhenInUse && status != kCLAuthorizationStatusAuthorizedAlways) {
+    BOOL ask = status == kCLAuthorizationStatusNotDetermined;
+    if (ask && ![NSBundle.mainBundle objectForInfoDictionaryKey:@"NSLocationWhenInUseUsageDescription"]) {
+        [call failWithReason:@"missing NSLocationWhenInUseUsageDescription"];
+        return;
+    }
+    // Nobody can be asked by an app that isn't on the screen.
+    if (status == kCLAuthorizationStatusDenied || (ask && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground)) {
         [call failWithReason:@"permission denied"];
-        return nil;
+        return;
     }
     VenuleLocationSession *session = [[VenuleLocationSession alloc] init];
     session.manager = manager;
@@ -165,35 +178,36 @@ static VenuleLocationSession *startSession(PhoneCall *call) {
     __weak VenuleLocationSession *weakSession = session;
     call.onCancel = ^{ [weakSession stop]; };
     manager.desiredAccuracy = kCLLocationAccuracyBest;
+    if (ask) session.begin = begin;
     manager.delegate = session;
-    return session;
+    if (ask) [manager requestWhenInUseAuthorization];
+    else begin(session);
 }
 
 static void handleCurrentLocation(PhoneCall *call) {
     unsigned long long timeoutMs = strtoull([call arg:0].UTF8String, NULL, 10);
     if (timeoutMs == 0) timeoutMs = 10000;
-    VenuleLocationSession *session = startSession(call);
-    if (!session) return;
-
-    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    uint64_t delayNs = timeoutMs > (UINT64_MAX / NSEC_PER_MSEC) ? (60ull * NSEC_PER_SEC) : (timeoutMs * NSEC_PER_MSEC);
-    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)delayNs), DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
-    __weak VenuleLocationSession *weakSession = session;
-    dispatch_source_set_event_handler(timer, ^{
-        [weakSession finishWithError:@"timeout"];
+    startSession(call, ^(VenuleLocationSession *session) {
+        dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        uint64_t delayNs = timeoutMs > (UINT64_MAX / NSEC_PER_MSEC) ? (60ull * NSEC_PER_SEC) : (timeoutMs * NSEC_PER_MSEC);
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)delayNs), DISPATCH_TIME_FOREVER, 50 * NSEC_PER_MSEC);
+        __weak VenuleLocationSession *weakSession = session;
+        dispatch_source_set_event_handler(timer, ^{
+            [weakSession finishWithError:@"timeout"];
+        });
+        session.timer = timer;
+        dispatch_resume(timer);
+        [session.manager requestLocation];
     });
-    session.timer = timer;
-    dispatch_resume(timer);
-    [session.manager requestLocation];
 }
 
 static void handleWatchLocation(PhoneCall *call) {
-    VenuleLocationSession *session = startSession(call);
-    if (!session) return;
-    session.watching = YES;
     double meters = [call arg:0].doubleValue;
-    session.manager.distanceFilter = meters > 0 ? meters : kCLDistanceFilterNone;
-    [session.manager startUpdatingLocation];
+    startSession(call, ^(VenuleLocationSession *session) {
+        session.watching = YES;
+        session.manager.distanceFilter = meters > 0 ? meters : kCLDistanceFilterNone;
+        [session.manager startUpdatingLocation];
+    });
 }
 
 static BOOL hasLocationBackgroundMode(void) {
@@ -206,18 +220,18 @@ static void handleWatchBackgroundLocation(PhoneCall *call) {
         [call failWithReason:@"Info.plist missing UIBackgroundModes entry location"];
         return;
     }
-    VenuleLocationSession *session = startSession(call);
-    if (!session) return;
-    session.watching = YES;
-    session.background = YES;
-    relaunchOnMove(YES);
-    session.manager.allowsBackgroundLocationUpdates = YES;
-    session.manager.showsBackgroundLocationIndicator = YES;
-    session.manager.pausesLocationUpdatesAutomatically = NO;
-    session.manager.activityType = CLActivityTypeFitness;
     double meters = [call arg:0].doubleValue;
-    session.manager.distanceFilter = meters > 0 ? meters : kCLDistanceFilterNone;
-    [session.manager startUpdatingLocation];
+    startSession(call, ^(VenuleLocationSession *session) {
+        session.watching = YES;
+        session.background = YES;
+        relaunchOnMove(YES);
+        session.manager.allowsBackgroundLocationUpdates = YES;
+        session.manager.showsBackgroundLocationIndicator = YES;
+        session.manager.pausesLocationUpdatesAutomatically = NO;
+        session.manager.activityType = CLActivityTypeFitness;
+        session.manager.distanceFilter = meters > 0 ? meters : kCLDistanceFilterNone;
+        [session.manager startUpdatingLocation];
+    });
 }
 
 __attribute__((constructor)) static void registerLocationService(void) {
