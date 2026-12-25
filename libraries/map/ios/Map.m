@@ -322,6 +322,13 @@ static NSString *text(double number) { return @(number).stringValue; }
 
 // ---- Fingers ----
 
+// A finger on the map is the map's. Views pass on what they don't use, and the app would take hold of it, too: then
+// it wouldn't listen to `drag`, and be told that its finger is gone.
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches; (void)event; }
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches; (void)event; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches; (void)event; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches; (void)event; }
+
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
     (void)recognizer;
     for (UIView *view = touch.view; view && view != _map; view = view.superview) if ([view isKindOfClass:MKAnnotationView.class]) return NO;
