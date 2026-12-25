@@ -168,6 +168,20 @@ test "the first clear direction decides between a sideways list and the list aro
     assert h.app.page == 0u64
 }
 
+test "the next page is never on top of the first one, also when nothing moves" {
+    let h = Hand { scene: ui.Scene.open<DeckMsg>(256u64, 400.0, 600.0), shell: ui.Window.headless(.Dark), app: Deck {} }
+    h.frames(1u64)
+    assert h.find("Middle") is .None
+    for _i in 0u64..10u64 { // The host draws no more than this.
+        if !h.scene.wants_frame_now() { break }
+        h.frames(1u64)
+        assert h.find("Middle") is .None
+    }
+    let drawn = false
+    for page in h.scene.slab.shown.presented { if page.w == 400.0 && page.h == 600.0 && page.x == 400.0 { drawn = true } }
+    assert drawn // It waits beside the first one.
+}
+
 test "a page turns with a short quick swipe, and not with a short slow one" {
     let h = Hand.open(Deck { page: 1u64 })
     assert h.find("Middle") is .Some(_)

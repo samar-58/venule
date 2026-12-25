@@ -259,6 +259,18 @@ pub fn Moved.place<Msg>(mut m: Moved, mut w: ui.Scene<Msg>, held: bool) {
         let .Some(at) = rect_of(w, note.first) else { continue }
         lanes.push((note.anchor, note.top * at.w - w.eph.scroll_at(ui.Id { bits: note.first }, w.now_ns).x))
     }
+    // Pages get their places before they are first drawn, or they would be on top of each other until the next frame.
+    for note in w.slab.v.decl.lists {
+        if note.end != NOTE_STRIP { continue }
+        let .Some(strip) = strip_of(w, note) else { continue }
+        if strip.kind != PAGES { continue }
+        let now = noted(w.slab.v.decl.lists, strip.id.bits, NOTE_PAGE) ?? 0u64
+        let moved = w.eph.scroll_at(strip.id, w.now_ns).x
+        for i in (if now > 4u64 { now - 4u64 } else { 0u64 })..std.num.min<u64>(now + 5u64, strip.pages) {
+            let page = strip.id.child("page").index(i).bits
+            if lanes.find_index({ one => one.0 == page }) is .None { lanes.push((page, i.to_f32() * strip.at.w - moved)) }
+        }
+    }
     for (lane, x) in lanes { put(mut w, lane, .X, x) }
     for (lane, x) in m.lanes {
         if lanes.len() >= 64u64 { break }
