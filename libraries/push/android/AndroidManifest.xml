@@ -1,0 +1,24 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application>
+        <meta-data android:name="dev.venule.push.app_id" android:value="${firebase_app_id}" />
+        <meta-data android:name="dev.venule.push.api_key" android:value="${firebase_api_key}" />
+        <meta-data android:name="dev.venule.push.project_id" android:value="${firebase_project_id}" />
+
+        <!-- Nothing is sent to Google before the app asks for its address. -->
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <meta-data android:name="firebase_messaging_installation_id_enabled" android:value="true" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="venule_push" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/venule_push" />
+
+        <provider
+            android:name="dev.venule.services.Push$Start"
+            android:authorities="${applicationId}.venule.push"
+            android:exported="false" />
+        <service android:name="dev.venule.services.Push$Messages" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

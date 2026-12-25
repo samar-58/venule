@@ -1,0 +1,138 @@
+namespace push
+
+@derive(std.Json)
+struct Inbox { address: str = "", asked: str = "", opened: str = "", seen: u32 = 0, fetched: str = "" }
+
+enum InboxMsg { Want, Asked, Address, Pushed, Fetched, Leave, Left }
+
+impl venule.App<InboxMsg> for Inbox {
+    fn start(mut _s: Inbox, mut phone: venule.Cmds<InboxMsg>) { let _ = phone.ask(watch(mut phone.raw, .Quietly), .Pushed) }
+
+    fn on(mut s: Inbox, move msg: InboxMsg, mut phone: venule.Cmds<InboxMsg>) {
+        match move msg {
+            .Want => { let _ = phone.ask(ask(mut phone.raw), .Asked) }
+            .Asked => match venule.permission_reply(phone.reply) {
+                .Ok(.Granted) => { let _ = phone.ask(watch_address(mut phone.raw), .Address) }
+                _ => { s.asked = "no" }
+            }
+            .Address => match address_reply(phone.reply) {
+                .Ok(to) => { s.address = "${to.service.name()} ${to.id}" }
+                .Err(why) => { s.address = why }
+            }
+            .Pushed => match push_reply(phone.reply) {
+                .Ok(p) => match p.how {
+                    .Tapped => { s.opened = p.value("chat") }
+                    .Arrived => { s.seen += 1 }
+                    .Silent => { phone.http(venule.HttpRequest { url: "https://example.com/${p.value("chat")}" }, .Fetched) }
+                }
+                .Err(_) => ()
+            }
+            .Fetched => if venule.http_reply(phone.reply) is .Ok(r) { s.fetched = r.text() }
+            .Leave => { let _ = phone.ask(stop(mut phone.raw), .Left) }
+            .Left => if done_reply(phone.reply) is .Ok(_) { s.address = "" }
+        }
+    }
+
+    fn draw(s: Inbox, mut v: venule.View<InboxMsg>) {
+        v.text("to ${s.address}")
+        v.text("chat ${s.opened}")
+        v.text("seen ${s.seen}")
+        v.text("got ${s.fetched}")
+        if s.asked == "no" { v.text("Notifications are off") }
+        v.button("Notify me", .Want)
+        v.button("Sign out", .Leave)
+    }
+}
+
+
+fn send(mut phone: venule.TestPhone<venule.Simple<Inbox, InboxMsg>, InboxMsg>, service: str, move values: Vec<str>) {
+    let .Some(request) = phone.last_request(service) else { return }
+    let _ = phone.event(.Reply { reply: venule.Reply { id: request.id, ok: true, values: move values, body: [], more: true } })
+}
+
+test "asks first, and then hears each new address" {
+    let phone = venule.try_app<Inbox, InboxMsg>(Inbox {})
+    assert phone.last_request("push.watch_address") is .None
+    assert phone.tap("Notify me")
+    let .Some(question) = phone.last_request("permissions.request") else { assert false; return }
+    assert question.args == ["notifications"]
+    assert phone.reply(question.id, true, ["granted"], [])
+    send(mut phone, "push.watch_address", ["a1b2", "apns-sandbox"])
+    assert phone.shows("to apns-sandbox a1b2")
+    send(mut phone, "push.watch_address", ["c3d4", "apns"])
+    assert phone.shows("to apns c3d4")
+}
+
+test "someone says no" {
+    let phone = venule.try_app<Inbox, InboxMsg>(Inbox {})
+    assert phone.tap("Notify me")
+    let .Some(question) = phone.last_request("permissions.request") else { assert false; return }
+    assert phone.reply(question.id, true, ["denied"], [])
+    assert phone.shows("Notifications are off")
+    assert phone.last_request("push.watch_address") is .None
+}
+
+test "a phone that can't have pushes says so" {
+    let phone = venule.try_app<Inbox, InboxMsg>(Inbox {})
+    assert phone.tap("Notify me")
+    let .Some(question) = phone.last_request("permissions.request") else { assert false; return }
+    assert phone.reply(question.id, true, ["granted"], [])
+    let .Some(request) = phone.last_request("push.watch_address") else { assert false; return }
+    assert phone.reply(request.id, false, ["unavailable"], [])
+    assert phone.shows("to unavailable")
+}
+
+test "a tap opens what the push was about" {
+    let phone = venule.try_app<Inbox, InboxMsg>(Inbox {})
+    let .Some(request) = phone.last_request("push.watch") else { assert false; return }
+    assert request.args == ["quietly"]
+    send(mut phone, "push.watch", ["tapped", "", "", "chat", "42", "from_ana", "true"])
+    assert phone.shows("chat 42")
+    send(mut phone, "push.watch", ["arrived", "Ana", "Hi", "chat", "43"])
+    assert phone.shows("seen 1")
+    assert phone.shows("chat 42")
+}
+
+test "silent data is dealt with off the screen" {
+    let phone = venule.try_app<Inbox, InboxMsg>(Inbox {})
+    phone.hide()
+    send(mut phone, "push.watch", ["silent", "", "", "chat", "7"])
+    let .Some(request) = phone.last_request("http.fetch") else { assert false; return }
+    assert request.args.contains("https://example.com/7")
+    assert phone.reply_http(200, "news")
+    phone.show()
+    assert phone.shows("got news")
+}
+
+test "signing out ends pushes" {
+    let phone = venule.try_app<Inbox, InboxMsg>(Inbox { address: "fcm x" })
+    assert phone.tap("Sign out")
+    let .Some(request) = phone.last_request("push.stop") else { assert false; return }
+    assert phone.reply(request.id, true, [], [])
+    assert phone.shows("to ")
+}
+
+fn read(move values: Vec<str>) -> Result<Push, str> { push_reply(venule.Reply { id: 1, ok: true, values: move values, body: [] }) }
+
+test "reads and refuses replies" {
+    let .Ok(p) = read(["arrived", "Ana", "Hi", "a", "1", "b", "{\"x\":2}"]) else { assert false; return }
+    assert p.how == .Arrived && p.title == "Ana" && p.body == "Hi"
+    assert p.value("b") == "{\"x\":2}"
+    assert p.value("c") == ""
+    assert read(["arrived", "Ana"]) is .Err(_)
+    assert read(["arrived", "Ana", "Hi", "a"]) is .Err(_)
+    assert read(["other", "", ""]) is .Err(_)
+    assert address_reply(venule.Reply { id: 1, ok: true, values: ["", "fcm"], body: [] }) is .Err(_)
+    assert address_reply(venule.Reply { id: 1, ok: true, values: ["x", "pigeon"], body: [] }) is .Err(_)
+}
+
+test "badges and the rest say what they ask for" {
+    let phone = venule.Phone.new()
+    let _ = set_badge(mut phone, 3)
+    let _ = clear(mut phone)
+    let _ = watch(mut phone, .Shown)
+    let asked = phone.take()
+    assert asked[0].service == "push.badge" && asked[0].args == ["3"]
+    assert asked[1].service == "push.clear"
+    assert asked[2].args == ["show"]
+}

@@ -1,0 +1,183 @@
+/// Notifications and data that a server sends to a phone. On iPhones they come from Apple itself, on Android from
+/// Firebase Cloud Messaging.
+///
+/// Watch from the start, so that a tap that opened the app isn't missed. Once somebody has a reason to want
+/// notifications, ask, and send the address of this phone to your server:
+///
+///     fn start(mut s: State, mut phone: venule.Cmds<Msg>) {
+///         let _ = phone.ask(push.watch(mut phone.raw, .Quietly), .Pushed)
+///         if s.wants_news { let _ = phone.ask(push.watch_address(mut phone.raw), .Address) }
+///     }
+///
+///     .WantNews => { let _ = phone.ask(push.ask(mut phone.raw), .Asked) }
+///     .Asked => if venule.permission_reply(phone.reply) is .Ok(.Granted) {
+///         s.wants_news = true
+///         let _ = phone.ask(push.watch_address(mut phone.raw), .Address)
+///     }
+///     .Address => if push.address_reply(phone.reply) is .Ok(to) { tell your server to.service.name() and to.id }
+///     .Pushed => if push.push_reply(phone.reply) is .Ok(p) && p.how == .Tapped { open p.value("chat") }
+///
+/// Setting up:
+/// - iPhone: turn on Push Notifications for the app's identifier on developer.apple.com, make its provisioning profile
+///   again, and make an APNs key (.p8) for the server. Builds stop when the profile doesn't allow pushes.
+/// - Android: make a Firebase project with the app's application_id, and put its google-services.json beside venule.toml.
+///   Or write the three values that matter there yourself. None of them is a secret:
+///       [libraries.android.placeholders]
+///       firebase_app_id = "1:123456789012:android:0123456789abcdef"
+///       firebase_api_key = "AIza..."
+///       firebase_project_id = "my-project"
+///   The icon and the name in the phone's settings are native/android/res/drawable/venule_push.xml (white on nothing)
+///   and the string venule_push_channel in native/android/res/values/, if you make them.
+///
+/// What the server sends an iPhone: POST /3/device/<id> over HTTP/2, to api.push.apple.com for `.Apns` and to
+/// api.sandbox.push.apple.com for `.ApnsSandbox`, with the headers `authorization: bearer <JWT signed with the key>`,
+/// `apns-topic: <bundle id>`, `apns-push-type: alert` and `apns-priority: 10`. What isn't in `aps` is the app's own:
+///     { "aps": { "alert": { "title": "Ana", "body": "See you at 8?" }, "sound": "default", "badge": 3 }, "chat": "42" }
+/// Silent data has `apns-push-type: background` and `apns-priority: 5`:
+///     { "aps": { "content-available": 1 }, "chat": "42" }
+///
+/// What it sends an Android: POST https://fcm.googleapis.com/v1/projects/<project>/messages:send, with the header
+/// `authorization: Bearer <OAuth token of a service account>`. Everything in `data` has to be text:
+///     { "message": { "fid": "<id>", "notification": { "title": "Ana", "body": "See you at 8?", "image": "https://.." },
+///                    "data": { "chat": "42" }, "android": { "priority": "high" } } }
+/// Silent data leaves out `notification`. `fid` replaced `token`, which Google may turn off from September 2027.
+///
+/// Forget an address when Apple answers 410, or Google 404 UNREGISTERED.
+///
+/// What phones do differently:
+/// - Neither promises that a push arrives, and both hold silent ones back: iPhones allow a few an hour, and none after
+///   someone has swiped the app away. Send that there is something new, and have the app fetch it.
+/// - Android says nothing of the title and text when a notification is tapped, so put what the app needs in the data.
+/// - Android has no number on the app's icon, only a dot while a notification is there. It can show one in the
+///   notification, with `notification_count` under `android.notification`.
+/// - Sending to everybody interested in something is the server's work: Google has topics, and Apple doesn't.
+/// - The iOS simulator gets real ones too, on Macs with Apple silicon, and `xcrun simctl push` needs no server.
+///
+/// The rules:
+/// - Ask when it makes sense to somebody, not at once. The app has to work without. Advertising needs a yes to exactly
+///   that inside the app, and a way to stop it. Never put private things in a notification.
+///   https://developer.apple.com/app-store/review/guidelines/#4.5.4
+///   https://developer.android.com/develop/ui/views/notifications/notification-permission
+/// - Say what is collected: a device ID in App Store Connect's privacy answers, and in Google Play's Data safety form
+///   what Firebase takes. https://firebase.google.com/docs/android/play-data-disclosure
+///
+/// Wire formats, implemented in ios/Push.m and android/Push.java:
+/// - `push.watch_address`: args = [] -> partial replies [id, "apns" | "apns-sandbox" | "fcm"], again when it changes.
+///   Without a network it waits for one. Fails with "unavailable" when this app or phone can't have pushes.
+/// - `push.watch`: args = ["quietly" | "show"] -> partial replies ["arrived" | "tapped" | "silent", title, body,
+///   name, value, name, value...], beginning with what came before the app asked
+/// - `push.stop`, `push.clear`: args = [] -> ok []
+/// - `push.badge`: args = [number] -> ok [], or on Android "unavailable"
+namespace push
+
+/// Who delivers to a phone.
+@derive(Eq, Show, Copy)
+pub enum Service {
+    Apns
+    /// Apple's test server, for builds from this computer. TestFlight and the App Store use the other one.
+    ApnsSandbox
+    Fcm
+}
+
+/// Where the server sends pushes for this phone.
+@derive(Eq, Show)
+pub struct Address {
+    pub id: str
+    pub service: Service
+}
+
+/// What the phone does with a notification that arrives while the app is on the screen. The app is told either way.
+@derive(Eq, Show, Copy)
+pub enum WhileOpen {
+    /// Leaves it to the app.
+    Quietly
+    /// Shows it as it would outside the app.
+    Shown
+}
+
+@derive(Eq, Show, Copy)
+pub enum How {
+    /// A notification came while the app was on the screen.
+    Arrived
+    /// Someone tapped one, perhaps to open the app.
+    Tapped
+    /// Data without a notification. The app may be off the screen, with some 20 seconds to do something about it.
+    Silent
+}
+
+@derive(Eq, Show)
+pub struct Push {
+    pub how: How
+    /// Empty for silent ones, and on Android for tapped ones.
+    pub title: str
+    pub body: str
+    /// The app's own names and values, sorted by name. What isn't text on an iPhone is here as JSON.
+    pub data: Vec<(str, str)>
+}
+
+/// The value called `name`, or "" if there is none.
+pub fn Push.value(p: Push, name: str) -> str {
+    for (known, value) in p.data { if known == name { return value.clone() } }
+    ""
+}
+
+/// What to call a service when talking to your own server.
+pub fn Service.name(s: Service) -> str {
+    match s {
+        .Apns => "apns"
+        .ApnsSandbox => "apns-sandbox"
+        .Fcm => "fcm"
+    }
+}
+
+/// Asks to show notifications. Silent ones need no permission. `venule.permission_reply` reads the reply.
+pub fn ask(mut phone: venule.Phone) -> u32 { phone.request_notification_permission() }
+
+/// Registers this phone, and reports its address now and whenever it changes. Do this at each start of an app that
+/// wants pushes: phones hand out new addresses after an update or a restored backup.
+pub fn watch_address(mut phone: venule.Phone) -> u32 { phone.send("push.watch_address", [], []) }
+
+/// Reports every push the app should know of, until cancelled.
+pub fn watch(mut phone: venule.Phone, while_open: WhileOpen) -> u32 {
+    phone.send("push.watch", [if while_open == .Shown { "show" } else { "quietly" }], [])
+}
+
+/// Ends pushes to this phone, for example when someone signs out. `watch_address` starts them again.
+pub fn stop(mut phone: venule.Phone) -> u32 { phone.send("push.stop", [], []) }
+
+/// Takes the app's notifications off the lock screen and out of the list.
+pub fn clear(mut phone: venule.Phone) -> u32 { phone.send("push.clear", [], []) }
+
+/// Sets the number on the app's icon, and 0 removes it. A server sets it with `badge`.
+pub fn set_badge(mut phone: venule.Phone, number: u32) -> u32 { phone.send("push.badge", ["${number}"], []) }
+
+/// Decodes a reply from `watch_address`.
+pub fn address_reply(reply: venule.Reply) -> Result<Address, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() != 2 || reply.values[0].is_empty() { return .Err("malformed address reply") }
+    let service: Service = match reply.values[1] {
+        "apns" => .Apns
+        "apns-sandbox" => .ApnsSandbox
+        "fcm" => .Fcm
+        _ => { return .Err("malformed address reply") }
+    }
+    .Ok(Address { id: reply.values[0].clone(), service })
+}
+
+/// Decodes a reply from `watch`.
+pub fn push_reply(reply: venule.Reply) -> Result<Push, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() < 3 || reply.values.len() % 2 != 1 { return .Err("malformed push reply") }
+    let how: How = match reply.values[0] {
+        "arrived" => .Arrived
+        "tapped" => .Tapped
+        "silent" => .Silent
+        _ => { return .Err("malformed push reply") }
+    }
+    let data: Vec<(str, str)> = []
+    for i in 1..reply.values.len() / 2 { data.push((reply.values[i * 2 + 1].clone(), reply.values[i * 2 + 2].clone())) }
+    .Ok(Push { how, title: reply.values[1].clone(), body: reply.values[2].clone(), data: move data })
+}
+
+/// Decodes a reply from `stop`, `clear` or `set_badge`.
+pub fn done_reply(reply: venule.Reply) -> Result<(), str> { if reply.ok { .Ok(()) } else { .Err(reply.error()) } }

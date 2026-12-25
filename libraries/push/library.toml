@@ -1,0 +1,10 @@
+[library]
+name = "push"
+version = "1.0.0"
+
+[libraries.android]
+maven = ["com.google.firebase:firebase-messaging:26.0.3"]
+
+# Which app this is, to Apple. Builds for iPhones get the value their provisioning profile has.
+[libraries.ios.entitlements]
+aps-environment = "development"
