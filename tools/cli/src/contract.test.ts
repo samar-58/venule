@@ -54,7 +54,14 @@ describe("venule command contract", () => {
     expect(testHelp.stdout).toContain("--timeout <seconds>");
   });
 
+  test("says in one sentence which topics the guide has", async () => {
+    const { stdout, stderr, exitCode } = await venule(["guide", "bench"]);
+    expect([stdout, exitCode]).toEqual(["", 2]);
+    expect(stderr).toMatch(/^error\[E_USAGE\]: There is no topic called bench, only basics, .*\.\n$/);
+  });
+
   test.each([
+    ["E_USAGE", ["guide", "bench"]],
     ["E_COMMAND", ["biuld"]],
     ["E_COMMAND", ["help", "biuld"]],
     ["E_USAGE", ["build", "--andriod"]],

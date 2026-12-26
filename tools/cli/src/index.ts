@@ -493,12 +493,13 @@ async function showGuide(args: string[], json: boolean): Promise<number> {
   const source = project !== null && !isAppFolder(project) ? project : toolRoot;
   const topics = await guideTopics(source);
   const text = await guide(source, asked === "" ? "basics" : asked);
-  if (text === null) throw new UsageError("E_USAGE", `No guide called ${asked}. Topics: ${topics.map(({ name }) => name).join(", ")}`, "guide");
+  if (text === null) throw new UsageError("E_USAGE", `There is no topic called ${asked}, only ${topics.map(({ name }) => name).join(", ")}.`, "guide");
   if (json) {
     output({ ok: true, command: "guide", topic: asked === "" ? "basics" : asked, text, ...(asked === "" ? { topics } : {}) }, true);
   } else {
     console.log(text);
-    if (asked === "") console.log(`## More\n${topics.map(({ name, summary }) => `  venule guide ${name.padEnd(14)} ${summary}`).join("\n")}`);
+    const width = Math.max(...topics.map(({ name }) => name.length));
+    if (asked === "") console.log(`## More\n${topics.map(({ name, summary }) => `  venule guide ${name.padEnd(width)} ${summary}`).join("\n")}`);
   }
   return 0;
 }
@@ -564,9 +565,9 @@ async function main(): Promise<number> {
       else console.log(await version());
       return 0;
     }
-    if (invocation.kind === "help") return help(invocation.command, json);
+    if (invocation.kind === "help") return await help(invocation.command, json);
     const args = optionArgs(invocation.options);
-    if (invocation.command === "init") return init(args, json);
+    if (invocation.command === "init") return await init(args, json);
     if (NEEDS_PROJECT.has(invocation.command) && project === null && !inCheckout) {
       throw new UsageError("E_NO_PROJECT", "There's no app here. Go into an app's folder, or make one with venule init my-app.", invocation.command);
     }
@@ -577,14 +578,14 @@ async function main(): Promise<number> {
     const buildCtx = { home, root, toolRoot, projectName, optionValue, output };
     const benchCtx = { home, root, toolRoot, optionValue, output };
     const checkCtx = { project: opened, output };
-    if (invocation.command === "doctor") return doctor(args, json);
-    if (invocation.command === "upgrade") return upgrade(args, json);
-    if (invocation.command === "add") return add(args, json);
+    if (invocation.command === "doctor") return await doctor(args, json);
+    if (invocation.command === "upgrade") return await upgrade(args, json);
+    if (invocation.command === "add") return await add(args, json);
     if (invocation.command === "check") return await runCheckCommand(checkCtx, json);
     if (invocation.command === "test") return await runTestCommand(checkCtx, optionValue(args, "--only", ""), optionValue(args, "--timeout", ""), json);
-    if (invocation.command === "guide") return showGuide(args, json);
-    if (invocation.command === "inspect") return inspect(json);
-    if (invocation.command === "codegen") return codegen(args, json);
+    if (invocation.command === "guide") return await showGuide(args, json);
+    if (invocation.command === "inspect") return await inspect(json);
+    if (invocation.command === "codegen") return await codegen(args, json);
     if (invocation.command === "build") {
       try {
         return await runBuildCommand(buildCtx, args, json);
@@ -592,12 +593,12 @@ async function main(): Promise<number> {
         await opened.finish();
       }
     }
-    if (invocation.command === "run") return runHostAppCommand(buildCtx, args, json);
-    if (invocation.command === "dev") return dev(args, json);
-    if (invocation.command === "bench") return runBenchCommand(benchCtx, args, json);
-    if (invocation.command === "signing") return signing(args, json);
-    if (invocation.command === "publish") return runPublishCommand({ root: home, project: root, output }, args, json);
-    if (invocation.command === "release") return releaseCheck(args, json);
+    if (invocation.command === "run") return await runHostAppCommand(buildCtx, args, json);
+    if (invocation.command === "dev") return await dev(args, json);
+    if (invocation.command === "bench") return await runBenchCommand(benchCtx, args, json);
+    if (invocation.command === "signing") return await signing(args, json);
+    if (invocation.command === "publish") return await runPublishCommand({ root: home, project: root, output }, args, json);
+    if (invocation.command === "release") return await releaseCheck(args, json);
   } catch (error) {
     if (error instanceof ProjectError) {
       output({ ok: false, code: error.code, message: error.message }, json);
