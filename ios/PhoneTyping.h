@@ -1,7 +1,7 @@
 #import <UIKit/UIKit.h>
 
 /// The system text field shown over the one Blood drew, while it is being typed in. What it is told is
-/// described in examples/host/typing.blood.
+/// described in framework/core/typing.blood.
 @interface PhoneTyping : NSObject <UITextFieldDelegate, UITextViewDelegate, UIGestureRecognizerDelegate>
 /// `edited` gets everything in the field after each change, and in a text area the caret's top and
 /// bottom and the height of the text.

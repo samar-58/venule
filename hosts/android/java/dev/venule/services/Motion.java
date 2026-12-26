@@ -12,7 +12,7 @@ import dev.venule.VenuleActivity;
 import dev.venule.Call;
 import java.util.Locale;
 
-/** Accelerometer, gyroscope and magnetic heading sensors. Wire format: examples/host/motion.blood. */
+/** Accelerometer, gyroscope and magnetic heading sensors. Wire format: framework/core/motion.blood. */
 public final class Motion {
     private Motion() {}
 

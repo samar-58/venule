@@ -34,7 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** Finding the phone, without Google Play services, foreground or background. Wire formats: examples/host/location.blood. */
+/** Finding the phone, without Google Play services, foreground or background. Wire formats: framework/core/location.blood. */
 public final class Location {
     private static final long RECENT_NS = 15_000_000_000L;
     private static final String BG_CHANNEL = "venule_location";

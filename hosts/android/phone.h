@@ -1,4 +1,4 @@
-// Services an app can ask the phone for. See examples/host/phone.blood for the app's side.
+// Services an app can ask the phone for. See framework/core/phone.blood for the app's side.
 #pragma once
 
 #include <android/native_activity.h>
@@ -12,7 +12,7 @@
 /// `phone_send` may send any number of partial replies.
 typedef struct PhoneCall PhoneCall;
 
-/// How a reply leaves its call. The app sees these numbers: see EV_REPLY in examples/host/app.blood.
+/// How a reply leaves its call. The app sees these numbers: see EV_REPLY in framework/core/app.blood.
 typedef enum PhoneState { PHONE_FAILED = 0, PHONE_DONE = 1, PHONE_MORE = 2 } PhoneState;
 
 /// The argument at `index` as NUL-terminated UTF-8, or "". Valid until the call is finished.
@@ -64,7 +64,7 @@ void phone_answers_soon(uint64_t call_id, bool keep_after_more);
 
 // ---- Used by app_host.c ---------------------------------------------------------------------------
 
-/// Starts one request. `args` is packed as in examples/host/phone.blood.
+/// Starts one request. `args` is packed as in framework/core/phone.blood.
 void phone_start(uint64_t handle, uint32_t request, const uint8_t *service, size_t service_length,
     const uint8_t *args, size_t args_length, const uint8_t *body, size_t body_length);
 

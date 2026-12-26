@@ -5,7 +5,7 @@ import java.util.ArrayDeque;
 
 /**
  * What the camera, a picker or a file dialog answered after Android had ended the app behind it. The app opened since
- * asks for it, because it numbers its requests from 1 again. Wire format: examples/host/answers.blood.
+ * asks for it, because it numbers its requests from 1 again. Wire format: framework/core/answers.blood.
  */
 public final class Answers {
     private static final class Answer {

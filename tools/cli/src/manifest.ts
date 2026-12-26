@@ -19,7 +19,7 @@ export interface SplashManifest {
 export const BACKGROUND_WORK = ["sound", "location", "refresh", "transfers"] as const;
 export type BackgroundWork = (typeof BACKGROUND_WORK)[number];
 
-/** What signing in needs from the systems. See examples/host/signin.blood. */
+/** What signing in needs from the systems. See framework/core/signin.blood. */
 export interface SignInManifest {
   /** The addresses providers send people back to. Android has to be told of them, and iPhones don't. */
   readonly redirects: readonly string[];
@@ -316,7 +316,7 @@ function parseSignIn(section: Record<string, TomlScalar> | undefined, schemes: r
   if (section === undefined) return undefined;
   const redirects = optionalStringArray(section, "redirects", "app.sign_in") ?? [];
   for (const redirect of redirects) {
-    // As examples/host/signin.blood wants them: a short scheme is anyone's, and Android compares capitals as written.
+    // As framework/core/signin.blood wants them: a short scheme is anyone's, and Android compares capitals as written.
     if (!/^(?:https:\/\/[a-z0-9.-]+\/[^\s?#]*|(?!https?:)[a-z][a-z0-9+-]*(?:\.[a-z0-9+-]+)+:\/[^\s?#]*)$/.test(redirect)) {
       throw new Error(`Invalid app.sign_in.redirects ${JSON.stringify(redirect)} (use a domain of yours reversed, such as "com.example.app.signin:/google", or an https address)`);
     }

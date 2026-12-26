@@ -38,7 +38,7 @@ import java.util.concurrent.Executors;
 
 /**
  * The person's languages, the app's language files, numbers, and text that has to follow a language's own
- * rules. Wire formats: examples/host/languages.blood.
+ * rules. Wire formats: framework/core/languages.blood.
  */
 public final class Languages {
     private static final String FOLDER = "languages", SAVED = "venule_languages", CHOSEN = "chosen";

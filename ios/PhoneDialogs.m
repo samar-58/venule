@@ -1,4 +1,4 @@
-// Native alert, action sheet and date/time picker dialogs. Wire formats: examples/host/dialogs.blood.
+// Native alert, action sheet and date/time picker dialogs. Wire formats: framework/core/dialogs.blood.
 #import "PhoneServices.h"
 #import <stdlib.h>
 

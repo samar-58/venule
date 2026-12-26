@@ -1,5 +1,5 @@
 // Periodic background HTTP refresh using BGAppRefreshTask (BGTaskScheduler).
-// Wire formats: examples/host/background.blood.
+// Wire formats: framework/core/background.blood.
 #import "PhoneFiles.h"
 #import "PhoneServices.h"
 #import <BackgroundTasks/BackgroundTasks.h>

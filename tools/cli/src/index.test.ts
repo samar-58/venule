@@ -34,7 +34,7 @@ describe("venule CLI", () => {
 
       // Everything ios/build.sh and the Android stage read has to be in what is put together.
       const project = join(first, "build/venule");
-      for (const path of ["ios/main.m", "ios/metal_mac.patch", "examples/sample_app/ios.blood", "hosts/android/app_host.c", "hosts/android/bench_trace.h", "examples/host/typing.blood", "hosts/android/java/dev/venule/services/Camera.java"]) {
+      for (const path of ["ios/main.m", "ios/metal_mac.patch", "framework/sample_app/ios.blood", "hosts/android/app_host.c", "hosts/android/bench_trace.h", "framework/core/typing.blood", "hosts/android/java/dev/venule/services/Camera.java"]) {
         expect(await Bun.file(join(project, path)).exists()).toBe(true);
       }
       expect(await Bun.file(join(project, "package.blood")).text()).toContain('entry: "apps.sample_app.main"');

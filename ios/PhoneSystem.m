@@ -1,4 +1,4 @@
-// Live system status: network, battery, and what a screen reader needs. Wire formats: examples/host/system.blood.
+// Live system status: network, battery, and what a screen reader needs. Wire formats: framework/core/system.blood.
 #import "PhoneServices.h"
 #import <Network/Network.h>
 
@@ -69,7 +69,7 @@ __attribute__((constructor)) static void registerSystemService(void) {
     PhoneRegister(@"system_state.watch_battery", ^(PhoneCall *call) { handleWatchBattery(call); });
 }
 
-// VoiceOver and what its users set up. Wire formats: examples/host/accessible.blood.
+// VoiceOver and what its users set up. Wire formats: framework/core/accessible.blood.
 
 static void handleAnnounce(PhoneCall *call) {
     // Pressing something is spoken too, just before this. High priority keeps that from cutting it off.

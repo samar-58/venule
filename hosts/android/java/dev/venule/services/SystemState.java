@@ -13,7 +13,7 @@ import dev.venule.VenuleActivity;
 import dev.venule.Call;
 import java.util.Locale;
 
-/** Live network and battery status. Wire formats are in examples/host/system.blood. */
+/** Live network and battery status. Wire formats are in framework/core/system.blood. */
 public final class SystemState {
     private SystemState() {}
 

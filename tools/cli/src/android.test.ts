@@ -202,7 +202,7 @@ describe("Android host integration", () => {
 
   test("NativeActivity entrypoint accepts the NULL saved state of a fresh launch", async () => {
     // Blood traps on a NULL `MutPtr` before the host starts, which leaves a blank window.
-    const source = await Bun.file(join(import.meta.dir, "../../../examples/classic/android.blood")).text();
+    const source = await Bun.file(join(import.meta.dir, "../../../framework/classic/android.blood")).text();
     const savedStateTypes = [...source.matchAll(/saved_state: (.+),/g)].map((match) => match[1]);
     expect(savedStateTypes).toEqual(["Option<std.ffi.MutPtr<u8>>", "Option<std.ffi.MutPtr<u8>>"]);
   });
@@ -260,7 +260,7 @@ describe("Android host integration", () => {
     // iPhones have thousands. An icon that Android doesn't know leaves an empty place.
     const known = new Set([...(await Bun.file(join(root, "hosts/android/symbols.c")).text()).matchAll(/^    \{ "([^"]+)", "/gm)].map((found) => found[1]));
     const missing: string[] = [];
-    for (const path of new Bun.Glob("examples/**/*.blood").scanSync(root)) {
+    for (const path of new Bun.Glob("{examples,framework}/**/*.blood").scanSync(root)) {
       if (path.endsWith("_tests.blood")) continue;
       const code = (await Bun.file(join(root, path)).text()).replaceAll(/^\s*\/\/.*$/gm, "");
       for (const [, name] of code.matchAll(/(?:v\.(?:icon|icon_button|empty)\(|icon: )(?:if [^{]*\{ )?"([a-z0-9.]+)"/g)) {

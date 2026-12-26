@@ -102,7 +102,7 @@ export function ownPackages(current: string, ours: string, version: string | nul
   const bare = (text: string) => ["deps", "test_deps", "grants"].reduce((left, list) => {
     const inside = bloodPackageList(left, list);
     return inside === null ? left : left.replace(inside, "").replace(new RegExp(`${list}\\s*:\\s*\\[\\s*\\]`), "");
-  }, stripBloodComments(text)).replace(/toolchain\s*:\s*"[^"]*"/, "").replace(/macos\s*:\s*Link\s*\{[^{}]*without_phone\.c[^{}]*\}/, "").replace(/\s+/g, " ").trim();
+  }, stripBloodComments(text)).replace(/toolchain\s*:\s*"[^"]*"/, "").replace(/\bsrc\s*:\s*"(?:examples|framework)"/, "").replace(/macos\s*:\s*Link\s*\{[^{}]*without_phone\.c[^{}]*\}/, "").replace(/\s+/g, " ").trim();
   return { content, complete: bare(current) === bare(ours) };
 }
 

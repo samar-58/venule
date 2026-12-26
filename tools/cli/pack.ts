@@ -13,7 +13,7 @@ const out = join(root, "build/npm");
 const SHIPPED = [
   /^(LICENSE|README\.md|\.gitattributes|blood-toolchain\.toml|package\.blood|package\.lock)$/,
   /^examples\/counter\/src\//,
-  /^examples\/host\/(?!.*_tests\.blood$)/,
+  /^framework\/core\/(?!.*_tests\.blood$)/,
   /^hosts\/android\/(?!res\/|host\.json$|AndroidManifest\.xml$)/,
   /^ios\/(?!.*\.test\.ts$)/,
   /^libraries\/(?!.*(?:_tests\.blood|\.test\.ts)$)/,

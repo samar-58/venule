@@ -1,4 +1,4 @@
-// SQLite database via system libsqlite3, one serial queue per database. Wire format: examples/host/database.blood.
+// SQLite database via system libsqlite3, one serial queue per database. Wire format: framework/core/database.blood.
 #import "PhoneFiles.h"
 #import "PhoneServices.h"
 #import <sqlite3.h>

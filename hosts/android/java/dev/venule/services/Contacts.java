@@ -15,7 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-/** Choosing a contact. Wire formats: examples/host/contacts.blood. */
+/** Choosing a contact. Wire formats: framework/core/contacts.blood. */
 public final class Contacts {
     private Contacts() {}
 

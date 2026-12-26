@@ -1,4 +1,4 @@
-// Picking documents, sharing files and saving photos. Wire formats: examples/host/files.blood.
+// Picking documents, sharing files and saving photos. Wire formats: framework/core/files.blood.
 #import "PhoneFiles.h"
 #import "PhoneServices.h"
 #import <Photos/Photos.h>

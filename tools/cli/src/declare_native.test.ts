@@ -14,10 +14,10 @@ let app = "";
 
 beforeEach(async () => {
   app = await mkdtemp(join(tmpdir(), "venule-native-"));
-  for (const path of ["examples/host", "hosts/android/AndroidManifest.xml", "hosts/android/host.json", "hosts/android/res", "ios/Info.plist", "ios/host.xcconfig", "package.blood"]) {
+  for (const path of ["framework/core", "hosts/android/AndroidManifest.xml", "hosts/android/host.json", "hosts/android/res", "ios/Info.plist", "ios/host.xcconfig", "package.blood"]) {
     await cp(join(root, path), join(app, path), { recursive: true });
   }
-  await file("examples/shop/main.blood", "namespace apps.shop\n");
+  await file("framework/shop/main.blood", "namespace apps.shop\n");
 });
 afterEach(() => rm(app, { recursive: true, force: true }));
 
@@ -27,7 +27,7 @@ async function manifest({ ios = "", android = "" } = {}) {
   const text = `[app]
 name = "shop"
 version = "1.0.0"
-entry = "examples/shop/main.blood"
+entry = "framework/shop/main.blood"
 ui_package = "ui"
 [toolchain]
 compiler = "blood"
@@ -58,7 +58,7 @@ describe("Venule's own libraries", () => {
   const stage = async (name: string) => (await prepareIosBranding(app, await manifest(), join(app, "build/ios")), Bun.file(join(app, "build/ios/ios-stage", name)).text());
 
   test("push is signed for, runs the app for silent ones, and asks to show notifications", async () => {
-    await cp(join(root, "libraries/push"), join(app, "examples/libraries/push"), { recursive: true });
+    await cp(join(root, "libraries/push"), join(app, "framework/libraries/push"), { recursive: true });
     expect(await undeclaredFeatures(app, await manifest())).toEqual([]);
     expect(await stage("entitlements")).toBe('aps-environment\t"development"\n');
     expect(await stage("Info.plist")).toContain("<string>remote-notification</string>");
@@ -87,7 +87,7 @@ describe("native code of the app's own", () => {
   });
 
   test("may declare it beside itself, which counts for the app's Blood too", async () => {
-    await file("examples/shop/main.blood", "namespace apps.shop\nfn go(mut s: App) { let _ = s.phone.take_photo(.Back, 100u32) }\n");
+    await file("framework/shop/main.blood", "namespace apps.shop\nfn go(mut s: App) { let _ = s.phone.take_photo(.Back, 100u32) }\n");
     const settings = await manifest();
     expect((await undeclaredFeatures(app, settings)).length).toBe(2);
     await file("native/android/AndroidManifest.xml", '<manifest xmlns:android="x"><uses-permission android:name="android.permission.CAMERA"/></manifest>');
@@ -109,12 +109,12 @@ describe("native code of the app's own", () => {
 });
 
 test("a Venule library's Blood, native code and declarations count like the app's", async () => {
-  await file("examples/libraries/places/library.toml", '[library]\nname = "places"\nversion = "1.0.0"\n');
-  await file("examples/libraries/places/places.blood", 'namespace places\npub fn here(mut phone: venule.Phone) -> u32 { phone.send("location.current", ["0"], []) }\n');
-  await file("examples/libraries/places/ios/Places.swift", "let contacts = CNContactStore()\n");
-  await file("examples/libraries/places/ios/Info.plist", "<plist><dict><key>UIBackgroundModes</key><array><string>location</string></array></dict></plist>");
+  await file("framework/libraries/places/library.toml", '[library]\nname = "places"\nversion = "1.0.0"\n');
+  await file("framework/libraries/places/places.blood", 'namespace places\npub fn here(mut phone: venule.Phone) -> u32 { phone.send("location.current", ["0"], []) }\n');
+  await file("framework/libraries/places/ios/Places.swift", "let contacts = CNContactStore()\n");
+  await file("framework/libraries/places/ios/Info.plist", "<plist><dict><key>UIBackgroundModes</key><array><string>location</string></array></dict></plist>");
   const errors = await undeclaredFeatures(app, await manifest(), "ios");
-  expect(errors.map((error) => error.split(".")[0])).toEqual(["examples/libraries/places/places", "examples/libraries/places/ios/Places"]);
+  expect(errors.map((error) => error.split(".")[0])).toEqual(["framework/libraries/places/places", "framework/libraries/places/ios/Places"]);
   await manifest({ ios: 'location = "To find shops."\ncontacts = "To invite people."', android: '"location"' });
   const declares = (await storeReadinessChecks(app)).find(({ name }) => name === "store_declares");
   expect(declares?.detail).toContain("App Review looks for in the app: location");
@@ -139,7 +139,7 @@ describe("what Maven libraries ask for", () => {
     const xml = await androidXml(settings);
     expect(xml).toContain('<uses-feature android:name="android.hardware.camera" android:required="false" />');
     expect(xml).not.toContain("android.permission.CAMERA"); // The library's own manifest brings that.
-    await file("examples/shop/main.blood", "namespace apps.shop\nfn go(mut s: App) { let _ = s.phone.take_photo(.Back, 100u32) }\n");
+    await file("framework/shop/main.blood", "namespace apps.shop\nfn go(mut s: App) { let _ = s.phone.take_photo(.Back, 100u32) }\n");
     expect((await undeclaredFeatures(app, settings, "android")).length).toBe(1);
   });
 

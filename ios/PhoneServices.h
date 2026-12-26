@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 
-/// How a reply leaves its call. The app sees these numbers: see EV_REPLY in examples/host/app.blood.
+/// How a reply leaves its call. The app sees these numbers: see EV_REPLY in framework/core/app.blood.
 typedef NS_ENUM(uint32_t, PhoneState) { PhoneFailed = 0, PhoneDone = 1, PhoneMore = 2 };
 
 /// One request from the app. `args` and `body` mean whatever the service says they do. Finish each
@@ -63,7 +63,7 @@ static inline void PhoneRefuse(NSString *name) {
 - (uint32_t)setImage:(uint32_t)image rgba:(NSData *)rgba width:(uint32_t)width height:(uint32_t)height;
 @end
 
-/// Starts one request for `surface`. `args` is packed as in examples/host/phone.blood.
+/// Starts one request for `surface`. `args` is packed as in framework/core/phone.blood.
 void PhoneStart(id<PhoneSurface> surface, uint32_t request, NSString *service, NSData *args, NSData *body);
 
 /// Drops every call `surface` made, stopping their work. Its app has closed.

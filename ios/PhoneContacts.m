@@ -1,4 +1,4 @@
-// System contact picker and calendar event screen. Wire formats: examples/host/contacts.blood.
+// System contact picker and calendar event screen. Wire formats: framework/core/contacts.blood.
 #import "PhoneServices.h"
 #import <Contacts/Contacts.h>
 #import <ContactsUI/ContactsUI.h>

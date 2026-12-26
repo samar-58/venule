@@ -16,7 +16,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.UUID;
 
-/** Taking and choosing photos. Wire formats are in examples/host/camera.blood. */
+/** Taking and choosing photos. Wire formats are in framework/core/camera.blood. */
 public final class Camera {
     private static final String PHOTO = "photo.jpg";
 

@@ -6,7 +6,7 @@ import android.provider.CalendarContract;
 import dev.venule.VenuleActivity;
 import dev.venule.Call;
 
-/** System calendar event editor screen. Wire format: examples/host/contacts.blood. */
+/** System calendar event editor screen. Wire format: framework/core/contacts.blood. */
 public final class Calendar {
     private Calendar() {}
 

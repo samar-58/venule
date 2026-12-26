@@ -1,4 +1,4 @@
-// HTTP through NSURLSession. Wire format and failure reasons: examples/host/http.blood.
+// HTTP through NSURLSession. Wire format and failure reasons: framework/core/http.blood.
 #import "PhoneServices.h"
 
 @interface HttpFetch : NSObject

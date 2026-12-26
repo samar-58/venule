@@ -1,4 +1,4 @@
-// Decodes pictures off the UI thread and hands them to the renderer. Wire format: examples/host/images.blood.
+// Decodes pictures off the UI thread and hands them to the renderer. Wire format: framework/core/images.blood.
 #include "phone.h"
 #include "phone_jni.h"
 #include "phone_storage.h"

@@ -15,7 +15,7 @@ import dev.venule.Call;
 import java.util.Locale;
 import java.util.TimeZone;
 
-/** Haptics, clipboard, links, sharing and facts about the phone. Wire formats are in examples/host/device.blood. */
+/** Haptics, clipboard, links, sharing and facts about the phone. Wire formats are in framework/core/device.blood. */
 public final class Device {
     private Device() {}
 

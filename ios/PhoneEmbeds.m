@@ -1,4 +1,4 @@
-// Web pages and video inside the app. Wire formats: examples/host/embeds.blood.
+// Web pages and video inside the app. Wire formats: framework/core/embeds.blood.
 #import "PhoneEmbeds.h"
 #import "PhoneFiles.h"
 #import <AVKit/AVKit.h>

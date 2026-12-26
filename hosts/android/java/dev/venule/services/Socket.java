@@ -34,7 +34,7 @@ import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
-/** RFC 6455 WebSocket client over SSLSocket. Wire formats are in examples/host/socket.blood. */
+/** RFC 6455 WebSocket client over SSLSocket. Wire formats are in framework/core/socket.blood. */
 public final class Socket {
     private static final int MAX_MESSAGE = 16 * 1024 * 1024;
     private static final int MAX_HEADERS = 64 * 1024;

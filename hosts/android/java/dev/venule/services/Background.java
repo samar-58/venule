@@ -48,7 +48,7 @@ import org.json.JSONObject;
 
 /**
  * Periodic background HTTP refresh using Android {@link JobScheduler}.
- * Wire formats: examples/host/background.blood.
+ * Wire formats: framework/core/background.blood.
  */
 public final class Background {
     private static final int MIN_REFRESH_MINUTES = 15;

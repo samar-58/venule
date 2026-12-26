@@ -1,4 +1,4 @@
-// WebSocket through NSURLSessionWebSocketTask. Wire format: examples/host/socket.blood.
+// WebSocket through NSURLSessionWebSocketTask. Wire format: framework/core/socket.blood.
 #import "PhoneServices.h"
 #import <errno.h>
 

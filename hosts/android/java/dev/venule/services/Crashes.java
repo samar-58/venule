@@ -14,7 +14,7 @@ import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONException;
 
-/** Keeps what failed in the app's own code. Wire format: examples/host/crashes.blood. */
+/** Keeps what failed in the app's own code. Wire format: framework/core/crashes.blood. */
 public final class Crashes {
     private static final int MOST = 20;
     /** One made before they had numbers has none. */

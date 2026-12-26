@@ -1,5 +1,5 @@
 // Keys and values as files in the app's private folder, and secrets encrypted with a key that never
-// leaves the Android Keystore. Wire format: examples/host/storage.blood.
+// leaves the Android Keystore. Wire format: framework/core/storage.blood.
 #include "phone.h"
 #include "phone_jni.h"
 #include "phone_storage.h"

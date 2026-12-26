@@ -25,7 +25,7 @@ import java.util.Map;
 /**
  * An invisible view that describes what Blood drew to TalkBack and other accessibility services.
  * Elements are read from native code when a service asks for them, never on an ordinary frame. What they are and
- * how they are written down is in examples/host/accessible.blood.
+ * how they are written down is in framework/core/accessible.blood.
  */
 final class Accessibility extends View {
     private static final int TEXT = 0, HEADING = 1, BUTTON = 2, LINK = 3, IMAGE = 4, SWITCH = 5, TAB = 6, FIELD = 7,

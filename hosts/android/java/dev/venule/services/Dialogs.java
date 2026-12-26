@@ -18,7 +18,7 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 
-/** Native alert, action sheet and date/time picker dialogs. Wire formats: examples/host/dialogs.blood. */
+/** Native alert, action sheet and date/time picker dialogs. Wire formats: framework/core/dialogs.blood. */
 public final class Dialogs {
     private static final int DESTRUCTIVE_RED = 0xFFD32F2F;
 

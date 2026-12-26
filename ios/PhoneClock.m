@@ -1,5 +1,5 @@
 // Date, time, time zones, localized formatting and clock-change notifications.
-// Wire formats: examples/host/clock.blood.
+// Wire formats: framework/core/clock.blood.
 #import "PhoneServices.h"
 #import "PhoneLanguages.h"
 #import <errno.h>

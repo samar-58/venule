@@ -1,5 +1,5 @@
 // The browser sheet for signing in, and Apple's own sheet. Wire formats, and what an app has to set up:
-// examples/host/signin.blood. Nothing here may log an address or token.
+// framework/core/signin.blood. Nothing here may log an address or token.
 #import "PhoneServices.h"
 #import <AuthenticationServices/AuthenticationServices.h>
 #import <Security/Security.h>

@@ -43,7 +43,7 @@ import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
 
-/** Web pages and video inside the app. Wire formats: examples/host/embeds.blood. */
+/** Web pages and video inside the app. Wire formats: framework/core/embeds.blood. */
 public final class Embeds {
     private static final Map<Integer, Frame> open = new HashMap<>();
     private static ByteBuffer places = ByteBuffer.allocate(0);
