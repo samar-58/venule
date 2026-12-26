@@ -82,6 +82,7 @@ export function readTests(text: string): TestResult | null {
         if (allFailures.length >= failed) break;
       }
     }
+    while (allFailures.length < failed) allFailures.push(`unknown test\n  blood test failed without a diagnostic.`);
   }
   return { passed: Number(totals[1]), failed, failures: allFailures };
 }
