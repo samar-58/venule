@@ -168,12 +168,12 @@ listed=0 picked=2 executed=2 passed=1 failed=1 skipped=0 refused=0
 test("keeps a timed out test's name and reason", () => {
   const text = `query-v2 test scope=workspace
 app.slow (depth 0, Direct) native
-  timeout: case timed out after 30 seconds
+  timeout cases=1: case timed out after 30 seconds
 listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0
 `;
   const result = readTests(text)!;
   expect(result).toMatchObject({ passed: 0, failed: 1 });
-  expect(result.failures).toEqual(["slow\n  timeout: case timed out after 30 seconds"]);
+  expect(result.failures).toEqual(["slow\n  timeout cases=1: case timed out after 30 seconds"]);
 });
 
 test("never returns an empty failure list", () => {
