@@ -569,12 +569,14 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 }
 
 - (UIVisualEffect *)glassEffectForStyle:(NSString *)style {
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000 // Xcode 16 doesn't know UIGlassEffect. Apps it builds get the blur.
     if (@available(iOS 26.0, *)) {
         UIGlassEffectStyle glassStyle = [style isEqualToString:@"clear"] ? UIGlassEffectStyleClear : UIGlassEffectStyleRegular;
         UIGlassEffect *glass = [UIGlassEffect effectWithStyle:glassStyle];
         glass.interactive = NO;
         return glass;
     }
+#endif
     return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
 }
 
