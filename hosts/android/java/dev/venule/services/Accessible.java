@@ -13,7 +13,7 @@ import dev.venule.Call;
 import dev.venule.VenuleActivity;
 import java.util.Arrays;
 
-/** Speaking up, and what the phone's owner has switched on. Wire formats are in examples/host/accessible.blood. */
+/** Speaking up, and what the phone's owner has switched on. Wire formats are in framework/core/accessible.blood. */
 public final class Accessible {
     private Accessible() {}
 

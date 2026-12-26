@@ -47,9 +47,9 @@
 
 #define VENULE_BENCH_PROPERTY "debug.venule.bench"
 
-// Venule's own events and request bit, numbered as in examples/host/app.blood.
+// Venule's own events and request bit, numbered as in framework/core/app.blood.
 enum { EV_REPLY = 100, EV_BACK, EV_FOREGROUND, EV_BACKGROUND, EV_TOUCH, EV_APPEARANCE, EV_EDIT, EV_CLOCK, EV_ASSIST };
-#define ASK_ELEMENTS 0u // See examples/host/accessible.blood.
+#define ASK_ELEMENTS 0u // See framework/core/accessible.blood.
 enum { TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, TOUCH_CANCEL, TOUCH_SECOND = 512, TOUCH_BACK = 1024 };
 #define REPLY_MORE_FOLLOW 1u // In the mods of EV_REPLY.
 #define EV_NEW_WINDOW 110u
@@ -446,7 +446,7 @@ static void stop_typing(void) {
 
 // ---- Fingers ------------------------------------------------------------------------------------
 //
-// examples/host/touch.blood decides what fingers mean, so they are reported as they are. A finger moves
+// framework/core/touch.blood decides what fingers mean, so they are reported as they are. A finger moves
 // more often than the screen draws; only its last place in each frame is sent.
 
 static bool g_move_posted;

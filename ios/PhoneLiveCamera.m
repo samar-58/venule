@@ -1,4 +1,4 @@
-// The camera inside the app's own screen. Wire formats: examples/host/live_camera.blood.
+// The camera inside the app's own screen. Wire formats: framework/core/live_camera.blood.
 #import "PhoneEmbeds.h"
 #import "PhoneFiles.h"
 #import "PhoneImages.h"

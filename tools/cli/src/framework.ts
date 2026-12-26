@@ -1,8 +1,20 @@
 /** The framework's side of an app: what a build needs that isn't the app's own. */
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseBloodPackage } from "./manifest.ts";
 import { isFile, readText } from "./sys.ts";
+
+/** Where a project's Blood code is: the framework's in `core`, and an app's own and its libraries' beside that. */
+export const SOURCES = "framework";
+/** The framework's Blood code in the folder `sources`. Apps of the older kind have it in examples/host. */
+export const coreFolder = (sources: string): string => join(sources, basename(sources) === SOURCES ? "core" : "host");
+
+/** Finds where a file of the framework is now, for one an app has by a path of an older version. */
+export function nowAt(paths: Iterable<string>): (path: string) => string {
+  const [all, byName] = [new Set(paths), new Map<string, string>()];
+  for (const path of all) byName.set(basename(path), path);
+  return (path) => (all.has(path) || !/^(examples\/host|ios|hosts)\//.test(path) ? path : (byName.get(basename(path)) ?? path));
+}
 
 export interface TemplateFile {
   readonly path: string;
@@ -56,7 +68,7 @@ export async function frameworkFiles(root: string, name: string): Promise<Templa
   const packageBlood = `Package {
     name: "${name}"
     toolchain: "${blood}"
-    src: "examples"
+    src: "${SOURCES}"
     entry: "apps.${identifier}.main"
     ffi: .Some {
         value: Ffi {
@@ -75,7 +87,7 @@ export async function frameworkFiles(root: string, name: string): Promise<Templa
                 "venule_request",
             ]
             // Only for tests: an iPhone app is no Mac program to Blood.
-            macos: Link { c_sources: ["examples/host/without_phone.c"], c_flags: ["-std=c23"] }
+            macos: Link { c_sources: ["framework/core/without_phone.c"], c_flags: ["-std=c23"] }
         }
     }
     deps: [
@@ -185,7 +197,7 @@ export async function frameworkFiles(root: string, name: string): Promise<Templa
   // Host files are the same in every app, so new ones ship without being listed here.
   const hostFiles = await Promise.all(
     [
-      ...(await listFiles(root, "examples/host", /(?<!_tests)\.blood$|\.c$/)),
+      ...(await listFiles(root, "framework/core", /(?<!_tests)\.blood$|\.c$/)),
       ...(await listFiles(root, "hosts/android", /\.(c|h|sh|vert|frag|patch)$/)),
       ...(await listFiles(root, "hosts/android/dev", /\.c$/)),
       ...(await listFiles(root, "hosts/android/java/dev/venule", /\.java$/)),

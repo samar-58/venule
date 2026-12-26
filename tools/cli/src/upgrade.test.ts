@@ -37,18 +37,21 @@ minimum_api = 28
 abi = ["arm64-v8a"]
 `;
 
-/** An app as `venule init` made them once, with the framework in its folder. */
+/** An app as `venule init` made them once, with the framework in its folder, and the Blood code of that in examples/host. */
 beforeEach(async () => {
   app = await mkdtemp(join(tmpdir(), "venule-upgrade-"));
   const written = [
-    ...(await frameworkFiles(framework, "my-shop")),
+    ...(await frameworkFiles(framework, "my-shop")).map(({ path, content }) => ({
+      path: path.replace(/^framework\/core\//, "examples/host/"),
+      content: path === "package.blood" ? content.replace('src: "framework"', 'src: "examples"').replace("framework/core/", "examples/host/") : content,
+    })),
     { path: "examples/my_shop/android.blood", content: STARTS },
     { path: "examples/my_shop/ios.blood", content: STARTS },
   ];
   for (const { path, content } of written) await writeText(at(path), content);
   await writeText(at(RECORD), JSON.stringify({ version: "0.0.1", files: Object.fromEntries(written.map(({ path, content }) => [path, sha256(content)])) }));
   await writeText(at("venule.toml"), MANIFEST);
-  await writeText(at("examples/my_shop/main.blood"), (await readText(join(framework, "examples/classic/main.blood"))).replaceAll("apps.classic", "apps.my_shop"));
+  await writeText(at("examples/my_shop/main.blood"), (await readText(join(framework, "framework/classic/main.blood"))).replaceAll("apps.classic", "apps.my_shop"));
   await writeText(at("examples/my_shop/my_shop_tests.blood"), "namespace apps.my_shop_tests\n");
   await writeText(at("examples/my_shop/parts/price.blood"), "namespace apps.my_shop.parts\n");
   await writeText(at("assets/icon.png"), "png");
@@ -67,7 +70,7 @@ test("an app nobody changed the framework in is only the app afterwards, and bui
 
   // The older way to write an app is started as before.
   const project = await openProject(app, framework, "0.0.2");
-  const start = await readText(join(project.root, "examples/my_shop/venule_start.blood"));
+  const start = await readText(join(project.root, "framework/my_shop/venule_start.blood"));
   expect(start).toContain("venule.open_app<apps.my_shop.Counter, apps.my_shop.Msg>(apps.my_shop.Counter.open(saved))");
   expect(start).not.toContain("pub fn main"); // The app has one.
   expect(await upgrade()).toMatchObject({ from: "0.0.2", moved: [], removed: [] });
@@ -110,9 +113,10 @@ test("other edits are kept, named, and used", async () => {
 
   const { root } = await openProject(app, framework, "0.0.2");
   expect(await readText(join(root, "ios/PhoneHttp.m"))).toEndWith("// mine\n");
-  expect(await readText(join(root, "examples/my_shop/ios.blood"))).toEndWith("// my own start\n");
+  expect(await readText(join(root, "framework/core/http.blood"))).toEndWith("// mine too\n"); // Where that file is now.
+  expect(await readText(join(root, "framework/my_shop/ios.blood"))).toEndWith("// my own start\n");
   expect(await isFile(join(root, "hosts/android/java/dev/venule/services/Scanner.java"))).toBe(true);
-  expect(await isFile(join(root, "examples/libraries/qr/library.toml"))).toBe(true);
+  expect(await isFile(join(root, "framework/libraries/qr/library.toml"))).toBe(true);
 });
 
 test("the app's packages of Blood code stay, without the framework's", async () => {

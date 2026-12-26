@@ -1,4 +1,4 @@
-// Motion sensors: accelerometer, gyroscope and magnetic heading. Wire format: examples/host/motion.blood.
+// Motion sensors: accelerometer, gyroscope and magnetic heading. Wire format: framework/core/motion.blood.
 #import "PhoneServices.h"
 #import <CoreLocation/CoreLocation.h>
 #import <CoreMotion/CoreMotion.h>

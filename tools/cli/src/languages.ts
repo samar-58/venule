@@ -1,6 +1,6 @@
 /**
  * Tells both systems which languages an app has, from its files in assets/languages. Without that iOS and Android
- * offer none in their settings, and their own words in the app stay in English. See examples/host/languages.blood.
+ * offer none in their settings, and their own words in the app stay in English. See framework/core/languages.blood.
  */
 import { readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";

@@ -13,7 +13,7 @@ const camel = (name: string) => name.replace(/_(.)/g, (_, letter: string) => let
 
 test("every service an app can ask for exists on both platforms", async () => {
   const wanted = new Set<string>();
-  for (const source of await sources("examples/host", /(?<!_tests)\.blood$/)) {
+  for (const source of await sources("framework/core", /(?<!_tests)\.blood$/)) {
     for (const [, name] of source.matchAll(/\bsend\(\s*"([^"]+)"/g)) wanted.add(name!);
   }
   wanted.delete("cancel"); // Every host handles it before looking for a service.

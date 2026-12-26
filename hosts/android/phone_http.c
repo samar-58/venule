@@ -1,5 +1,5 @@
 // HTTP through java.net.HttpURLConnection, which handles redirects, gzip and certificate checks.
-// Wire format and failure reasons: examples/host/http.blood.
+// Wire format and failure reasons: framework/core/http.blood.
 #include "phone.h"
 #include "phone_jni.h"
 

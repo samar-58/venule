@@ -1,5 +1,5 @@
 // The person's languages, the app's language files, numbers, and text that has to follow a language's own rules.
-// Wire formats: examples/host/languages.blood.
+// Wire formats: framework/core/languages.blood.
 #import "PhoneServices.h"
 #import "PhoneLanguages.h"
 #import <stdatomic.h>

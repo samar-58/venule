@@ -12,7 +12,7 @@ let settings: ReturnType<typeof parseMobileManifest>;
 
 beforeAll(async () => {
   app = await mkdtemp(join(tmpdir(), "venule-languages-"));
-  for (const path of ["hosts/android/AndroidManifest.xml", "hosts/android/host.json", "hosts/android/res", "ios/Info.plist", "venule.toml", "package.blood", "examples/counter", "examples/host/phone.blood"]) {
+  for (const path of ["hosts/android/AndroidManifest.xml", "hosts/android/host.json", "hosts/android/res", "ios/Info.plist", "venule.toml", "package.blood", "examples/counter", "framework/core/phone.blood"]) {
     await cp(join(repoRoot, path), join(app, path), { recursive: true });
   }
   settings = parseMobileManifest(await Bun.file(join(app, "venule.toml")).text());
@@ -30,11 +30,11 @@ test("an app without language files is built as before", async () => {
 test("both systems learn the languages from the files, and the main one from the app", async () => {
   for (const name of ["en.json", "ar.json", "pt-BR.json", "zh_Hant.json", "notes.txt", "read me.json"]) await Bun.write(join(app, "assets/languages", name), "{}");
   expect(await appLanguages(app, settings)).toEqual({ tags: ["ar", "en", "pt-BR", "zh-Hant"], main: "en" });
-  await Bun.write(join(app, "examples/classic/words.blood"), 'fn a(mut s: App) { s.languages.start(mut s.phone, "pt-BR") }');
+  await Bun.write(join(app, "framework/classic/words.blood"), 'fn a(mut s: App) { s.languages.start(mut s.phone, "pt-BR") }');
   expect((await appLanguages(app, settings))?.main).toBe("pt-BR");
-  await Bun.write(join(app, "examples/classic/words.blood"), 'impl venule.App<Msg> for State {\n    fn main_language(_s: State) -> str { "ar" }\n}');
+  await Bun.write(join(app, "framework/classic/words.blood"), 'impl venule.App<Msg> for State {\n    fn main_language(_s: State) -> str { "ar" }\n}');
   expect((await appLanguages(app, settings))?.main).toBe("ar");
-  await Bun.write(join(app, "examples/classic/words.blood"), 'fn a(mut s: App) { s.languages.start(mut s.phone, "pt-BR") }');
+  await Bun.write(join(app, "framework/classic/words.blood"), 'fn a(mut s: App) { s.languages.start(mut s.phone, "pt-BR") }');
 
   const android = await prepareAndroidBranding(app, settings, join(app, "build/android"));
   const xml = await Bun.file(android.manifestPath).text();

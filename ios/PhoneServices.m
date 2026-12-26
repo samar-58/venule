@@ -217,7 +217,7 @@ void PhoneClose(id<PhoneSurface> surface) {
     runAll(atClose);
 }
 
-/// iOS closes its pickers together with the app, so there is never one. See examples/host/answers.blood.
+/// iOS closes its pickers together with the app, so there is never one. See framework/core/answers.blood.
 __attribute__((constructor)) static void registerAnswers(void) {
     PhoneRegister(@"answers.late", ^(PhoneCall *call) { [call replyWithValues:@[] body:nil]; });
 }

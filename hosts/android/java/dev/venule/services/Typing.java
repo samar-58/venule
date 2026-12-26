@@ -30,7 +30,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * The system text field shown over the one Blood drew, while it is being typed in. The design and the wire
- * format are described in examples/host/typing.blood.
+ * format are described in framework/core/typing.blood.
  */
 public final class Typing {
     private static final int TEXT = 0, NAME = 1, USERNAME = 2, EMAIL = 3, PASSWORD = 4, NEW_PASSWORD = 5, CODE = 6,

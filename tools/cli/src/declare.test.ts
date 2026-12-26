@@ -12,7 +12,7 @@ let app = "";
 
 beforeEach(async () => {
   app = await mkdtemp(join(tmpdir(), "venule-declare-"));
-  for (const path of ["examples/host", "hosts/android/AndroidManifest.xml", "hosts/android/host.json", "hosts/android/res", "ios/Info.plist"]) {
+  for (const path of ["framework/core", "hosts/android/AndroidManifest.xml", "hosts/android/host.json", "hosts/android/res", "ios/Info.plist"]) {
     await cp(join(root, path), join(app, path), { recursive: true });
   }
 });
@@ -20,7 +20,7 @@ afterEach(() => rm(app, { recursive: true, force: true }));
 
 const venuleToml = ({ app = "", ios = "", android = "" } = {}) => `[app]
 name = "shop"
-entry = "examples/shop/main.blood"
+entry = "framework/shop/main.blood"
 ui_package = "ui"
 ${app}
 [toolchain]
@@ -42,7 +42,7 @@ async function manifest(parts?: Parameters<typeof venuleToml>[0]) {
   await Bun.write(join(app, "venule.toml"), text);
   return parseMobileManifest(text);
 }
-const code = (source: string, file = "main.blood") => Bun.write(join(app, "examples/shop", file), source);
+const code = (source: string, file = "main.blood") => Bun.write(join(app, "framework/shop", file), source);
 const names = (xml: string, tag: string) => [...xml.matchAll(new RegExp(`<${tag}\\b[^>]*?android:name="([^"]+)"`, "g"))].map((match) => match[1]!);
 const array = (plist: string, key: string) =>
   [...(new RegExp(`<key>${key}</key><array>(.*?)</array>`).exec(plist)?.[1] ?? "").matchAll(/<string>(.*?)<\/string>/g)].map((match) => match[1]!);
@@ -65,7 +65,7 @@ describe("which features an app uses", () => {
     await code("fn c(mut s: App) { s.phone.record_sound(5u32) }", "shop_tests.blood");
     await code("// s.phone.current_location(1u64)\nfn d(mut s: App) { s.phone.clipboard_set(\"see // s.phone.authenticate(\") }", "other.blood");
     const uses = await usedFeatures(app, await manifest());
-    expect(uses).toContainEqual({ feature: "camera", at: "examples/shop/main.blood:2" });
+    expect(uses).toContainEqual({ feature: "camera", at: "framework/shop/main.blood:2" });
     expect(uses.map((use) => use.feature).sort()).toEqual(["camera", "notifications"]);
   });
 
@@ -99,10 +99,10 @@ describe("which features an app uses", () => {
     expect(await usedFeatures(app, await manifest())).toEqual([]);
   });
 
-  test("every request in examples/host that needs something is noticed", async () => {
+  test("every request in framework/core that needs something is noticed", async () => {
     const sent = new Set<string>();
-    for (const name of (await readdir(join(root, "examples/host"))).filter((name) => /(?<!_tests)\.blood$/.test(name))) {
-      for (const [, service] of (await readFile(join(root, "examples/host", name), "utf8")).matchAll(/\bsend\(\s*"([a-z_]+\.[a-z_]+)"/g)) sent.add(service!);
+    for (const name of (await readdir(join(root, "framework/core"))).filter((name) => /(?<!_tests)\.blood$/.test(name))) {
+      for (const [, service] of (await readFile(join(root, "framework/core", name), "utf8")).matchAll(/\bsend\(\s*"([a-z_]+\.[a-z_]+)"/g)) sent.add(service!);
     }
     // A service that was renamed would otherwise go undeclared without a word.
     for (const name of FEATURE_NAMES) {
@@ -123,11 +123,11 @@ describe("what an app has to declare", () => {
     await code("fn a(mut s: App) {\n    s.phone.take_photo(0u32)\n    s.phone.authenticate(\"Pay\")\n}");
     const settings = await manifest(NONE);
     expect(await undeclaredFeatures(app, settings, "android")).toEqual([
-      'examples/shop/main.blood:2 uses the camera. Declare it in venule.toml: add "camera" to permissions under [targets.android].',
+      'framework/shop/main.blood:2 uses the camera. Declare it in venule.toml: add "camera" to permissions under [targets.android].',
     ]);
     expect(await undeclaredFeatures(app, settings, "ios")).toEqual([
-      'examples/shop/main.blood:2 uses the camera. Say why in venule.toml, for people to read when they are asked: camera = "..." under [targets.ios.permissions].',
-      'examples/shop/main.blood:3 uses Face ID. Say why in venule.toml, for people to read when they are asked: face_id = "..." under [targets.ios.permissions].',
+      'framework/shop/main.blood:2 uses the camera. Say why in venule.toml, for people to read when they are asked: camera = "..." under [targets.ios.permissions].',
+      'framework/shop/main.blood:3 uses Face ID. Say why in venule.toml, for people to read when they are asked: face_id = "..." under [targets.ios.permissions].',
     ]);
     expect(await undeclaredFeatures(app, await manifest({ ios: '[targets.ios.permissions]\ncamera = "Scan."\nface_id = "Pay."', android: 'permissions = ["camera"]' }))).toEqual([]);
   });
@@ -303,9 +303,9 @@ describe("signing in", () => {
     await code("fn a(mut s: App) {\n    let _ = s.sign_in.start(mut s.phone, provider())\n    let _ = s.sign_in.start_apple(mut s.phone, true)\n    s.phone.http_get(url)\n    s.game.start(mut s.board)\n}\npub struct App { sign_in: venule.SignIn = venule.SignIn.new() }");
     const settings = await manifest(NONE);
     expect((await usedFeatures(app, settings)).map((use) => use.feature).sort()).toEqual(["apple_sign_in", "internet", "sign_in"]);
-    expect(await usedFeatures(app, settings)).toContainEqual({ feature: "internet", at: "examples/shop/main.blood:2" });
+    expect(await usedFeatures(app, settings)).toContainEqual({ feature: "internet", at: "framework/shop/main.blood:2" });
     expect(await undeclaredFeatures(app, settings, "android")).toEqual([expect.stringContaining('main.blood:2 uses sign-in. Declare it in venule.toml: redirects = ["')]);
-    expect(await undeclaredFeatures(app, settings, "ios")).toEqual(["examples/shop/main.blood:3 uses Sign in with Apple. Declare it in venule.toml: apple = true under [app.sign_in]."]);
+    expect(await undeclaredFeatures(app, settings, "ios")).toEqual(["framework/shop/main.blood:3 uses Sign in with Apple. Declare it in venule.toml: apple = true under [app.sign_in]."]);
     expect(await undeclaredFeatures(app, await manifest({ ...NONE, app: SIGN_IN }))).toEqual([]);
   });
 

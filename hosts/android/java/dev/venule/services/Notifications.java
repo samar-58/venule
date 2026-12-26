@@ -29,7 +29,7 @@ import org.json.JSONObject;
 
 /**
  * Local notifications: delay, calendar date/time, repeating daily/weekly, listing and tap delivery.
- * Wire formats are in examples/host/notifications.blood.
+ * Wire formats are in framework/core/notifications.blood.
  *
  * <p>Scheduled notifications are stored in SharedPreferences until fired or cancelled so they
  * survive phone restarts. Android shows them within ten minutes, or on time in an app that may set exact

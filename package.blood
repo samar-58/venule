@@ -1,7 +1,7 @@
 Package {
     name: "venule"
     toolchain: "0.0.23"
-    src: "examples"
+    src: "framework"
     entry: "apps.classic.main"
     ffi: .Some {
         value: Ffi {
@@ -20,7 +20,7 @@ Package {
                 "venule_request",
             ]
             // Only for tests: an iPhone app is no Mac program to Blood.
-            macos: Link { c_sources: ["examples/host/without_phone.c"], c_flags: ["-std=c23"] }
+            macos: Link { c_sources: ["framework/core/without_phone.c"], c_flags: ["-std=c23"] }
         }
     }
     deps: [

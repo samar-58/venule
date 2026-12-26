@@ -1,6 +1,6 @@
 /**
  * Canonical TypeScript reference for Venule's native wire format.
- * Byte-for-byte compatible with examples/host/phone.blood, ios/PhoneServices.m,
+ * Byte-for-byte compatible with framework/core/phone.blood, ios/PhoneServices.m,
  * hosts/android/phone.c, and hosts/android/java/dev/venule/Call.java.
  */
 

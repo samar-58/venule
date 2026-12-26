@@ -11,7 +11,7 @@ import { mkdir, readdir, readFile, rename, rm, rmdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { findBlood } from "./blood.ts";
 import { withoutXmlComments } from "./declare.ts";
-import { frameworkFiles } from "./framework.ts";
+import { frameworkFiles, nowAt } from "./framework.ts";
 import { isClassic, type MobileManifest, parseBloodPackage, parseMobileManifest } from "./manifest.ts";
 import { ownPackages } from "./packages.ts";
 import { openProject, REPLACED } from "./project.ts";
@@ -182,6 +182,7 @@ async function moveOver({ toolRoot, root, version, dryRun }: UpgradeOptions): Pr
   if (record !== null && compareVersions(version, record.version) < 0) throw older(record.version, version);
 
   const ours = new Map((await frameworkFiles(toolRoot, name)).map(({ path, content }) => [path, content]));
+  const now = nowAt(ours.keys());
   const sources = parseBloodPackage(await readText(join(root, "package.blood"))).src ?? "examples";
   const app = dirname(manifest.app.entry);
   const moved: Array<{ from: string; to: string }> = [];
@@ -195,7 +196,7 @@ async function moveOver({ toolRoot, root, version, dryRun }: UpgradeOptions): Pr
     if (path === "venule.toml") continue;
     if (path === RECORD) { removed.push(path); continue; }
     const starts = [`${app}/android.blood`, `${app}/ios.blood`].includes(path);
-    const theirs = record?.files[path] !== undefined || ours.has(path) || starts;
+    const theirs = record?.files[path] !== undefined || ours.has(now(path)) || starts;
     if (!theirs) {
       if (path.startsWith(`${app}/`)) move(path, `src/${path.slice(app.length + 1)}`);
       else if (path.startsWith(`${sources}/libraries/`)) move(path, path.slice(sources.length + 1));
@@ -205,7 +206,7 @@ async function moveOver({ toolRoot, root, version, dryRun }: UpgradeOptions): Pr
     }
     const current = await readFile(join(root, path));
     const text = current.toString("utf8");
-    const template = ours.get(path);
+    const template = ours.get(now(path));
     if (path === "package.lock") {
       if (packages.content === null) removed.push(path);
       continue;

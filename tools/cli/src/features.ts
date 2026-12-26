@@ -4,6 +4,7 @@
  */
 import { readdir } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
+import { coreFolder } from "./framework.ts";
 import { type MobileManifest, parseBloodPackage } from "./manifest.ts";
 import { readText } from "./sys.ts";
 
@@ -28,7 +29,7 @@ export const NOTIFICATION_RECEIVER = `        <receiver
 
 export interface Feature {
   readonly name: string;
-  /** The requests in examples/host that need it. */
+  /** The requests in framework/core that need it. */
   readonly services: RegExp;
   /** Calls that only need it with some arguments. */
   readonly calls?: RegExp;
@@ -197,7 +198,7 @@ function featuresOf(source: string): FeatureName[] {
   });
 }
 
-/** What each `Phone` method in examples/host needs, read from its code, so a new one is noticed without a list here. */
+/** What each `Phone` method in framework/core needs, read from its code, so a new one is noticed without a list here. */
 async function phoneMethods(directory: string): Promise<Map<string, ReadonlySet<FeatureName>>> {
   const bodies = new Map<string, string>();
   for (const name of await bloodFiles(directory)) {
@@ -229,7 +230,7 @@ export async function usedFeatures(root: string, manifest: MobileManifest): Prom
   const app = join(root, dirname(manifest.app.entry));
   const source = await readText(join(root, "package.blood")).then((text) => parseBloodPackage(text).src).catch(() => null);
   const folder = source === null ? dirname(app) : join(root, source);
-  const methods = await phoneMethods(join(folder, "host"));
+  const methods = await phoneMethods(coreFolder(folder));
   const files = (await Promise.all([app, join(folder, "libraries")].map(async (from) => (await bloodFiles(from)).map((name) => join(from, name))))).flat();
   const sources = await Promise.all(files.map(async (path) => ({ path: relative(root, path), source: withoutComments(await readText(path)) })));
   // An app may have a function of its own by the same name. Which one is called can't be told apart here.

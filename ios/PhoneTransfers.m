@@ -1,5 +1,5 @@
 // Streaming downloads (with resume) and uploads, both foreground and background URLSession.
-// Wire formats: examples/host/transfers.blood.
+// Wire formats: framework/core/transfers.blood.
 #import "PhoneFiles.h"
 #import "PhoneServices.h"
 #import <stdlib.h>

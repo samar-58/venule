@@ -8,7 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { chmod, constants, copyFile, mkdir, readdir, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { frameworkFiles, packageIdentifier } from "./framework.ts";
+import { frameworkFiles, nowAt, packageIdentifier, SOURCES } from "./framework.ts";
 import { bloodItems, bloodPackageList, isClassic, parseBloodPackage, parseMobileManifest, stripBloodComments } from "./manifest.ts";
 import { workspacePackages } from "./packages.ts";
 import { readText } from "./sys.ts";
@@ -201,7 +201,7 @@ export async function openProject(home: string, toolRoot: string, version: strin
   const { name } = manifest.app;
   const id = packageIdentifier(name);
   const root = join(home, STAGE);
-  const own = `examples/${id}`;
+  const own = `${SOURCES}/${id}`;
   const framework = await frameworkFiles(toolRoot, name);
   let start: Start | null = null;
 
@@ -225,7 +225,7 @@ export async function openProject(home: string, toolRoot: string, version: strin
     }
     for (const [path, content] of startingFiles(id, start, hasMain)) files.set(`${own}/${path}`, { content: Buffer.from(content) });
     await take("src", own); // An app that writes its own ios.blood or android.blood has it used.
-    await take("libraries", "examples/libraries");
+    await take("libraries", `${SOURCES}/libraries`);
     await take("native", "native");
     await take("assets", "assets");
     if (existsSync(join(home, FIREBASE))) files.set(FIREBASE, { from: join(home, FIREBASE) });
@@ -248,7 +248,8 @@ export async function openProject(home: string, toolRoot: string, version: strin
         files.set("package.blood", { content: Buffer.from(mergePackages(ours, packages).replace(/^\s*toolchain:.*\n/m, "")) });
       }
     }
-    await take(REPLACED, "");
+    const now = nowAt(framework.map(({ path }) => path));
+    for (const path of await filesUnder(join(home, REPLACED))) files.set(now(path), { from: join(home, REPLACED, path) });
 
     // What the app or the framework no longer has goes. build/ and .blood/ hold what builds left for the next one.
     for (const path of await filesUnder(root)) {
@@ -261,10 +262,10 @@ export async function openProject(home: string, toolRoot: string, version: strin
   await sync();
   const places = [...new Set([root, await realpath(root)])].map(escaped).join("|");
   const inside = new RegExp(`(?:${places})/`, "g");
-  // Android's build has its own copy of the sources, in src/ instead of examples/.
-  // Not in the middle of a longer path, such as that of an app that is itself in a folder called examples.
-  const made = `(?<![\\w./-])(?:examples|src)/${id}/(?:venule_start|ios|android)\\.blood`;
-  const moved = new RegExp(`(?<![\\w./-])(?:examples|src)/(?:${id}|(libraries))/`, "g");
+  // Android's build has its own copy of the sources, in src/ instead of framework/.
+  // Not in the middle of a longer path, such as that of an app that is itself in a folder called framework.
+  const made = `(?<![\\w./-])(?:${SOURCES}|src)/${id}/(?:venule_start|ios|android)\\.blood`;
+  const moved = new RegExp(`(?<![\\w./-])(?:${SOURCES}|src)/(?:${id}|(libraries))/`, "g");
 
   return {
     home,

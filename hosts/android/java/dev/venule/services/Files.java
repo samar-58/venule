@@ -28,7 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.UUID;
 
-/** Document picker, file sharing and saving photos. Wire formats: examples/host/files.blood. */
+/** Document picker, file sharing and saving photos. Wire formats: framework/core/files.blood. */
 public final class Files {
     private static final long DEFAULT_PICK_LIMIT = 16_777_216L;
     private static final long SHARE_TTL_MS = 3_600_000L;

@@ -12,7 +12,7 @@ import android.provider.Settings;
 import dev.venule.VenuleActivity;
 import dev.venule.Call;
 
-/** Asking for the camera, location and so on. Wire formats are in examples/host/permissions.blood. */
+/** Asking for the camera, location and so on. Wire formats are in framework/core/permissions.blood. */
 public final class Permissions {
     private Permissions() {}
 

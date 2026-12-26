@@ -21,7 +21,7 @@ import java.security.SecureRandom;
 import java.util.List;
 
 /**
- * The page for signing in, in the browser. Wire formats, and what an app has to set up: examples/host/signin.blood.
+ * The page for signing in, in the browser. Wire formats, and what an app has to set up: framework/core/signin.blood.
  * Nothing here may log an address.
  */
 public final class SignIn {

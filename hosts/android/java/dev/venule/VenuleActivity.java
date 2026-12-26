@@ -173,7 +173,7 @@ public final class VenuleActivity extends NativeActivity {
 
     // The other side of these is in app_host.c.
 
-    /** What is on the screen: see pack_elements in examples/host/accessible.blood. */
+    /** What is on the screen: see pack_elements in framework/core/accessible.blood. */
     static native byte[] elements();
     /** Does {@code what} a screen reader's user asked for with an element. */
     static native void assist(int what, long element);
@@ -216,7 +216,7 @@ public final class VenuleActivity extends NativeActivity {
     /** Does what the Back button does, for a window of ours that has the focus instead. */
     public void goBack() { if (!Native.back()) finish(); }
 
-    // ---- Failures in the app's own code. See examples/host/crashes.blood. ----
+    // ---- Failures in the app's own code. See framework/core/crashes.blood. ----
 
     private static int failures;
     private static long lastFailure;

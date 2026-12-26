@@ -170,7 +170,7 @@ const firstSentence = (text: string): string => /^[\s\S]*?[.:](?=\s|$)/.exec(tex
 const INTERNAL = new Set(["app", "touch"]);
 
 async function hostFiles(root: string): Promise<Map<string, string>> {
-  const folder = join(root, "examples/host");
+  const folder = join(root, "framework/core");
   const names = (await readdir(folder)).filter((name) => name.endsWith(".blood") && !name.endsWith("_tests.blood")).sort();
   const files = new Map<string, string>();
   for (const file of names) {

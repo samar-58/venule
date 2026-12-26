@@ -35,7 +35,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
-/** Date, time, time zones, localized formatting and clock-change notifications. Wire formats: examples/host/clock.blood. */
+/** Date, time, time zones, localized formatting and clock-change notifications. Wire formats: framework/core/clock.blood. */
 public final class Clock {
     private static final ExecutorService work = Executors.newSingleThreadExecutor();
 

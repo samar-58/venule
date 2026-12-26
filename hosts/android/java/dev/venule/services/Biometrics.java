@@ -9,7 +9,7 @@ import android.os.CancellationSignal;
 import dev.venule.VenuleActivity;
 import dev.venule.Call;
 
-/** Biometric and device credential authentication. Wire format: examples/host/biometrics.blood. */
+/** Biometric and device credential authentication. Wire format: framework/core/biometrics.blood. */
 public final class Biometrics {
     private Biometrics() {}
 

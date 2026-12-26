@@ -1,4 +1,4 @@
-// The field being typed in. See examples/host/typing.blood for the design and the wire format.
+// The field being typed in. See framework/core/typing.blood for the design and the wire format.
 #import "PhoneTyping.h"
 #import <CoreText/CoreText.h>
 

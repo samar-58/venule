@@ -57,7 +57,7 @@ import org.json.JSONObject;
  * Streaming downloads (with resume) and uploads, foreground and background.
  * Background transfers run in {@link TransferJobService} using user-initiated data transfer jobs
  * on API 34+, expedited JobScheduler jobs on API 31-33, and standard JobScheduler jobs on API 28-30.
- * Wire formats: examples/host/transfers.blood.
+ * Wire formats: framework/core/transfers.blood.
  */
 public final class Transfers {
     private static final long DEFAULT_MAX_DOWNLOAD = 268_435_456L;

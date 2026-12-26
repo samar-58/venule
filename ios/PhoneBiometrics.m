@@ -1,4 +1,4 @@
-// Biometric and passcode authentication via LocalAuthentication. Wire format: examples/host/biometrics.blood.
+// Biometric and passcode authentication via LocalAuthentication. Wire format: framework/core/biometrics.blood.
 #import "PhoneServices.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 

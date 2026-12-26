@@ -1,6 +1,6 @@
 // Sound playback (foreground + background with MPNowPlayingInfoCenter and MPRemoteCommandCenter)
 // and AAC/m4a recording (AVAudioRecorder) with AVAudioSession interruption handling.
-// Wire formats: examples/host/sound.blood.
+// Wire formats: framework/core/sound.blood.
 #import "PhoneFiles.h"
 #import "PhoneServices.h"
 #import "PhoneLanguages.h"

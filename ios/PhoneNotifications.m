@@ -1,5 +1,5 @@
 // Local notifications: one-shot, calendar date/time, repeating daily/weekly, listing and tap delivery.
-// Wire formats: examples/host/notifications.blood.
+// Wire formats: framework/core/notifications.blood.
 #import "PhoneServices.h"
 #import <UserNotifications/UserNotifications.h>
 #import <errno.h>

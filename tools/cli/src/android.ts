@@ -1,7 +1,8 @@
 import { chmod, cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { zip } from "./archive.ts";
+import { coreFolder } from "./framework.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
 import { appToolchain, copyWorkspace, packageCache, packageLists } from "./packages.ts";
 import { type Env, readJson, readText, run, which, writeText } from "./sys.ts";
@@ -456,7 +457,6 @@ async function appHostFiles(root: string): Promise<string[]> {
 }
 
 /** Blood code shared by the iOS and Android entrypoints, inside the package source root. */
-const HOST_SUPPORT_DIRECTORY = "host";
 
 const ROOT_ABI_HEADERS = [
   "ui_host_abi.h",
@@ -552,11 +552,12 @@ export async function copyAndroidAppSources(
   for (const source of ["main.blood", "android.blood"]) {
     if (!appSources.includes(source)) throw new Error(`Blood app source is missing ${join(sourceRoot, app, source)}`);
   }
-  const hostSources = await bloodSources(join(root, sourceRoot, HOST_SUPPORT_DIRECTORY));
+  const core = relative(sourceRoot, coreFolder(sourceRoot));
+  const coreSources = await bloodSources(join(root, sourceRoot, core));
 
   await rm(join(stageDir, "src"), { recursive: true, force: true });
   const libraries = (await pathExists(join(root, sourceRoot, "libraries"))) ? await bloodSources(join(root, sourceRoot, "libraries")) : [];
-  for (const [directory, sources] of [[app, appSources], [HOST_SUPPORT_DIRECTORY, hostSources], ["libraries", libraries]] as const) {
+  for (const [directory, sources] of [[app, appSources], [core, coreSources], ["libraries", libraries]] as const) {
     for (const source of sources) {
       await cp(join(root, sourceRoot, directory, source), join(stageDir, "src", directory, source));
     }

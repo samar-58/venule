@@ -18,13 +18,13 @@
 
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
-// Venule's own events, numbered as in examples/host/app.blood.
+// Venule's own events, numbered as in framework/core/app.blood.
 enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneAppBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
 enum { StepHidden = 1 << 30 }; // In the mods of any event: hear it, but draw nothing.
 enum { StepLater = 1 << 29 }; // The same, because a tick follows that draws.
 enum : uint32_t { WantsFrame = 1, Snapshot = 4, Turned = 0x20000000, HandlesBack = 0x40000000, Light = 0x80000000 };
-// What a screen reader can ask for, and what it is told: see examples/host/accessible.blood.
+// What a screen reader can ask for, and what it is told: see framework/core/accessible.blood.
 enum { AskElements, AskPress, AskReveal, AskForward, AskBack, AskMore, AskLess, AskAction = 16 };
 enum { RoleText, RoleHeading, RoleButton, RoleLink, RoleImage, RoleSwitch, RoleTab, RoleField, RoleAdjustable, RoleList, RolePages, RoleSheet };
 enum { CanPress = 1, Disabled = 2, Selected = 4, CanBeOn = 8, IsOn = 16, CanOpen = 32, IsOpen = 64, ReadOnly = 128, Secret = 256,
@@ -586,7 +586,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 // ---- While the app isn't on the screen ----
 //
 // It hears replies and its timers go on for as long as iOS lets the process run, but nothing is drawn: iOS allows
-// no GPU work then. See examples/host/background.blood.
+// no GPU work then. See framework/core/background.blood.
 
 - (BOOL)offScreen { return _suspended && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground; }
 
@@ -744,7 +744,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     [self goOn];
 }
 
-/// The app's own code failed. What happens then is described in examples/host/crashes.blood.
+/// The app's own code failed. What happens then is described in framework/core/crashes.blood.
 - (void)fail {
     NSString *message = @(blood_last_trap_msg() ?: "failed");
     NSLog(@"The app failed: %@", message);
@@ -895,7 +895,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (void)hover:(UIHoverGestureRecognizer *)recognizer {
     if (!_finger) [self point:Move at:recognizer.state == UIGestureRecognizerStateEnded ? CGPointMake(-1, -1) : [recognizer locationInView:self]];
 }
-// examples/host/touch.blood decides what fingers mean, so they are reported as they are.
+// framework/core/touch.blood decides what fingers mean, so they are reported as they are.
 - (void)touch:(uint32_t)phase { [self touch:phase by:_finger]; }
 - (void)touch:(uint32_t)phase by:(UITouch *)finger {
     [self touch:phase at:[finger locationInView:self] time:finger.timestamp];

@@ -150,7 +150,7 @@ public final class Call {
         for (Call call : calls) if (call.cancel != null) call.cancel.run();
     }
 
-    // The wire format of examples/host/phone.blood.
+    // The wire format of framework/core/phone.blood.
 
     private static String[] unpack(byte[] bytes) {
         ByteBuffer in = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);

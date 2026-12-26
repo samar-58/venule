@@ -42,7 +42,7 @@ const topLevelFiles = [
   "tsconfig.json",
 ];
 
-const sourceDirectories = [".github", "examples", "hosts", "ios", "modules", "runtime", "tools"];
+const sourceDirectories = [".github", "examples", "framework", "hosts", "ios", "modules", "runtime", "tools"];
 
 function toPosix(path: string): string {
   return path.split(sep).join("/");

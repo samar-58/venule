@@ -54,7 +54,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** The camera inside the app's own screen. Wire formats: examples/host/live_camera.blood. */
+/** The camera inside the app's own screen. Wire formats: framework/core/live_camera.blood. */
 public final class LiveCamera {
     private static final String TAG = "VenuleCamera";
     private static final List<String> READABLE = Arrays.asList("qr", "ean-13", "ean-8", "upc-a", "upc-e");

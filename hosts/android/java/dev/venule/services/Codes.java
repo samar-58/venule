@@ -16,7 +16,7 @@ import java.util.Map;
  */
 final class Codes {
     static final class Code {
-        /** As in examples/host/live_camera.blood. A UPC-A code is an "ean-13" with a 0 in front. */
+        /** As in framework/core/live_camera.blood. A UPC-A code is an "ean-13" with a 0 in front. */
         final String kind, text;
         /** Four corners in the picture's pixels: x, y, x, y and so on. A barcode's are those of an upright box around it. */
         final float[] corners;

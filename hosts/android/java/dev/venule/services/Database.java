@@ -24,7 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** SQLite database with one serial background queue per database. Wire format: examples/host/database.blood. */
+/** SQLite database with one serial background queue per database. Wire format: framework/core/database.blood. */
 public final class Database {
     private static final ConcurrentHashMap<Integer, DbHandle> openDbs = new ConcurrentHashMap<>();
     private static final AtomicInteger nextId = new AtomicInteger();

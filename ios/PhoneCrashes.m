@@ -1,4 +1,4 @@
-// Keeps what failed in the app's own code. Wire format: examples/host/crashes.blood.
+// Keeps what failed in the app's own code. Wire format: framework/core/crashes.blood.
 #import "PhoneServices.h"
 #import <sys/utsname.h>
 

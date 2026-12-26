@@ -31,7 +31,7 @@ test("a new app is three files, and a whole project is made from them", async ()
   expect(isAppFolder(framework)).toBe(false);
   const { root } = await open();
   expect(root).toBe(at("build/venule"));
-  const start = await readText(join(root, "examples/my_shop/venule_start.blood"));
+  const start = await readText(join(root, "framework/my_shop/venule_start.blood"));
   expect(start).toContain("venule.open_app<venule.Simple<app.State, app.Msg>, app.Msg>(venule.Simple.open<app.State, app.Msg>(saved, app.State {}))");
   expect(start).toContain("pub fn main() -> u8");
   expect(await validateAndroidHost(root)).toMatchObject({ ok: true, errors: [], config: { applicationId: "dev.venule.my_shop" } });
@@ -50,13 +50,13 @@ test("the project follows the app", async () => {
   await writeText(inside("build/left.txt"), "kept for the next build");
   expect(await readText(inside("assets/words.txt"))).toBe("one");
   expect(await readText(inside("google-services.json"))).toBe("{}");
-  expect(await isFile(inside("examples/my_shop/parts/row.blood"))).toBe(true);
+  expect(await isFile(inside("framework/my_shop/parts/row.blood"))).toBe(true);
 
   await writeText(at("assets/words.txt"), "two");
   await rm(at("src/parts"), { recursive: true });
   await project.sync();
   expect(await readText(inside("assets/words.txt"))).toBe("two");
-  expect(await isFile(inside("examples/my_shop/parts/row.blood"))).toBe(false);
+  expect(await isFile(inside("framework/my_shop/parts/row.blood"))).toBe(false);
   expect(await isFile(inside("build/left.txt"))).toBe(true);
   expect(await isFile(inside("native/ios/Scan.m"))).toBe(true);
 
@@ -71,13 +71,13 @@ test("the project follows the app", async () => {
 
 test("what is found is said of the app's own files", async () => {
   const { explain, root } = await open();
-  expect(explain(`bad at ${root}/examples/my_shop/main.blood:3:4 (expr 9)`)).toBe("bad at src/main.blood:3:4");
+  expect(explain(`bad at ${root}/framework/my_shop/main.blood:3:4 (expr 9)`)).toBe("bad at src/main.blood:3:4");
   expect(explain("bad at src/my_shop/parts/row.blood:3:4")).toBe("bad at src/parts/row.blood:3:4");
-  expect(explain("bad at examples/libraries/qr/qr.blood:1:1")).toBe("bad at libraries/qr/qr.blood:1:1");
-  expect(explain("/home/ada/examples/my_shop/build/ios/Venule.app")).toBe("/home/ada/examples/my_shop/build/ios/Venule.app");
+  expect(explain("bad at framework/libraries/qr/qr.blood:1:1")).toBe("bad at libraries/qr/qr.blood:1:1");
+  expect(explain("/home/ada/framework/my_shop/build/ios/Venule.app")).toBe("/home/ada/framework/my_shop/build/ios/Venule.app");
   const said = explain([
-    "[check] rejected missing_struct_field: name (apps.my_shop.app_open) at examples/my_shop/venule_start.blood:4:200 (expr 2)",
-    "  --> examples/my_shop/venule_start.blood:4:200",
+    "[check] rejected missing_struct_field: name (apps.my_shop.app_open) at framework/my_shop/venule_start.blood:4:200 (expr 2)",
+    "  --> framework/my_shop/venule_start.blood:4:200",
     "   |",
     " 4 | pub fn app_open(saved: [u8]) -> u64 { .. }",
     "  hint: something",
@@ -118,7 +118,7 @@ test("the app's packages join the framework's, and can be told apart again", () 
 
 test("a changed file asks for new code or a new app", () => {
   const folders = { code: ["src", "libraries"], native: ["native", "libraries"] };
-  const changes = { "src/main.blood": "code", "src/main_tests.blood": null, "assets/a.png": "app", "venule.toml": "app", "google-services.json": "app", "native/ios/A.m": "app", "native/ios/A.txt": null, "libraries/qr/android/Qr.java": "app", "build/venule/examples/my_shop/main.blood": null, "notes.blood": null };
+  const changes = { "src/main.blood": "code", "src/main_tests.blood": null, "assets/a.png": "app", "venule.toml": "app", "google-services.json": "app", "native/ios/A.m": "app", "native/ios/A.txt": null, "libraries/qr/android/Qr.java": "app", "build/venule/framework/my_shop/main.blood": null, "notes.blood": null };
   for (const [path, change] of Object.entries(changes)) expect([path, changeOf(path, folders)]).toEqual([path, change as "code" | "app" | null]);
 });
 
@@ -152,7 +152,7 @@ app.adding counts (depth 0, Direct) native
 ()
 
 app.it breaks (depth 0, Direct) native
-  fail cases=1: blood failure: assert failed in my:app.it breaks#0123456789ab (examples/my_shop/main.blood:9)
+  fail cases=1: blood failure: assert failed in my:app.it breaks#0123456789ab (framework/my_shop/main.blood:9)
   backtrace:
   #0 0x1041
 
@@ -161,6 +161,6 @@ listed=0 picked=2 executed=2 passed=1 failed=1 skipped=0 refused=0
 `;
   const result = readTests(text)!;
   expect(result).toMatchObject({ passed: 1, failed: 1 });
-  expect(result.failures).toEqual(["it breaks\n  fail cases=1: blood failure: assert failed in my:app.it breaks (examples/my_shop/main.blood:9)"]);
+  expect(result.failures).toEqual(["it breaks\n  fail cases=1: blood failure: assert failed in my:app.it breaks (framework/my_shop/main.blood:9)"]);
   expect(readTests("error: broken")).toBeNull();
 });

@@ -1,5 +1,5 @@
 // Keys and values as files in the app's private folder, and secrets in the Keychain.
-// Wire format: examples/host/storage.blood.
+// Wire format: framework/core/storage.blood.
 #import "PhoneStorage.h"
 #import "PhoneServices.h"
 #import <Security/Security.h>
