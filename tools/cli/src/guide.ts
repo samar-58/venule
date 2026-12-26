@@ -72,6 +72,30 @@ Every \`venule\` command takes \`--json\`. Look at the app on both platforms bef
 \`venule upgrade\` moves an app to the Venule that is installed.
 `;
 
+const PLATFORMS = `# Platform-specific code
+
+Keep the app's behavior shared in \`src/main.blood\`. Put native additions in the matching folder:
+
+    native/android/Scanner.java
+    native/ios/Scanner.swift
+    native/ios/Scanner.m
+
+Venule only packages native files for the target being built. Shared Blood code calls the native capability through a
+typed service, so the app does not need JavaScript checks or runtime platform strings.
+
+Framework-level Blood entrypoints already have separate \`android.blood\` and \`ios.blood\` host files. App projects
+normally leave those generated files alone. Add a native library when the platform behavior needs a real Android or iOS API.
+
+Check both targets with:
+
+    venule check
+    venule build --platform ios
+    venule build --platform android
+
+For a shared app API, put the Android implementation under \`native/android\` and the iOS implementation under
+\`native/ios\`. The app then calls one stable Blood API on both phones.
+`;
+
 const CLASSIC = `# Apps with everything in their own hands
 
 The way every app was written before \`venule.App\`, which is made with it. It keeps working, and is for an app that
@@ -277,6 +301,7 @@ Keep the \`.dSYM\` of every build you upload, to put names in its crash reports.
 export async function guideTopics(root: string): Promise<GuideTopic[]> {
   return [
     { name: "basics", summary: "How an app is put together, rules, and how to check your work." },
+    { name: "platforms", summary: "How to add Android or iOS-specific native code behind one shared app API." },
     { name: "classic", summary: "An app that draws, saves and asks for everything itself, as all were written before." },
     { name: "store", summary: "What an app declares, icons, splash screens, signing, and builds for both stores." },
     { name: "libraries", summary: "Your own Swift and Java, Maven libraries, Swift packages, and libraries to share." },
@@ -289,6 +314,7 @@ export async function guideTopics(root: string): Promise<GuideTopic[]> {
 /** The text for a topic, or null when there is none by that name. */
 export async function guide(root: string, topic: string): Promise<string | null> {
   if (topic === "basics") return `${FOLDER}${(await firstApp(root)).trimEnd().replace(/^(?=.)/gm, "    ")}\n${BASICS}`;
+  if (topic === "platforms") return PLATFORMS;
   if (topic === "classic") return CLASSIC;
   if (topic === "store") return STORE;
   if (topic === "libraries") return LIBRARIES_GUIDE;
