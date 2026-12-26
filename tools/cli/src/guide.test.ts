@@ -51,6 +51,7 @@ test("every request a topic can make is described in it, for tests that answer i
     if (/_tests$/.test(topic) || ["app", "touch"].includes(topic)) continue;
     const sent = [...(await Bun.file(join(root, path)).text()).matchAll(/\b(?:p|phone)\.send\(\s*"([\w.]+)"/g)].map((match) => match[1]!).filter((name) => !OWN.has(name));
     const text = sent.length === 0 ? "" : (await guide(root, topic))!;
+    if (sent.length > 0) expect(text, topic).toContain("Wire format");
     for (const name of sent) expect(text, `${topic} describes ${name}`).toMatch(new RegExp(`^- .*\`${name.replaceAll(".", "\\.")}\`.*: `, "m"));
   }
 });
