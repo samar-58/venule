@@ -29,6 +29,7 @@ public final class Database {
     private static final ConcurrentHashMap<Integer, DbHandle> openDbs = new ConcurrentHashMap<>();
     private static final AtomicInteger nextId = new AtomicInteger();
     private static final String DAMAGED = "database damaged";
+    private static boolean closeRegistered;
     /** The queues of an app that was opened again, which still have to let go of its databases. UI thread only. */
     private static List<ExecutorService> closing = new ArrayList<>();
 
@@ -167,9 +168,15 @@ public final class Database {
     }
 
     public static void open(Call call) {
+        call.answersSoon();
         String name = call.arg(0);
         boolean inMemory = ":memory:".equals(name);
         if (!inMemory && !Files.validName(name)) { call.fail("invalid database name"); return; }
+
+        if (!closeRegistered) {
+            closeRegistered = true;
+            VenuleActivity.addClose(Database::closeAll);
+        }
 
         Context app = VenuleActivity.context().getApplicationContext();
         int id = nextId.incrementAndGet();
@@ -206,6 +213,7 @@ public final class Database {
     }
 
     public static void close(Call call) {
+        call.answersSoon();
         int id = (int) call.number(0);
         DbHandle handle = openDbs.remove(id);
         if (handle == null) { call.fail("database not open"); return; }
@@ -230,6 +238,7 @@ public final class Database {
     }
 
     public static void run(Call call) {
+        call.answersSoon();
         String sql = call.arg(1);
         byte[] body = call.body;
         enqueue(call, db -> {
@@ -247,6 +256,7 @@ public final class Database {
     }
 
     public static void query(Call call) {
+        call.answersSoon();
         String sql = call.arg(1);
         byte[] body = call.body;
         enqueue(call, db -> {
@@ -316,6 +326,7 @@ public final class Database {
     }
 
     public static void batch(Call call) {
+        call.answersSoon();
         byte[] body = call.body;
         enqueue(call, db -> {
             ByteBuffer in = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN);

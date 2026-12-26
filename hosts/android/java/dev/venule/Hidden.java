@@ -8,7 +8,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import dev.venule.services.Crashes;
-import dev.venule.services.Database;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -149,7 +148,7 @@ public final class Hidden {
         main.removeCallbacks(save);
         main.removeCallbacks(tick);
         saveDue = false;
-        Database.closeAll();
+        VenuleActivity.closeAll();
     }
 
     // ---- Failures in the app's own code. See examples/host/crashes.blood. ----

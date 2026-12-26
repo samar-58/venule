@@ -44,3 +44,23 @@ test("what opens another app's screen on Android has a method for the answer, wh
   }
   expect(opened).toBeGreaterThan(5);
 });
+
+test("Android hosts do not name optional services", async () => {
+  const names = [
+    "LiveCamera", "Codes", "Sound", "Transfers", "Background", "Location", "SignIn", "SignInActivity",
+    "Socket", "Motion", "Contacts", "Calendar", "Biometrics", "Notifications", "Database", "Embeds",
+  ];
+  const classes = new RegExp(`\\b(?:${names.join("|")})\\b`);
+  const services = /["'](?:live_camera|sound|transfers|background|location|sign_in|socket|motion|contacts|calendar|biometrics|notifications|database|embeds)\.[a-z_]+["']/;
+  const files = [
+    ...(await readdir(join(root, "hosts/android"))).filter((name) => name.endsWith(".c")).map((name) => join(root, "hosts/android", name)),
+    ...(await readdir(join(root, "hosts/android/java/dev/venule"))).filter((name) => name.endsWith(".java"))
+      .map((name) => join(root, "hosts/android/java/dev/venule", name)),
+  ];
+  const found: string[] = [];
+  for (const file of files) {
+    const source = await Bun.file(file).text();
+    if (classes.test(source) || services.test(source)) found.push(file);
+  }
+  expect(found).toEqual([]);
+});

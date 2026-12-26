@@ -47,6 +47,7 @@ import org.json.JSONException;
 public final class Embeds {
     private static final Map<Integer, Frame> open = new HashMap<>();
     private static ByteBuffer places = ByteBuffer.allocate(0);
+    private static boolean visibilityRegistered;
 
     private Embeds() {}
 
@@ -131,6 +132,10 @@ public final class Embeds {
      * the call is cancelled. A caller with more to stop then sets another {@code onCancel}, which runs the result.
      */
     static Runnable show(Call call, View content) {
+        if (!visibilityRegistered) {
+            visibilityRegistered = true;
+            VenuleActivity.addVisibility(Embeds::onScreen);
+        }
         int slot = (int) call.number(0);
         Frame old = open.remove(slot);
         if (old != null) old.close();

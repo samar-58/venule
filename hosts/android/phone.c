@@ -32,7 +32,7 @@ struct PhoneCall {
     bool finished;     // Set once a terminal reply or abandon has removed it from g_active_calls.
     bool java_owned;   // Handed to dev.venule.Native.
     bool busy;         // Answers by itself, soon. See phone_is_busy.
-    bool is_sound;
+    bool busy_after_more; // Also once it has sent a part of its answer.
     PhoneCall *next;   // Linked in g_active_calls, guarded by g_lock.
 };
 
@@ -76,6 +76,8 @@ static size_t g_workers_started;
 static size_t g_workers_busy;
 static size_t g_jobs_waiting; // In the queue, not yet taken by a worker.
 
+static PhoneCall *find_active_locked(uint64_t call_id);
+
 void phone_register(const char *name, PhoneService service) {
     Registration *entry = malloc(sizeof(*entry));
     if (entry == NULL) return;
@@ -100,22 +102,22 @@ static char *copy_text(const uint8_t *bytes, size_t length) {
     return text;
 }
 
-/// The same as on iOS: see isBusy in ios/PhoneServices.m.
-static bool answers_soon(const char *service) {
-    static const char *const k_quick[] = { "storage", "http.", "database.", "transfers.", "background.", "notifications.", "image.", "sound.play_background" };
-    if (strstr(service, "watch") != NULL) return false;
-    for (size_t i = 0u; i < sizeof(k_quick) / sizeof(*k_quick); i += 1u) {
-        if (strncmp(service, k_quick[i], strlen(k_quick[i])) == 0) return true;
-    }
-    return false;
-}
-
 bool phone_is_busy(uint64_t handle) {
     bool busy = false;
     pthread_mutex_lock(&g_lock);
     for (PhoneCall *call = g_active_calls; call != NULL; call = call->next) busy = busy || (call->busy && call->handle == handle);
     pthread_mutex_unlock(&g_lock);
     return busy;
+}
+
+void phone_answers_soon(uint64_t call_id, bool keep_after_more) {
+    pthread_mutex_lock(&g_lock);
+    PhoneCall *call = find_active_locked(call_id);
+    if (call != NULL) {
+        call->busy = true;
+        call->busy_after_more = keep_after_more;
+    }
+    pthread_mutex_unlock(&g_lock);
 }
 
 static void unpack_args(PhoneCall *call, const uint8_t *bytes, size_t length) {
@@ -296,7 +298,7 @@ static void finish_call_locked(PhoneCall *call, PhoneState state, uint8_t *bytes
 
     bool should_free = false;
     if (state == PHONE_MORE) {
-        call->busy = call->busy && !call->is_sound; // It plays now, and that keeps the app running by itself.
+        call->busy = call->busy && call->busy_after_more;
     } else {
         call->finished = true;
         call->cancel = NULL;
@@ -521,8 +523,6 @@ void phone_start(uint64_t handle, uint32_t request, const uint8_t *service, size
     call->handle = handle;
     call->request = request;
     call->refs = 1u;
-    call->busy = answers_soon(name);
-    call->is_sound = strncmp(name, "sound.", 6u) == 0;
     unpack_args(call, args, args_length);
     if (body_length > 0u) {
         call->body = (uint8_t *)copy_text(body, body_length);

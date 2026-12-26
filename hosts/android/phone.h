@@ -50,12 +50,17 @@ ANativeActivity *phone_activity(void);
 typedef void (*PhoneService)(PhoneCall *call);
 void phone_register(const char *name, PhoneService service);
 
-/// Registers a handler when the library loads, so adding a file is enough:
+/// Says that a call is answered by itself within seconds, so that an app at work in the background waits for it. Without
+/// `keep_after_more` only until the first partial reply. Java has Call.answersSoon for it.
+void phone_answers_soon(uint64_t call_id, bool keep_after_more);
+
+/// Registers a handler when the library loads, so adding a file is enough. Those in C all answer soon:
 ///
 ///     static void echo(PhoneCall *call) { ... }
 ///     PHONE_SERVICE("echo", echo)
 #define PHONE_SERVICE(name, function) \
-    __attribute__((constructor)) static void phone_register_##function(void) { phone_register(name, function); }
+    static void phone_service_##function(PhoneCall *call) { phone_answers_soon(phone_call_id(call), true); function(call); } \
+    __attribute__((constructor)) static void phone_register_##function(void) { phone_register(name, phone_service_##function); }
 
 // ---- Used by app_host.c ---------------------------------------------------------------------------
 

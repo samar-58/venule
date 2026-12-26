@@ -69,6 +69,14 @@ public final class Call {
     /** What to stop when the app cancels the request or closes. Set it before returning from the service. */
     public void onCancel(Runnable stop) { cancel = stop; }
 
+    /**
+     * For a call that is answered by itself within seconds, such as one to a server: an app at work in the background
+     * waits for those. Say it first thing. Not for what people have to answer, nor for what is watched.
+     */
+    public void answersSoon() { answersSoon(true); }
+    /** The same, but without {@code keepAfterMore} only until the first partial reply. */
+    public void answersSoon(boolean keepAfterMore) { if (id > 0) Native.answersSoon(id, keepAfterMore); }
+
     /** Runs {@code work} on another thread. An exception it throws fails the call. */
     public void inBackground(Work work) {
         background.execute(() -> {

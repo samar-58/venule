@@ -553,6 +553,7 @@ public final class Sound {
     }
 
     public static void playBackground(Call call) {
+        call.answersSoon(false);
         Context activity = VenuleActivity.context();
         ensureInit(activity);
         String missing = checkBackgroundManifest(appContext);

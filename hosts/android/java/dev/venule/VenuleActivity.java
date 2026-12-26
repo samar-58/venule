@@ -19,7 +19,6 @@ import android.view.WindowInsetsController;
 import android.window.SplashScreenView;
 import dev.venule.services.Answers;
 import dev.venule.services.Crashes;
-import dev.venule.services.Embeds;
 import dev.venule.services.Languages;
 import dev.venule.services.Typing;
 import java.io.IOException;
@@ -36,15 +35,20 @@ public final class VenuleActivity extends NativeActivity {
     public interface Links { void opened(String url); }
     public interface Intents { void opened(Intent intent); }
     public interface Lifecycle { void onBackground(); }
+    public interface Visibility { void changed(boolean on); }
 
     private static VenuleActivity current;
     private static Context app;
     private static boolean seen;
     private static String unread;
-    private static Intent unreadIntent;
+    /** What opened the app so far, for whoever listens later. */
+    private static final List<Intent> received = new ArrayList<>();
+    private static final int MOST_KEPT = 50;
     private static final List<Links> links = new ArrayList<>();
     private static final List<Intents> intents = new ArrayList<>();
     private static final List<Lifecycle> lifecycle = new ArrayList<>();
+    private static final List<Visibility> visibility = new ArrayList<>();
+    private static final List<Runnable> close = new ArrayList<>();
 
     private final SparseArray<Screen> screens = new SparseArray<>();
     private final SparseArray<Permissions> permissions = new SparseArray<>();
@@ -113,7 +117,7 @@ public final class VenuleActivity extends NativeActivity {
         seen = true;
         Hidden.seen();
         if (recoverWhenSeen) recover();
-        Embeds.onScreen(true);
+        for (Visibility listener : visibility) listener.changed(true);
     }
 
     @Override
@@ -122,7 +126,7 @@ public final class VenuleActivity extends NativeActivity {
         super.onStop();
         if (current != this) return; // The app was already opened again.
         Hidden.left();
-        Embeds.onScreen(false);
+        for (Visibility listener : visibility) listener.changed(false);
         for (Lifecycle listener : new ArrayList<>(lifecycle)) listener.onBackground();
     }
 
@@ -148,7 +152,19 @@ public final class VenuleActivity extends NativeActivity {
 
     private static void endApp() {
         Typing.forget();
-        dev.venule.services.Database.closeAll();
+        received.clear();
+        closeAll();
+    }
+
+    /** What a service has to let go of when the app closes, or its library is loaded again. */
+    public static void addClose(Runnable listener) { close.add(listener); }
+
+    static void closeAll() { for (Runnable listener : close) listener.run(); }
+
+    /** For views on top of the app that should rest while it isn't on the screen. Hears at once if it is. */
+    public static void addVisibility(Visibility listener) {
+        visibility.add(listener);
+        if (seen) listener.changed(true);
     }
 
     /** The elements on screen changed. Called from C while a screen reader or test tool is on. */
@@ -356,8 +372,8 @@ public final class VenuleActivity extends NativeActivity {
 
     private static void receive(Intent intent) {
         if (intent == null) return;
-        dev.venule.services.Notifications.onIntent(intent);
-        unreadIntent = intents.isEmpty() ? intent : null;
+        if (received.size() == MOST_KEPT) received.remove(0);
+        received.add(intent);
         for (Intents listener : new ArrayList<>(intents)) listener.opened(intent);
         if (!Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
         String url = intent.getData().toString();
@@ -377,9 +393,7 @@ public final class VenuleActivity extends NativeActivity {
     /** For libraries: every intent that opens the app, starting with the one that launched it. */
     public static void addIntents(Intents listener) {
         intents.add(listener);
-        Intent first = unreadIntent;
-        unreadIntent = null;
-        if (first != null) listener.opened(first);
+        for (Intent intent : new ArrayList<>(received)) listener.opened(intent);
     }
 
     public static void addLifecycle(Lifecycle listener) { lifecycle.add(listener); }

@@ -13,6 +13,7 @@ final class Native {
 
     /** Hands a reply to the app. {@code state} is 0 for failed, 1 for done and 2 for more to come. */
     static native void reply(long call, int state, byte[] packed);
+    static native void answersSoon(long call, boolean keepAfterMore);
     /** Whether to call {@link VenuleActivity#elementsChanged} when they change. */
     static native void watch(boolean on);
 
@@ -60,7 +61,7 @@ final class Native {
     /** The library was loaded, perhaps in place of an older build. */
     static void loaded() {
         Call.abandonAll();
-        dev.venule.services.Database.closeAll();
+        VenuleActivity.closeAll();
     }
 
     /**
