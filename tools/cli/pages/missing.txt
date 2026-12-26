@@ -16,7 +16,7 @@ This is version 0.0.4. Parts of Venule can still change in ways that need change
 - Updates without the stores. An app is compiled, so every change to its code is a new version in the App Store and Google Play.
 - Builds in the cloud. You need a Mac for iPhone apps, and make Apple's certificates and profiles yourself.
 - SVG pictures, moving GIFs, and text that people can select.
-- Blur. A [see-through box](/docs/layout#see-through-boxes) tints what is behind it, and leaves it sharp.
+- Blur on Android. A [see-through box](/docs/layout#see-through-boxes) blurs what is behind it on an iPhone, and only tints it on Android.
 - Space between letters on an iPhone. `letter_spacing` in a `ui.Font` works on Android only.
 - A cookie jar or a cache for [requests](/docs/phone/network).
 - An inspector that shows what is on the screen. `venule dev` can't reload on a real iPhone.
@@ -25,8 +25,8 @@ This is version 0.0.4. Parts of Venule can still change in ways that need change
 
 - **Things over web pages, videos and the live camera.** The phone draws those above everything else, so put buttons beside them.
 - **Turning things.** `rotation` in a `ui.Style` does nothing on either phone yet. Draw at an angle with `v.ui.canvas` instead.
-- **Tall buttons on `v.ui`.** The text of a `v.ui.button_box` higher than its text is at the top of it on an iPhone. Use `v.button`, or put your text in a centered row with `v.ui.on_click`.
-- **Rows in a sheet.** `v.item` has the color of the page behind it, also on a [sheet](/docs/navigation), which has another. In a sheet, draw rows of your own with `v.tap`.
+- **Tall buttons with several lines on `v.ui`.** One line of text is in the middle of a tall `v.ui.button_box`, but text that needs more lines starts at the top. Put that text in a centered column with `v.ui.on_click` instead.
+- **Two lists on one page.** Two `v.list`s on the same page share a name, so a row pulled aside in one moves in the other too. Draw both kinds of rows in one list instead.
 - **iPads.** A new app is for iPhones only, and has the size of a phone on an iPad.
 - **Icons on Android.** Only [these names](/docs/layout#icons) draw something.
 - **Android phones.** Apps need Android 9 or newer, 64-bit ARM and Vulkan 1.1.

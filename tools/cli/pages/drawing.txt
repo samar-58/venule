@@ -197,7 +197,7 @@ test "a glow has two triangles for each side of each ring" {
 - `tri_inst` takes three corners, three colors, how strong all of it is, `ui.engine.NO_CLIP`, and which edges are sharp.
 - Edges are smoothed unless you say otherwise. Keep that for the outside of a shape, and use `JOINED` where triangles touch.
 - `v.ui.decorative()` tells screen readers to skip a box that only looks nice. If it says something, use `venule.spoken`: see [Accessibility](/docs/accessibility).
-- Nothing blurs what is behind it, on either phone. Build a soft shadow or glow like this one. For a tint over what is behind, see [See-through boxes](/docs/layout#see-through-boxes).
+- Nothing you draw here can be blurred. Build a soft shadow or glow like this one. For a tint over what is behind, see [See-through boxes](/docs/layout#see-through-boxes).
 
 **Colors add up as light does, not as the eye sees it.** A quarter of the light looks about half as bright. So a glow has to fade much earlier than you'd think: copy the numbers above. `ui.Color.srgb(255u8, 140u8, 60u8, 1.0)` takes the usual numbers of a color. The fields `r`, `g` and `b` of a `ui.Color` hold light, from 0 to 1.
 
@@ -302,4 +302,7 @@ To let a finger move what you draw, see [Dragging](/docs/gestures#drag-anything)
 
 ## The edges of the screen
 
-The framework keeps your app clear of the notch and the system bars. On an iPhone, nothing you draw shows there, and those edges have the color of `page` in your [`look`](/docs/layout#colors-and-sizes). On Android, what you paint past the edge of the app does show behind the bars. For the same picture on both, paint nothing outside your box.
+The framework keeps your app clear of the notch, the system bars and the keyboard. What you paint past the edge of your app still shows behind them, on both phones. So a sky or a glow can fill the whole screen, while your text stays clear.
+
+- `v.ui.vp()`, `v.ui.width()` and `v.ui.height()` give the size of the whole screen, with those edges.
+- Inside `v.screens`, everything is cut off at the edge of the app, so that one page can slide over another.

@@ -83,7 +83,8 @@ test "pulling the list down loads it again" {
 
 - `v.list(count, height) { v, i => .. }` draws row `i`, counted from 0. The height is in points, and grows with larger text.
 - `v.item("title", "about", msg)` is a ready-made row with an arrow. `v.item_with` also takes a function that draws something before the title, such as a picture or an icon.
-- `v.swipe_row("Delete", msg) { v => .. }` hides a red button behind the end of the row. Nobody can see that it's there, so offer the same thing somewhere else too.
+- `v.item` and `v.swipe_row` have no color of their own. They show the page, card or sheet they are on.
+- `v.swipe_row("Delete", msg) { v => .. }` brings in a red button at the end of the row when a finger pulls it aside. Nobody can see that it's there, so offer the same thing somewhere else too.
 - `v.refresh(busy, msg)` goes just before the list. It works with `v.page` and feeds too.
 - For an empty list, draw `v.empty(..)` instead of the list.
 

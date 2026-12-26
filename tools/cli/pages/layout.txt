@@ -244,7 +244,7 @@ Cards, headers and tab bars are a thin tint of `surface` over what is behind the
 | Box | Is |
 |---|---|
 | `v.card { v => .. }` | A tint with round corners and a lit edge. Under each other |
-| `v.glass_pill { v => .. }` | A little stronger, with round ends. Beside each other, as wide as there is room |
+| `v.glass_pill { v => .. }` | A little stronger, with round ends. Beside each other, no wider than what is in it |
 | `v.frosted { v => .. }` | The faintest, without an edge. Under each other |
 
 ```blood src/main.blood
@@ -286,19 +286,19 @@ test "one more" {
 }
 ```
 
-Nothing is blurred, on either phone, so words behind such a box stay sharp. Put it over a plain background. The iPhone lights the edge of a card and a pill, and Android draws a thin pale line there.
+The iPhone blurs what is behind such a box, and lights the edge of a card and a pill. Android blurs nothing and draws a thin pale line at the edge. So words behind the box stay sharp there: put it over a plain background.
 
-For a strip that is no wider than its buttons, give a box on [`v.ui`](#more-than-this) the same style: `ui.Box { w: .Hug, align: .Center, style: v.ui.style(venule.glass_pill_tinted(v.look.surface)) }`. `venule.glass_surface_tinted(color, 12.0)` is the style of a card, and `venule.frosted_overlay_tinted(color, 12.0)` that of `v.frosted`. `venule guide glass` has them all.
+To give a box of your own on [`v.ui`](#more-than-this) such a style, call `v.ui.style(venule.glass_pill_tinted(v.look.surface))`. `venule.glass_surface_tinted(color, 12.0)` is the style of a card, and `venule.frosted_overlay_tinted(color, 12.0)` that of `v.frosted`. `venule guide glass` has them all.
 
 ### The iPhone's own glass
 
-Two calls ask the iPhone for the glass it draws itself. Android ignores both. They are off until you ask, and the phone forgets them when the app ends, so ask in `start`:
+One call asks the iPhone for the glass it draws itself. Android ignores it. It is off until you ask, and the phone forgets it when the app ends, so ask in `start`:
 
 | Call | Does |
 |---|---|
 | `phone.system_glass_components(true, .Regular)` | Puts a piece of glass behind each `v.card` and `v.glass_pill`. Their tint, edge and contents are drawn on top. Bars, `v.frosted` and sheets don't get one |
-| `phone.system_glass(true, .Regular)` | Puts one sheet of glass **over the whole app**. Bars, cards, pills, `v.frosted` and sheets stay in front of it. Everything else is behind it, also the words and lists that are straight on the page |
 
+- While it is on, the app is drawn in two layers. That takes more memory and more work for each frame, and nothing is blurred behind bars and `v.frosted`.
 - `false` takes it away again. The second value is Apple's `.Regular` or `.Clear` glass.
 - From iOS 26 it is Apple's Liquid Glass. On an older iPhone it is the system's blur, and then `.Clear` is the same as `.Regular`.
 
