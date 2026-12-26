@@ -178,6 +178,7 @@ public final class Background {
     }
 
     public static void status(Call call) {
+        call.answersSoon();
         Context app = VenuleActivity.context().getApplicationContext();
         if (checkManifest(app) != null) {
             call.reply("unavailable");
@@ -192,6 +193,7 @@ public final class Background {
     }
 
     public static void scheduleRefresh(Call call) {
+        call.answersSoon();
         String id = call.arg(0);
         if (!validId(id)) { call.fail("invalid refresh id"); return; }
         String urlStr = call.arg(1);
@@ -267,6 +269,7 @@ public final class Background {
     }
 
     public static void cancelRefresh(Call call) {
+        call.answersSoon();
         String id = call.arg(0);
         Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
@@ -299,6 +302,7 @@ public final class Background {
     }
 
     public static void listRefreshes(Call call) {
+        call.answersSoon();
         Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
             synchronized (lock) {
@@ -322,6 +326,7 @@ public final class Background {
     }
 
     public static void refreshResult(Call call) {
+        call.answersSoon();
         String id = call.arg(0);
         if (!validId(id)) { call.fail("invalid refresh id"); return; }
         Context app = VenuleActivity.context().getApplicationContext();
@@ -401,6 +406,7 @@ public final class Background {
     }
 
     public static void clearRefreshResult(Call call) {
+        call.answersSoon();
         String id = call.arg(0);
         Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {

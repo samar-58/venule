@@ -45,11 +45,11 @@ public final class Notifications {
     private static final Object tapLock = new Object();
     private static final List<Call> tapCalls = new ArrayList<>();
     private static final List<String[]> unreadTaps = new ArrayList<>();
+    private static boolean intentRegistered;
 
     private Notifications() {}
 
-    /** Called by {@link VenuleActivity} from {@code onCreate} and {@code onNewIntent}. */
-    public static void onIntent(Intent intent) {
+    private static void onIntent(Intent intent) {
         if (intent == null || !ACTION_TAP.equals(intent.getAction())) return;
         String id = intent.getStringExtra(EXTRA_ID);
         if (id == null || id.isEmpty()) return;
@@ -116,6 +116,7 @@ public final class Notifications {
     }
 
     public static void schedule(Call call) throws JSONException {
+        call.answersSoon();
         Context context = VenuleActivity.context();
         String id = call.arg(0);
         if (!checkReady(call, context, id)) return;
@@ -138,6 +139,7 @@ public final class Notifications {
     }
 
     public static void scheduleAt(Call call) throws JSONException {
+        call.answersSoon();
         Context context = VenuleActivity.context();
         String id = call.arg(0);
         if (!checkReady(call, context, id)) return;
@@ -192,6 +194,7 @@ public final class Notifications {
     }
 
     public static void scheduleDaily(Call call) throws JSONException {
+        call.answersSoon();
         Context context = VenuleActivity.context();
         String id = call.arg(0);
         if (!checkReady(call, context, id)) return;
@@ -223,6 +226,7 @@ public final class Notifications {
     }
 
     public static void scheduleWeekly(Call call) throws JSONException {
+        call.answersSoon();
         Context context = VenuleActivity.context();
         String id = call.arg(0);
         if (!checkReady(call, context, id)) return;
@@ -261,6 +265,7 @@ public final class Notifications {
     }
 
     public static void list(Call call) {
+        call.answersSoon();
         Context context = VenuleActivity.context();
         Map<String, ?> all = scheduled(context).getAll();
         List<String> ids = new ArrayList<>(all.keySet());
@@ -315,6 +320,10 @@ public final class Notifications {
     }
 
     public static void watchTaps(Call call) {
+        if (!intentRegistered) {
+            intentRegistered = true;
+            VenuleActivity.addIntents(Notifications::onIntent);
+        }
         List<String[]> pending;
         synchronized (tapLock) {
             tapCalls.add(call);
@@ -328,12 +337,14 @@ public final class Notifications {
     }
 
     public static void cancel(Call call) {
+        call.answersSoon();
         if (call.arg(0).isEmpty()) { call.fail("notification id is required"); return; }
         remove(VenuleActivity.context(), call.arg(0));
         call.reply();
     }
 
     public static void cancelAll(Call call) {
+        call.answersSoon();
         Context context = VenuleActivity.context();
         for (String id : new ArrayList<>(scheduled(context).getAll().keySet())) remove(context, id);
         context.getSystemService(NotificationManager.class).cancelAll();

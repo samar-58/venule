@@ -12,6 +12,7 @@ import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
@@ -168,6 +169,7 @@ public final class Transfers {
     // ---- Foreground streaming transfers ---------------------------------------------------------
 
     public static void download(Call call) {
+        call.answersSoon();
         String urlStr = call.arg(0);
         String name = call.arg(1);
         if (!Files.validName(name)) { call.fail("invalid file name"); return; }
@@ -304,6 +306,7 @@ public final class Transfers {
     }
 
     public static void upload(Call call) {
+        call.answersSoon();
         String method = call.arg(0).isEmpty() ? "POST" : call.arg(0);
         String urlStr = call.arg(1);
         String name = call.arg(2);
@@ -586,6 +589,7 @@ public final class Transfers {
     }
 
     public static void bgDownload(Call call) {
+        call.answersSoon();
         String tid = call.arg(0);
         if (!validTransferId(tid)) { call.fail("invalid transfer id"); return; }
         String urlStr = call.arg(1);
@@ -660,6 +664,7 @@ public final class Transfers {
     }
 
     public static void bgUpload(Call call) {
+        call.answersSoon();
         String tid = call.arg(0);
         if (!validTransferId(tid)) { call.fail("invalid transfer id"); return; }
         String method = call.arg(1).isEmpty() ? "POST" : call.arg(1);
@@ -761,10 +766,13 @@ public final class Transfers {
         });
     }
 
+    /** Whether the app has asked to hear of transfers, kept for when it isn't running. Background has its own in there. */
+    private static SharedPreferences watched(Context app) { return app.getSharedPreferences("venule-watched", Context.MODE_PRIVATE); }
+
     public static void bgWatch(Call call) {
         Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
-            Background.watched(app).edit().putBoolean(WATCHED, true).apply();
+            watched(app).edit().putBoolean(WATCHED, true).apply();
             synchronized (bgLock) {
                 JSONObject root = loadBgIndexLocked(app);
                 reconcileMissingJobsLocked(app, root);
@@ -786,6 +794,7 @@ public final class Transfers {
     }
 
     public static void bgList(Call call) {
+        call.answersSoon();
         Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
             synchronized (bgLock) {
@@ -824,6 +833,7 @@ public final class Transfers {
     }
 
     public static void bgCancel(Call call) {
+        call.answersSoon();
         String tid = call.arg(0);
         if (tid.isEmpty()) { call.fail("invalid transfer id"); return; }
         Context app = VenuleActivity.context().getApplicationContext();
@@ -853,6 +863,7 @@ public final class Transfers {
     }
 
     public static void bgClear(Call call) {
+        call.answersSoon();
         String tid = call.arg(0);
         Context app = VenuleActivity.context().getApplicationContext();
         call.inBackground(() -> {
@@ -957,7 +968,7 @@ public final class Transfers {
                     boolean again = wantsReschedule;
                     Runnable done = () -> jobFinished(params, again);
                     // The app is told what has finished, by now or when it asks for `bg_watch` as it opens.
-                    boolean listens = !again && Background.watched(app).getBoolean(WATCHED, false);
+                    boolean listens = !again && watched(app).getBoolean(WATCHED, false);
                     new Handler(Looper.getMainLooper()).post(() -> { if (!listens || !Hidden.run(app, done)) done.run(); });
                 }
             });

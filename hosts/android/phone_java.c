@@ -62,6 +62,11 @@ static void native_reply(JNIEnv *env, jclass type, jlong call_id, jint state, jb
     phone_reply_by_id((uint64_t)call_id, (PhoneState)state, bytes, bytes != NULL ? length : 0u);
 }
 
+static void native_answers_soon(JNIEnv *env, jclass type, jlong call_id, jboolean keep_after_more) {
+    (void)env; (void)type;
+    phone_answers_soon((uint64_t)call_id, keep_after_more);
+}
+
 static void native_watch(JNIEnv *env, jclass type, jboolean on) {
     (void)env; (void)type;
     g_watched = on;
@@ -181,6 +186,7 @@ static void attach(JNIEnv *env, jobject loader) {
         (*env)->NewStringUTF(env, "dev.venule.Native"));
     static const JNINativeMethod k_methods[] = {
         { "reply", "(JI[B)V", (void *)native_reply },
+        { "answersSoon", "(JZ)V", (void *)native_answers_soon },
         { "watch", "(Z)V", (void *)native_watch },
         { "back", "()Z", (void *)native_back },
         { "backGesture", "(IF)V", (void *)native_back_gesture },
