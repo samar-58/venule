@@ -1,0 +1,116 @@
+# Languages
+
+- **What it's for:** Texts, numbers, money and dates in the person's own language, and screens turned around for Arabic and Hebrew.
+- **Use it when:** People who use the app don't all speak the same language, or you show dates or prices.
+- **Needs:** [How an app works](/docs/how-it-works).
+
+Put a file for each language in `assets/languages`:
+
+```json assets/languages/en.json
+{
+  "title": "Basket",
+  "hello": "Hello {name}",
+  "things": { "one": "{count} thing", "other": "{count} things" },
+  "language": "Language"
+}
+```
+
+```json assets/languages/nl.json
+{
+  "title": "Mandje",
+  "hello": "Hallo {name}",
+  "things": { "one": "{count} ding", "other": "{count} dingen" },
+  "language": "Taal"
+}
+```
+
+Then say which one has every text, with `fn main_language`. The rest is in `draw`:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 2, bought_ms: i64 = 1_766_700_000_000 }
+
+pub enum Msg { Speak(u64) }
+
+impl venule.App<Msg> for State {
+    fn main_language(_s: State) -> str { "en" }
+
+    fn on(mut _s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Speak(i) => {
+                let tag = phone.languages.available[i].tag.clone()
+                phone.languages.choose(mut phone.raw, tag)
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        let day = v.format_time(s.bought_ms, .DateFull)
+        let languages = v.languages()
+        let mine = v.language()
+        v.screen(v.translate("title")) { v =>
+            v.page { v =>
+                v.heading(v.translate_with("hello", [("name", "Ada")]))
+                v.text(v.translate_count("things", s.count.to_i64(), []))
+                v.text(v.money(12.5, "EUR"))
+                v.note(day)
+                v.note(v.translate("language"))
+                v.choices(languages.map({ one => one.name.clone() }), languages.find_index({ one => one.tag == mine }) ?? 0, Msg.Speak)
+            }
+        }
+    }
+}
+
+test "the app speaks Dutch" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.speak("nl", "{\"title\":\"Mandje\",\"hello\":\"Hallo {name}\",\"things\":{\"one\":\"{count} ding\",\"other\":\"{count} dingen\"}}")
+    assert phone.shows("Mandje") && phone.shows("Hallo Ada") && phone.shows("2 dingen")
+}
+```
+
+The app follows the phone's languages, best first. The person can also choose one in the phone's settings, or in the app with `phone.languages.choose`. The phone remembers that. `""` goes back to following the phone.
+
+## Texts
+
+| Call in `draw` | Gives |
+|---|---|
+| `v.translate("title")` | The text for a key. For one inside another, join them with a dot: `"inbox.title"` |
+| `v.translate_with("hello", [("name", s.name)])` | The same with values put in for `{name}` |
+| `v.translate_count("things", 3, [])` | The form for that count, with `{count}` filled in |
+| `v.languages()`, `v.language()` | Every language there is a file for, with its `tag` and `name`, and the tag of the one in use |
+
+- In `on`, use `phone.languages.translate("title")` and the others in the same way, such as for a dialog.
+- A text that a language lacks comes from the main language.
+- `pt-BR.json` only needs what is different from `pt.json`.
+- Counts have the forms the language needs: `one` and `other` in English, up to `zero`, `one`, `two`, `few`, `many` and `other` in Arabic.
+- Until the files are read, for a frame or two after the app starts, every text is empty.
+
+## Numbers, money and dates
+
+| Call in `draw` | Gives, for example |
+|---|---|
+| `v.number(1234.5)` | `1,234.5` or `1.234,5` |
+| `v.money(12.5, "EUR")` | `€12.50` or `€ 12,50` |
+| `v.format_time(ms, .DateMedium)` | `24 Dec 2026`, in the phone's time zone |
+| `v.format_time_of_day(venule.LocalTime { hour: 21, minute: 30 })` | `9:30 PM` or `21:30` |
+| `v.local_time(ms)` | The date and time of day as numbers, in the phone's time zone |
+
+`ms` is a moment in Unix milliseconds. `v.now_ms` and `phone.now_ms` are now. The styles are `.DayMonth`, `.DateShort`, `.DateMedium`, `.DateFull`, `.TimeShort`, `.DateTimeShort`, `.DayMonthTime`, `.WeekdayShort`, `.WeekdayLong` and `.MonthYear`.
+
+Dates work without language files. `v.number` and `v.money` need `fn main_language`. The dates need `v` to change, so work them out in a line of their own before you give them to a call on `v`, as `day` above.
+
+To read a number that somebody typed, `phone.languages.read_number(text)` knows the language's comma and point, and gives an `Option<f64>`. [Time](/docs/phone/time) has more about dates.
+
+## From right to left
+
+In Arabic, Hebrew and other languages written from right to left, the framework turns the whole screen around: rows, lists, swipes, and the way screens slide in. You don't write anything for it. Keep thinking of the left as where a line begins.
+
+Pictures and icons change places, but aren't mirrored. For an arrow that points on or back, choose one by `venule.right_to_left(v.ui)`.
+
+## Try it
+
+`phone.speak("nl", texts)` puts a test in a language. With `"{}"` as the texts the app shows the keys, so a test doesn't break when you change the words.
+
+On a phone, change its language in the settings, or give the app a list to choose from as above.

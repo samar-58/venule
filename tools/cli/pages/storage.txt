@@ -1,0 +1,112 @@
+# Storage
+
+- **What it's for:** Keeping secrets, pictures and other data on the phone.
+- **Use it when:** The app has a sign-in token, a photo or anything too big to be part of its state.
+- **Needs:** [Asking the phone](/docs/phone). No permission.
+
+**Most apps don't need this for settings and short lists.** `State` is saved and put back by itself.
+
+Keep a sign-in token as a secret, and a note under a name:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { note: str = "", problem: str = "", signed_in: bool = false }
+
+pub enum Msg { Save, Load, Loaded, SignIn, Token, Kept }
+
+impl venule.App<Msg> for State {
+    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) { let _ = phone.ask(phone.raw.secret_get("token"), .Token) }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Save => { let _ = phone.ask(phone.raw.store_set("note", std.bytes.of_str("Buy milk")), .Kept) }
+            .Load => { let _ = phone.ask(phone.raw.store_get("note"), .Loaded) }
+            .Loaded => match venule.stored_reply(phone.reply) {
+                .Ok(.Some(bytes)) => s.note = std.text.from_utf8_lossy(bytes[..])
+                .Ok(.None) => s.note = "Nothing is stored."
+                .Err(why) => s.problem = why
+            }
+            .SignIn => { s.signed_in = true; let _ = phone.ask(phone.raw.secret_set("token", "abc123"), .Kept) }
+            // The token is only read when it is needed. Don't keep it in the state, which is an ordinary file.
+            .Token => match venule.secret_reply(phone.reply) {
+                .Ok(token) => s.signed_in = token is .Some(_)
+                .Err(why) => s.problem = why
+            }
+            .Kept => if !phone.reply.ok { s.problem = phone.reply.error() }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.text(if s.signed_in { "Signed in" } else { "Not signed in" })
+            v.button("Sign in", .SignIn)
+            if !s.note.is_empty() { v.text(s.note) }
+            v.quiet_button("Save note", .Save)
+            v.quiet_button("Load note", .Load)
+            if !s.problem.is_empty() { v.problem(s.problem) }
+        }
+    }
+}
+
+test "a note is saved and read back" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Save note")
+    let .Some(set) = phone.last_request("storage") else { assert false; return }
+    assert set.args == ["set", "note"] && phone.reply(set.id, true, [], [])
+    assert phone.tap("Load note")
+    let .Some(get) = phone.last_request("storage") else { assert false; return }
+    assert phone.reply(get.id, true, ["found"], std.bytes.of_str("Buy milk")) && phone.shows("Buy milk")
+}
+
+test "someone who has a token is signed in, and one without isn't" {
+    let phone = venule.try_app<State, Msg>(State {})
+    let .Some(asked) = phone.last_request("storage") else { assert false; return }
+    assert asked.args == ["secret-get", "token"]
+    assert phone.reply(asked.id, true, ["found"], std.bytes.of_str("abc123")) && phone.shows("Signed in")
+    phone.restart(State {})
+    let .Some(again) = phone.last_request("storage") else { assert false; return }
+    assert phone.reply(again.id, true, ["missing"], []) && phone.shows("Not signed in")
+}
+```
+
+## Calls
+
+Ask with `phone.ask(phone.raw.store_get("note"), .Loaded)`.
+
+| Call | Read the answer with |
+|---|---|
+| `store_set("note", bytes)` | `phone.reply.ok` |
+| `store_get("note")` | `venule.stored_reply(phone.reply)` |
+| `store_delete("note")` | `phone.reply.ok` |
+| `store_keys("photo/")` | `venule.keys_reply(phone.reply)`: the keys that start with that text |
+| `secret_set("token", "abc123")` | `phone.reply.ok` |
+| `secret_get("token")` | `venule.secret_reply(phone.reply)` |
+| `secret_delete("token")` | `phone.reply.ok` |
+
+A value is bytes. For text use `std.bytes.of_str("Buy milk")` and `std.text.from_utf8_lossy(bytes[..])`.
+
+Nothing stored is not a failure. It is `.Ok(.None)`.
+
+A stored picture is drawn by its key: `v.picture(.Stored("photo/1"), "Our garden", 0.0, 220.0)`. Wait for the answer to `store_set` first.
+
+## Which to use
+
+- **The state** for settings, short lists and where the person was. It is saved by itself. `forget` clears what shouldn't be saved.
+- **Storage** for photos and other large things, each under a key of its own.
+- **Secrets** for sign-in tokens. They are encrypted, and don't move to a new phone with a backup. For signing in with a provider, see [Sign in](/docs/phone/signin), which keeps its tokens itself.
+- **[Database](/docs/phone/database)** when there are many things, or you search them.
+
+## What can go wrong
+
+| Reason | Means |
+|---|---|
+| `the key is too long` | A key is at most 120 bytes |
+| Anything else, in the phone's words | The phone couldn't write, for example because it's full |
+
+These calls happen in the order you send them, and a crash never leaves half a value.
+
+## iPhone and Android
+
+Secrets are in the Keychain on iPhone and use the Keystore on Android. iPhone keeps them when the app is deleted and installed again. Android doesn't.

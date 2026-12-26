@@ -1,0 +1,121 @@
+# Shipping
+
+- **What it's for:** Making the version of the app that people install, and sending it to the stores.
+- **Use it when:** The app works in `venule dev`, and you want it on real phones.
+- **Needs:** An Apple developer account for iPhone, and a Google Play developer account for Android.
+
+> Sending builds to App Store Connect and Google Play hasn't been tried with real store accounts yet. Use `--dry-run` first, and look at the result in the store's own console.
+
+## Before you build
+
+Say who the app is in `venule.toml`:
+
+```toml venule.toml
+[app]
+name = "my-app"
+display_name = "My App"
+version = "1.0.0"
+icon = "assets/icon.png"           # a square PNG, 1024 by 1024 or larger
+
+[app.splash]
+background = "#0c0c0e"
+
+[targets.ios]
+bundle_id = "com.example.myapp"    # can't change once published
+build_number = 1                   # higher for every upload
+uses_non_exempt_encryption = false # if HTTPS is all the app uses
+
+[targets.android]
+application_id = "com.example.myapp"
+version_code = 1                   # higher for every upload
+```
+
+A new app has some of these sections already. Fill those in: a section can't be there twice. [Settings](/docs/settings) has every one there is.
+
+- **Permissions.** Declare what the app uses, with a reason in your own words: see [Permissions](/docs/phone#permissions).
+- **Failures.** Decide how you hear about them: see [When your app fails](/docs/crashes).
+- **Both phones.** Look at the app on each, in light and dark, and with large text.
+
+Then let Venule look for what the stores would turn down:
+
+```sh
+venule doctor --store
+```
+
+## Android
+
+Make a key once. Keep the file and its password safe, and out of git:
+
+```sh
+export VENULE_ANDROID_KEYSTORE_PASSWORD="your password"
+venule signing --init-android upload.keystore
+```
+
+To put the release on a phone of your own:
+
+```sh
+venule build android --release --keystore upload.keystore
+```
+
+It prints where the APK is. Install it with `adb install -r <the APK>`. Without `--keystore` it isn't signed, and no phone will install it.
+
+For Google Play, build an AAB:
+
+```sh
+venule build android --release --format aab --keystore upload.keystore
+venule publish android --dry-run
+venule publish android
+```
+
+Beside the AAB is a file that ends in `native-debug-symbols.zip`, and for an app with Android libraries one that ends in `mapping.txt`. They put names in crash reports, and `venule publish android` sends them along.
+
+Google wants the first AAB uploaded by hand. After that, `venule publish android` sends the build to your internal testers. It asks before it sends anything. `--track` chooses other testers, or `production`.
+
+The app runs on 64-bit ARM phones with Android 9 or newer and Vulkan 1.1.
+
+## iPhone
+
+Create a certificate and a provisioning profile in your Apple developer account. To put the app on an iPhone of your own, use a development one:
+
+```sh
+export VENULE_IOS_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)"
+export VENULE_IOS_PROFILE="$HOME/Downloads/development.mobileprovision"
+venule build ios --device --release
+xcrun devicectl device install app --device "Your iPhone" build/ios-device/Venule.app
+```
+
+`security find-identity -v -p codesigning` lists the names you can use for the first line.
+
+For TestFlight and the App Store, use a distribution certificate and an App Store profile:
+
+```sh
+export VENULE_IOS_SIGN_IDENTITY="Apple Distribution: Your Name (TEAMID)"
+export VENULE_IOS_PROFILE="$HOME/Downloads/appstore.mobileprovision"
+venule signing --inspect-profile "$VENULE_IOS_PROFILE"
+venule build ios --release --format ipa
+venule publish ios --dry-run
+venule publish ios
+```
+
+`venule publish ios` sends the build to TestFlight. You give it to the App Store's reviewers in App Store Connect. Keep the `.dSYM` of every build you upload: it puts names in crash reports.
+
+The app needs iOS 17.4 or newer.
+
+## The first time
+
+```sh
+venule publish setup
+```
+
+It lists every step in Play Console, Google Cloud and App Store Connect, with links, and says which key files `venule publish` needs. Keep those files out of git too. `venule publish setup --ci` prints an example for GitHub Actions.
+
+`venule publish android --bump` and `venule publish ios --bump` set the next number that the store has free in `venule.toml`. Do it before you build the next version.
+
+## New versions of Venule
+
+```sh
+venule upgrade --dry-run
+venule upgrade
+```
+
+The first shows what would change, and the second does it. Afterwards, run `venule check && venule test`, and look at the app on both phones.

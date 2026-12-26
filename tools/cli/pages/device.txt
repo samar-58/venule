@@ -1,0 +1,109 @@
+# Device
+
+- **What it's for:** The small things: clipboard, sharing, links, vibration, battery, connection.
+- **Use it when:** You need something from the phone that has no page of its own.
+- **Needs:** [Asking the phone](/docs/phone). No permission.
+
+A bit of everything:
+
+```toml venule.toml
+[app]
+schemes = ["myapp"]
+```
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { battery: str = "", online: bool = true, pasted: str = "", link: str = "" }
+
+pub enum Msg { Battery(Result<venule.BatteryStatus, str>), Network(Result<venule.NetworkStatus, str>), Link(Result<str, str>), Copy, Paste, Pasted, Share, Website }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Battery(result) => if result is .Ok(now) && now.level is .Some(level) { s.battery = "${(level * 100.0).round().to_u32()}%" }
+            .Network(result) => if result is .Ok(now) { s.online = now.online }
+            .Link(result) => if move result is .Ok(url) { s.link = url }
+            .Copy => { phone.copy_text("Hello"); phone.haptic(.Success) }
+            .Paste => { let _ = phone.ask(phone.raw.clipboard_get(), .Pasted) }
+            .Pasted => if venule.clipboard_reply(phone.reply) is .Ok(text) { s.pasted = text.clone() }
+            .Share => phone.share("Look at this", "https://example.com")
+            .Website => phone.open_url("https://example.com")
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.ask("battery", { mut phone => phone.watch_battery() }) { reply => Msg.Battery(venule.battery_reply(reply)) }
+        v.ask("network", { mut phone => phone.watch_network() }) { reply => Msg.Network(venule.network_reply(reply)) }
+        v.ask("links", { mut phone => phone.watch_links() }) { reply => Msg.Link(venule.link_reply(reply)) }
+        v.screen("Device") { v =>
+            v.page { v =>
+                if !s.online { v.problem("No connection") }
+                if !s.battery.is_empty() { v.text("Battery ${s.battery}") }
+                if !s.link.is_empty() { v.text("Opened with ${s.link}") }
+                v.button("Copy hello", .Copy)
+                v.button("Paste", .Paste)
+                if !s.pasted.is_empty() { v.text("Pasted ${s.pasted}") }
+                v.button("Share a link", .Share)
+                v.button("Open the website", .Website)
+            }
+        }
+    }
+}
+
+test "the battery and a link are shown" {
+    let phone = venule.try_app<State, Msg>(State {})
+    let .Some(battery) = phone.last_request("system_state.watch_battery") else { assert false; return }
+    phone.event(.Reply { reply: venule.Reply { id: battery.id, ok: true, values: ["0.5", "false"], body: [], more: true } })
+    assert phone.shows("Battery 50%")
+    let .Some(links) = phone.last_request("device.watch_links") else { assert false; return }
+    phone.event(.Reply { reply: venule.Reply { id: links.id, ok: true, values: ["myapp://book/7"], body: [], more: true } })
+    assert phone.shows("Opened with myapp://book/7")
+}
+
+test "what was copied can be pasted" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Paste")
+    let .Some(paste) = phone.last_request("device.clipboard_get") else { assert false; return }
+    phone.reply(paste.id, true, ["Hello"], [])
+    assert phone.shows("Pasted Hello")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+## Calls
+
+In `on`, with nothing to read afterwards:
+
+| Call | What it does |
+|---|---|
+| `phone.haptic(.Success)` | Vibrates: `.ImpactLight`, `.ImpactMedium`, `.ImpactHeavy`, `.Selection`, `.Success`, `.Warning` or `.Error` |
+| `phone.copy_text("text")` | Puts it on the clipboard |
+| `phone.share("Look at this", "https://example.com")` | Opens the share sheet. Leave either one `""` |
+| `phone.open_url("https://example.com")` | Leaves the app: a web page, `tel:+911234567890` or `mailto:hi@example.com`. To stay in it, use [Web and video](/docs/phone/web) |
+| `let _ = phone.raw.keep_screen_awake(true)` | Keeps the screen on until you pass `false` |
+
+With an answer:
+
+| Call | Read the answer with |
+|---|---|
+| `phone.ask(phone.raw.clipboard_get(), .Pasted)` | `venule.clipboard_reply(phone.reply)` |
+| `phone.ask(phone.raw.device_info(), .Info)` | `venule.device_info_reply(phone.reply)`: the model, the system's version, the language and the time zone |
+| `watch_network()`, in `v.ask` | `venule.network_reply(reply)`, at each change |
+| `watch_battery()`, in `v.ask` | `venule.battery_reply(reply)`, at each change |
+| `watch_links()`, in `v.ask` | `venule.link_reply(reply)`, for each link |
+
+To know whether `open_url` or `share` worked, ask with `phone.ask(phone.raw.open_url(url), .Opened)`, and read it with `venule.device_ack_reply(phone.reply)`. The reason is `invalid url`, `cannot open url` or `nothing to share`.
+
+## Links that open your app
+
+`schemes` in `venule.toml` is all it takes. With `schemes = ["myapp"]`, a link such as `myapp://book/7` opens the app. `watch_links` answers with each one, starting with the one that opened it. Builds pick up a change to `venule.toml`, so start `venule dev` again after it.
+
+## iPhone and Android
+
+- The battery level is `.None` on the iOS simulator.
+- iPhone tells the person when an app reads what another app copied. Only read the clipboard after a tap.

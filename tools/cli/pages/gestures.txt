@@ -1,0 +1,150 @@
+# Gestures
+
+- **What it's for:** Holding, tapping twice, swiping, dragging and zooming.
+- **Use it when:** A tap isn't enough: people swipe, hold, drag, turn pages or zoom.
+- **Needs:** [Layout and styling](/docs/layout). No permission.
+
+| A finger | Use |
+|---|---|
+| Rests on something | `v.on_long_press(msg)` after it |
+| Taps twice | `v.on_double_tap(msg)` after it |
+| Pulls a row aside | [`v.swipe_row`](/docs/lists#rows-of-one-height) |
+| Pulls a list down | [`v.refresh`](/docs/lists#rows-of-one-height) |
+| Moves things sideways, or turns pages | [`v.columns` and `v.pages`](/docs/lists#side-by-side) |
+| Drags something of your own | [`v.ui.on_drag`](#drag-anything) |
+| Makes a picture larger | [`v.zoomable`](#zoom-a-picture) |
+| Swipes back from the edge | Nothing: [`v.screens`](/docs/navigation) does it |
+| Scrolls | Nothing: `v.page` and [lists](/docs/lists) do it |
+
+Two fingers only work on pictures. There is nothing for pinching or turning anything else.
+
+## Hold and tap twice
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { opened: bool = false, pinned: bool = false, starred: bool = false }
+
+pub enum Msg { Open, Pin, Star }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Open => s.opened = true
+            .Pin => { s.pinned = !s.pinned; phone.haptic(.ImpactMedium) }
+            .Star => s.starred = !s.starred
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.page { v =>
+            v.tap("Lunch?", .Open) { v => v.card { v => v.heading("Lunch?"); v.note("Ada, 12:05") } }
+            v.on_long_press(.Pin)
+            v.on_double_tap(.Star)
+            v.quiet_button(if s.pinned { "Unpin" } else { "Pin" }, .Pin)
+            if s.starred { v.icon("star.fill") }
+        }
+    }
+}
+
+test "the message opens with a tap, and is pinned with a button too" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Lunch?") && phone.app.state.opened
+    assert phone.tap("Pin") && phone.shows("Unpin")
+}
+
+test "holding it pins it" {
+    let phone = venule.try_app<State, Msg>(State {})
+    ui.dispatch(mut phone.scene, mut phone.app, .Pin)
+    phone.settle()
+    assert phone.app.state.pinned
+}
+```
+
+- Both belong to what was drawn just before them: a button, a `v.tap`, a `v.item`.
+- After holding, lifting the finger isn't a tap. The first of two quick taps still is one, so its message comes before the one for the double tap.
+- Nobody can see these gestures, and some people can't make them. Offer the same thing as a button too.
+- A test can swipe with `phone.swipe("Lunch?", -160.0, 0.0)`, also over what only has a name from [`venule.spoken`](/docs/accessibility#name-what-you-draw). It can't hold or tap twice. Send the message yourself, as the second test does.
+
+## Drag anything
+
+`v.ui.on_drag` tells you where a finger is. Call it inside a box that is open, before its contents:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { x: f32 = 0.0, from: f32 = 0.0, held: bool = false }
+
+pub enum Msg { Hold, Pull(f32), Let }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Hold => { s.from = s.x; s.held = true }
+            .Pull(by) => s.x = std.f32.max(0.0, std.f32.min(200.0, s.from + by))
+            .Let => { s.held = false; phone.haptic(.ImpactLight) }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        let ink = if s.held { v.look.accent } else { v.look.muted }
+        v.page { v =>
+            let track = v.ui.open_stack("track", ui.Box { w: .Fixed(260.0), h: .Fixed(60.0) })
+            v.ui.on_drag({ e => match e.kind {
+                .Start => .Some(.Hold)
+                .Move => .Some(.Pull(e.dx))
+                .End => .Some(.Let)
+                .Cancel => .Some(.Let)
+            } })
+            let _ = v.ui.paint_rect(ui.PaintRect { at: ui.Rect { x: s.x, y: 0.0, w: 60.0, h: 60.0 }, fill: ink, radius: 30.0 })
+            v.ui.text("name", "Slide", ui.StyleId.none())
+            v.ui.end(move track)
+            v.note("${s.x.to_u64()} points along")
+        }
+    }
+}
+
+test "a finger moves it, and it stays where it is let go" {
+    let phone = venule.try_app<State, Msg>(State {})
+    phone.swipe("Slide", 80.0, 0.0)
+    assert phone.app.state.x > 60.0 && !phone.app.state.held
+}
+```
+
+| In the `ui.DragEvent` | Is |
+|---|---|
+| `kind` | `.Start` when the finger comes down, `.Move`, `.End` when it lifts, and `.Cancel` when something else takes over |
+| `dx`, `dy` | How far it is from where it came down |
+| `x`, `y` | Where it is on the screen |
+| `rect` | Where your box was when it started. `e.x - e.rect.x` is the place in the box |
+
+- `.Start` comes with every touch, also one that turns out to be a tap. A finger that moves less than 8 points taps. After a drag, `v.ui.on_click(.Open)` on the same box isn't sent.
+- Moves go on when the finger leaves the box.
+- In a page that scrolls, moving up or down scrolls it and sends `.Cancel`. Moving sideways drags. For both ways, put the box on a screen without `v.page`.
+- To let it glide on, keep its speed in `State` and [slow it down each frame](/docs/drawing#movement).
+- Not everyone can drag. Offer [the same thing](/docs/accessibility#name-what-you-draw) with a button or `venule.on_adjust`.
+
+## Zoom a picture
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {}
+
+pub enum Msg { Nothing }
+
+impl venule.App<Msg> for State {
+    fn on(mut _s: State, move _msg: Msg, mut _phone: venule.Cmds<Msg>) {}
+
+    fn draw(_s: State, mut v: venule.View<Msg>) {
+        v.screen("Map") { v =>
+            v.zoomable(.Web("https://example.com/map.jpg"), "Map of the island", 0.0, 480.0)
+        }
+    }
+}
+```
+
+It takes the same things as [`v.picture`](/docs/layout#pictures), and shows the whole picture instead of filling the box. Two fingers or two quick taps make it up to four times larger, and one finger moves it around.

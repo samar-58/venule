@@ -1,0 +1,196 @@
+# Testing
+
+- **What it's for:** Checking what an app does without a phone.
+- **Use it when:** Always. Write the test with the feature, and run it after every change.
+- **Needs:** [How an app works](/docs/how-it-works).
+
+`venule.try_app` opens your app, taps it and reads the screen. You play the phone and the server, and make up their answers. Tests go in the same file as the app:
+
+```blood src/main.blood
+namespace app
+
+/// The part of the server's answer the app uses. Other fields are ignored.
+@derive(std.Json)
+pub struct Post { title: str = "" }
+
+@derive(std.Json)
+pub struct State { loading: bool = false, text: str = "Nothing loaded yet." }
+
+pub enum Msg { Load, Loaded(Result<Post, str>) }
+
+const POST: str = "https://jsonplaceholder.typicode.com/posts/1"
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Load => s.loading = true
+            .Loaded(.Ok(post)) => { s.loading = false; s.text = post.title }
+            .Loaded(.Err(why)) => { s.loading = false; s.text = why }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.loading { v.load_json(POST, Msg.Loaded) }
+        v.center { v =>
+            v.text(s.text)
+            v.button("Load", .Load)
+        }
+    }
+}
+
+test "a post is loaded, shown and kept" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Load")
+    assert phone.reply_http(200, r#"{"id":1,"title":"First post"}"#)
+    assert phone.shows("First post")
+    phone.restart(State {})
+    assert phone.shows("First post")
+}
+
+test "being offline is explained" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Load") && phone.fail_http("unreachable")
+    assert phone.shows("You appear to be offline.")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+A big app can keep its tests in a file of their own, such as `src/app_tests.blood`, with the same `namespace`.
+
+## What a test can do
+
+| Call | Does |
+|---|---|
+| `venule.try_app<State, Msg>(State {})` | Opens the app. Give it another state to start somewhere else: `State { loading: true }` |
+| `phone.tap("Save")` | Taps the middle of what is called exactly that. `false` if it isn't on the screen |
+| `phone.shows("Saved")` | Whether something is called exactly that on the screen |
+| `phone.type_text("Dune")` | Types into the field that was tapped last |
+| `phone.press(.Enter)` | Presses a key |
+| `phone.swipe("Lunch?", -160.0, 0.0)` | Swipes from the middle of it, by so many points across and down |
+| `phone.find("Save")` | Where it is on the screen, as an `Option<ui.Rect>` |
+| `phone.wait(1000)` | Lets that many milliseconds pass, for timers. See [Time](#time) |
+| `phone.restart(State {})` | Ends the app, and opens it again from what it saved |
+| `phone.reply_http(200, "{}")` | Has the server answer the newest request |
+| `phone.fail_http("unreachable")` | Has the newest request fail. Also `"timeout"` |
+| `phone.last_request("camera.take")` | The newest request with that name, with its `args` and `body` |
+| `phone.reply(id, true, values, body)` | Answers a request of any kind |
+| `phone.event(.Back)` | The phone's own Back. Also `.Pulled`, `.Foreground` and `.Background` |
+| `phone.set_time(ms)` | Sets [the time](/docs/phone/time) |
+| `phone.set_text_size(2.0)` | Makes text twice as large, as people can in the phone's settings |
+| `phone.says("Rating")`, `phone.assist("Rating", "increase")` | What a screen reader says, and what its user can do. See [Accessibility](/docs/accessibility#check-it) |
+| `phone.hide()`, `phone.show()` | Takes the app off the screen, and brings it back |
+| `phone.speak("en", "{}")` | Puts the app in a [language](/docs/languages) |
+| `phone.app.state` | The state itself, to look at its fields |
+
+Write `assert` in front of anything that must be true, including taps: `assert phone.tap("Save")`. A tap that finds nothing doesn't fail by itself.
+
+A field is called by its label, and an `icon_button` by the text you gave it.
+
+`tap`, `find`, `shows` and `swipe` look for text and for the names of buttons first. If there is none, they look for a name you gave with [`venule.spoken`](/docs/accessibility#name-what-you-draw). So `phone.tap("Globe")` taps a globe you drew yourself, once it has that name.
+
+## Time
+
+`phone.wait` lets time pass, and sends each timer's message when it is due. With a `v.every` of a second, `phone.wait(3000)` sends three:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { running: bool = false, seconds: u64 = 0 }
+
+pub enum Msg { Start, Tick }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Start => { s.running = true; s.seconds = 0 }
+            .Tick => { s.seconds += 1; s.running = s.seconds < 5 }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.running { v.every("clock", 1000, .Tick) }
+        v.center { v =>
+            v.title("${s.seconds}")
+            if !s.running { v.button("Start", .Start) }
+        }
+    }
+}
+
+/// What more than one test begins with. The type is what `try_app` returns.
+fn start(mut phone: venule.TestPhone<venule.Simple<State, Msg>, Msg>) {
+    assert phone.tap("Start")
+    phone.wait(3000)
+}
+
+test "three seconds are three ticks" {
+    let phone = venule.try_app<State, Msg>(State {})
+    start(mut phone)
+    assert phone.shows("3")
+}
+
+test "it stops after five" {
+    let phone = venule.try_app<State, Msg>(State {})
+    start(mut phone)
+    phone.wait(60_000)
+    assert phone.shows("5") && phone.shows("Start")
+}
+```
+
+- The app is drawn after each message, so a timer that is no longer drawn stops in the middle of a wait. One that starts there counts from then on.
+- Two timers take turns, each at its own time.
+- With `v.every("frame", 8, .Frame)`, `phone.wait(1000)` sends 125 messages. A phone sends one for each frame it shows.
+
+### Functions that tests share
+
+Two apps never have the same type of test phone, so a function that takes one has to name yours: `mut phone: venule.TestPhone<venule.Simple<State, Msg>, Msg>`, as `start` does above. Call it with `mut phone`. Blood has no short name for such a type.
+
+### The time of day, and the time a test takes
+
+A test starts at midnight on January 1, 2025, in UTC. `phone.set_time(ms)` changes that.
+
+A test may take 30 seconds of real time. One that takes longer is stopped, and named like any other that fails. `venule test --timeout 120` gives each test two minutes.
+
+## Answering the phone
+
+For anything but HTTP, find the request and answer it with the values the phone would send:
+
+```blood
+let .Some(place) = phone.last_request("location.current") else { assert false; return }
+assert phone.reply(place.id, true, ["19.0761", "72.8777", "5", "0"], [])
+```
+
+A failure is `false` and the reason: `phone.reply(place.id, false, ["permission denied"], [])`. Each [phone feature](/docs/phone) page has a test you can copy, and `venule guide <topic>` lists the names and values under "Wire format". In [api.json](/docs/api.json), `service` is the name each function asks with.
+
+`phone.reply` always sends the last answer. For an earlier one of many, send `phone.event(.Reply { reply: venule.Reply { id, ok: true, values: ["10"], body: [], more: true } })`.
+
+## When a test fails
+
+The message names the test, and the file and line of the `assert`. To see a value, print it from the test: `let _ = dbg(phone.app.state.text.clone())`.
+
+| Command | Runs |
+|---|---|
+| `venule test` | Every test |
+| `venule test offline` | Tests with that in their name |
+| `venule test --timeout 120` | Every test, and stops one after 120 seconds instead of 30 |
+| `venule test --json` | Every test, with the result as JSON |
+
+A test that took too long has no line. It loops for ever, or has very much to do:
+
+```text
+slow
+  timeout cases=1: case timed out after 30000 ms
+```
+
+If a test can't find something you can see on the phone:
+
+- The text differs. `shows("Tasks")` doesn't match `Tasks (3)`.
+- It is below the screen. The test phone is 390 by 844 points.
+- The answer it waits for never came. `phone.reply` is `false` when the app didn't ask for it.
+
+## What it doesn't check
+
+Tests never run the iPhone or Android half, and text is measured with stand-in sizes. So look at the app on both phones before you call it done. `venule dev` is the quickest way.

@@ -1,7 +1,9 @@
 /**
- * `venule guide` teaches the framework to people and coding agents. All but a few pages are read from the
- * comments and signatures of the installed code, so it can't fall behind it.
+ * `venule guide` teaches the framework to people and coding agents, without the internet. It has the website's pages
+ * (see pages.ts), and every function and type from the comments and signatures of the installed code. So neither
+ * can fall behind.
  */
+import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { resolveLockedUiPackage } from "./android.ts";
@@ -9,6 +11,7 @@ import { bloodFiles } from "./features.ts";
 import { firstApp } from "./framework.ts";
 import { LIBRARIES_GUIDE } from "./libraries.ts";
 import { findModules } from "./modules.ts";
+import { pages, pageText } from "./pages.ts";
 import { readText } from "./sys.ts";
 
 export interface GuideTopic {
@@ -36,18 +39,20 @@ The state is saved and put back by itself. Every field needs a default.
 ## Drawing
 - \`v.screen("Title") { v => ... }\` gives a header, and \`v.page { v => ... }\` scrolls what is in it. \`v.card\`, \`v.row\` and
   \`v.col\` put things together, \`v.list(count, 64.0) { v, i => ... }\` draws a list of any length, and \`v.tabs\`,
-  \`v.screens\` and \`v.sheet\` lead from one to another.
+  \`v.screens\` and \`v.sheet\` lead from one to another: \`venule guide layout\`, \`lists\` and \`navigation\`.
 - Everything has a look that suits light, dark, larger text and every direction of writing. \`fn look\` in the app changes
   colors and sizes everywhere.
-- \`venule guide simple_view\` has all of it. \`v.ui\` is Blood's own view for the rest: \`venule guide views\`.
+- \`venule guide simple_view\` has every function on \`v\`. \`v.ui\` is Blood's own view for the rest: \`venule guide views\`.
+- Rings, charts, glows and what moves by rules of its own: \`venule guide drawing\`. Dragging: \`venule guide gestures\`.
+- Say what you draw yourself is, for people who can't see it: \`venule guide accessibility\`.
 
 ## Asking the phone and the internet
 - While something is drawn: \`if s.loading { v.load_json(URL, Msg.Loaded) }\`, with \`Loaded(Result<Vec<Song>, str>)\` in Msg.
   It starts when it is first drawn and stops when it no longer is. So do \`v.every\`, \`v.after\` and \`v.ask\`.
 - Once, because of a message: \`.Locate => phone.current_location(10_000, .Located)\`, and then
-  \`.Located => match venule.location_reply(phone.reply) { ... }\`.
+  \`.Located => match venule.location_reply(phone.reply) { ... }\`. \`venule guide phone\` lists a topic for each feature.
 - Anything else: \`phone.ask(phone.raw.pick_contact(), .Picked)\`. \`phone.raw\` has every request there is.
-- People are asked before the camera and the location are used. Say why in venule.toml: \`venule guide store\`.
+- People are asked before the camera and the location are used. Say why in venule.toml: \`venule guide settings\`.
 - \`v.picture(.Asset("logo.png"), "Our logo", 80.0, 80.0)\`, \`.Stored(key)\` and \`.Web(url)\` load and forget pictures.
 - With \`fn main_language(_s: State) -> str { "en" }\` and assets/languages/en.json, \`v.translate("title")\` is in the person's
   language.
@@ -62,38 +67,50 @@ The state is saved and put back by itself. Every field needs a default.
 - \`.None\` sometimes needs its type: \`let x: Option<str> = .None\`.
 
 ## Checking your work, fastest first
-1. \`venule check\` finds mistakes in a second or two, and permissions that aren't declared.
-2. \`venule test\` runs the app without a phone: \`venule guide simple\` has \`try_app\`, and \`venule guide testing\` shows how to
-   tap, type and answer requests.
+1. \`venule check\` finds mistakes in a second or two, and permissions that aren't declared. \`venule guide errors\` says what to
+   write instead.
+2. \`venule test\` runs the app without a phone. \`venule guide testing\` shows how to tap, type and answer requests.
 3. \`venule dev\` runs it on a phone or simulator and reloads within seconds of a save. \`venule dev ios\` and
    \`venule dev android\` choose.
 4. \`venule build ios\` or \`android\`. Add \`--release\` for the app people get.
-Every \`venule\` command takes \`--json\`. Look at the app on both platforms before calling it done.
+Every \`venule\` command takes \`--json\`: \`venule guide commands\`. Look at the app on both platforms before calling it done.
+When something stutters, \`venule guide speed\` says how to measure it.
 \`venule upgrade\` moves an app to the Venule that is installed.
 `;
 
-const PLATFORMS = `# Platform-specific code
+const PLATFORMS = `# Code that only one phone has
 
-Keep the app's behavior shared in \`src/main.blood\`. Put native additions in the matching folder:
+Most apps need none: \`src/\` is the whole app on both phones, and the framework answers for each. Write native code when the
+app needs something of the phone that no topic of this guide has. There is a file for each phone, and both answer the same
+name:
 
-    native/android/Scanner.java
-    native/ios/Scanner.swift
-    native/ios/Scanner.m
+    native/ios/Scanner.swift         Swift. Its service answers "scanner.read".
+    native/ios/Scanner.m             or Objective-C instead.
+    native/android/Scanner.java      Java. The method \`read\` of the class \`Scanner\` answers "scanner.read".
 
-Venule only packages native files for the target being built. Shared Blood code calls the native capability through a
-typed service, so the app does not need JavaScript checks or runtime platform strings.
+The app asks by that name, and gets a message with the answer. It is the same on both phones:
 
-Framework-level Blood entrypoints already have separate \`android.blood\` and \`ios.blood\` host files. App projects
-normally leave those generated files alone. Add a native library when the platform behavior needs a real Android or iOS API.
+    .Scan => { let _ = phone.ask(phone.raw.send("scanner.read", [], []), .Scanned) }
+    .Scanned => if phone.reply.ok { s.code = phone.reply.values[0].clone() } else { s.problem = phone.reply.error() }
 
-Check both targets with:
+- A build only takes in the native files of the phone it is for.
+- A name that only one phone answers fails on the other with "unknown service", so handle that.
+- \`venule check\` and \`venule test\` don't look at native files. Build for both phones:
 
-    venule check
-    venule build --platform ios
-    venule build --platform android
+    venule build ios
+    venule build android
 
-For a shared app API, put the Android implementation under \`native/android\` and the iOS implementation under
-\`native/ios\`. The app then calls one stable Blood API on both phones.
+\`venule guide native\` has a whole example with both files and its test. \`venule guide libraries\` has Maven libraries, Swift
+packages and libraries to share.
+
+## One app that differs a little
+The rest of an app can know which phone it is on, for example to show a hint about the Back button:
+
+    .Began => { let _ = phone.ask(phone.raw.device_info(), .Known) }
+    .Known => if venule.device_info_reply(phone.reply) is .Ok(info) { s.android = info.platform == "android" }
+
+Permissions, icons and versions that differ go under \`[targets.ios]\` and \`[targets.android]\` in venule.toml:
+\`venule guide settings\`.
 `;
 
 const CLASSIC = `# Apps with everything in their own hands
@@ -190,14 +207,49 @@ function heading(source: string): string {
   return source.split("\n").slice(0, end).map((line) => line.replace(/^\/\/\/ ?/, "")).join("\n");
 }
 
-const firstSentence = (text: string): string => /^[\s\S]*?[.:](?=\s|$)/.exec(text)?.[0].replace(/\s+/g, " ").replace(/:$/, ".") ?? text;
+const firstSentence = (text: string): string => /^[\s\S]{10,}?[.:](?=\s|$)/.exec(text)?.[0].replace(/\s+/g, " ").replace(/:$/, ".") ?? text;
+
+/** Says where to read on, and nothing about files that only the framework's own repository has. */
+function readable(text: string, topics: ReadonlySet<string>): string {
+  return text
+    .replace(/(^|[ \n])Implemented in (?:[^.]|\.(?=\S))*\.(?=\s|$) ?/g, "$1")
+    .replace(/ \(implemented in [^)]*\)|, implemented in [^:]*(?=:)/g, "")
+    .replace(/(?<![\w/.`])(\w+)\.blood\b/g, (file, name: string) => (topics.has(name) ? `\`venule guide ${name}\`` : file))
+    .replace(/\n{3,}/g, "\n\n");
+}
 
 /** Files that matter to the hosts but not to someone writing an app. */
 const INTERNAL = new Set(["app", "touch"]);
 
+/** What `venule add` puts in an app by its name alone. */
+const VENULE_LIBRARIES = ["map", "purchases", "push"];
+
+/** Which topics have the functions of a page that isn't called like them. */
+const FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
+  "how-it-works": ["simple"],
+  layout: ["simple_view", "views", "kit", "glass"],
+  lists: ["rows", "feed"],
+  drawing: ["views"],
+  accessibility: ["accessible"],
+  network: ["http"],
+  files: ["transfers"],
+  camera: ["live_camera", "images"],
+  maps: ["map"],
+  time: ["clock"],
+  sensors: ["motion"],
+  contacts: ["calendar"],
+  web: ["embeds"],
+  live: ["socket"],
+  device: ["system"],
+  native: ["libraries", "platforms"],
+};
+
 async function hostFiles(root: string): Promise<Map<string, string>> {
   const core = join(root, "framework/core");
-  const paths = [...(await bloodFiles(core)).map((name) => join(core, name)), ...(await findModules(root)).flatMap((module) => module.blood)];
+  const paths = [
+    ...(await bloodFiles(core)).map((name) => join(core, name)), ...(await findModules(root)).flatMap((module) => module.blood),
+    ...VENULE_LIBRARIES.map((name) => join(root, "libraries", name, `${name}.blood`)).filter((path) => existsSync(path)),
+  ];
   paths.sort((a, b) => (basename(a) < basename(b) ? -1 : 1));
   const files = new Map<string, string>();
   for (const path of paths) {
@@ -207,132 +259,69 @@ async function hostFiles(root: string): Promise<Map<string, string>> {
   return files;
 }
 
-const STORE = `# Permissions, icons and builds for the stores
+/** Topics written here, and those read from Blood's own `ui` package. */
+const WRITTEN: readonly GuideTopic[] = [
+  { name: "basics", summary: "How an app is put together, rules, and how to check your work." },
+  { name: "platforms", summary: "Code that only one phone has, behind a name that both answer." },
+  { name: "classic", summary: "An app that draws, saves and asks for everything itself, as all were written before." },
+  { name: "store", summary: "What an app declares, icons, splash screens, signing, and builds for both stores: `settings` and `shipping` together." },
+  { name: "libraries", summary: "Your own Swift and Java, Maven libraries, Swift packages, and libraries to share." },
+  { name: "views", summary: "Everything `v.ui` can draw, and every field of a style." },
+  { name: "kit", summary: "Ready-made controls: switches, sliders, dialogs, menus and more." },
+];
 
-All of it is in \`venule.toml\`. Everything here is optional until you publish:
+/**
+ * Every topic. `root` has the framework's code, and `installed` the pages: an app of the older kind has code of its own,
+ * but no pages. A page and a file of the same name are one topic, with the page's summary.
+ */
+export async function guideTopics(root: string, installed = root): Promise<GuideTopic[]> {
+  const written = [...WRITTEN, ...(await pages(installed)).map(({ name, summary }) => ({ name, summary }))];
+  const names = new Set(written.map(({ name }) => name));
+  const files = [...(await hostFiles(root))].filter(([name]) => !names.has(name));
+  for (const [name] of files) names.add(name);
+  return [...written, ...files.map(([name, source]) => ({ name, summary: firstSentence(readable(heading(source), names)) }))];
+}
 
-    [app]
-    name = "todo"
-    display_name = "Todo"
-    version = "1.0.0"
-    icon = "assets/icon.png"           # a square PNG, 1024x1024 or larger
-    orientation = "portrait"           # default | portrait | landscape. Tablets with Android 16 ignore it.
-    schemes = ["todo"]                 # todo:// links open the app
+/** The pages that `store` is, a name from before there were any. */
+const STORE = ["settings", "shipping"];
 
-    [app.splash]
-    background = "#0c0c0e"
-    image = "assets/splash.png"
-
-    [targets.ios]
-    bundle_id = "com.yourname.todo"    # yours for good once published
-    build_number = 1                   # higher for every upload
-    uses_non_exempt_encryption = false # if HTTPS is all the app does
-
-    [targets.ios.permissions]
-    camera = "Take photos of your receipts."
-
-    [targets.android]
-    application_id = "com.yourname.todo"
-    version_code = 1                   # higher for every upload
-    adaptive_icon_background = "#0c0c0e"
-    permissions = ["camera"]
-
-## Permissions
-Declare what people are asked for. A build stops when the app's code uses something that isn't declared, and
-says what to add. On iPhone you write the reason people read when they are asked, so say what it's for.
-
-| Used for | Android \`permissions\` | iPhone reason |
-| --- | --- | --- |
-| \`take_photo\`, \`open_camera\` | camera | camera |
-| \`current_location\`, \`watch_location\` | location | location |
-| \`watch_motion(.Heading)\` | | location |
-| \`record_sound\`, \`record_video\` | microphone | microphone |
-| \`schedule_notification\` and the like | notifications | |
-| \`authenticate\` | | face_id |
-| \`save_photo\` | | photos |
-| \`add_calendar_event\` | | calendars |
-
-Full names such as \`android.permission.READ_CONTACTS\` and \`NSContactsUsageDescription\` work too. The build adds
-what is given without asking, such as the internet and vibration, when the app's code uses it.
-
-Sound, location, sign-in and other features are only in apps that use them: a build finds that out from the code, and
-\`venule doctor\` says which and where. When it misses one, a call fails with "isn't in this build". Name it then:
-
-    [app]
-    modules = ["sound"]
-
-Work in the background is declared the same way. Only when a package you added does the work, name it:
-
-    [app]
-    background = ["sound", "location", "refresh", "transfers"]
-
-Signing in needs the address the provider sends people back to, for Android, and a yes for Sign in with Apple:
-
-    [app.sign_in]
-    redirects = ["com.yourname.todo.signin:/google"]
-    apple = true
-
-An \`AndroidManifest.xml\` or \`Info.plist\` with permissions of its own keeps working. Once \`venule.toml\` lists
-some, that list counts for everything named above.
-
-## Check before you upload
-    venule doctor --store
-
-## Google Play
-    export VENULE_ANDROID_KEYSTORE_PASSWORD=...
-    venule signing --init-android upload.keystore   # once. Keep it safe, and out of git.
-    venule build --platform android --release --format aab --keystore upload.keystore
-
-    venule publish android                          # to your internal testers. It asks before it sends anything.
-
-The \`native-debug-symbols.zip\` beside the \`.aab\`, and the \`mapping.txt\` of an app with Android libraries, go along so
-that crash reports have names in them. \`venule publish setup\` explains the first time.
-
-## App Store and TestFlight
-    venule signing --inspect-profile AppStore.mobileprovision
-    VENULE_IOS_SIGN_IDENTITY="Apple Distribution: ..." \\
-      VENULE_IOS_PROFILE=AppStore.mobileprovision \\
-      venule build --platform ios --release --format ipa
-    venule publish ios                              # to TestFlight
-
-Keep the \`.dSYM\` of every build you upload, to put names in its crash reports.
-`;
-
-export async function guideTopics(root: string): Promise<GuideTopic[]> {
-  return [
-    { name: "basics", summary: "How an app is put together, rules, and how to check your work." },
-    { name: "platforms", summary: "How to add Android or iOS-specific native code behind one shared app API." },
-    { name: "classic", summary: "An app that draws, saves and asks for everything itself, as all were written before." },
-    { name: "store", summary: "What an app declares, icons, splash screens, signing, and builds for both stores." },
-    { name: "libraries", summary: "Your own Swift and Java, Maven libraries, Swift packages, and libraries to share." },
-    { name: "views", summary: "Everything `v.` can draw, and every field of a style." },
-    { name: "kit", summary: "Ready-made controls: switches, sliders, dialogs, menus and more." },
-    ...[...(await hostFiles(root))].map(([name, source]) => ({ name, summary: firstSentence(heading(source)) })),
-  ];
+/** What the `ui` package has for `views` and `kit`. */
+async function drawing(root: string, topic: "views" | "kit"): Promise<string> {
+  const ui = await resolveLockedUiPackage(root);
+  if (ui === null) return "The ui package isn't downloaded yet. Run `venule check` once, then ask again.\n";
+  if (topic === "views") {
+    const views = publicItems(await readText(join(ui.dir, "view.blood")))
+      .split("\n\n").filter((item) => /^pub fn View\./m.test(item) && !/^\/\/\/ Internal/m.test(item));
+    const slab = await readText(join(ui.dir, "slab/slab.blood"));
+    const style = publicItems(slab).split("\n\n").filter((item) => /^pub struct (Style|Box|Font|Insets) /m.test(item));
+    return `# Styles and boxes\n\n${style.join("\n\n")}\n\n# Views\n\n${views.join("\n\n")}\n`;
+  }
+  const names = (await readdir(join(ui.dir, "kit"))).filter((name) => name.endsWith(".blood") && !name.endsWith("_tests.blood")).sort();
+  const parts = await Promise.all(names.map(async (name) =>
+    `# ${name.replace(/\.blood$/, "")}\n\n${publicItems(await readText(join(ui.dir, "kit", name)))}`));
+  return `Call these as \`ui.kit.name(mut v, ..)\`. They were made for desktop apps too, so check sizes on a phone.\n\n${parts.join("\n\n")}\n`;
 }
 
 /** The text for a topic, or null when there is none by that name. */
-export async function guide(root: string, topic: string): Promise<string | null> {
+export async function guide(root: string, topic: string, installed = root): Promise<string | null> {
   if (topic === "basics") return `${FOLDER}${(await firstApp(root)).trimEnd().replace(/^(?=.)/gm, "    ")}\n${BASICS}`;
   if (topic === "platforms") return PLATFORMS;
   if (topic === "classic") return CLASSIC;
-  if (topic === "store") return STORE;
+  if (topic === "store") return (await pages(installed)).filter(({ name }) => STORE.includes(name)).map(({ markdown }) => `${pageText(markdown)}\n`).join("\n");
   if (topic === "libraries") return LIBRARIES_GUIDE;
-  if (topic === "views" || topic === "kit") {
-    const ui = await resolveLockedUiPackage(root);
-    if (ui === null) return "The ui package isn't downloaded yet. Run `venule check` once, then ask again.\n";
-    if (topic === "views") {
-      const views = publicItems(await readText(join(ui.dir, "view.blood")))
-        .split("\n\n").filter((item) => /^pub fn View\./m.test(item) && !/^\/\/\/ Internal/m.test(item));
-      const slab = await readText(join(ui.dir, "slab/slab.blood"));
-      const style = publicItems(slab).split("\n\n").filter((item) => /^pub struct (Style|Box|Font|Insets) /m.test(item));
-      return `# Styles and boxes\n\n${style.join("\n\n")}\n\n# Views\n\n${views.join("\n\n")}\n`;
-    }
-    const names = (await readdir(join(ui.dir, "kit"))).filter((name) => name.endsWith(".blood") && !name.endsWith("_tests.blood")).sort();
-    const parts = await Promise.all(names.map(async (name) =>
-      `# ${name.replace(/\.blood$/, "")}\n\n${publicItems(await readText(join(ui.dir, "kit", name)))}`));
-    return `Call these as \`ui.kit.name(mut v, ..)\`. They were made for desktop apps too, so check sizes on a phone.\n\n${parts.join("\n\n")}\n`;
+  if (topic === "views" || topic === "kit") return drawing(root, topic);
+  const files = await hostFiles(root);
+  const page = (await pages(installed)).find(({ name }) => name === topic);
+  const source = files.get(topic);
+  const parts: string[] = [];
+  if (page !== undefined) {
+    parts.push(pageText(page.markdown));
+    const more = FUNCTIONS[topic] ?? [];
+    if (more.length > 0) parts.push(`Every function and type: ${more.map((name) => `\`venule guide ${name}\``).join(", ")}`);
   }
-  const source = (await hostFiles(root)).get(topic);
-  return source === undefined ? null : `# ${topic}\n\n${heading(source)}\n\n${publicItems(source.slice(source.indexOf("\nnamespace")))}\n`;
+  if (source !== undefined) {
+    const text = `${heading(source)}\n\n${publicItems(source.slice(source.indexOf("\nnamespace")))}`;
+    parts.push(`# ${page === undefined ? topic : "Every function and type"}\n\n${readable(text, new Set(files.keys()))}`);
+  }
+  return parts.length === 0 ? null : `${parts.join("\n\n")}\n`;
 }

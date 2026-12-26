@@ -1,0 +1,113 @@
+# Location
+
+- **What it's for:** Finding the phone, once or as it moves.
+- **Use it when:** The app shows something nearby, or records where something happened.
+- **Needs:** [Asking the phone](/docs/phone). Permission: `location`.
+
+In `venule.toml`:
+
+```toml
+[targets.ios.permissions]
+location = "Show what is near you."
+
+[targets.android]
+permissions = ["location"]
+```
+
+Find the phone once, or follow it:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { place: str = "Where are you?", following: bool = false }
+
+pub enum Msg { Find, Found, Follow, Moved(Result<venule.Location, str>) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Find => phone.current_location(15_000, .Found)
+            .Found => s.show(venule.location_reply(phone.reply))
+            .Follow => s.following = !s.following
+            .Moved(result) => { if result is .Err(_) { s.following = false }; s.show(result) }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.following {
+            v.ask("place", { mut phone => phone.watch_location(10) }) { r => .Moved(venule.location_reply(r)) }
+        }
+        v.center { v =>
+            v.text(s.place)
+            v.button("Find me", .Find)
+            v.switch("Follow me", s.following, .Follow)
+        }
+    }
+}
+
+fn State.show(mut s: State, found: Result<venule.Location, str>) {
+    s.place = match found {
+        .Ok(at) => "${at.latitude}, ${at.longitude}"
+        .Err("permission denied") => "Allow location in Settings to see where you are."
+        .Err("timeout") => "No place found. Try again outside."
+        .Err(why) => "Couldn't find you: $why"
+    }
+}
+
+test "the phone is found" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Find me")
+    let .Some(asked) = phone.last_request("location.current") else { assert false; return }
+    assert phone.reply(asked.id, true, ["19.5", "72.5", "5", "0"], []) && phone.shows("19.5, 72.5")
+}
+
+test "it is followed until the switch is off" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Follow me")
+    let .Some(asked) = phone.last_request("location.watch") else { assert false; return }
+    for north in ["19.5", "19.75"] {
+        let reply = venule.Reply { id: asked.id, ok: true, values: [north.clone(), "72.5", "5", "0"], body: [], more: true }
+        assert phone.event(.Reply { reply })
+    }
+    assert phone.shows("19.75, 72.5") && phone.tap("Follow me")
+    assert phone.last_request("cancel") is .Some(_)
+}
+```
+
+- Both ask people for the location by themselves, the first time.
+- `current_location` takes how long to try, in milliseconds.
+- `watch_location` takes how many meters the phone must move before it answers again. `0` gives every reading.
+- A `Location` has `latitude`, `longitude`, `accuracy` in meters, and `timestamp_ms`.
+
+To show it on a map, see [Maps](/docs/phone/maps).
+
+## While the app is hidden
+
+`watch_location` pauses then. For a run or a drive, use this in its place:
+
+```blood
+v.ask("run", { mut phone => phone.watch_location_in_background(venule.BackgroundLocation { meters: 10, title: "Your run", text: "Recording the route" }) }) { r => .Moved(venule.location_reply(r)) }
+```
+
+- `on` gets every place at once, also while the app is hidden, and what you make of it is saved.
+- People can see it: iPhone shows a blue mark at the top, Android a notification with your `title` and `text`.
+- Start it while the app is open. It needs the same permission, and the build adds the rest.
+- Stop drawing it as soon as you can. It uses a lot of battery.
+- If the phone ends the app during a run, Android soon starts it again. iPhone does so only for apps that may use the location "Always".
+
+[Background work](/docs/phone/background) has more about apps that are hidden.
+
+## What can go wrong
+
+| Reason | Means |
+|---|---|
+| `permission denied`, `permission restricted` | The person said no, or a parent or company did |
+| `timeout` | No place in time. Indoors this is common |
+| `location disabled` | Android: location is off for the whole phone |
+| `background start not allowed` | Android: following in the background was started while the app was hidden |
+
+## iPhone and Android
+
+- Android doesn't use Google Play services, so finding the first place can take longer than in other apps.
+- In the iOS simulator, choose Features, then Location. In the Android emulator, use the Location page of its settings.

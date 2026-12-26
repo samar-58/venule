@@ -1,0 +1,45 @@
+# What's missing
+
+- **What it's for:** An honest list of what Venule can't do yet, and what hasn't been tried.
+- **Use it when:** You are deciding whether Venule fits your app, or something you expected isn't in these pages.
+- **Needs:** Nothing.
+
+This is version 0.0.4. Parts of Venule can still change in ways that need changes in your app.
+
+## Not there
+
+- Apps for computers or the web.
+- Your own code running all the time while the app is hidden. The phone can still [download, play, follow and refresh](/docs/phone/background) for you.
+- Pinching and turning with two fingers, for anything but [these](/docs/gestures).
+- Ready-made libraries for most services, such as Stripe, Firebase, Sentry and analytics. There are three: maps, purchases and push. For anything else you [connect a native library yourself](/docs/native).
+- Ready-made Bluetooth, NFC, health data, widgets, Live Activities and spoken text. Those need native code of your own too.
+- Updates without the stores. An app is compiled, so every change to its code is a new version in the App Store and Google Play.
+- Builds in the cloud. You need a Mac for iPhone apps, and make Apple's certificates and profiles yourself.
+- SVG pictures, moving GIFs, and text that people can select.
+- Blur. A [see-through box](/docs/layout#see-through-boxes) tints what is behind it, and leaves it sharp.
+- Space between letters on an iPhone. `letter_spacing` in a `ui.Font` works on Android only.
+- A cookie jar or a cache for [requests](/docs/phone/network).
+- An inspector that shows what is on the screen. `venule dev` can't reload on a real iPhone.
+
+## Not finished
+
+- **Things over web pages, videos and the live camera.** The phone draws those above everything else, so put buttons beside them.
+- **Turning things.** `rotation` in a `ui.Style` does nothing on either phone yet. Draw at an angle with `v.ui.canvas` instead.
+- **Tall buttons on `v.ui`.** The text of a `v.ui.button_box` higher than its text is at the top of it on an iPhone. Use `v.button`, or put your text in a centered row with `v.ui.on_click`.
+- **Rows in a sheet.** `v.item` has the color of the page behind it, also on a [sheet](/docs/navigation), which has another. In a sheet, draw rows of your own with `v.tap`.
+- **iPads.** A new app is for iPhones only, and has the size of a phone on an iPad.
+- **Icons on Android.** Only [these names](/docs/layout#icons) draw something.
+- **Android phones.** Apps need Android 9 or newer, 64-bit ARM and Vulkan 1.1.
+- **iPhones.** Apps need iOS 17.4 or newer.
+- **Xcode projects.** iPhone apps are built without one, so tools that change an Xcode project don't work.
+
+## Not tried yet
+
+Most of this version was tried only on the iPhone simulator and the Android emulator. One small app was also installed and opened on a real iPhone.
+
+- Push, purchases and uploads to the App Store and Google Play haven't been tried with real store accounts.
+- Refreshes in the background don't work in the simulator, so they haven't been tried on iPhone.
+- Filling in saved passwords and codes from text messages hasn't been tried with a real account.
+- Android's screen reader, TalkBack, hasn't been tried by a person.
+- Motion sensors haven't been tried on a real iPhone.
+- The [iPhone's own glass](/docs/layout#the-iphones-own-glass) hasn't been tried on a real iPhone.

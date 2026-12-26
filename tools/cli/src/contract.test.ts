@@ -57,7 +57,7 @@ describe("venule command contract", () => {
   test("says in one sentence which topics the guide has", async () => {
     const { stdout, stderr, exitCode } = await venule(["guide", "bench"]);
     expect([stdout, exitCode]).toEqual(["", 2]);
-    expect(stderr).toMatch(/^error\[E_USAGE\]: There is no topic called bench, only basics, .*\.\n$/);
+    expect(stderr).toMatch(/^error\[E_USAGE\]: There is no topic called bench, only basics, .*\bspeed\b.*\.\n$/);
   });
 
   test.each([

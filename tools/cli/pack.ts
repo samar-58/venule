@@ -9,7 +9,7 @@ import { run } from "./src/sys.ts";
 const root = join(import.meta.dirname, "../..");
 const out = join(root, "build/npm");
 
-/** The first app, and the framework that every build puts beside an app. Tests, and what is written afresh for each app, stay behind. */
+/** The first app, the framework that every build puts beside an app, and the pages `venule guide` prints. Tests, and what is written afresh for each app, stay behind. */
 const SHIPPED = [
   /^(LICENSE|README\.md|\.gitattributes|blood-toolchain\.toml|package\.blood|package\.lock)$/,
   /^examples\/counter\/src\//,
@@ -19,6 +19,7 @@ const SHIPPED = [
   /^libraries\/(?!.*(?:_tests\.blood|\.test\.ts)$)/,
   /^framework\/modules\/(?!.*_tests\.blood$)/,
   /^tools\/codegen\/module\.json$/,
+  /^tools\/cli\/pages\//,
 ];
 
 async function must(command: readonly string[]): Promise<string> {

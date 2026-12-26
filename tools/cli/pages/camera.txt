@@ -1,0 +1,163 @@
+# Camera
+
+- **What it's for:** Taking a photo, choosing one from the library, and reading QR codes and barcodes.
+- **Use it when:** The app needs a picture from the person, or something to scan.
+- **Needs:** [Asking the phone](/docs/phone). Permission: `camera` to take a photo or scan. Choosing a photo needs none.
+
+In `venule.toml`:
+
+```toml
+[targets.ios.permissions]
+camera = "Take photos of your plants."
+
+[targets.android]
+permissions = ["camera"]
+```
+
+Take or choose a photo, keep it and show it:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { photo: str = "", problem: str = "" }
+
+pub enum Msg { Take, Choose, Photo, Kept(str) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Take => phone.take_photo(1600, .Photo)
+            .Choose => phone.pick_photo(1600, .Photo)
+            .Photo => {
+                s.problem = ""
+                match venule.photo_reply(phone.reply) {
+                    .Ok(photo) => {
+                        let name = "photo/${phone.now_ms}"
+                        let _ = phone.ask(phone.raw.store_set(name, photo.jpeg.clone()), .Kept(name))
+                    }
+                    .Err(.Cancelled) => ()
+                    .Err(.PermissionDenied { .. }) => s.problem = "Allow the camera in Settings to take photos."
+                    .Err(.Unavailable { .. }) => s.problem = "This phone has no camera."
+                    .Err(.Failed { reason }) => s.problem = "No photo: $reason"
+                }
+            }
+            .Kept(name) => if phone.reply.ok {
+                if !s.photo.is_empty() { let _ = phone.raw.store_delete(s.photo) }
+                s.photo = name
+            } else { s.problem = "The photo couldn't be kept." }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.page { v =>
+            if s.photo.is_empty() { v.note("No photo yet.") } else { v.picture(.Stored(s.photo.clone()), "Your photo", 0.0, 300.0) }
+            if !s.problem.is_empty() { v.problem(s.problem) }
+            v.button("Take a photo", .Take)
+            v.quiet_button("Choose a photo", .Choose)
+        }
+    }
+}
+
+test "a photo is taken, kept and shown" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Take a photo")
+    let .Some(take) = phone.last_request("camera.take") else { assert false; return }
+    // A JPEG starts with FF D8. `photo_reply` refuses anything else.
+    assert phone.reply(take.id, true, ["4", "3"], [0xFFu8, 0xD8u8])
+    let .Some(kept) = phone.last_request("storage") else { assert false; return }
+    assert phone.reply(kept.id, true, [], [])
+    assert phone.app.state.photo == kept.args[1] && !phone.shows("No photo yet.")
+}
+
+test "a refused camera says what to do" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Take a photo")
+    let .Some(take) = phone.last_request("camera.take") else { assert false; return }
+    assert phone.reply(take.id, false, ["permission denied"], [])
+    assert phone.shows("Allow the camera in Settings to take photos.")
+}
+```
+
+- The number is the longest side in pixels. `0` keeps the original size, which can be very large.
+- A `Photo` has `width`, `height` and `jpeg`, which is upright.
+- `take_photo` asks people for the camera by itself, the first time.
+- Android may end the app while its camera is open. [When Android ended the app meanwhile](/docs/phone#when-android-ended-the-app-meanwhile) says how to still get the photo.
+- To save a photo to the phone's own library, use [`save_photo`](/docs/phone/files).
+
+## The camera inside your own screen
+
+`open_camera` shows a live picture where you draw it. This scans a ticket:
+
+```blood src/main.blood
+namespace app
+
+/// Names the place the camera is drawn in. Maps, web pages and videos on the same screen need other numbers.
+const SLOT: u32 = 1
+
+@derive(std.Json)
+pub struct State { scanning: bool = false, ready: bool = false, code: str = "", problem: str = "" }
+
+pub enum Msg { Scan, Camera(venule.Reply), Code(venule.Reply) }
+
+impl venule.App<Msg> for State {
+    fn forget(mut s: State) { s.scanning = false; s.ready = false }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Scan => { s.scanning = true; s.ready = false; s.problem = "" }
+            .Camera(reply) => match venule.live_camera_reply(reply) {
+                .Ready { .. } => s.ready = true
+                .Failed { why } => { s.scanning = false; s.problem = "No camera: $why" }
+                _ => ()
+            }
+            .Code(reply) => if venule.scan_reply(reply) is .Ok(.Code { text, .. }) {
+                s.code = text.clone()
+                s.scanning = false
+                phone.haptic(.Success)
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.scanning {
+            v.ask("camera", { mut phone => phone.open_camera(SLOT, .Back) }) { r => .Camera(r.clone()) }
+            if s.ready { v.ask("codes", { mut phone => phone.scan_codes([.Qr]) }) { r => .Code(r.clone()) } }
+            v.ui.surface("camera", SLOT, .Fill, .Fill)
+        }
+        v.bar { v =>
+            if !s.code.is_empty() { v.text("Ticket ${s.code}") }
+            if !s.problem.is_empty() { v.problem(s.problem) }
+            v.button("Scan a ticket", .Scan)
+        }
+    }
+}
+
+test "a ticket is scanned, and the camera closes" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Scan a ticket")
+    let .Some(open) = phone.last_request("live_camera.open") else { assert false; return }
+    assert phone.event(.Reply { reply: venule.Reply { id: open.id, ok: true, values: ["ready", "true", "true", "true", "5"], body: [], more: true } })
+    let .Some(scan) = phone.last_request("live_camera.scan") else { assert false; return }
+    assert phone.event(.Reply { reply: venule.Reply { id: scan.id, ok: true, values: ["code", "qr", "A-17", "0", "0", "9", "9"], body: [], more: true } })
+    assert phone.shows("Ticket A-17") && phone.last_request("cancel") is .Some(_)
+}
+```
+
+The camera is closed when it is no longer drawn. The phone draws the picture over everything your app draws, so put buttons beside it, not on it.
+
+`camera_photo`, `record_video`, `camera_torch`, `camera_zoom` and `camera_focus` work with the open camera. Recording needs the `microphone` permission as well. `venule guide live_camera` explains them all.
+
+## What can go wrong
+
+| Error of `photo_reply` | Means |
+|---|---|
+| `.Cancelled` | The person closed the camera or the picker. Usually do nothing |
+| `.PermissionDenied { reason }` | The person said no |
+| `.Unavailable { reason }` | This phone has no camera, or no app to choose photos with |
+| `.Failed { reason }` | Anything else |
+
+## iPhone and Android
+
+- The iOS simulator has no camera. Use `pick_photo` there. The Android emulator has a pretend one.
+- iPhones read every kind of code. Android reads QR, EAN and UPC codes.

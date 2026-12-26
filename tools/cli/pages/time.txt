@@ -1,0 +1,127 @@
+# Date and time
+
+- **What it's for:** Knowing what time it is, working with dates, and showing them the way the person is used to.
+- **Use it when:** The app shows a date, compares two days, or keeps when something happened.
+- **Needs:** [Asking the phone](/docs/phone). No permission.
+
+Say when the plants were last watered:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { watered_ms: Option<i64> = .None }
+
+pub enum Msg { Water, Minute }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Water => s.watered_ms = .Some(phone.now_ms)
+            .Minute => () // The screen is drawn again after every message.
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.every("clock", 60_000, .Minute)
+        v.center { v =>
+            v.note(v.format_time(v.now_ms, .DateTimeShort))
+            if s.watered_ms is .Some(at) {
+                let today = v.local_time(v.now_ms).date
+                let day: str = match v.local_time(at).date.relative_to(today) {
+                    .Today => "today"
+                    .Yesterday => "yesterday"
+                    .DaysAgo { days } => "$days days ago"
+                    _ => v.format_time(at, .DateMedium)
+                }
+                v.text("Watered $day at ${v.format_time(at, .TimeShort)}")
+            } else { v.text("Not watered yet") }
+            v.button("Water the plants", .Water)
+        }
+    }
+}
+
+test "it says how long ago the plants were watered" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.shows("1 Jan 2025, 00:00") && phone.shows("Not watered yet")
+    assert phone.tap("Water the plants") && phone.shows("Watered today at 00:00")
+    phone.set_time(phone.now_ms() + venule.DAY_MS * 3)
+    assert phone.shows("Watered 3 days ago at 00:00")
+}
+```
+
+## What time is it
+
+`phone.now_ms` in `on` and `v.now_ms` in `draw` are the time. `start` knows it too.
+
+- **Keep moments as they are.** The time is an `i64`, the milliseconds since 1970 in UTC, and means the same everywhere. Turn it into a date only to show or compare it.
+- **A new time doesn't draw the screen again.** `v.every("clock", 1000, .Tick)` does, every second.
+- `venule.SECOND_MS`, `MINUTE_MS`, `HOUR_MS` and `DAY_MS` are there to add. A day isn't always 24 hours long, so count days with `date.add_days` instead.
+
+## Showing it
+
+These are for `draw`. They know the phone's time zone, language and 12 or 24 hours, and follow when those change.
+
+| Call | Gives |
+|---|---|
+| `v.format_time(ms, .DateMedium)` | The moment as text |
+| `v.format_time_of_day(venule.LocalTime { hour: 21, minute: 30 })` | `9:30 PM` or `21:30` |
+| `v.local_time(ms)` | The moment's `date`, `time` and `weekday` |
+
+| Style | Such as |
+|---|---|
+| `.DayMonth` | Dec 24 |
+| `.DateShort` | 12/24/26 |
+| `.DateMedium` | Dec 24, 2026 |
+| `.DateFull` | Thursday, December 24, 2026 |
+| `.TimeShort` | 2:05 PM, or 14:05 |
+| `.DateTimeShort`, `.DayMonthTime` | A date and a time together |
+| `.WeekdayShort`, `.WeekdayLong` | Thu, Thursday |
+| `.MonthYear` | December 2026 |
+
+The phone decides what it looks like, so don't compare these texts, or take them apart.
+
+## Dates
+
+These answer at once, anywhere:
+
+| Call | Gives |
+|---|---|
+| `venule.LocalDate.new(2027, 3, 14)` | `.Some` date, or `.None` if there is no such day |
+| `date.add_days(7)`, `date.add_months(1)`, `date.add_years(1)` | Another date. January 31 and a month is the last day of February |
+| `from.days_until(to)` | How many days lie between two dates |
+| `date.relative_to(today)` | `.Today`, `.Yesterday`, `.Tomorrow`, `.DaysAgo { days }` or `.InDays { days }` |
+| `date.weekday()` | `.Mon` to `.Sun` |
+
+A `LocalDate` has `year`, `month` and `day`, can be saved in the state, and can be compared with `<` and `==`.
+
+## From a date to a moment, and other time zones
+
+Ask the phone in `on`, with `phone.ask(phone.raw.from_local_time(date, time, ""), .Resolved)`.
+
+| Call | Read the answer with |
+|---|---|
+| `from_local_time(date, time, "")` | `venule.resolved_time_reply(phone.reply)`: the moment is `epoch_ms` |
+| `to_local_time(ms, "Asia/Tokyo")` | `venule.local_time_reply(phone.reply)` |
+| `format_time(ms, .DateMedium, "Asia/Tokyo")` | `venule.formatted_time_reply(phone.reply)` |
+| `format_relative_time(ms, .None)` | `venule.formatted_time_reply(phone.reply)`: "3 minutes ago", in the person's language |
+
+- `""` is the phone's own time zone.
+- When the clocks change, a time can be missing or come twice. `kind` is then `.Gap` or `.Ambiguous`, and `epoch_ms` is the time moved forward, or the first of the two.
+- `unknown time zone` and `invalid date or time` are what can go wrong.
+
+To let someone choose a date, use [the phone's own picker](/docs/phone/dialogs).
+
+## Testing it
+
+A test starts at midnight on January 1, 2025 in UTC, every time, and writes dates in English.
+
+| Call | Does |
+|---|---|
+| `phone.now_ms()` | The time on the test phone |
+| `phone.set_time(ms)` | Sets it, and draws the app again |
+| `phone.wait(1000)` | Lets the time pass |
+
+## iPhone and Android
+
+The calls are the same. The texts can differ a little, because each phone writes dates its own way.

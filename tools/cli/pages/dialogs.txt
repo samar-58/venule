@@ -1,0 +1,88 @@
+# Dialogs
+
+- **What it's for:** Showing the phone's own alerts, choice lists and date pickers.
+- **Use it when:** You need a yes or no before something serious, a short choice, or a date or time.
+- **Needs:** [Asking the phone](/docs/phone). No permission.
+
+Ask before deleting, and choose a date:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { notes: u64 = 3, day: Option<venule.LocalDate> = .None }
+
+pub enum Msg { Delete, Sure, PickDay, Picked }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Delete => phone.alert("Delete all notes?", "They can't be brought back.", [
+                venule.DialogButton { label: "Delete", style: .Destructive }
+                venule.DialogButton { label: "Cancel", style: .Cancel }
+            ], .Sure)
+            // The answer is which button was pressed, from 0.
+            .Sure => if venule.dialog_reply(phone.reply) is .Ok(0) { s.notes = 0 }
+            .PickDay => phone.pick_date(.Date, .None, .Picked)
+            .Picked => if venule.date_reply(phone.reply) is .Ok(at) { s.day = venule.LocalDate.new(at.year, at.month, at.day) }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.text("${s.notes} notes")
+            if s.day is .Some(day) { v.text("${day.day}/${day.month}/${day.year}") }
+            v.button("Choose a day", .PickDay)
+            v.danger_button("Delete all", .Delete)
+        }
+    }
+}
+
+test "notes are only deleted after a yes" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Delete all")
+    let .Some(first) = phone.last_request("dialogs.alert") else { assert false; return }
+    assert phone.reply(first.id, true, ["1"], []) && phone.shows("3 notes")
+    assert phone.tap("Delete all")
+    let .Some(second) = phone.last_request("dialogs.alert") else { assert false; return }
+    assert phone.reply(second.id, true, ["0"], []) && phone.shows("0 notes")
+}
+
+test "a day is chosen" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Choose a day")
+    let .Some(asked) = phone.last_request("dialogs.pick_date") else { assert false; return }
+    assert phone.reply(asked.id, true, ["2027", "3", "14", "0", "0"], []) && phone.shows("14/3/2027")
+}
+```
+
+## Calls
+
+These are short forms, so they take the message last.
+
+| Call | Read the answer with |
+|---|---|
+| `phone.alert(title, message, buttons, .Sure)` | `venule.dialog_reply(phone.reply)`: the button's position, from 0 |
+| `phone.action_sheet(title, buttons, .Chosen)` | `venule.dialog_reply(phone.reply)` |
+| `phone.pick_date(.Date, .None, .Picked)` | `venule.date_reply(phone.reply)`: `year`, `month`, `day`, `hour` and `minute` |
+
+A `venule.DialogButton` has a `label` and a `style`: `.Default`, `.Cancel` or `.Destructive`.
+
+`pick_date` takes `.Date`, `.Time` or `.DateTime`. `.None` starts at now. To start elsewhere, pass `.Some(venule.DateTime { year: 2027, month: 3, day: 14 })`. Dates and times are local. To write a date the way the person is used to, see [Date and time](/docs/phone/time).
+
+For something bigger than a question, use a [sheet](/docs/navigation), which you draw yourself.
+
+## What can go wrong
+
+| Reason | Means |
+|---|---|
+| `cancelled` | The person closed it without choosing |
+| `no buttons` | An alert or a list needs at least one |
+| `invalid date` | The starting date doesn't exist |
+| `unavailable` | iPhone: another of the phone's screens is already open |
+
+Closing an action sheet picks its `.Cancel` button if it has one. Otherwise it fails with `cancelled`.
+
+## iPhone and Android
+
+Each phone shows its own style, so the same call looks different on the two.

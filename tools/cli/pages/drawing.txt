@@ -1,0 +1,305 @@
+# Drawing
+
+- **What it's for:** Shapes, charts, glows and moving things that you draw yourself.
+- **Use it when:** No button, picture or list looks like what you want.
+- **Needs:** [Layout and styling](/docs/layout). No permission.
+
+`v.ui` draws on both phones. Pick by what you want to put on the screen:
+
+| You want | Use | At most |
+|---|---|---|
+| Lines, curves, arcs and rings, a few filled triangles | [`v.ui.canvas`](#lines-and-rings) | 256 strokes and 128 triangles in one |
+| Dots, bars and rounded boxes, thousands of them | [`paint_rect`](#dots-and-bars) | |
+| Shapes with a color for each corner: areas, glows, 3D | [`tris`](#filled-shapes-and-glows) | |
+| Words at an exact place | [`paint_text`](#words) | |
+
+Places are in points, from the top left of the box you draw in. `x` goes right and `y` goes down. Angles are in radians, start at the right and go clockwise.
+
+## Lines and rings
+
+A canvas has a name, a size and a function that draws in it:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { done: u64 = 3 }
+
+pub enum Msg { More }
+
+const GOAL: u64 = 8
+const TOP: f32 = -1.5707964 // A quarter turn back from the right.
+const TURN: f32 = 6.2831855
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .More => if s.done < GOAL { s.done += 1 } }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        let level = v.spring("level", s.done.to_f32() / GOAL.to_f32())
+        let (quiet, bright) = (v.look.surface, v.look.accent)
+        v.center { v =>
+            v.ui.canvas("ring", ui.Size { w: 200.0, h: 200.0 }, |mut c, _time| {
+                let middle = ui.canvas.Pt { x: 100.0, y: 100.0 }
+                let line = ui.canvas.StrokeStyle { width: 14.0, ink: quiet, caps: ui.CAP_ROUND }
+                c.arc(middle, 90.0, 0.0, TURN, line)
+                c.ring(middle, 90.0, TOP, TOP + TURN, level, ui.canvas.StrokeStyle { ink: bright, ..line })
+            })
+            venule.spoken(mut v.ui, venule.Spoken { label: "Glasses of water", value: "${s.done} of $GOAL", role: .Some(.Image) })
+            v.heading("${s.done} of $GOAL")
+            v.button("One more", .More)
+        }
+    }
+}
+
+test "a glass more" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("One more") && phone.shows("4 of 8")
+    assert phone.says("Glasses of water") == "Glasses of water, image, 4 of 8"
+}
+```
+
+| On `c` | Draws |
+|---|---|
+| `line(a, b, style)` | A straight line |
+| `quad_bezier(a, pull, b, style)` | A curve from `a` to `b`, pulled towards one point |
+| `cubic_bezier(a, pull_a, pull_b, b, style)` | A curve pulled towards two |
+| `arc(middle, radius, from, to, style)` | Part of a circle. A whole one goes from `0.0` to `6.2831855` |
+| `ring(middle, radius, from, to, level, style)` | The part `level` of an arc, from 0 to 1 |
+| `tri_solid(a, b, c, color, 0u32)` | A filled triangle |
+| `tri(a, b, c, color_a, color_b, color_c, 0u32)` | The same with a color for each corner |
+| `set_clip(rect)`, `clear_clip()` | Draws only inside `rect` from here on |
+| `set_alpha(0.5)` | Makes everything from here on fainter |
+
+A `ui.canvas.StrokeStyle` says how a line looks:
+
+| Field | Is |
+|---|---|
+| `width`, `ink` | How wide it is, and its color. Without `ink` you see nothing |
+| `caps` | `ui.CAP_ROUND` for round ends, `ui.CAP_DASH` for dashes. Join them with `\|` |
+| `dash_period`, `dash_duty` | How long a dash and its gap are together, and which part of that is drawn |
+| `s0`, `s1` | Draws only this part of the line, from 0 to 1 |
+| `tail_feather_px` | How softly it begins |
+| `drift` | [Movement](#movement) without messages |
+
+What doesn't fit in a canvas isn't drawn, and nothing tells you. Use two canvases, or `tris`.
+
+## Dots and bars
+
+`paint_rect` puts a colored box on the row, column or stack that is open. With a `radius` of half its size it's a dot. It costs very little, so a screen can have thousands.
+
+`open_stack` opens a box whose contents lie on top of each other, and `end` closes it:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { steps: Vec<f32> = [3200.0, 8100.0, 5400.0, 9900.0, 7000.0] }
+
+pub enum Msg { Walk }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Walk => s.steps.push(6000.0) }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        let ink = v.look.accent
+        v.page { v =>
+            v.heading("Steps")
+            let chart = v.ui.open_stack("chart", ui.Box { w: .Fill, h: .Fixed(120.0) })
+            for i in 0u64..s.steps.len() {
+                let high = s.steps[i] / 10_000.0 * 120.0
+                let _ = v.ui.paint_rect(ui.PaintRect {
+                    at: ui.Rect { x: i.to_f32() * 28.0, y: 120.0 - high, w: 20.0, h: high }
+                    fill: ink
+                    radius: 6.0
+                })
+            }
+            v.ui.end(move chart)
+            venule.spoken(mut v.ui, venule.Spoken { label: "Steps, ${s.steps.len()} days", role: .Some(.Image) })
+            v.button("Add a day", .Walk)
+        }
+    }
+}
+
+test "a day more" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Add a day") && phone.says("Steps, 6 days") == "Steps, 6 days, image"
+}
+```
+
+- Draw before you put anything else in the box: what you paint is its background.
+- `pin_x` and `pin_y` measure from the `.Center` or the `.End` of the box instead of its start.
+- `border_w` and `border_color` draw an edge. For only an edge, use `fill: ui.Color.clear()`.
+- It returns `false`, and draws nothing, for a size or a color that isn't a number.
+
+## Filled shapes and glows
+
+Everything else is made of triangles. Each corner has its own color, and the colors run into each other. So a glow is a wheel of triangles, bright in the middle and clear at the edge:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {}
+
+pub enum Msg { Nothing }
+
+impl venule.App<Msg> for State {
+    fn on(mut _s: State, move _msg: Msg, mut _phone: venule.Cmds<Msg>) {}
+
+    fn draw(_s: State, mut v: venule.View<Msg>) {
+        let shapes: Vec<ui.engine.TriInst> = []
+        glow(mut shapes, 100.0, 100.0, 90.0, ui.Color.srgb(255u8, 140u8, 60u8, 1.0))
+        v.center { v =>
+            let sun = v.ui.open_stack("sun", ui.Box { w: .Fixed(200.0), h: .Fixed(200.0) })
+            v.ui.decorative()
+            v.ui.tris(shapes.view_of())
+            v.ui.end(move sun)
+        }
+    }
+}
+
+const TURN: f32 = 6.2831855
+/// How far out each ring of the glow is, and how strong it is there.
+const AT: [f32; 5] = [0.0, 0.20, 0.42, 0.68, 1.0]
+const STRONG: [f32; 5] = [1.0, 0.46, 0.13, 0.026, 0.0]
+/// For triangles that lie edge to edge. Without it thin lines show between them.
+const JOINED: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+
+fn glow(mut out: Vec<ui.engine.TriInst>, x: f32, y: f32, radius: f32, ink: ui.Color) {
+    let sides = 32u64
+    for i in 0u64..sides {
+        let (a, b) = (TURN * i.to_f32() / sides.to_f32(), TURN * (i + 1).to_f32() / sides.to_f32())
+        for ring in 1u64..5u64 {
+            let (near, far) = (radius * AT[ring - 1], radius * AT[ring])
+            let (inner, outer) = (ink.with_alpha(ink.a * STRONG[ring - 1]), ink.with_alpha(ink.a * STRONG[ring]))
+            let (ax, ay, bx, by) = (a.cos(), a.sin(), b.cos(), b.sin())
+            out.push(tri(x + ax * near, y + ay * near, x + ax * far, y + ay * far, x + bx * far, y + by * far, inner, outer, outer))
+            out.push(tri(x + ax * near, y + ay * near, x + bx * far, y + by * far, x + bx * near, y + by * near, inner, outer, inner))
+        }
+    }
+}
+
+fn tri(ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, a: ui.Color, b: ui.Color, c: ui.Color) -> ui.engine.TriInst {
+    ui.engine.tri_inst(ax, ay, bx, by, cx, cy, a, b, c, 1.0, ui.engine.NO_CLIP, JOINED)
+}
+
+test "a glow has two triangles for each side of each ring" {
+    let shapes: Vec<ui.engine.TriInst> = []
+    glow(mut shapes, 0.0, 0.0, 10.0, ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
+    assert shapes.len() == 256
+}
+```
+
+- `tri_inst` takes three corners, three colors, how strong all of it is, `ui.engine.NO_CLIP`, and which edges are sharp.
+- Edges are smoothed unless you say otherwise. Keep that for the outside of a shape, and use `JOINED` where triangles touch.
+- `v.ui.decorative()` tells screen readers to skip a box that only looks nice. If it says something, use `venule.spoken`: see [Accessibility](/docs/accessibility).
+- Nothing blurs what is behind it, on either phone. Build a soft shadow or glow like this one. For a tint over what is behind, see [See-through boxes](/docs/layout#see-through-boxes).
+
+**Colors add up as light does, not as the eye sees it.** A quarter of the light looks about half as bright. So a glow has to fade much earlier than you'd think: copy the numbers above. `ui.Color.srgb(255u8, 140u8, 60u8, 1.0)` takes the usual numbers of a color. The fields `r`, `g` and `b` of a `ui.Color` hold light, from 0 to 1.
+
+## Words
+
+`v.ui.paint_text` draws words on the open box, at an exact place. Screen readers don't see them:
+
+```blood src/try.blood
+namespace app
+
+fn draw_mark(mut v: venule.View<Msg>) {
+    let ink = v.look.muted
+    let axis = v.ui.open_stack("axis", ui.Box { w: .Fill, h: .Fixed(20.0) })
+    let _ = v.ui.paint_text("Now", ui.PaintText {
+        at: ui.Rect { x: 0.0, y: 0.0, w: 60.0, h: 20.0 }
+        color: ink
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+        pin_x: .End
+    })
+    v.ui.end(move axis)
+}
+```
+
+## Movement
+
+There are three ways. Take the first that does what you need:
+
+1. **Towards a value.** [`v.spring`](/docs/layout#movement) gives a number that moves by itself, as in the ring above.
+2. **For ever, always the same.** Give a stroke a `drift`. The phone moves it, and your app does nothing:
+
+    | `drift` | The stroke |
+    |---|---|
+    | `.Spin { rad_per_s: 2.0 }` | Turns. For an arc |
+    | `.Breathe { period_ns: 2_000_000_000, low: 0.3 }` | Gets fainter, and comes back |
+    | `.Fill { period_ns: 2_000_000_000 }` | Is drawn from its start, again and again |
+    | `.Slide { period_ns: 2_000_000_000 }` | Runs along its line. Set `s1` to how much of it shows |
+
+3. **By rules of your own**, such as something that falls or slows down. Ask for a message for each frame:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {
+    y: f32 = 0.0
+    speed: f32 = 0.0
+    last_ms: i64 = 0
+    falling: bool = false
+}
+
+pub enum Msg { Drop, Frame }
+
+const FLOOR: f32 = 260.0
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Drop => { s.y = 0.0; s.speed = 0.0; s.last_ms = phone.now_ms; s.falling = true }
+            .Frame => {
+                // At most a twentieth of a second, also when the app was away in between.
+                let seconds = std.num.min<i64>(phone.now_ms - s.last_ms, 50).to_f32() / 1000.0
+                s.last_ms = phone.now_ms
+                s.speed += 1800.0 * seconds
+                s.y += s.speed * seconds
+                if s.y >= FLOOR {
+                    s.y = FLOOR
+                    s.speed = -s.speed * 0.6
+                    if s.speed > -60.0 { s.falling = false } else { phone.haptic(.ImpactLight) }
+                }
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.falling { v.every("frame", 8, .Frame) }
+        let ink = v.look.accent
+        v.center { v =>
+            let room = v.ui.open_stack("room", ui.Box { w: .Fixed(40.0), h: .Fixed(300.0) })
+            v.ui.decorative()
+            let _ = v.ui.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: s.y, w: 40.0, h: 40.0 }, fill: ink, radius: 20.0 })
+            v.ui.end(move room)
+            v.button("Drop the ball", .Drop)
+        }
+    }
+}
+
+test "the ball falls, bounces and comes to rest" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Drop the ball")
+    phone.wait(10_000)
+    assert !phone.app.state.falling && phone.app.state.y == FLOOR
+}
+```
+
+- `v.every("frame", 8, .Frame)` sends one message for each frame the screen shows, however fast the screen is. So work out movement from `phone.now_ms`, not from how many frames there were.
+- Leave it out when nothing moves. Drawing without need empties the battery.
+- `draw` runs for each of these messages. The state is still saved only once a second.
+- In a test, `phone.wait(1000)` sends one message for every 8 milliseconds, so 125: see [Time](/docs/testing#time).
+- `v.spring` goes straight to its target for people who asked for less movement. For your own rules, look at [`reduced_motion`](/docs/accessibility#less-movement).
+
+To let a finger move what you draw, see [Dragging](/docs/gestures#drag-anything).
+
+## The edges of the screen
+
+The framework keeps your app clear of the notch and the system bars. On an iPhone, nothing you draw shows there, and those edges have the color of `page` in your [`look`](/docs/layout#colors-and-sizes). On Android, what you paint past the edge of the app does show behind the bars. For the same picture on both, paint nothing outside your box.

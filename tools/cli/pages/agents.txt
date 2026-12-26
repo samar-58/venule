@@ -1,0 +1,198 @@
+# Agents
+
+- **What it's for:** Everything a coding agent needs to start building a Venule app.
+- **Use it when:** You are an agent, or you are setting one up. Read this page first.
+- **Needs:** `venule` and Blood installed. `venule doctor --json` checks.
+
+Venule makes iPhone and Android apps in Blood. **Blood is not Rust or Swift. Don't guess its syntax:** copy from the examples here, and check after every change.
+
+## The app model
+
+- `State` holds everything the app knows. It is saved and put back by itself. **Every field needs a default.**
+- `Msg` lists everything that can happen.
+- `on` changes the state when a message arrives, and asks the phone for things that happen once.
+- `draw` turns the state into a screen after every message. It can't change anything. It also says what is loaded while something is on the screen.
+- Nothing waits. There is no `await`: an answer comes as another message.
+
+`venule init` makes a counter. This whole app loads a list, shows it and opens one:
+
+```blood src/main.blood
+namespace app
+
+const POSTS: str = "https://jsonplaceholder.typicode.com/posts"
+
+@derive(std.Json)
+pub struct Post { title: str = "", body: str = "" }
+
+@derive(std.Json)
+pub enum Screen { All, One(u64) }
+
+@derive(std.Json)
+pub struct State {
+    posts: Vec<Post> = []
+    loading: bool = true
+    problem: str = ""
+    screens: venule.Stack<Screen> = venule.Stack.new(.All)
+}
+
+pub enum Msg { Loaded(Result<Vec<Post>, str>), Again, Open(u64), Back, Copy(u64) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Loaded(result) => {
+                s.loading = false
+                match move result {
+                    .Ok(posts) => { s.posts = posts; s.problem = "" }
+                    .Err(why) => s.problem = why
+                }
+            }
+            .Again => s.loading = true
+            .Open(i) => s.screens.push(.One(i))
+            .Back => { let _ = s.screens.pop() }
+            .Copy(i) => { phone.copy_text(s.posts[i].body); phone.haptic(.Success) }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.loading { v.load_json(POSTS, Msg.Loaded) }
+        v.screens(s.screens, .Back) { v, screen =>
+            match screen {
+                .All => draw_all(s, mut v)
+                .One(i) => draw_one(s.posts[i], i, mut v)
+            }
+        }
+    }
+}
+
+fn draw_all(s: State, mut v: venule.View<Msg>) {
+    v.screen("Posts") { v =>
+        if !s.problem.is_empty() { v.bar { v => v.problem(s.problem) } }
+        v.refresh(s.loading, .Again)
+        v.list(s.posts.len(), 64.0) { v, i => v.item(s.posts[i].title, "", .Open(i)) }
+    }
+}
+
+fn draw_one(post: Post, i: u64, mut v: venule.View<Msg>) {
+    v.screen("Post") { v =>
+        v.page { v =>
+            v.heading(post.title)
+            v.text(post.body)
+            v.button("Copy", .Copy(i))
+        }
+    }
+}
+
+test "posts are loaded and opened" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.reply_http(200, "[{\"title\": \"Hello\", \"body\": \"World\"}]")
+    assert phone.tap("Hello") && phone.shows("World")
+    assert phone.event(.Back) && phone.shows("Posts")
+}
+
+test "a failure is shown" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.fail_http("unreachable")
+    assert !phone.app.state.problem.is_empty()
+}
+```
+
+## The project
+
+| Path | Is |
+|---|---|
+| `src/main.blood` | The app and its tests |
+| `src/*.blood` | More files. With the same `namespace`, they see each other without imports |
+| `venule.toml` | Name, version, icon, permissions |
+| `assets/` | Pictures, sounds, `languages/en.json` |
+| `libraries/` | What `venule add` put there |
+| `build/` | Made by builds. Never edit it |
+
+You never need the framework's source. If these pages and [api.json](/docs/api.json) don't answer something, that is a mistake in the docs: [tell us](https://github.com/samar-58/venule/issues), with what you were looking for.
+
+## Build, check, test
+
+After every change, the first two. Before you say it's done, the others:
+
+```sh
+venule check
+venule test
+venule build ios
+venule build android
+```
+
+Success is exit code 0. With `--json`, each prints `"ok": true`.
+
+`venule dev` never exits. Run it in the background with `--json` if you use it.
+
+## Rules
+
+1. Something needed while it is on the screen goes in `draw`: `v.load_json`, `v.every`, `v.after`, `v.ask`. It stops by itself when it is no longer drawn.
+2. Something that happens once goes in `on`: `phone.current_location(10_000, .Located)`. Read the answer from `phone.reply` when `.Located` arrives: `venule.location_reply(phone.reply)`.
+3. For what `phone` has no short form of: `phone.ask(phone.raw.pick_contact(), .Picked)`. For what `v` has none of: `v.ui`.
+4. Handle `.Err` for every answer. People say no, and networks fail.
+5. The camera, location, microphone and notifications have to be declared in `venule.toml`. `venule check` says what to write. See [Permissions](/docs/phone#permissions). Nothing else has to be switched on: a build finds [the features an app uses](/docs/phone#what-goes-into-your-app) in its code.
+6. A function that draws takes `mut v: venule.View<Msg>`, and is called with `mut v`.
+7. Decimals need a point: `16.0`. Keep a copy of what you were lent: `title.clone()`.
+8. Two fields on one screen need different labels.
+9. Colors and sizes come from `fn look`. Don't set them for one thing at a time: the usual look already suits dark mode and large text.
+10. Write a test for each thing the app does.
+11. Look a function up in [api.json](/docs/api.json) before you use it. If it isn't there, don't use it. It has every type those functions take, too. For Blood's own library, run `blood show std.num.parse_f64 --sig --docs` inside `build/venule`.
+12. `ui.App`, `venule.MobileApp`, `examples/<app>/` and `blood check` belong to an older way of writing apps. Don't mix it in.
+
+## Never write this
+
+| Never write | Write |
+|---|---|
+| `let mut n = 0u64` | `let n = 0u64` |
+| `let t = ui::Theme::dark()` | `let t = ui.Theme.dark()` |
+| `let found: Option<u64> = Some(1)` | `let found: Option<u64> = .Some(1)` |
+| `let found: Option<u64> = null` | `let found: Option<u64> = .None` |
+| `let tab = Tab::Home` | `let tab: Tab = .Home` |
+| `if let .Some(x) = maybe { let _ = x }` | `if maybe is .Some(x) { let _ = x }` |
+| `let x = maybe.unwrap()` | `let x = maybe ?? 0` |
+| `let big = n as u64` | `let big = n.to_u64()` |
+| `let sum = wide + n` | `let sum = wide + n.to_u64()` |
+| `let line = "Hi " + name` | `let line = "Hi ${name}"` |
+| `let size = names.len` | `let size = names.len()` |
+| `let first: str = names[0]; names.push(first)` | `let first: str = names[0].clone(); names.push(first)` |
+| `let copy = Named { name }` | `let copy = Named { name: name.clone() }` |
+| `takes(names)` | `takes(mut names)` |
+| `let count = std.num.parse_u64(name)` | `let count = std.num.parse_u64(name) ?? 0` |
+| `let n2 = wide > 1 ? 1u64 : 2u64` | `let n2 = if wide > 1 { 1u64 } else { 2u64 }` |
+| `let all: Vec<u64> = vec![1]` | `let all: Vec<u64> = [1]` |
+| `let pad = ui.Insets.all(16)` | `let pad = ui.Insets.all(16.0)` |
+| `let b = ui.Box { w: 40.0 }` | `let b = ui.Box { w: .Fixed(40.0) }` |
+| `let st = ui.Style { bg: ui.Color.clear() }` | `let st = ui.Style { bg: .Some(ui.Color.clear()) }` |
+| `let st = ui.Style { ..old, radius: 4.0 }` | `let st = ui.Style { radius: 4.0, ..old }` |
+| `func add() {}` | `fn add() {}` |
+| `/* a note */` | `// a note` |
+| `names.remove(0)` | `let _ = try names.remove(0)` |
+| `v.list(names.len(), 56) { v, i => v.text(names[i]) }` | `v.list(names.len(), 56.0) { v, i => v.text(names[i]) }` |
+| `phone.pick_photo(1200)` | `phone.pick_photo(1200, 1)` |
+| `phone.raw.pick_contact().await` | `let _ = phone.ask(phone.raw.pick_contact(), 1)` |
+
+There is no `import`, `use`, `async`, `await`, `class` or `println`.
+
+## Where to look
+
+| For | Read |
+|---|---|
+| A compiler message, or something that silently doesn't work | [Errors](/docs/errors) |
+| Everything `v` draws, colors, icons | [Layout and styling](/docs/layout) |
+| Shapes, charts, glows, movement; and dragging | [Drawing](/docs/drawing), [Gestures](/docs/gestures) |
+| Screen readers, larger text, less movement | [Accessibility](/docs/accessibility) |
+| Long lists, chats, swiping a row, pulling to refresh | [Lists](/docs/lists) |
+| Screens, tabs, sheets, Back; more than one language | [Navigation](/docs/navigation), [Languages](/docs/languages) |
+| The phone, one page per feature | [Asking the phone](/docs/phone) |
+| Tapping, typing and answering in tests; how long a frame takes | [Testing](/docs/testing), [Speed](/docs/speed) |
+| Everything in `venule.toml` | [Settings](/docs/settings) |
+| A small app step by step; more of the language | [Your first app](/docs/tutorial), [Blood in ten minutes](/docs/blood) |
+| What doesn't exist yet | [What's missing](/docs/missing) |
+| Every function and type; all pages in one file | [api.json](/docs/api.json), [llms-full.txt](/llms-full.txt) |
+
+`venule guide` lists the same pages, and `venule guide <topic>` prints one without the internet, for the version you have: `venule guide drawing`, `venule guide errors`.
+
+## For your own project
+
+[AGENTS.md](/AGENTS.md) is a short version to put in your app's folder.

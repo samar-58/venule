@@ -1,0 +1,81 @@
+# Sensors
+
+- **What it's for:** Reading how the phone is held, how it turns and where north is.
+- **Use it when:** The app reacts to tilting or turning, or shows a compass.
+- **Needs:** [Asking the phone](/docs/phone). Only the compass needs a permission.
+
+Tell whether the phone lies flat:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { watching: bool = false, flat: bool = false, note: str = "" }
+
+pub enum Msg { Watch, Tilt(Result<venule.MotionSample, str>) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Watch => { s.watching = !s.watching; s.note = "" }
+            .Tilt(.Ok(sample)) => if sample is .Accelerometer { z, .. } { s.flat = z < -0.95 }
+            .Tilt(.Err(why)) => { s.watching = false; s.note = "Can't tell: ${why}" }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        // Runs for as long as it is drawn.
+        if s.watching { v.ask("tilt", { mut phone => phone.watch_motion(.Accelerometer, 100) }) { reply => Msg.Tilt(venule.motion_reply(reply)) } }
+        v.center { v =>
+            if s.watching { v.text(if s.flat { "Lying flat" } else { "Held up" }) }
+            v.button(if s.watching { "Stop" } else { "Start" }, .Watch)
+            if !s.note.is_empty() { v.note(s.note) }
+        }
+    }
+}
+
+test "a phone on its back lies flat" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Start")
+    let .Some(watch) = phone.last_request("motion.watch") else { assert false; return }
+    // x, y, z, and when.
+    phone.event(.Reply { reply: venule.Reply { id: watch.id, ok: true, values: ["accelerometer", "0", "0", "-1", "1"], body: [], more: true } })
+    assert phone.shows("Lying flat")
+}
+
+test "a phone without the sensor says so" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Start")
+    let .Some(watch) = phone.last_request("motion.watch") else { assert false; return }
+    phone.reply(watch.id, false, ["unavailable"], [])
+    assert phone.shows("Can't tell: unavailable")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+`watch_motion` takes the kind, and the time between readings in milliseconds. `0` means 100, and 16 is the least. Read each answer with `venule.motion_reply(reply)`.
+
+| Kind | Reading | Units |
+|---|---|---|
+| `.Accelerometer` | `x`, `y`, `z` | g. Flat on its back is `z = -1`. Upright is `y = -1` |
+| `.Gyroscope` | `x`, `y`, `z` | Radians a second |
+| `.Heading` | `degrees` | Clockwise from magnetic north, 0 to 360 |
+
+`x` points right, `y` points up the screen, and `z` points out of it.
+
+For `.Heading`, iPhones want a reason in `venule.toml`:
+
+```toml
+[targets.ios.permissions]
+location = "Show which way north is."
+```
+
+It fails with `unavailable` when the phone doesn't have that sensor.
+
+## iPhone and Android
+
+- Readings pause while the app is hidden, and continue afterwards.
+- The iOS simulator has no motion sensors. The Android emulator has pretend ones you can move.

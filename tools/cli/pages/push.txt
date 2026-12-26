@@ -1,0 +1,167 @@
+# Push notifications
+
+- **What it's for:** Notifications and data that your server sends to a phone.
+- **Use it when:** Something happens elsewhere that the person wants to know: a message, a reply, a delivery.
+- **Needs:** [Asking the phone](/docs/phone), a server, an Apple developer account, and a Firebase project for Android. For reminders the phone can make by itself, use [Notifications](/docs/phone/notifications).
+
+> Sending to real phones through Apple's and Google's servers hasn't been tried with real accounts yet. Test it well before you count on it.
+
+Add the library to your app. Its functions then start with `push.`:
+
+```sh
+venule add push
+```
+
+Android 13 and newer ask people first, so say in `venule.toml` that the app has notifications:
+
+```toml venule.toml
+[targets.android]
+permissions = ["notifications"]
+```
+
+Ask, get the address of this phone, and open the right chat when someone taps a notification:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {
+    wants: bool = false
+    address: str = ""
+    chat: str = ""
+    problem: str = ""
+}
+
+pub enum Msg { Want, Asked, Address, Sent, Pushed }
+
+impl venule.App<Msg> for State {
+    fn start(mut s: State, mut phone: venule.Cmds<Msg>) {
+        // From the start, so that a tap that opened the app isn't missed.
+        let _ = phone.ask(push.watch(mut phone.raw, .Quietly), .Pushed)
+        // At each start: phones get a new address now and then.
+        if s.wants { let _ = phone.ask(push.watch_address(mut phone.raw), .Address) }
+    }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Want => { let _ = phone.ask(push.ask(mut phone.raw), .Asked) }
+            .Asked => if venule.permission_reply(phone.reply) is .Ok(.Granted) {
+                s.wants = true
+                let _ = phone.ask(push.watch_address(mut phone.raw), .Address)
+            } else { s.problem = "Notifications are off for this app." }
+            .Address => match push.address_reply(phone.reply) {
+                .Ok(to) => {
+                    s.address = "${to.service.name()} ${to.id}"
+                    phone.http(venule.HttpRequest { method: "POST", url: "https://example.com/phones", body: std.bytes.of_str(s.address) }, .Sent)
+                }
+                .Err(why) => s.problem = "No pushes here: ${why}"
+            }
+            .Sent => ()
+            .Pushed => if push.push_reply(phone.reply) is .Ok(p) && p.how == .Tapped { s.chat = p.value("chat") }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("Messages") { v =>
+            v.page { v =>
+                if !s.chat.is_empty() { v.text("Chat ${s.chat}") }
+                if !s.wants { v.button("Notify me", .Want) }
+                if !s.problem.is_empty() { v.problem(s.problem) }
+            }
+        }
+    }
+}
+
+test "a tapped notification opens its chat" {
+    let phone = venule.try_app<State, Msg>(State {})
+    let .Some(watch) = phone.last_request("push.watch") else { assert false; return }
+    // "tapped", the title, the text, and then your own names and values.
+    phone.event(.Reply { reply: venule.Reply { id: watch.id, ok: true, values: ["tapped", "", "", "chat", "42"], body: [], more: true } })
+    assert phone.shows("Chat 42")
+}
+
+test "the server is told the address once people agree" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Notify me")
+    let .Some(question) = phone.last_request("permissions.request") else { assert false; return }
+    phone.reply(question.id, true, ["granted"], [])
+    let .Some(address) = phone.last_request("push.watch_address") else { assert false; return }
+    phone.event(.Reply { reply: venule.Reply { id: address.id, ok: true, values: ["a1b2", "apns-sandbox"], body: [], more: true } })
+    assert phone.last_request("http.fetch") is .Some(_)
+}
+```
+
+```sh
+venule check && venule test
+```
+
+Ask when it makes sense to the person, not when the app opens. The app has to work without.
+
+## Set it up
+
+**iPhone.** On developer.apple.com, turn on Push Notifications for the app's identifier and make its provisioning profile again. Make an APNs key (a `.p8` file) for your server. A build stops when the profile doesn't allow pushes.
+
+**Android.** Make a Firebase project with your `application_id`, and put its `google-services.json` beside `venule.toml`.
+
+## Calls
+
+Each takes the phone first: `phone.ask(push.clear(mut phone.raw), .Done)`.
+
+| Call | Read the answer with |
+|---|---|
+| `push.ask(mut phone.raw)` | `venule.permission_reply(phone.reply)` |
+| `push.watch_address(mut phone.raw)` | `push.address_reply(phone.reply)`, again when it changes |
+| `push.watch(mut phone.raw, .Quietly)` | `push.push_reply(phone.reply)`, for every push |
+| `push.stop(mut phone.raw)`, when someone signs out | `push.done_reply(phone.reply)` |
+| `push.clear(mut phone.raw)`, which removes the app's notifications | `push.done_reply(phone.reply)` |
+| `push.set_badge(mut phone.raw, 3)`, the number on the icon. iPhone only | `push.done_reply(phone.reply)` |
+
+A `Push` has `how`, `title`, `body` and your own `data`, read with `p.value("chat")`.
+
+| `how` | Means |
+|---|---|
+| `.Arrived` | It came while the app was on the screen. `.Quietly` leaves it to the app, and `.Shown` shows it |
+| `.Tapped` | Someone tapped it, perhaps to open the app |
+| `.Silent` | Data without a notification |
+
+## What your server sends
+
+`to.service.name()` says which server the address is for.
+
+| Service | Send to |
+|---|---|
+| `apns` | `https://api.push.apple.com/3/device/<id>` |
+| `apns-sandbox`, for builds from your computer | `https://api.sandbox.push.apple.com/3/device/<id>` |
+| `fcm` | `https://fcm.googleapis.com/v1/projects/<project>/messages:send` |
+
+To Apple, over HTTP/2, with the headers `authorization: bearer <JWT signed with the key>`, `apns-topic: <bundle id>`, `apns-push-type: alert` and `apns-priority: 10`:
+
+```json
+{ "aps": { "alert": { "title": "Ana", "body": "See you at 8?" }, "sound": "default", "badge": 3 }, "chat": "42" }
+```
+
+To Google, with the header `authorization: Bearer <OAuth token of a service account>`. Everything in `data` must be text:
+
+```json
+{ "message": { "fid": "<id>", "notification": { "title": "Ana", "body": "See you at 8?" },
+               "data": { "chat": "42" }, "android": { "priority": "high" } } }
+```
+
+Forget an address when Apple answers 410, or Google 404 `UNREGISTERED`.
+
+**A picture.** For Android, put `"image": "https://.."` in `notification`. For iPhone, put `"mutable-content": 1` in `aps`, and `"image": "https://.."` beside `aps`. A small program that Venule adds to the app then loads it. Apple wants to know that program by itself: make an identifier like your app's with `.PushPictures` after it, and a provisioning profile for that. Set `VENULE_IOS_EXTENSION_PROFILE` to the profile when you build. Without it, pushes come without pictures.
+
+**Data without a notification.** The app gets it as `.Silent`, and has about 20 seconds to do something with it. For Android, leave out `notification`. For iPhone, send `apns-push-type: background`, `apns-priority: 5` and this:
+
+```json
+{ "aps": { "content-available": 1 }, "chat": "42" }
+```
+
+Phones hold these back: an iPhone lets a few through an hour, and none after someone has swiped the app away.
+
+## iPhone and Android
+
+- Neither promises that a push arrives. Send that there is something new, and let the app fetch it.
+- On Android, a tapped push has no title or text. Put what the app needs in `data`.
+- The iOS simulator gets pushes too, on Macs with Apple silicon. `xcrun simctl push` sends one without a server.
+- `address_reply` fails with `unavailable` when this app or phone can't have pushes.

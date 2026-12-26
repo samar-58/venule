@@ -37,7 +37,7 @@ function findAbove(start: string, file: string): string | null {
 
 /** The framework files this CLI came with: a Venule checkout, or the installed package. */
 const toolRoot = findAbove(import.meta.dirname, "blood-toolchain.toml") ?? import.meta.dirname;
-const inCheckout = existsSync(join(toolRoot, "tools/cli"));
+const inCheckout = existsSync(join(toolRoot, "tools/cli/src")); // The package has only the pages from there.
 const project = findAbove(process.cwd(), "venule.toml");
 /** The app being worked on. Inside a checkout that is the checkout itself unless an app is nearer. */
 const home = project ?? (inCheckout ? toolRoot : process.cwd());
@@ -491,8 +491,8 @@ async function showGuide(args: string[], json: boolean): Promise<number> {
   const asked = optionValue(args, "--topic", "");
   // Outside an app, the framework files this CLI came with say the same things.
   const source = project !== null && !isAppFolder(project) ? project : toolRoot;
-  const topics = await guideTopics(source);
-  const text = await guide(source, asked === "" ? "basics" : asked);
+  const topics = await guideTopics(source, toolRoot);
+  const text = await guide(source, asked === "" ? "basics" : asked, toolRoot);
   if (text === null) throw new UsageError("E_USAGE", `There is no topic called ${asked}, only ${topics.map(({ name }) => name).join(", ")}.`, "guide");
   if (json) {
     output({ ok: true, command: "guide", topic: asked === "" ? "basics" : asked, text, ...(asked === "" ? { topics } : {}) }, true);

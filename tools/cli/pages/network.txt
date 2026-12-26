@@ -1,0 +1,118 @@
+# Network
+
+- **What it's for:** Getting and sending data over HTTPS.
+- **Use it when:** The app loads something from a server, or sends something to one.
+- **Needs:** [Asking the phone](/docs/phone). No permission.
+
+Load a post, and send one:
+
+```blood src/main.blood
+namespace app
+
+const POSTS: str = "https://jsonplaceholder.typicode.com/posts"
+
+@derive(std.Json)
+pub struct Post { title: str, body: str = "" }
+
+@derive(std.Json)
+pub struct State { loading: bool = true, post: Option<Post> = .None, note: str = "" }
+
+pub enum Msg { Reload, Loaded(Result<Post, str>), Send, Sent }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Reload => { s.loading = true; s.note = "" }
+            .Loaded(result) => {
+                s.loading = false
+                match move result {
+                    .Ok(post) => s.post = .Some(post)
+                    .Err(why) => s.note = why
+                }
+            }
+            .Send => phone.http(venule.HttpRequest {
+                method: "POST", url: POSTS.clone()
+                headers: [venule.Header { name: "Content-Type", value: "application/json" }]
+                body: std.bytes.of_str(std.json.encode(Post { title: "Hello" }))
+            }, .Sent)
+            .Sent => match venule.read_json<Post>(venule.http_reply(phone.reply)) {
+                .Ok(post) => s.note = "Sent ${post.title}"
+                .Err(why) => s.note = why
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.loading { v.load_json("$POSTS/1", Msg.Loaded) }
+        v.screen("Posts") { v =>
+            v.page { v =>
+                if s.loading { v.busy() }
+                if s.post is .Some(post) { v.card { v => v.heading(post.title); v.text(post.body) } }
+                if !s.note.is_empty() { v.note(s.note) }
+                v.button("Load again", .Reload)
+                v.quiet_button("Send a post", .Send)
+            }
+        }
+    }
+}
+
+test "a post is loaded" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.reply_http(200, "{\"id\":1,\"title\":\"First\",\"body\":\"Hello\"}")
+    assert phone.shows("First")
+}
+
+test "without a connection it says so, and can try again" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.fail_http("unreachable") && phone.shows("You appear to be offline.")
+    assert phone.tap("Load again")
+    assert phone.reply_http(200, "{\"title\":\"First\"}") && phone.shows("First")
+}
+
+test "a post is sent" {
+    let phone = venule.try_app<State, Msg>(State { loading: false })
+    assert phone.tap("Send a post")
+    assert phone.reply_http(201, "{\"title\":\"Hello\"}") && phone.shows("Sent Hello")
+}
+```
+
+## Loading
+
+`v.load_json(url, Msg.Loaded)` goes in `draw`. It starts when it is first drawn, and stops when it no longer is, so draw it only while `s.loading`. What comes back has the type that your message carries, or is a sentence for people that says what went wrong.
+
+`v.http_get(url, Msg.Got)` does the same with the whole answer: `Got(Result<venule.HttpResponse, venule.HttpError>)`.
+
+## Sending
+
+`phone.http(request, .Sent)` goes in `on`. An `HttpRequest` needs a `url`. Its other fields are `method` (`"GET"`), `headers`, `body`, `timeout_ms` (30 seconds) and `max_body` (16 MB).
+
+Read the answer with `venule.http_reply(phone.reply)`. The `HttpResponse` has `status`, `headers` and `body`. `response.succeeded()` is true for 200 to 299, `response.text()` is the body as text, and `response.header("Content-Type")` finds a header.
+
+To load with headers, such as a sign-in token, use the same request in `draw`: `v.ask("posts", { mut phone => phone.http(request) }) { r => .Loaded(venule.read_json(venule.http_reply(r))) }`.
+
+## JSON
+
+Put `@derive(std.Json)` on a struct with the fields you want. Other fields in the JSON are skipped. A field that may be missing needs a default or an `Option`.
+
+- To text: `std.json.encode(value)`
+- From an answer: `venule.read_json<Post>(venule.http_reply(phone.reply))`
+- From text: `let post: Option<Post> = try std.json.decode<Post>(text)`
+
+## What can go wrong
+
+`load_json` and `read_json` make a sentence of all of these. With `http_reply` you match them yourself. A status such as 404 is then not a failure: it arrives as `.Ok`, so look at `status`.
+
+| Error | Means |
+|---|---|
+| `.Unreachable` | No connection, no such server, or it dropped |
+| `.Timeout` | Nothing arrived for `timeout_ms` |
+| `.BadUrl` | The address isn't one |
+| `.Insecure` | The server's certificate can't be trusted |
+| `.TooLarge` | The body passed `max_body` |
+| `.Failed { reason }` | Anything else, in the phone's words |
+
+## iPhone and Android
+
+Both refuse plain `http://` addresses. Neither keeps cookies or a cache.
+
+To download a big file, use [`download`](/docs/phone/files). For a connection that stays open, use [Live connections](/docs/phone/live).

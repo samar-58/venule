@@ -1,0 +1,326 @@
+# Your first app
+
+- **What it's for:** Building one small app, from an empty folder to photos.
+- **Use it when:** You have run the app from [Start](/docs/start) and want to make your own.
+- **Needs:** A new app, made with `venule init shelf`.
+
+The app is a shelf of books, with notes and photos of the covers. Each step is the whole of `src/main.blood`, so you can paste it. New lines are marked. Keep `venule dev` running to see it, and run `venule check` and `venule test` after each step.
+
+## 1. A list and a field
+
+```blood src/main.blood step
+namespace shelf
+
+@derive(std.Json)
+pub struct Book { title: str, read: bool = false }
+
+@derive(std.Json)
+pub struct State {
+    books: Vec<Book> = []
+    draft: str = ""
+}
+
+pub enum Msg { Draft(str), Add, Read(u64) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Draft(text) => s.draft = text
+            .Add => {
+                let title = s.draft.trim()
+                if !title.is_empty() { s.books.push(Book { title }) }
+                s.draft = ""
+            }
+            .Read(i) => { s.books[i].read = !s.books[i].read; phone.haptic(.Selection) }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("Shelf") { v =>
+            v.bar { v =>
+                v.field("Title of a book", s.draft, Msg.Draft)
+                v.on_return(.Add)
+                v.button("Add", .Add)
+            }
+            if s.books.is_empty() { v.empty("book", "No books yet", "Add the one you are reading."); return }
+            v.list(s.books.len(), 56.0) { v, i => v.check(s.books[i].title, s.books[i].read, .Read(i)) }
+        }
+    }
+}
+
+test "a book is added and is there after a restart" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.shows("No books yet")
+    assert phone.tap("Title of a book")
+    phone.type_text("Dune")
+    assert phone.tap("Add") && phone.shows("Dune")
+    phone.restart(State {})
+    assert phone.shows("Dune")
+}
+```
+
+```text
+1 passed
+```
+
+- **The state is saved by itself.** `@derive(std.Json)` makes that possible. Every field of `State` needs a default.
+- **A field sends its text in a message.** Each time somebody types, `.Draft(text)` arrives, `on` keeps the text, and `draw` shows it.
+- **`v.list` only draws the rows near the screen**. `56.0` is how high a row is. Sizes need the point.
+- **The test finds things by their text**, as a person does.
+
+## 2. A second screen
+
+```blood src/main.blood step
+namespace shelf
+
+@derive(std.Json)
+pub struct Book { title: str, read: bool = false, note: str = "" }
+
+@derive(std.Json)
+pub enum Screen { All, One(u64) }
+
+@derive(std.Json)
+pub struct State {
+    books: Vec<Book> = []
+    draft: str = ""
+    screens: venule.Stack<Screen> = venule.Stack.new(.All)
+}
+
+pub enum Msg { Draft(str), Add, Open(u64), Back, Read(u64), Note(u64, str), Delete(u64) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Draft(text) => s.draft = text
+            .Add => {
+                let title = s.draft.trim()
+                if !title.is_empty() { s.books.push(Book { title }) }
+                s.draft = ""
+            }
+            .Open(i) => s.screens.push(.One(i))
+            .Back => { let _ = s.screens.pop() }
+            .Read(i) => { s.books[i].read = !s.books[i].read; phone.haptic(.Selection) }
+            .Note(i, text) => s.books[i].note = text
+            .Delete(i) => { let _ = s.screens.pop(); let _ = try s.books.remove(i) }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screens(s.screens, .Back) { v, screen =>
+            match screen {
+                .All => draw_all(s, mut v)
+                .One(i) => draw_one(s.books[i], i, mut v)
+            }
+        }
+    }
+}
+
+fn draw_all(s: State, mut v: venule.View<Msg>) {
+    v.screen("Shelf") { v =>
+        v.bar { v =>
+            v.field("Title of a book", s.draft, Msg.Draft)
+            v.on_return(.Add)
+            v.button("Add", .Add)
+        }
+        if s.books.is_empty() { v.empty("book", "No books yet", "Add the one you are reading."); return }
+        v.list(s.books.len(), 64.0) { v, i =>
+            v.item(s.books[i].title, if s.books[i].read { "Read" } else { "To read" }, .Open(i))
+        }
+    }
+}
+
+fn draw_one(book: Book, i: u64, mut v: venule.View<Msg>) {
+    v.screen(book.title) { v =>
+        v.page { v =>
+            v.card { v =>
+                v.switch("I have read it", book.read, .Read(i))
+                v.text_area("What did you think?", book.note, { move text => .Note(i, text) })
+            }
+            v.danger_button("Delete", .Delete(i))
+        }
+    }
+}
+
+test "a book is added, and is there after a restart" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.shows("No books yet")
+    assert phone.tap("Title of a book")
+    phone.type_text("Dune")
+    assert phone.tap("Add") && phone.shows("Dune")
+    phone.restart(State {})
+    assert phone.shows("Dune")
+}
+
+test "a book is opened, read, noted and deleted" {
+    let phone = venule.try_app<State, Msg>(State { books: [Book { title: "Dune" }] })
+    assert phone.tap("Dune") && phone.tap("I have read it") && phone.tap("What did you think?")
+    phone.type_text("Sandy")
+    assert phone.app.state.books[0].note == "Sandy"
+    assert phone.tap("Back") && phone.app.state.books[0].read
+    assert phone.tap("Dune") && phone.tap("Delete") && phone.shows("No books yet")
+}
+```
+
+```text
+2 passed
+```
+
+- **`Stack` holds the screens that are open.** `push` opens one, and `pop` goes back. `v.screens` draws them and the back button. `.Back` also comes from Android's own Back and a finger from the edge.
+- **Functions that draw** take `mut v`, and are called with `mut v`.
+- **A message can carry what it is about**: here, the number of the book. `{ move text => .Note(i, text) }` makes one from what was typed.
+- **`let _ =`** says that you don't need the result. `try` is there because removing can fail.
+
+Books from step 1 are still there. `note` is new, so they get its default.
+
+## 3. A photo of the cover
+
+People are asked before an app uses the camera. Say so in `venule.toml`, which has a place for both of these already. Take the `#` away from `camera`, and put `"camera"` in the empty list:
+
+```toml
+[targets.ios.permissions]
+camera = "Take a photo of a book's cover."
+
+[targets.android]
+permissions = ["camera"]
+```
+
+```blood src/main.blood step
+namespace shelf
+
+@derive(std.Json)
+pub struct Book { title: str, read: bool = false, note: str = "", cover: str = "" }
+
+@derive(std.Json)
+pub enum Screen { All, One(u64) }
+
+@derive(std.Json)
+pub struct State {
+    books: Vec<Book> = []
+    draft: str = ""
+    screens: venule.Stack<Screen> = venule.Stack.new(.All)
+    problem: str = ""
+}
+
+pub enum Msg {
+    Draft(str), Add, Open(u64), Back, Read(u64), Note(u64, str), Delete(u64)
+    TakePhoto(u64), Photo(u64), Stored(u64, str)
+}
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Draft(text) => s.draft = text
+            .Add => {
+                let title = s.draft.trim()
+                if !title.is_empty() { s.books.push(Book { title }) }
+                s.draft = ""
+            }
+            .Open(i) => s.screens.push(.One(i))
+            .Back => { let _ = s.screens.pop() }
+            .Read(i) => { s.books[i].read = !s.books[i].read; phone.haptic(.Selection) }
+            .Note(i, text) => s.books[i].note = text
+            .Delete(i) => { let _ = s.screens.pop(); let _ = try s.books.remove(i) }
+            .TakePhoto(i) => { s.problem = ""; phone.take_photo(1200, .Photo(i)) }
+            .Photo(i) => match venule.photo_reply(phone.reply) {
+                .Ok(photo) => {
+                    let key = "cover/${phone.now_ms}"
+                    let _ = phone.ask(phone.raw.store_set(key, photo.jpeg.clone()), .Stored(i, key))
+                }
+                .Err(.Cancelled) => ()
+                .Err(_) => s.problem = "The photo didn't work. May this app use the camera?"
+            }
+            .Stored(i, key) => if phone.reply.ok { s.books[i].cover = key } else { s.problem = "There is no room for the photo." }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screens(s.screens, .Back) { v, screen =>
+            match screen {
+                .All => draw_all(s, mut v)
+                .One(i) => draw_one(s, i, mut v)
+            }
+        }
+    }
+}
+
+fn draw_all(s: State, mut v: venule.View<Msg>) {
+    v.screen("Shelf") { v =>
+        v.bar { v =>
+            v.field("Title of a book", s.draft, Msg.Draft)
+            v.on_return(.Add)
+            v.button("Add", .Add)
+        }
+        if s.books.is_empty() { v.empty("book", "No books yet", "Add the one you are reading."); return }
+        v.list(s.books.len(), 64.0) { v, i =>
+            v.item(s.books[i].title, if s.books[i].read { "Read" } else { "To read" }, .Open(i))
+        }
+    }
+}
+
+fn draw_one(s: State, i: u64, mut v: venule.View<Msg>) {
+    let book = s.books[i]
+    v.screen(book.title) { v =>
+        v.page { v =>
+            if !book.cover.is_empty() { v.picture(.Stored(book.cover.clone()), "The cover", 0.0, 240.0) }
+            v.quiet_button("Take a photo of the cover", .TakePhoto(i))
+            if !s.problem.is_empty() { v.problem(s.problem) }
+            v.card { v =>
+                v.switch("I have read it", book.read, .Read(i))
+                v.text_area("What did you think?", book.note, { move text => .Note(i, text) })
+            }
+            v.danger_button("Delete", .Delete(i))
+        }
+    }
+}
+
+test "a book is added, and is there after a restart" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.shows("No books yet")
+    assert phone.tap("Title of a book")
+    phone.type_text("Dune")
+    assert phone.tap("Add") && phone.shows("Dune")
+    phone.restart(State {})
+    assert phone.shows("Dune")
+}
+
+test "a book is opened, read, noted and deleted" {
+    let phone = venule.try_app<State, Msg>(State { books: [Book { title: "Dune" }] })
+    assert phone.tap("Dune") && phone.tap("I have read it") && phone.tap("What did you think?")
+    phone.type_text("Sandy")
+    assert phone.app.state.books[0].note == "Sandy"
+    assert phone.tap("Back") && phone.app.state.books[0].read
+    assert phone.tap("Dune") && phone.tap("Delete") && phone.shows("No books yet")
+}
+
+test "a photo of the cover is stored and shown, and a no is explained" {
+    let phone = venule.try_app<State, Msg>(State { books: [Book { title: "Dune" }] })
+    assert phone.tap("Dune") && phone.tap("Take a photo of the cover")
+    let .Some(camera) = phone.last_request("camera.take") else { assert false; return }
+    assert phone.reply(camera.id, false, ["permission denied"], [])
+    assert phone.shows("The photo didn't work. May this app use the camera?")
+
+    assert phone.tap("Take a photo of the cover")
+    let .Some(again) = phone.last_request("camera.take") else { assert false; return }
+    assert phone.reply(again.id, true, ["4", "3"], [0xFFu8, 0xD8u8])
+    let .Some(stored) = phone.last_request("storage") else { assert false; return }
+    assert phone.reply(stored.id, true, [], []) && !phone.app.state.books[0].cover.is_empty()
+}
+```
+
+```text
+3 passed
+```
+
+- **You ask, and the answer is a message.** `take_photo` opens the camera, and the app goes on. Later `.Photo(i)` arrives, and `venule.photo_reply` reads the answer in `phone.reply`. 1200 is the longest side in pixels.
+- **A photo is too large for the state.** `store_set` keeps it on the phone under a name, and `v.picture(.Stored(..))` shows it.
+- **`phone.raw` has everything a phone can do.** `phone.ask` says which message its answer becomes.
+- **The test plays the phone**: `last_request` finds what the app asked for, and `reply` answers it.
+
+The iPhone simulator has no camera, so try this step on an Android emulator or a phone.
+
+## Where to go now
+
+- [Layout and styling](/docs/layout): everything you can draw, and your own colors.
+- [Lists](/docs/lists): swiping a row away, pulling to refresh, rows of different heights.
+- [Asking the phone](/docs/phone): the internet, location, notifications and the rest.
+- [Shipping](/docs/shipping): an icon, a name, and the stores.

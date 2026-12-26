@@ -1,0 +1,1057 @@
+# Errors
+
+- **What it's for:** Turning a message you see into the change that fixes it.
+- **Use it when:** `venule` prints an error, or something doesn't happen and nothing says why.
+- **Needs:** Nothing.
+
+Run `venule check`. Fix the first error first, because it can cause the others. If one says `rejected syntax_error`, fix only that and check again: the compiler couldn't read the file.
+
+Search this page for the words after `rejected`. The messages are what Blood 0.0.23 prints, sometimes without their end.
+
+## When nothing happens
+
+These compile, and no message appears.
+
+| What you see | Usual cause | Fix |
+|---|---|---|
+| Nothing you type stays in a field | `on` doesn't store the text | `.Draft(text) => s.draft = text` |
+| Something is loaded again and again, or never | `v.load_json` is drawn always, or not at all | Draw it while a field such as `s.loading` is true, and set that to `false` when the answer comes |
+| A request in `on` has no answer | It was made without a message | `let _ = phone.ask(phone.raw.something(..), .Answered)` |
+| `phone.reply` is empty | It is only there while its own message is handled | Read it in that arm of `match`, and keep what you need in `State` |
+| An icon is missing on Android | Android doesn't draw that name | Use one of [these](/docs/layout#icons) |
+| A page turns back by itself | `on` doesn't store the new page | `.Turned(page) => s.page = page` |
+| A request fails with `isn't in this build`, though it worked in `venule dev` | The build didn't see that the app uses that feature | Name it under `modules`: see [What goes into your app](/docs/phone#what-goes-into-your-app) |
+| Every text is empty or shows its key | The file in `assets/languages` is missing, or lacks the key | See [Languages](/docs/languages) |
+| On the iPhone simulator, the app closes when you open it from the home screen | `venule dev` made it, and it only runs while `venule dev` starts it | Run `venule dev`, or `venule build ios` for one that stands alone |
+
+## The app
+
+### `on` or `draw` written differently
+
+Copy these two lines as they are. The words `mut` and `move` belong to them.
+
+```blood src/main.blood wrong
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) { v.button("${s.count}", .Add) }
+}
+```
+
+```text
+[check] rejected type_mismatch: op `on` parameter 2 has read borrow convention, expected `move`
+```
+
+Write:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) { v.button("${s.count}", .Add) }
+}
+```
+
+### Changing the state in `draw`
+
+`draw` only shows the state. Change it in `on`, when a message comes.
+
+```blood src/main.blood wrong
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) { s.count += 1; v.text("${s.count}") }
+}
+```
+
+```text
+[check] rejected cannot_mutate_immutable_borrow: this parameter is a read borrow, so it cannot be written through
+```
+
+Write:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) { v.button("${s.count}", .Add) }
+}
+```
+
+### A field of `State` without a default
+
+The app starts from the defaults, and so does a field that is new in the next version.
+
+```blood src/main.blood wrong
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) { v.button("${s.count}", .Add) }
+}
+```
+
+```text
+[check] rejected every field of the state needs a default, and `count` has none, such as `count: u64 = 0`
+```
+
+Write:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) { v.button("${s.count}", .Add) }
+}
+```
+
+### A type in `State` that can't be saved
+
+Everything in `State` is saved, so your own types in it need `@derive(std.Json)` too. The same goes for the screens in a `venule.Stack`.
+
+```blood src/main.blood wrong
+namespace app
+
+struct Todo { title: str }
+
+@derive(std.Json)
+pub struct State { todos: Vec<Todo> = [] }
+```
+
+```text
+[expand] rejected derive_attr: todos: its type has no `Json` impl
+```
+
+Write:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+struct Todo { title: str }
+
+@derive(std.Json)
+pub struct State { todos: Vec<Todo> = [] }
+```
+
+### A `match` that misses a message
+
+Every message needs an arm.
+
+```blood src/try.blood wrong
+namespace app
+
+enum Tab { Home, Search }
+fn name(t: Tab) -> str { match t { .Home => "Home" } }
+```
+
+```text
+[check] rejected non_exhaustive_match: no arm matches `Search`; add an arm for each, or a `_ =>` arm
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+enum Tab { Home, Search }
+fn name(t: Tab) -> str { match t { .Home => "Home", .Search => "Search" } }
+```
+
+### Asking the phone in `draw`
+
+`phone` is only there in `on`. While something is drawn, use `v.load_json`, `v.ask` or `v.every`. See [Asking the phone](/docs/phone).
+
+```blood src/try.blood wrong
+namespace app
+
+fn hello(mut v: venule.View<Msg>) { v.text("Hello"); phone.haptic(.Selection) }
+```
+
+```text
+[load] rejected unbound_name: phone is not bound; did you mean venule.Phone?
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn hello(mut phone: venule.Cmds<Msg>) { phone.haptic(.Selection) }
+```
+
+### A request that has no short form
+
+Most requests are on `phone.raw`. Give them to `phone.ask` with the message for the answer.
+
+```blood src/try.blood wrong
+namespace app
+
+fn pick(mut phone: venule.Cmds<Msg>) { phone.pick_contact(.Add) }
+```
+
+```text
+[check] rejected dot_call: no method `.pick_contact` on `venule.Cmds<app.Msg>`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn pick(mut phone: venule.Cmds<Msg>) { let _ = phone.ask(phone.raw.pick_contact(), .Add) }
+```
+
+### An answer nobody uses
+
+The last line of a function is its answer. Throw it away with `let _ =`.
+
+```blood src/try.blood wrong
+namespace app
+
+fn pick(mut phone: venule.Cmds<Msg>) { phone.ask(phone.raw.pick_contact(), .Add) }
+```
+
+```text
+[check] rejected type_mismatch: expected `()`, found `u32`; this function's return type is `()`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn pick(mut phone: venule.Cmds<Msg>) { let _ = phone.ask(phone.raw.pick_contact(), .Add) }
+```
+
+## Drawing
+
+### A number where text goes
+
+Put it in text with `${..}`.
+
+```blood src/try.blood wrong
+namespace app
+
+fn show(mut v: venule.View<Msg>, count: u64) { v.text(count) }
+```
+
+```text
+[check] rejected type_mismatch: expected `str`, found `u64`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn show(mut v: venule.View<Msg>, count: u64) { v.text("${count}") }
+```
+
+### A key in front
+
+Things on `v` have no key. Only those on `v.ui` do.
+
+```blood src/try.blood wrong
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.text("hello", "Hello") }
+```
+
+```text
+[check] rejected argument_arity_mismatch: expected 2 arguments, got 3
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.text("Hello") }
+```
+
+### Leaving out `mut` in the call
+
+A function that takes `mut v` is called with `mut v`. The same goes for `mut phone`.
+
+```blood src/try.blood wrong
+namespace app
+
+fn name(mut v: venule.View<Msg>) { v.text("Ada") }
+fn show(mut v: venule.View<Msg>) { name(v) }
+```
+
+```text
+[check] rejected convention_mismatch: `app.name` takes argument 1 by `mut`, but this argument is `view`; the callee writes it: write `mut` at the call
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn name(mut v: venule.View<Msg>) { v.text("Ada") }
+fn show(mut v: venule.View<Msg>) { name(mut v) }
+```
+
+### Leaving out `v =>`
+
+What is inside a box starts with `v =>`.
+
+```blood src/try.blood wrong
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.row { v.text("Ada") } }
+```
+
+```text
+[load] rejected syntax_error: expected comma, newline or }
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.row { v => v.text("Ada") } }
+```
+
+### A row without its number
+
+The function for a list takes `v` and the number of the row.
+
+```blood src/try.blood wrong
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.list(3, 64.0) { v => v.text("Ada") } }
+```
+
+```text
+[check] rejected argument_arity_mismatch: expected 2 arguments, got 1
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.list(3, 64.0) { v, i => v.text("Row $i") } }
+```
+
+### A message without a value where one is needed
+
+A field sends its new text, so its message carries a `str`: `Draft(str)`.
+
+```blood src/try.blood wrong
+namespace app
+
+enum Note { Draft }
+fn show(mut v: venule.View<Note>, draft: str) { v.field("Note", draft, Note.Draft) }
+```
+
+```text
+[check] rejected type_mismatch: `Draft` has no fields and is a value, not a 1-argument function
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+enum Note { Draft(str) }
+fn show(mut v: venule.View<Note>, draft: str) { v.field("Note", draft, Note.Draft) }
+```
+
+### A message that lacks its value
+
+`Open(u64)` needs a number each time.
+
+```blood src/try.blood wrong
+namespace app
+
+enum Note { Open(u64) }
+fn show(mut v: venule.View<Note>) { v.button("Open", .Open) }
+```
+
+```text
+[check] rejected missing_struct_field: 0
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+enum Note { Open(u64) }
+fn show(mut v: venule.View<Note>) { v.button("Open", .Open(3)) }
+```
+
+### A message that doesn't exist
+
+Add it to `Msg`, or use one of those it lists.
+
+```blood src/try.blood wrong
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.button("Add", .Plus) }
+```
+
+```text
+[check] rejected unknown_field: no variant `Plus` on app.Msg: it has `Add`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.button("Add", .Add) }
+```
+
+### A call that doesn't exist
+
+[Layout](/docs/layout) has them all.
+
+```blood src/try.blood wrong
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.column { v => v.text("Ada") } }
+```
+
+```text
+[check] rejected dot_call: no method `.column` on `venule.View<app.Msg>`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.col { v => v.text("Ada") } }
+```
+
+### Drawing with `v` inside `v.ui`
+
+Inside a box of `v.ui`, draw with the name you give it.
+
+```blood src/try.blood wrong
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.ui.row("line", ui.Box {}) { mut u => v.text("Ada") } }
+```
+
+```text
+[access] rejected call_aliases: this call's arguments alias one another
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.ui.row("line", ui.Box {}) { mut u => u.label("Ada") } }
+```
+
+### A `Look` or `Style` with some colors
+
+Say where the rest comes from, last.
+
+```blood src/try.blood wrong
+namespace app
+
+fn blue() -> venule.Look { venule.Look { accent: ui.Color.srgb(0u8, 90u8, 200u8, 1.0) } }
+```
+
+```text
+[check] rejected missing_struct_field: page
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn blue() -> venule.Look { venule.Look { accent: ui.Color.srgb(0u8, 90u8, 200u8, 1.0), ..venule.Look.standard(false) } }
+```
+
+### JSON into a type of your own
+
+The type needs `@derive(std.Json)`.
+
+```blood src/try.blood wrong
+namespace app
+
+struct Song { title: str }
+fn say(song: Song) -> str { std.json.encode(song) }
+```
+
+```text
+[check] rejected trait_impl: no impl of `std.Json` for `app.Song`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+@derive(std.Json)
+struct Song { title: str }
+fn say(song: Song) -> str { std.json.encode(song) }
+```
+
+## Numbers and text
+
+### A whole number where a decimal is needed
+
+Sizes are decimals, so write the point.
+
+```blood src/try.blood wrong
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.list(3, 64) { v, i => v.text("$i") } }
+```
+
+```text
+[check] rejected type_mismatch: expected `f32`, found `u64`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn show(mut v: venule.View<Msg>) { v.list(3, 64.0) { v, i => v.text("$i") } }
+```
+
+### Two kinds of number
+
+They don't mix. Turn one into the other.
+
+```blood src/try.blood wrong
+namespace app
+
+fn sum(a: u32, b: u64) -> u64 { a + b }
+```
+
+```text
+[check] rejected type_mismatch: expected `u32`, found `u64`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn sum(a: u32, b: u64) -> u64 { a.to_u64() + b }
+```
+
+### A number whose type can't be told
+
+Nothing says which kind of number it is. Add the type at the end. The number after `?`, and where the type came from, differ.
+
+```blood src/try.blood wrong
+namespace app
+
+fn count() -> str {
+    let n = 0
+    "$n"
+}
+```
+
+```text
+[check] rejected untyped_literal: type variable ?1 is still open here; its type came from the parameter 0: annotate that type
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn count() -> str {
+    let n = 0u64
+    "$n"
+}
+```
+
+### Joining text with `+`
+
+Put values in text with `${..}`.
+
+```blood src/try.blood wrong
+namespace app
+
+fn greet(name: str) -> str { "Hello " + name }
+```
+
+```text
+[check] rejected invalid_operator: found `str`; `str` has no `+`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn greet(name: str) -> str { "Hello ${name}" }
+```
+
+### A field in text without braces
+
+`$b.title` means `$b` and then `.title`. Put braces around anything longer than a name.
+
+```blood src/try.blood wrong
+namespace app
+
+struct Book { title: str }
+fn line(b: Book) -> str { "Read $b.title" }
+```
+
+```text
+[check] rejected trait_impl: no impl of `std.Show` for `app.Book`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+struct Book { title: str }
+fn line(b: Book) -> str { "Read ${b.title}" }
+```
+
+### `length`, or `len` without brackets
+
+It is `len()`.
+
+```blood src/try.blood wrong
+namespace app
+
+fn size(names: Vec<str>) -> u64 { names.length }
+```
+
+```text
+[check] rejected unknown_field: no `length` field on std.Vec
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn size(names: Vec<str>) -> u64 { names.len() }
+```
+
+## Changing and keeping values
+
+### Keeping something you were only lent
+
+The text still belongs to the caller. Keep a copy with `.clone()`.
+
+```blood src/try.blood wrong
+namespace app
+
+struct Named { name: str }
+fn make(name: str) -> Named { Named { name } }
+```
+
+```text
+[access] rejected moved_read_param: cannot move out of read parameter `name`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+struct Named { name: str }
+fn make(name: str) -> Named { Named { name: name.clone() } }
+```
+
+### Returning part of a list
+
+The text belongs to the list. Return a copy.
+
+```blood src/try.blood wrong
+namespace app
+
+fn first(names: Vec<str>) -> str { names[0] }
+```
+
+```text
+[access] rejected view_escapes: borrowed view
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn first(names: Vec<str>) -> str { names[0].clone() }
+```
+
+### `_` inside a message's value
+
+The mistake is a `_` further down, and not the line the message shows. With a `_` inside a value, `match move` only lends all the others. Give it a name.
+
+```blood src/try.blood wrong
+namespace app
+
+struct Form { name: str, bad: bool }
+enum Answer { Named(Result<str, str>), Saved(Result<u64, str>) }
+
+fn take(mut s: Form, move answer: Answer) {
+    match move answer {
+        .Named(result) => match move result { .Ok(name) => s.name = name, .Err(why) => s.name = why }
+        .Saved(.Ok(_)) => s.bad = false
+        .Saved(.Err(_)) => s.bad = true
+    }
+}
+```
+
+```text
+[access] rejected view_escapes: borrowed view
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+struct Form { name: str, bad: bool }
+enum Answer { Named(Result<str, str>), Saved(Result<u64, str>) }
+
+fn take(mut s: Form, move answer: Answer) {
+    match move answer {
+        .Named(result) => match move result { .Ok(name) => s.name = name, .Err(why) => s.name = why }
+        .Saved(.Ok(_id)) => s.bad = false
+        .Saved(.Err(_why)) => s.bad = true
+    }
+}
+```
+
+### Changing a list while holding part of it
+
+Copy the part you need first.
+
+```blood src/try.blood wrong
+namespace app
+
+fn run() {
+    let names: Vec<str> = ["Ada"]
+    let first = names[0]
+    names.push("Grace")
+    let _ = first.len()
+}
+```
+
+```text
+[access] rejected live_view: cannot mutate or move `names` while view `first` borrows it
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn run() {
+    let names: Vec<str> = ["Ada"]
+    let first = names[0].clone()
+    names.push("Grace")
+    let _ = first.len()
+}
+```
+
+### Changing something you were only lent
+
+Say `mut` in the function's parameters.
+
+```blood src/try.blood wrong
+namespace app
+
+fn add(names: Vec<str>) { names.push("Ada") }
+```
+
+```text
+[check] rejected cannot_mutate_immutable_borrow
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn add(mut names: Vec<str>) { names.push("Ada") }
+```
+
+### Taking something out of a list
+
+`remove` and `insert` can fail, and give something back. Write `let _ = try` in front. In the middle of a block the message is `unhandled_failure` instead.
+
+```blood src/try.blood wrong
+namespace app
+
+fn drop_first(mut names: Vec<str>) { names.remove(0) }
+```
+
+```text
+[check] rejected type_mismatch: expected `std.Vec<()>`, found `std.Vec<str>`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn drop_first(mut names: Vec<str>) { let _ = try names.remove(0) }
+```
+
+### A call that can fail
+
+Say what to use when it fails, with `??`.
+
+```blood src/try.blood wrong
+namespace app
+
+fn read(text: str) -> u64 { std.num.parse_u64(text) }
+```
+
+```text
+[check] rejected unhandled_failure: `std.num.parse_u64` raises
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn read(text: str) -> u64 { std.num.parse_u64(text) ?? 0 }
+```
+
+### A value that may be missing
+
+Look whether it is there with `is`, or say what to use without it: `name ?? "nobody"`.
+
+```blood src/try.blood wrong
+namespace app
+
+fn show(mut v: venule.View<Msg>, name: Option<str>) { if name { v.text(name) } }
+```
+
+```text
+[check] rejected type_mismatch: expected `bool`, found `std.Option<str>`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn show(mut v: venule.View<Msg>, name: Option<str>) { if name is .Some(found) { v.text(found) } }
+```
+
+## In tests
+
+### `phone.app` is not your state
+
+Your state is `phone.app.state`.
+
+```blood src/main.blood wrong
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) { v.button("${s.count}", .Add) }
+}
+
+test "it starts at nothing" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.app.count == 0
+}
+```
+
+```text
+[check] rejected unknown_field: no `count` field on venule.Simple
+```
+
+Write:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) { v.button("${s.count}", .Add) }
+}
+
+test "it starts at nothing" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.app.state.count == 0
+}
+```
+
+### A tap without `assert`
+
+`tap` says whether it found the button, so check it.
+
+```blood src/main.blood wrong
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) { v.button("${s.count}", .Add) }
+}
+
+test "adding" {
+    let phone = venule.try_app<State, Msg>(State {})
+    phone.tap("0")
+}
+```
+
+```text
+[check] rejected type_mismatch: expected `()`, found `bool`; a test body returns `()`
+```
+
+Write:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) { v.button("${s.count}", .Add) }
+}
+
+test "adding" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("0")
+}
+```
+
+## Words from other languages
+
+`let mut`, `Some(..)`, `null`, `if let`, `::`, `import` and `async` don't exist in Blood. The compiler usually says what to write instead. [Blood](/docs/blood#never-write-this) has the whole list.
+
+## Messages from tests
+
+### `assert failed`
+
+```text
+fail cases=1: blood failure: assert failed in my-app:app.adding counts, and the count is there after a restart (src/main.blood:26)
+```
+
+The `assert` on that line was false. For `phone.shows("..")` the words have to be exactly those of one text on the screen, and the text has to be visible.
+
+### `case timed out after 30000 ms`
+
+The test took more than 30 seconds. Look for a loop that never ends. If it only has much to do, give it longer with `venule test --timeout 120`.
+
+### `blood trap: integer_overflow`
+
+A `u64` went below zero. Compare before you subtract.
+
+### `blood trap: bounds_check`
+
+You read past the end of a list. Check `i < names.len()` first. [When your app fails](/docs/crashes) says what people see when this happens on a phone.
+
+## Messages from the commands
+
+With `--json`, `code` holds the word in the square brackets.
+
+| Message | What to do |
+|---|---|
+| `E_BLOOD_CHECK_FAILED` | The code has a mistake. The compiler's message follows |
+| `E_UNDECLARED` | The app uses something people are asked for, such as the camera. Add what it says to `venule.toml` |
+| `E_COMPILER_UNAVAILABLE` | Blood isn't installed, or `BLOOD_BIN` points to the wrong place. Run the command it prints |
+| `E_NO_PROJECT` | There is no app in this folder. `cd` into yours |
+| `E_NO_TESTS` | The app has no tests, or none with that name |
+| `E_INIT_EXISTS` | The folder isn't empty. Choose another name |
+| `E_INIT_NAME` | A name has lowercase letters, numbers and hyphens, and starts with a letter |
+| `E_DEV_START` | No phone of that name was found. The message lists the ones that are there |
+| `E_ADD` | What you wanted to add isn't a Venule library, or wasn't found |
+| `E_ANDROID_SDK_UNAVAILABLE`, `E_ANDROID_NDK_UNAVAILABLE` | Install them with Android Studio's SDK Manager. If they are somewhere unusual, set `ANDROID_HOME` |
+| `E_ANDROID_SIGNING` | Check the path after `--keystore`, and set `VENULE_ANDROID_KEYSTORE_PASSWORD` |

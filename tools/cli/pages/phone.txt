@@ -1,0 +1,190 @@
+# Asking the phone
+
+- **What it's for:** The one pattern behind every phone feature: ask, carry on, get the answer as a message.
+- **Use it when:** The app needs anything outside itself. Read this before any page about a phone feature.
+- **Needs:** [How an app works](/docs/how-it-works).
+
+An app that buzzes the phone and reads its model:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { text: str = "Which phone is this?" }
+
+pub enum Msg { Buzz, Ask, Answered }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Buzz => phone.haptic(.Success)
+            .Ask => { let _ = phone.ask(phone.raw.device_info(), .Answered) }
+            .Answered => match venule.device_info_reply(phone.reply) {
+                .Ok(info) => s.text = "${info.model}, ${info.platform} ${info.os_version}"
+                .Err(why) => s.text = "Couldn't tell: $why"
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.text(s.text)
+            v.button("Ask", .Ask)
+            v.quiet_button("Buzz", .Buzz)
+        }
+    }
+}
+
+test "the phone's name is shown" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Ask")
+    let .Some(asked) = phone.last_request("device.info") else { assert false; return }
+    assert phone.reply(asked.id, true, ["ios", "18.2", "iPhone 15", "en_IN", "Asia/Kolkata", "true"], [])
+    assert phone.shows("iPhone 15, ios 18.2")
+}
+
+test "a failure is explained" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Ask")
+    let .Some(asked) = phone.last_request("device.info") else { assert false; return }
+    assert phone.reply(asked.id, false, ["unavailable"], [])
+    assert phone.shows("Couldn't tell: unavailable")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+## Once, because of a message
+
+1. Ask in `on`: `let _ = phone.ask(phone.raw.device_info(), .Answered)`. `phone.raw` has every request there is, and `.Answered` is a message of your own.
+2. Nothing waits. The app goes on, and `.Answered` arrives in `on` when the phone has answered.
+3. While `.Answered` is handled, `phone.reply` is the answer. Each feature has a function that reads it, here `venule.device_info_reply`.
+
+The most common requests have a short form that takes the message right away: `phone.take_photo`, `pick_photo`, `current_location`, `http`, `alert`, `action_sheet`, `pick_date` and `permission_request`. For `phone.haptic`, `copy_text`, `share` and `open_url` there is no answer to handle.
+
+The message can carry what the answer was for: `.Kept(name)`. When you don't care about an answer, write `let _ = phone.raw.store_delete("note")`.
+
+An answer is a `Result`: `.Ok` with the value, or `.Err` with the reason. Match both, because people say no and connections drop.
+
+## While something is on the screen
+
+Say it in `draw`, and it starts when it is first drawn and stops when it no longer is:
+
+| In `draw` | Does |
+|---|---|
+| `if s.loading { v.load_json(URL, Msg.Loaded) }` | Loads JSON: see [Network](/docs/phone/network) |
+| `v.every("clock", 1000, .Tick)` | Sends a message every so many milliseconds |
+| `v.after("hide", 3000, .Hide)` | Sends a message once, after so long |
+| `v.ask("place", { mut phone => phone.watch_location(50) }) { r => .Moved(venule.location_reply(r)) }` | Any request. The message is made from each answer |
+
+The first text is a name. Two at the same time need different names.
+
+This is the best way for everything that starts with `watch_`, which answers many times. [Location](/docs/phone/location) has a whole example. After a restart it goes on by itself, because the state it depends on was saved.
+
+A request that was made in `on` can be stopped too. `phone.ask` returns its number, and `phone.cancel(number)` ends it. Its message then doesn't come. Such a number means nothing after a restart, so set it to 0 in `forget`.
+
+## Permissions
+
+People are asked before an app may use these. Say so in `venule.toml`, or the build stops and tells you what to add:
+
+```toml
+[targets.ios.permissions]
+camera = "Take photos of your receipts."
+location = "Show shops near you."
+
+[targets.android]
+permissions = ["camera", "location", "notifications"]
+```
+
+A new app has both sections already, so add the lines there. On iPhone people read your reason, so say what it is for.
+
+| Used for | Android | iPhone |
+|---|---|---|
+| `take_photo`, `open_camera` | `camera` | `camera` |
+| `current_location`, `watch_location` | `location` | `location` |
+| `watch_motion(.Heading, ..)` | | `location` |
+| `record_sound`, `record_video` | `microphone` | `microphone` |
+| `schedule_notification` and the other `schedule_` calls | `notifications` | |
+| `authenticate` | | `face_id` |
+| `save_photo` | | `photos` |
+| `add_calendar_event` | | `calendars` |
+
+- The camera and the location ask people by themselves, the first time they are used.
+- For the microphone and for notifications, ask first: `phone.permission_request(.Notifications, .Allowed)`. Read the answer with `venule.permission_reply(phone.reply)`: `.Granted`, `.Denied`, `.Restricted` or `.NotAsked`.
+- The phone doesn't keep asking. Once someone has said no, the answer is `.Denied` right away. `phone.raw.open_app_settings()` takes them to Settings, where they can change it.
+- Ask when the person taps something that needs it, not when the app starts.
+
+## What goes into your app
+
+You don't install the features on these pages, or list them. Most are in every app. These are only in an app that uses them, so the others don't make it larger:
+
+| Module | Goes in when the app uses |
+|---|---|
+| `background` | [`schedule_refresh`](/docs/phone/background#fresh-data) and the other calls for refreshes |
+| `biometrics` | [`authenticate`](/docs/phone/biometrics) |
+| `calendar` | [`add_calendar_event`](/docs/phone/contacts), `add_event` |
+| `contacts` | [`pick_contact`](/docs/phone/contacts) |
+| `live_camera` | [`open_camera`](/docs/phone/camera#the-camera-inside-your-own-screen). `take_photo` and `pick_photo` don't need it |
+| `location` | [`current_location`, `watch_location`](/docs/phone/location) |
+| `motion` | [`watch_motion`](/docs/phone/sensors) |
+| `sign_in` | [`venule.SignIn`](/docs/phone/signin), or an `[app.sign_in]` section |
+| `socket` | [`socket_open`](/docs/phone/live) |
+| `sound` | [Playing and recording sound](/docs/phone/sound) |
+| `transfers` | [`download`, `upload`](/docs/phone/files), also [in the background](/docs/phone/background) |
+
+`venule build` looks for these calls in your code and in your libraries, and leaves out the native code of the rest. Tests don't count. `venule dev` has all of them, so a call you write while it runs works right away.
+
+To see which ones a build takes in, and the line that needs each, run `venule doctor` and look at `modules`. With `--json`, `venule build` lists them under `modules` too.
+
+A build can't see a call whose name is only put together while the app runs, or one made from your own Swift. The call then fails with `sound isn't in this build`. Name the module in `venule.toml`, in the `[app]` section that is there already:
+
+```toml
+[app]
+modules = ["sound"]
+```
+
+Going in is not the same as being allowed. What people are asked for still has to be under [Permissions](#permissions). Maps, push and purchases are libraries, which you [add yourself](/docs/native#libraries-for-venule).
+
+## When Android ended the app meanwhile
+
+While the camera, a picker or a share sheet covers the app, Android may end the app to free memory. When people come back, it is opened again from its saved state, but the message for the photo doesn't come. Ask for it in `start`:
+
+```blood
+let _ = phone.ask(phone.raw.late_answer(), .Late)
+```
+
+`venule.late_answer_reply(phone.reply)` is `.Ok(.None)` nearly always. Otherwise it has `late.service`, such as `"camera.take"`, and `late.reply`, to read as usual: `venule.photo_reply(late.reply)`. To try it, turn on "Don't keep activities" in Android's developer options.
+
+## In tests
+
+A test plays the phone. `phone.last_request("device.info")` is the newest request with that name, with its `args` and `body`. `phone.reply(id, true, values, body)` answers it, and `phone.reply(id, false, ["reason"], [])` lets it fail. `venule guide <topic>` lists the name and the values of each request under "Wire format".
+
+## All the features
+
+| Page | Does |
+|---|---|
+| [Network](/docs/phone/network) | HTTP requests and JSON |
+| [Storage](/docs/phone/storage) | Small values, pictures and secrets |
+| [Files](/docs/phone/files) | Choose, share, download and upload files |
+| [Database](/docs/phone/database) | SQLite |
+| [Camera](/docs/phone/camera) | Take and choose photos, read QR codes |
+| [Location](/docs/phone/location) | Where the phone is |
+| [Maps](/docs/phone/maps) | A map with markers, lines and areas |
+| [Date and time](/docs/phone/time) | What time it is, dates, and how to show them |
+| [Notifications](/docs/phone/notifications) | Reminders from the app itself |
+| [Push](/docs/phone/push) | Notifications and data from your server |
+| [Purchases](/docs/phone/purchases) | Products and subscriptions |
+| [Sign in](/docs/phone/signin) | Apple, Google and other providers |
+| [Sound](/docs/phone/sound) | Play and record |
+| [Sensors](/docs/phone/sensors) | Tilt, turning and compass |
+| [Biometrics](/docs/phone/biometrics) | Face ID, fingerprint and passcode |
+| [Contacts and calendar](/docs/phone/contacts) | Choose a contact, add an event |
+| [Dialogs](/docs/phone/dialogs) | The phone's own alerts and date pickers |
+| [Web and video](/docs/phone/web) | Web pages and video inside the app |
+| [Live connections](/docs/phone/live) | WebSockets |
+| [Background work](/docs/phone/background) | What goes on while the app is hidden |
+| [Device](/docs/phone/device) | Clipboard, sharing, links, vibration, battery and connection |
+
+[api.json](/docs/api.json) has every function with its signature.

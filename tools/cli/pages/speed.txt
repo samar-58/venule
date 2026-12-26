@@ -1,0 +1,56 @@
+# Speed
+
+- **What it's for:** Measuring how smooth an app is, and keeping it that way.
+- **Use it when:** Something stutters, or you draw a lot that moves.
+- **Needs:** A Mac with the iPhone simulator, to measure.
+
+A screen shows 60 frames a second, and some show 120. So everything your app does for one frame has to fit in 16 milliseconds, or in 8.
+
+## Measure it
+
+A release build of the app says how long each frame took, once it is asked to. This measures on the iPhone simulator that is running:
+
+```sh
+venule build ios --release
+xcrun simctl install booted build/ios/Venule.app
+xcrun simctl spawn booted launchctl setenv VENULE_BENCH_TRACE 1
+```
+
+Open the app on the simulator, and do what you want to measure for some seconds. If it was open already, close it first. Then:
+
+```sh
+venule bench --capture ios --app com.example.myapp --build-mode release --log-window 1m
+xcrun simctl spawn booted launchctl unsetenv VENULE_BENCH_TRACE
+```
+
+`--app` is your `bundle_id`, and `--log-window` how far back to look. The times are in millionths of a second:
+
+| Under `metrics` | Is |
+|---|---|
+| `frame_timing` | How long the work for a frame took. `p50` is the usual one, `p95` is worse than 95 of 100, and `over_budget` counts those that took too long |
+| `input_latency` | From a touch until the frame that follows it is ready |
+| `startup` | From opening the app to its first frame |
+| `memory` | How much it uses, in bytes |
+
+- A simulator uses your Mac's processor. It's good for finding what got slower, and says nothing about how fast a phone is.
+- `--out before.json` keeps the numbers. Later, `--baseline before.json --fail-on-regression` compares with them.
+- Android can't be measured like this yet.
+
+## Keep it fast
+
+- `draw` runs again after every message. Work out what is slow once, in `on`, and keep it in `State`.
+- Use `v.list` or [another list](/docs/lists) for many rows. Only those near the screen are drawn.
+- Ask for [a message each frame](/docs/drawing#movement) only while something moves.
+- Triangles cost more than dots. `paint_rect` can draw thousands. With `tris`, use as few as still look round, and leave out what can't be seen.
+- `on` and `draw` run where the screen is drawn. What takes long in them holds up everything, so do big work in small parts, one for each message.
+- Always judge a release build. The one `venule dev` runs is slower.
+
+## The Android emulator
+
+An app that needs a few milliseconds can still show 13 frames a second there, when the emulator draws without your computer's graphics chip. That says nothing about your app. Start the emulator like this instead:
+
+```sh
+emulator -avd Your_Phone -gpu host
+```
+
+`emulator -list-avds` lists the names. The program is in the `emulator` folder of the Android SDK.

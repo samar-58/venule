@@ -1,0 +1,156 @@
+# Signing in
+
+- **What it's for:** Signing in with Google, Apple, or any other provider that has OAuth 2 or OpenID Connect.
+- **Use it when:** People use an account they already have.
+- **Needs:** [Asking the phone](/docs/phone), and your app registered with the provider.
+
+The provider's page opens in the phone's own browser. The app never sees the password.
+
+Say in `venule.toml` which address the provider sends people back to. For Google it is the client id of your Android app, reversed:
+
+```toml venule.toml
+[app.sign_in]
+redirects = ["com.googleusercontent.apps.123-def:/oauth2redirect"]
+```
+
+`venule.SignIn` does the steps and keeps the tokens with the phone's [secrets](/docs/phone/storage). Keep it in your state: nothing of it is written to the app's saved file, and `restore` brings it back when the app starts.
+
+Sign in with Google, and stay signed in:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {
+    sign_in: venule.SignIn = venule.SignIn.new()
+    /// Whether it is known who is signed in.
+    ready: bool = false
+    signed_in: bool = false
+    email: str = ""
+    problem: str = ""
+}
+
+pub enum Msg { Google, SignOut }
+
+fn google() -> venule.Provider {
+    venule.google("123-abc.apps.googleusercontent.com", "123-def.apps.googleusercontent.com")
+}
+
+fn State.hear(mut s: State, move event: venule.SignInEvent) {
+    s.ready = true
+    s.problem = ""
+    match move event {
+        .SignedIn { tokens, .. } => {
+            s.signed_in = true
+            if tokens.person() is .Some(person) { s.email = person.email.clone() }
+        }
+        .NotSignedIn | .SignedOut { .. } => { s.signed_in = false; s.email = "" }
+        .Failed { error } => s.problem = match move error {
+            .Cancelled => ""
+            .Unreachable => "You appear to be offline."
+            .Refused { description, .. } => "The provider said no: ${description}"
+            .Untrusted { .. } => "That answer can't be trusted. Try again."
+            .Failed { reason } => "It didn't work: ${reason}"
+        }
+        .Apple { .. } => ()
+    }
+}
+
+impl venule.App<Msg> for State {
+    fn start(mut s: State, mut phone: venule.Cmds<Msg>) { let _ = s.sign_in.restore(mut phone.raw) }
+
+    // The answers to what `sign_in` asks the phone come here, not to `on`.
+    fn reply(mut s: State, reply: venule.Reply, mut phone: venule.Cmds<Msg>) -> bool {
+        if !s.sign_in.owns(reply) { return false }
+        if s.sign_in.receive(mut phone.raw, reply) is .Some(event) { s.hear(event) }
+        true
+    }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Google => { let _ = s.sign_in.start(mut phone.raw, google()) }
+            .SignOut => s.sign_in.sign_out(mut phone.raw)
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            if !s.ready { v.busy() } else if s.signed_in {
+                v.text("Signed in as ${s.email}")
+                v.quiet_button("Sign out", .SignOut)
+            } else {
+                v.button("Sign in with Google", .Google)
+            }
+            if !s.problem.is_empty() { v.problem(s.problem) }
+        }
+    }
+}
+
+test "someone who isn't signed in can start" {
+    let phone = venule.try_app<State, Msg>(State {})
+    // An interrupted sign-in, and then the tokens. The phone has neither.
+    for _step in 0..2 { phone.reply(phone.requests[phone.requests.len() - 1].id, true, ["missing"], []) }
+    assert phone.tap("Sign in with Google")
+    assert phone.last_request("sign_in.prepare") is .Some(_)
+}
+```
+
+```sh
+venule check && venule test
+```
+
+`tokens.access` goes in the `Authorization` header of your [requests](/docs/phone/network). When `tokens.expired(phone.now_ms)` is true, call `refresh`. It ends in `.SignedIn` with new tokens.
+
+## Providers
+
+**Google.** Make an "iOS" and an "Android" client in the Google Cloud console, and pass both ids to `venule.google`. For Android, turn on "Custom URI scheme" in the client's Advanced Settings, or Google shows "Error 400: invalid_request". Google calls this way no longer supported on Android, and may end it.
+
+**Any other.** Register the app as a public or native client. Never put a client secret in an app.
+
+```blood
+venule.Provider {
+    issuer: "https://id.example.com", client_id: "my-app"
+    redirect: "com.example.app.signin:/provider"
+}
+```
+
+The redirect is a domain of yours, reversed. Use its scheme for signing in only, not under `schemes`. Register it with the provider, and list it under `redirects`.
+
+**Apple.** Sign in with Apple is for iPhone only. Say so in `venule.toml`:
+
+```toml
+[app.sign_in]
+apple = true
+```
+
+Then call `s.sign_in.start_apple(mut phone.raw, true)`. It ends in `.Apple { account }`, with an `identity_token` for your server to check. Apple gives the name and email only the first time, so keep them right away. Apple asks apps that sign people in with Google or the like to offer such a choice too.
+
+On Android, Apple needs a server of yours in between. `venule guide signin` has the steps.
+
+## Calls
+
+| Call | Ends in |
+|---|---|
+| `restore(mut phone.raw)`, when the app opens | `.SignedIn` or `.NotSignedIn` |
+| `start(mut phone.raw, provider)` | `.SignedIn` |
+| `start_apple(mut phone.raw, true)`. `true` asks for the name and email | `.Apple` |
+| `refresh(mut phone.raw)` | `.SignedIn` |
+| `sign_out(mut phone.raw)` | `.SignedOut` |
+| `cancel(mut phone.raw)` | `.Failed` with `.Cancelled` |
+
+Each can also end in `.Failed`. It does one thing at a time: `busy()` says whether it is in the middle of something.
+
+## What can go wrong
+
+| Error | Means |
+|---|---|
+| `.Cancelled` | The person closed the page. Say nothing |
+| `.Unreachable` | No connection, or the provider didn't answer |
+| `.Refused { error, description }` | The provider said no. `invalid_grant` after `refresh` means they have to sign in again |
+| `.Untrusted { reason }` | The answer failed a check. Nothing of it was used |
+| `.Failed { reason }` | Something isn't set up right. The reason is for you |
+
+## iPhone and Android
+
+- iPhones keep secrets when an app is deleted. After installing it again, someone may still be signed in.
+- Android can't close the browser's page for the app. After `cancel` it stays open, and its answer is ignored.
