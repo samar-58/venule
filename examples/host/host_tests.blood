@@ -320,6 +320,27 @@ test "a screen follows the finger, and goes back only when it is pulled far or f
     }
 }
 
+test "touches that a later tick draws move the screen just the same" {
+    provide { ui.WindowHost, Recorder } {
+        let handle = venule.open_app<Deep, DeepMsg>(deep(false))
+        let _ = deep_step(handle, ui.engine.EV_RESIZE, 0u32, 400, 800, 1u64)
+        assert deep_rest(handle, 1u64)
+        let ms = 2_000u64
+        assert deep_step(handle, venule.EV_TOUCH, venule.TOUCH_DOWN | venule.TOUCH_EDGE | venule.STEP_LATER, 5, 300, ms) == 0u32
+        for x in [60i32, 140, 220, 300] {
+            // Ticks are ahead of the finger, at the time their frame is seen.
+            let _ = deep_step(handle, ui.engine.EV_TICK, 0u32, 0, 0, ms + 30u64)
+            ms += 16u64
+            assert deep_step(handle, venule.EV_TOUCH, venule.TOUCH_MOVE | venule.STEP_LATER, x, 300, ms) == 0u32
+        }
+        assert deep_step(handle, venule.EV_TOUCH, venule.TOUCH_UP | venule.STEP_LATER, 300, 300, ms + 4u64) == 0u32
+        assert deep_state(handle) == "3false"
+        assert deep_rest(handle, ms + 30u64)
+        assert deep_state(handle) == "2false"
+        assert venule.close_app<Deep, DeepMsg>(handle)
+    }
+}
+
 test "touching the screen before the old one has left still goes back, once" {
     provide { ui.WindowHost, Recorder } {
         let handle = venule.open_app<Deep, DeepMsg>(deep(false))

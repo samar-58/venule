@@ -173,6 +173,7 @@ pub fn Touch.route<A: ui.App<Msg>, Msg: std.Clone>(
                 return .Some(.Back)
             }
             t.down(mut w, mut app, x, y, (ev.mods & TOUCH_EDGE) != 0u32)
+            t.at_ns = ev.t_ns // The clock may be ahead of the finger, at the time the last frame is seen.
         }
         TOUCH_MOVE => t.move_to(mut w, mut app, across, y, ev.t_ns)
         TOUCH_UP => {
@@ -295,7 +296,7 @@ fn Touch.close_row<Msg>(mut t: Touch, mut w: ui.Scene<Msg>) {
 }
 
 fn Touch.move_to<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, across: f32, y: f32, now_ns: u64) {
-    if t.finger is .Pressing | .Closing { t.decide(mut w, mut app, across, y) }
+    if t.finger is .Pressing | .Closing { t.decide(mut w, mut app, across, y, now_ns) }
     let x = t.inside(across)
     let (dx, dy) = (x - t.x, y - t.y)
     t.x = x
@@ -341,7 +342,7 @@ fn Touch.move_to<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<M
 }
 
 /// Settles what a finger is doing once it has moved too far for a tap.
-fn Touch.decide<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, across: f32, y: f32) {
+fn Touch.decide<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Msg>, mut app: A, across: f32, y: f32, now_ns: u64) {
     let x = t.inside(across)
     let dx = x - t.start_x
     let dy = y - t.start_y
@@ -363,12 +364,12 @@ fn Touch.decide<A: ui.App<Msg>, Msg: std.Clone>(mut t: Touch, mut w: ui.Scene<Ms
         t.finger = .Panning { zoom: at }
         t.x = x
         t.y = y
-        t.at_ns = w.now_ns
+        t.at_ns = now_ns
     } else if t.edge && sideways && dx > 0.0 {
         let_go_of_press(mut w, mut app)
         t.finger = .SwipingBack
         if can_pull_back(w) { t.pull = .Some(ui.engine.Sprung.rest(0.0)) }
-        t.at_ns = w.now_ns
+        t.at_ns = now_ns
     } else if list is .Some(range) && (range.most > 0.0 || !w.is_dragging()) {
         let_go_of_press(mut w, mut app)
         if t.field is .Some(before) {
