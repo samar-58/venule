@@ -34,7 +34,7 @@
 ///     position  audio  media                            Of a video, of sound without a title, and the name of its
 ///                                                       notifications in Android's settings.
 ///
-/// Native services (implemented in ios/PhoneLanguages.m and services/Languages.java):
+/// Wire format:
 /// - `languages.watch`: args = [], body = []
 ///   -> partial replies [developing, chosen, region, preferred, files, name of each file's language...],
 ///      again whenever the person changes one of them

@@ -5,7 +5,7 @@
 /// on your app state (e.g. `s.now_ms = now_ms`). The host updates it before every event and draw;
 /// `TestPhone` supplies a fixed clock (`TEST_EPOCH_MS`) that tests control with `set_time` and `wait`.
 ///
-/// Native services (implemented in ios/PhoneClock.m and services/Clock.java):
+/// Wire format:
 /// - `clock.info`: args = [], body = [] -> ok [now_ms, time_zone, offset_seconds, uses_24_hour]
 /// - `clock.watch`: args = [], body = []
 ///   -> partial replies [kind, now_ms, time_zone, offset_seconds, uses_24_hour, zero, am, pm, era, year_shift,
