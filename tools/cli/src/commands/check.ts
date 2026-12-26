@@ -73,7 +73,8 @@ export function readTests(text: string): TestResult | null {
   const failed = Number(totals[2]) + Number(totals[3]);
   if (allFailures.length < failed) {
     const known = new Set(allFailures.map((failure) => failure.split("\n", 1)[0]));
-    for (const part of parts) {
+    const candidates = [...parts.filter((part) => !/^\s+pass /m.test(part)), ...parts];
+    for (const part of candidates) {
       const name = nameOf(part);
       if (name !== "" && !known.has(name)) {
         allFailures.push(`${name}\n  blood test failed without a diagnostic.`);
