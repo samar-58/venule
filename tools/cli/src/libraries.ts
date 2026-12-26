@@ -7,8 +7,9 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { parseBloodPackage, parseToml, type TomlScalar, type TomlTable } from "./manifest.ts";
+import { type MobileManifest, parseBloodPackage, parseMobileManifest, parseToml, type TomlScalar, type TomlTable } from "./manifest.ts";
 import { fetchUrl, type Fetch, type MavenArtifact, sha256Of } from "./maven.ts";
+import { type LibraryInfo, readLibraryInfo } from "./library_info.ts";
 import { isAppFolder } from "./project.ts";
 import { type Env, isFile, readJson, readText, run, writeText } from "./sys.ts";
 
@@ -187,13 +188,17 @@ const identifier = (name: string): string => name.replaceAll(/[^A-Za-z0-9]/g, "_
 
 /** Everything the app and its libraries ask for, or null for an app with nothing from outside. */
 export async function loadLibraries(root: string): Promise<LibrarySettings | null> {
-  const table = parseToml(await readText(join(root, "venule.toml")));
+  const manifest = await readText(join(root, "venule.toml"));
+  const table = parseToml(manifest);
   const folders = await nativeFolders(root);
+  const infos: LibraryInfo[] = [];
   const parts = [readSections(table, root, "venule.toml")];
   for (const { path } of folders) {
     if (path === join(root, NATIVE)) continue;
     parts.push(readSections(parseToml(await readText(join(path, LIBRARY))), path, `${basename(path)}/${LIBRARY}`));
+    infos.push(await readLibraryInfo(path, `${basename(path)}/${LIBRARY}`));
   }
+  checkLibraries(parseMobileManifest(manifest), infos);
 
   const all = <T>(read: (part: Omit<LibrarySettings, "folders">) => readonly T[]): T[] => {
     const seen = new Map(parts.flatMap(read).map((item) => [JSON.stringify(item), item]));
@@ -297,6 +302,8 @@ export interface AddResult {
   readonly version: string;
   readonly path: string;
   readonly files: readonly string[];
+  /** Those it needs, which went in with it. */
+  readonly also: readonly { readonly library: string; readonly why: string }[];
 }
 
 interface Origin {
@@ -355,39 +362,103 @@ export async function addLibrary(root: string, from: string, ours?: string): Pro
       folder = join(temporary, origin.folder);
     }
     if (!(await isFile(join(folder, LIBRARY)))) throw new Error(`${from} has no ${LIBRARY}, so it isn't a Venule library`);
-    const table = parseToml(await readText(join(folder, LIBRARY)));
-    const { name, version } = table["library"] ?? {};
-    if (typeof name !== "string" || !/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`${LIBRARY} needs a [library] name of small letters, digits and underscores`);
-    if (typeof version !== "string") throw new Error(`${LIBRARY} needs a [library] version`);
-    readSections(table, folder, LIBRARY); // Refuses settings that wouldn't build.
+    const destination = await librariesFolder(root);
+    const { added: locked = {} } = await readLock(root);
 
-    const target = join(await librariesFolder(root), name);
-    const { added = {} } = await readLock(root);
-    if (existsSync(target)) {
-      const known = added[name];
+    // What it needs goes in with it. Nothing is written before all of them are known to fit.
+    const planned = new Map<string, Planned>();
+    const plan = async (source: string, origin: Pick<AddedLibrary, "from" | "commit">, why: string): Promise<LibraryInfo> => {
+      const info = await readLibraryInfo(source, `${basename(source)}/${LIBRARY}`);
+      const { name, version } = info;
+      if (version === null) throw new Error(`${LIBRARY} needs a [library] version`);
+      readSections(parseToml(await readText(join(source, LIBRARY))), source, LIBRARY); // Refuses settings that wouldn't build.
+      planned.set(name, { info, version, source, origin, why, files: await libraryFiles(source) });
+      for (const need of info.needs) {
+        if (planned.has(need) || existsSync(join(destination, need, LIBRARY))) continue;
+        if (ours !== undefined && existsSync(join(ours, "../modules", need))) continue; // Comes with Venule, and builds find it.
+        if (ours === undefined || !existsSync(join(ours, need, LIBRARY))) throw new Error(`${name} needs a library called ${need}. Add that first.`);
+        await plan(join(ours, need), { from: need }, `needed by ${name}`);
+      }
+      return info;
+    };
+    const { name } = await plan(folder, { from, ...(commit === undefined ? {} : { commit }) }, "asked for");
+    const others = (await readdir(destination, { withFileTypes: true }).catch(() => []))
+      .filter((entry) => entry.isDirectory() && !planned.has(entry.name) && existsSync(join(destination, entry.name, LIBRARY)));
+    checkLibraries(parseMobileManifest(await readText(join(root, "venule.toml"))), [
+      ...(await Promise.all(others.map((entry) => readLibraryInfo(join(destination, entry.name), `${entry.name}/${LIBRARY}`)))),
+      ...[...planned.values()].map(({ info }) => info),
+    ]);
+    for (const library of planned.keys()) {
+      const target = join(destination, library);
+      if (!existsSync(target)) continue;
+      const known = locked[library];
       if (known === undefined) throw new Error(`${relative(root, target)} is already there, and venule add didn't make it`);
       if ((await hashFiles(target, await libraryFiles(target))) !== known.sha256) {
         throw new Error(`${relative(root, target)} has been edited. Move your changes somewhere else, delete the folder and add it again.`);
       }
-      await rm(target, { recursive: true });
     }
-    const files = await libraryFiles(folder);
-    for (const path of files) {
-      await mkdir(dirname(join(target, path)), { recursive: true });
-      await cp(join(folder, path), join(target, path));
+
+    const records: Record<string, AddedLibrary> = { ...locked };
+    for (const [library, { source, origin, files }] of planned) {
+      const target = join(destination, library);
+      await rm(target, { recursive: true, force: true });
+      for (const path of files) {
+        await mkdir(dirname(join(target, path)), { recursive: true });
+        await cp(join(source, path), join(target, path));
+      }
+      records[library] = { ...origin, sha256: await hashFiles(target, files) };
     }
-    const record: AddedLibrary = { from, ...(commit === undefined ? {} : { commit }), sha256: await hashFiles(target, files) };
-    const present = await readdir(dirname(target));
-    const kept = Object.entries({ ...added, [name]: record }).filter(([library]) => present.includes(library)).sort(([a], [b]) => (a < b ? -1 : 1));
+    const present = await readdir(destination);
+    const kept = Object.entries(records).filter(([library]) => present.includes(library)).sort(([a], [b]) => (a < b ? -1 : 1));
     await writeLock(root, { added: Object.fromEntries(kept) });
-    return { ok: true, command: "add", library: name, version, path: relative(root, target), files };
+    const { version, files } = planned.get(name)!;
+    const also = [...planned].filter(([library]) => library !== name).map(([library, { why }]) => ({ library, why }));
+    return { ok: true, command: "add", library: name, version, path: relative(root, join(destination, name)), files, also };
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }
 }
 
-export function addText({ library, version, path }: AddResult): string {
-  return `Added ${library} ${version} in ${path}. Commit it with your app, along with ${LOCK}.\nIts native parts go in with the next venule build, or when venule dev starts again.`;
+interface Planned {
+  readonly info: LibraryInfo;
+  readonly version: string;
+  readonly source: string;
+  readonly origin: Pick<AddedLibrary, "from" | "commit">;
+  readonly why: string;
+  readonly files: readonly string[];
+}
+
+/** Whether version `a` comes after `b`. */
+function isNewer(a: string, b: string): boolean {
+  const [left, right] = [a.split(".").map(Number), b.split(".").map(Number)];
+  const at = left.findIndex((part, i) => part !== (right[i] ?? 0));
+  return at >= 0 && left[at]! > (right[at] ?? 0);
+}
+
+/** Refuses libraries that the app is too old for, or that can't be in one app. */
+function checkLibraries({ framework, targets: { ios, android } }: MobileManifest, libraries: readonly LibraryInfo[]): void {
+  const answers = new Map<string, string>();
+  for (const { name, services, minimumVenule, minimumIos, minimumApi } of libraries) {
+    for (const service of services) {
+      const other = answers.get(service);
+      if (other !== undefined) throw new Error(`${other} and ${name} both answer ${service}, so an app can only have one of them.`);
+      answers.set(service, name);
+    }
+    if (minimumVenule !== null && framework !== undefined && isNewer(minimumVenule, framework)) {
+      throw new Error(`${name} needs Venule ${minimumVenule}, and this app is on ${framework}. \`npx venule@latest upgrade\` moves it.`);
+    }
+    if (minimumIos !== null && isNewer(minimumIos, ios.minimumOs)) {
+      throw new Error(`${name} needs iOS ${minimumIos}, and this app runs from ${ios.minimumOs}. Set minimum_os = "${minimumIos}" under [targets.ios] in venule.toml.`);
+    }
+    if (minimumApi !== null && minimumApi > android.minimumApi) {
+      throw new Error(`${name} needs Android API ${minimumApi}, and this app runs from ${android.minimumApi}. Set minimum_api = ${minimumApi} under [targets.android] in venule.toml.`);
+    }
+  }
+}
+
+export function addText({ library, version, path, also }: AddResult): string {
+  const others = also.map(({ library: other, why }) => `Added ${other} too, ${why}.\n`).join("");
+  return `Added ${library} ${version} in ${path}. Commit it with your app, along with ${LOCK}.\n${others}Its native parts go in with the next venule build, or when venule dev starts again.`;
 }
 
 export const LIBRARIES_GUIDE = `# Libraries from outside
@@ -440,12 +511,18 @@ A folder with library.toml, Blood files in a namespace of their own, and android
     [library]
     name = "qr"
     version = "1.0.0"
+    services = ["qr"]               # the first part of what it answers, such as qr.make
+    needs = ["push"]                # when needed: libraries it can't work without
+    minimum_venule = "0.0.4"        # these three as well
+    minimum_ios = "18.0"
+    minimum_api = 30
 library.toml takes the same [libraries..] sections. Add one with
     venule add github:owner/repository@v1.0.0
     venule add push                                 # Venule's own: push, purchases, map. How to use them is in their .blood file.
 which copies it into libraries/ in the app. To remove it, delete that folder.
 Its functions take the phone. With \`qr.make(mut phone: venule.Phone, text: str) -> u32\`, an app calls
     let _ = phone.ask(qr.make(mut phone.raw, "hello"), .Made)    // and gets .Made, with the answer in phone.reply
+Venule's own libraries under \`needs\` go in with it. Others have to be there first.
 
 ## What it asks people for
 Permissions and reasons in native/ count like those in venule.toml, and so does what its code uses: a build stops when that
