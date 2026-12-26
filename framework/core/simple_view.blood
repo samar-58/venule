@@ -918,7 +918,8 @@ priv fn View.tab_bar<Msg>(mut v: View<Msg>, items: [TabItem], shown: u64, down: 
 }
 
 /// Something that comes up over the rest while `open`, with a button to close it, which sends `close`, as going back
-/// does. Draw it last: nothing can follow it.
+/// does. It reaches the bottom of the screen, and what is on it stays above the home indicator and the keyboard. Draw it
+/// last: nothing can follow it.
 pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move close: Msg, body: (mut View<Msg>) -> ()) {
     if !open { return }
     let look = v.look
@@ -931,13 +932,16 @@ pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move
     v.ui.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: v.ui.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
     v.ui.on_click(close.clone())
     v.ui.decorative()
-    let anchor = v.ui.open_col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center })
+    // It covers the whole screen, and so has to stay clear of the edges itself.
+    let edges = screen_edges(v.ui)
+    let clear = clear_size(mut v.ui)
+    let anchor = v.ui.open_col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { bottom: 0.0, ..edges } })
     v.ui.spacer("above", .Fixed { pt: 0.0 }, .Fill)
     let panel = v.ui.open_col("panel", ui.Box {
-        w: .Fill, h: .Hug, max_w: READABLE, max_h: v.ui.vp().h * 0.85, gap: look.gap
+        w: .Fill, h: .Hug, max_w: READABLE, max_h: clear.h * 0.85 + edges.bottom, gap: look.gap
         style: v.ui.style(ui.Style {
             radii: .Some(ui.CornerRadii.new(18.0, 18.0, 0.0, 0.0))
-            pad: ui.Insets.all(look.edge), shadow_blur: 24.0, shadow_alpha: 0.24
+            pad: ui.Insets { bottom: look.edge + edges.bottom, ..ui.Insets.all(look.edge) }, shadow_blur: 24.0, shadow_alpha: 0.24
             ..sheet_surface(look.surface)
         })
     })
@@ -953,7 +957,7 @@ pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move
     // Larger text may need more than the sheet has room for.
     let around = if growth(v.ui) > 1.0 { v.ui.open_scroll("body", ui.Box { w: .Fill, h: .Fill, gap: look.gap }) }
         else { v.ui.open_col("body", ui.Box { w: .Fill, h: .Hug, gap: look.gap }) }
-    v.room = std.f32.min(v.ui.vp().w, READABLE) - look.edge * 2.0
+    v.room = std.f32.min(clear.w, READABLE) - look.edge * 2.0
     v.enter_place()
     body(mut v)
     v.leave_place()

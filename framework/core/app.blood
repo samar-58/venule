@@ -24,6 +24,9 @@ pub const EV_CLOCK: u32 = 107u32 // a = low 32 bits, b = high 32 bits of UTC epo
 /// The app goes on in another window than before, which knows nothing of the text field, web pages and videos the
 /// last one showed. Only Android sends it, when an app outlived its activity.
 pub const EV_NEW_WINDOW: u32 = 110u32
+/// How far content stays from the edges of the screen, in 1/16 pt, two to a number. a = left, and top from bit 16 up,
+/// b = right, and bottom from bit 16 up. The iPhone sends it before a resize. Android calls `inset_app` instead.
+pub const EV_EDGES: u32 = 111u32
 
 /// Set in the returned request bits while another frame is needed. `ui.ios.Surface.requests` uses it too, and
 /// every bit below the three of ours that follow.
@@ -57,7 +60,33 @@ pub layer NativeRequests: Requests needs { PhoneHost } {
     }
 }
 
-/// The app, padded clear of the system bars, display cutout and keyboard.
+/// top = how far content stays from an edge of the screen, first = which: 0 left, 1 top, 2 right, 3 bottom.
+const NOTE_EDGE: u64 = 0xB1000000_ED6E0000u64
+
+priv fn note_edges<Msg>(mut v: ui.View<Msg>, edges: ui.Insets) {
+    for (i, by) in [(0u64, edges.left), (1u64, edges.top), (2u64, edges.right), (3u64, edges.bottom)] {
+        if by > 0.0 { v.decl.lists.push(ui.ListAt { first: i, end: NOTE_EDGE, anchor: 0u64, top: by, sticky: .None, count: 0u64 }) }
+    }
+}
+
+/// How far content stays from the edges of the screen, for what reaches them itself. The left one is where lines begin.
+fn screen_edges<Msg>(v: ui.View<Msg>) -> ui.Insets {
+    let edges = ui.Insets.zero()
+    for at in v.decl.lists {
+        if at.end != NOTE_EDGE { continue }
+        match at.first { 0u64 => edges.left = at.top, 1u64 => edges.top = at.top, 2u64 => edges.right = at.top, _ => edges.bottom = at.top }
+    }
+    edges
+}
+
+/// How large the screen is without those edges. What asks for it is drawn again when the phone is turned.
+fn clear_size<Msg>(mut v: ui.View<Msg>) -> ui.Size {
+    let edges = screen_edges(v)
+    ui.Size { w: ui.nonneg_f32(v.width() - edges.left - edges.right), h: ui.nonneg_f32(v.height() - edges.top - edges.bottom) }
+}
+
+/// The app, padded clear of the system bars, display cutout and keyboard. It can draw behind them, as nothing cuts it off
+/// there.
 pub struct Padded<A> {
     pub app: A
     pub insets: ui.Insets
@@ -93,7 +122,12 @@ impl<A: ui.App<Msg> + MobileApp<Msg>, Msg> ui.App<Msg> for Padded<A> {
         let paper: Option<ui.Color> = if s.theme is .Light { .Some(ui.Theme.light().bg) } else { .None } // Dark is black.
         let page = v.style(ui.Style { bg: if MobileApp.paper(s.app) is .Some(own) { .Some(own) } else { paper } })
         let edges = if right_to_left(v) { turned_insets(s.insets) } else { s.insets }
-        v.col("safe-area", ui.Box { h: .Fill, pad: edges, style: page }, |mut v| { ui.App.draw(s.app, mut v) })
+        note_edges(mut v, edges)
+        let screen = v.open_stack("screen", ui.Box { w: .Fill, h: .Fill, style: page })
+        let around = v.open[v.open.len() - 1u64]
+        v.col("safe-area", ui.Box { w: .Fill, h: .Fill, pad: edges }, |mut v| { ui.App.draw(s.app, mut v) })
+        lift_sheets(mut v, around)
+        v.end(move screen)
         scale_text(mut v)
         finish_fields(mut v, s.typing.field, s.shade())
     }
@@ -289,6 +323,12 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
             if do_assist(mut r.surface.window, mut r.root, mut r.touch, ev.mods, ui.engine.a11y_event_id(ev)) is .Some(msg) { ui.dispatch(mut r.surface.window, mut r.root, msg) }
             return
         }
+        EV_EDGES => {
+            let (left, top) = two_edges(ev.a)
+            let (right, bottom) = two_edges(ev.b)
+            r.keep_clear(ui.Insets { left, top, right, bottom })
+            return
+        }
         EV_NEW_WINDOW => {
             r.touch = Touch.new()
             r.root.typing = Typing {}
@@ -344,10 +384,19 @@ pub fn inset_app<A: std.Storable, Msg: std.Storable>(handle: u64, left: i32, top
             left: left.to_f32() / 16.0, top: top.to_f32() / 16.0,
             right: right.to_f32() / 16.0, bottom: bottom.to_f32() / 16.0,
         }
-        if edge != r.root.insets {
-            r.root.insets = edge
-            r.surface.window.invalidate()
-        }
+        r.keep_clear(edge)
         true
     } ?? false
+}
+
+/// The two edges in one number of `EV_EDGES`.
+priv fn two_edges(both: i32) -> (f32, f32) {
+    let bits = both.to_u32()
+    ((bits & 0xFFFFu32).to_f32() / 16.0, (bits >> 16u32).to_f32() / 16.0)
+}
+
+priv fn Running.keep_clear<A, Msg>(mut r: Running<A, Msg>, edges: ui.Insets) {
+    if edges == r.root.insets { return }
+    r.root.insets = edges
+    r.surface.window.invalidate()
 }

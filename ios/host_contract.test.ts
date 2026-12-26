@@ -78,6 +78,17 @@ describe("iOS host integration", () => {
     expect(app).not.toContain('= "blood_ios_open"');
   });
 
+  test("lets the app draw on the whole screen, and tells it how far its content stays from the edges", async () => {
+    const source = await read("VenuleViewController.m");
+    for (const edge of ["top", "left", "right", "bottom"]) {
+      expect(source).toContain(`[surface.${edge}Anchor constraintEqualToAnchor:self.view.${edge}Anchor]`);
+    }
+    expect(source).toContain("[clear.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]");
+    const app = await Bun.file(`${root}/../framework/core/app.blood`).text();
+    const number = /pub const EV_EDGES: u32 = (\d+)u32/.exec(app)?.[1];
+    expect(source).toContain(`PhoneEdges = ${number} }`);
+  });
+
   test("uses the iOS deployment floor declared by the mobile manifest", async () => {
     const manifest = await Bun.file(`${root}/../venule.toml`).text();
     const config = await read("host.xcconfig");

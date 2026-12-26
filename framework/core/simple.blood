@@ -280,7 +280,8 @@ impl<S: App<Msg>, Msg: std.Clone + std.Storable> ui.App<Msg> for Simple<S, Msg> 
             ui: std.mem.replace(mut raw, ui.View.new<Msg>(0u64, 0.0, 0.0)), look: App.look(s.state, s.dark), dark: s.dark, now_ms: s.cmds.now_ms
             words_at: s.words_at, local: s.local.clone(), going: s.going.clone(), answers: s.answers.clone(), pictures: s.pictures.clone(), boxes: [0u64], places: [], room: 0.0
         }
-        v.room = v.ui.vp().w
+        v.room = clear_size(mut v.ui).w
+        let alone = v.ui.open.is_empty() // On a phone `Padded` is around it, and lifts sheets out of the edges as well.
         let all = v.ui.open_stack("all", ui.Box { w: .Fill, h: .Fill })
         let around = v.ui.open[v.ui.open.len() - 1]
         let page = v.ui.style(ui.Style { bg: .Some(v.look.page) })
@@ -288,7 +289,7 @@ impl<S: App<Msg>, Msg: std.Clone + std.Storable> ui.App<Msg> for Simple<S, Msg> 
         v.places.push(v.ui.scope_id())
         App.draw(s.state, mut v)
         v.ui.end(move g)
-        lift_sheets(mut v.ui, around)
+        if alone { lift_sheets(mut v.ui, around) }
         v.ui.end(move all)
         std.mem.swap(mut raw, mut v.ui)
     }
