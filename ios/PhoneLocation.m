@@ -9,8 +9,6 @@ __attribute__((constructor)) static void refuseLocationService(void) {
     PhoneRefuse(@"location.watch");
     PhoneRefuse(@"location.watch_background");
 }
-void PhoneLocationPrepare(void) {}
-void PhoneLocationEnd(void) {}
 #else
 
 @interface VenuleLocationSession : NSObject <CLLocationManagerDelegate>
@@ -138,15 +136,13 @@ static BOOL followsInBackground(void) {
     return NO;
 }
 
-void PhoneLocationPrepare(void) {
+static void prepareLocation(void) {
     if (![NSUserDefaults.standardUserDefaults boolForKey:kFollowing]) return;
     relaunchOnMove(YES);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         if (!followsInBackground()) relaunchOnMove(NO);
     });
 }
-
-void PhoneLocationEnd(void) { relaunchOnMove(NO); }
 
 /// Runs `begin` once the app may use the location, after asking for that if nobody has been asked yet. Fails the call
 /// when it may not.
@@ -238,5 +234,10 @@ __attribute__((constructor)) static void registerLocationService(void) {
     PhoneRegister(@"location.current", ^(PhoneCall *call) { handleCurrentLocation(call); });
     PhoneRegister(@"location.watch", ^(PhoneCall *call) { handleWatchLocation(call); });
     PhoneRegister(@"location.watch_background", ^(PhoneCall *call) { handleWatchBackgroundLocation(call); });
+    PhoneAtLaunch(^{
+        prepareLocation();
+        if (PhoneLaunchOptions()[UIApplicationLaunchOptionsLocationKey]) PhoneRunHidden(^{});
+    });
+    PhoneAtEnd(^{ relaunchOnMove(NO); });
 }
 #endif

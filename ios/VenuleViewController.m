@@ -19,7 +19,7 @@
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 // Venule's own events, numbered as in examples/host/app.blood.
-enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist };
+enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneAppBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
 enum { StepHidden = 1 << 30 }; // In the mods of any event: hear it, but draw nothing.
 enum { StepLater = 1 << 29 }; // The same, because a tick follows that draws.
@@ -523,7 +523,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     (void)notification;
     if (_finger && !_suspended) [self touch:TouchCancel];
     _finger = _secondFinger = nil;
-    if (!_suspended && _handle) [self send:PhoneBackground mods:0 a:0 b:0 text:nil];
+    if (!_suspended && _handle) [self send:PhoneAppBackground mods:0 a:0 b:0 text:nil];
     [self saveIfDue]; // The system may end the app from here on.
     _suspended = _wasSuspended = YES;
     _link.paused = YES;

@@ -1025,21 +1025,27 @@ static VenuleBgTransferManager *sharedBgTransfers(void) {
     return manager;
 }
 
-void PhoneTransfersPrepare(void) {
-    [sharedBgTransfers() prepareIfNeeded];
-}
-
-void PhoneTransfersHandleBackgroundSession(NSString *identifier, void (^completionHandler)(void)) {
+/// Apart from the manager, which reads what it saved when it is made: too early in a constructor.
+@interface VenuleTransfersDelegate : NSObject <UIApplicationDelegate>
+@end
+@implementation VenuleTransfersDelegate
+- (void)application:(UIApplication *)application
+    handleEventsForBackgroundURLSession:(NSString *)identifier
+                      completionHandler:(void (^)(void))completionHandler {
+    (void)application;
     [sharedBgTransfers() handleBackgroundSession:identifier completionHandler:completionHandler];
 }
+@end
 
 __attribute__((constructor)) static void registerTransfers(void) {
-    PhoneRegister(@"transfers.download", ^(PhoneCall *call) { [sharedTransfers() download:call]; });
-    PhoneRegister(@"transfers.upload", ^(PhoneCall *call) { [sharedTransfers() upload:call]; });
-    PhoneRegister(@"transfers.bg_download", ^(PhoneCall *call) { [sharedBgTransfers() bgDownload:call]; });
-    PhoneRegister(@"transfers.bg_upload", ^(PhoneCall *call) { [sharedBgTransfers() bgUpload:call]; });
+    PhoneAddAppDelegate([[VenuleTransfersDelegate alloc] init]);
+    PhoneAtLaunch(^{ [sharedBgTransfers() prepareIfNeeded]; });
+    PhoneRegister(@"transfers.download", ^(PhoneCall *call) { call.answersSoon = YES; [sharedTransfers() download:call]; });
+    PhoneRegister(@"transfers.upload", ^(PhoneCall *call) { call.answersSoon = YES; [sharedTransfers() upload:call]; });
+    PhoneRegister(@"transfers.bg_download", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBgTransfers() bgDownload:call]; });
+    PhoneRegister(@"transfers.bg_upload", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBgTransfers() bgUpload:call]; });
     PhoneRegister(@"transfers.bg_watch", ^(PhoneCall *call) { [sharedBgTransfers() bgWatch:call]; });
-    PhoneRegister(@"transfers.bg_list", ^(PhoneCall *call) { [sharedBgTransfers() bgList:call]; });
-    PhoneRegister(@"transfers.bg_cancel", ^(PhoneCall *call) { [sharedBgTransfers() bgCancel:call]; });
-    PhoneRegister(@"transfers.bg_clear", ^(PhoneCall *call) { [sharedBgTransfers() bgClear:call]; });
+    PhoneRegister(@"transfers.bg_list", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBgTransfers() bgList:call]; });
+    PhoneRegister(@"transfers.bg_cancel", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBgTransfers() bgCancel:call]; });
+    PhoneRegister(@"transfers.bg_clear", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBgTransfers() bgClear:call]; });
 }

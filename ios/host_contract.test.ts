@@ -7,6 +7,25 @@ async function read(path: string): Promise<string> {
 }
 
 describe("iOS host integration", () => {
+  test("keeps optional services out of the host files", async () => {
+    const hostFiles = ["main.m", "VenuleViewController.m", "PhoneServices.m", "PhoneServices.h"];
+    const sources = await Promise.all(hostFiles.map(read));
+    const optional = [
+      "live_camera", "sound", "transfers", "background", "location", "sign_in", "socket",
+      "motion", "contacts", "biometrics", "notifications", "database", "embeds",
+    ];
+    const symbols = [
+      "PhoneLiveCamera", "PhoneSound", "PhoneTransfers", "PhoneBackground", "PhoneLocation", "PhoneSignIn", "PhoneSocket",
+      "PhoneMotion", "PhoneContacts", "PhoneBiometrics", "PhoneNotifications", "PhoneDatabase", "PhoneEmbeds",
+      "PhoneBackgroundPrepare", "PhoneTransfersPrepare", "PhoneTransfersHandleBackgroundSession", "PhoneLocationPrepare",
+      "PhoneLocationEnd", "PhoneNotificationsPrepare", "PhoneDatabaseCloseAll", "PhoneShowEmbed",
+    ];
+    for (const source of sources) {
+      for (const symbol of symbols) expect(source).not.toContain(symbol);
+      for (const feature of optional) expect(source).not.toMatch(new RegExp(`@["']${feature}\\.`));
+    }
+  });
+
   test("keeps the UIKit adapter on the pinned ui.ios and Metal ABI", async () => {
     const source = await read("VenuleViewController.m");
     const build = await read("build.sh");

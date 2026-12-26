@@ -55,10 +55,6 @@ static void ensureNotificationDelegate(UNUserNotificationCenter *center) {
     if (center.delegate == nil) center.delegate = delegate;
 }
 
-void PhoneNotificationsPrepare(void) {
-    ensureNotificationDelegate([UNUserNotificationCenter currentNotificationCenter]);
-}
-
 // ---- Calendar / DST helpers (mirror PhoneClock.m) ------------------------------------------------
 
 static BOOL notifParseInt64(NSString *text, int64_t *out) {
@@ -452,19 +448,13 @@ static void handleCancelAll(PhoneCall *call) {
 }
 
 __attribute__((constructor)) static void registerNotificationServices(void) {
-    PhoneRegister(@"notifications.schedule", ^(PhoneCall *call) { handleSchedule(call); });
-    PhoneRegister(@"notifications.schedule_at", ^(PhoneCall *call) { handleScheduleAt(call); });
-    PhoneRegister(@"notifications.schedule_daily", ^(PhoneCall *call) { handleScheduleDaily(call); });
-    PhoneRegister(@"notifications.schedule_weekly", ^(PhoneCall *call) { handleScheduleWeekly(call); });
-    PhoneRegister(@"notifications.list", ^(PhoneCall *call) { handleList(call); });
+    PhoneRegister(@"notifications.schedule", ^(PhoneCall *call) { call.answersSoon = YES; handleSchedule(call); });
+    PhoneRegister(@"notifications.schedule_at", ^(PhoneCall *call) { call.answersSoon = YES; handleScheduleAt(call); });
+    PhoneRegister(@"notifications.schedule_daily", ^(PhoneCall *call) { call.answersSoon = YES; handleScheduleDaily(call); });
+    PhoneRegister(@"notifications.schedule_weekly", ^(PhoneCall *call) { call.answersSoon = YES; handleScheduleWeekly(call); });
+    PhoneRegister(@"notifications.list", ^(PhoneCall *call) { call.answersSoon = YES; handleList(call); });
     PhoneRegister(@"notifications.watch_taps", ^(PhoneCall *call) { handleWatchTaps(call); });
-    PhoneRegister(@"notifications.cancel", ^(PhoneCall *call) { handleCancel(call); });
-    PhoneRegister(@"notifications.cancel_all", ^(PhoneCall *call) { handleCancelAll(call); });
-    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification
-                                                    object:nil
-                                                     queue:NSOperationQueue.mainQueue
-                                                usingBlock:^(NSNotification *n) {
-        (void)n;
-        PhoneNotificationsPrepare();
-    }];
+    PhoneRegister(@"notifications.cancel", ^(PhoneCall *call) { call.answersSoon = YES; handleCancel(call); });
+    PhoneRegister(@"notifications.cancel_all", ^(PhoneCall *call) { call.answersSoon = YES; handleCancelAll(call); });
+    PhoneAtLaunch(^{ ensureNotificationDelegate([UNUserNotificationCenter currentNotificationCenter]); });
 }
