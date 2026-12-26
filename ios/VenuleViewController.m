@@ -163,8 +163,8 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 - (void)elementsChanged;
 - (void)focused:(uint64_t)element;
 - (BOOL)scroll:(UIAccessibilityScrollDirection)direction from:(uint64_t)list;
-- (void)setSystemGlassEnabled:(BOOL)enabled style:(NSString *)style;
 - (void)setComponentGlassEnabled:(BOOL)enabled style:(NSString *)style;
+- (BOOL)componentGlassEnabled;
 - (void)syncComponentGlassViews:(const QuadInst *)quads count:(uint64_t)count;
 - (void)clearMoved;
 @end
@@ -315,7 +315,7 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
         CGColorRelease(color);
         CGColorSpaceRelease(space);
     }
-    if (!offscreen) [s syncComponentGlassViews:q count:nq];
+    if (!offscreen && s.componentGlassEnabled) [s syncComponentGlassViews:q count:nq];
     bool record_trace = s.traceEnabled && s.traceResumed && !offscreen;
     ParagraphFrame words = {
         .runs = runs, .run_count = (uint32_t)nr, .icons = icons, .icon_count = (uint32_t)ni,
@@ -390,12 +390,10 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     BOOL _stale, _watched, _lookPosted;
     uint64_t _screen, _start, _focus, _spokenField;
     NSMutableDictionary<NSNumber *, NSNumber *> *_left; // Where it was on each screen, to go back there.
-    UIVisualEffectView *_systemGlassView;
     VenuleOverlayView *_overlayView;
-    NSMutableArray<UIVisualEffectView *> *_componentGlassViews;
+    NSMutableArray<UIView *> *_componentGlassViews; // See `newGlass`.
     BOOL _componentGlassEnabled;
     NSString *_componentGlassStyle;
-    UIVisualEffect *_componentGlassEffect;
 }
 + (Class)layerClass { return VenuleLayer.class; }
 - (BOOL)canBecomeFirstResponder { return YES; }
@@ -529,11 +527,6 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     _left = [NSMutableDictionary dictionary];
     _componentGlassViews = [NSMutableArray array];
     _componentGlassStyle = @"regular";
-    _overlayView = [[VenuleOverlayView alloc] initWithFrame:self.bounds];
-    _overlayView.userInteractionEnabled = NO;
-    _overlayView.backgroundColor = UIColor.clearColor;
-    _overlayView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self addSubview:_overlayView];
     _stale = YES;
     self.multipleTouchEnabled = YES;
     [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
@@ -569,26 +562,6 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     if (_renderer) ui_metal_destroy(_renderer);
 }
 
-- (void)setSystemGlassEnabled:(BOOL)enabled style:(NSString *)style {
-    if (!enabled) {
-        _systemGlassView.hidden = YES;
-        return;
-    }
-    UIVisualEffect *effect = [self glassEffectForStyle:style];
-    if (!_systemGlassView) {
-        _systemGlassView = [[UIVisualEffectView alloc] initWithEffect:effect];
-        _systemGlassView.userInteractionEnabled = NO;
-        _systemGlassView.accessibilityElementsHidden = YES;
-        _systemGlassView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [self insertSubview:_systemGlassView belowSubview:_overlayView];
-    } else {
-        _systemGlassView.effect = effect;
-    }
-    _systemGlassView.frame = self.bounds;
-    _systemGlassView.hidden = NO;
-    [self bringSubviewToFront:_overlayView];
-}
-
 - (UIVisualEffect *)glassEffectForStyle:(NSString *)style {
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000 // Xcode 16 doesn't know UIGlassEffect. Apps it builds get the blur.
     if (@available(iOS 26.0, *)) {
@@ -601,51 +574,69 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
 }
 
+/// The app is drawn in two layers while this is on: what has glass behind it goes in a layer of its own, above the glass.
+/// That costs memory and work for every frame, and the renderer can't blur between two layers. So the second layer is
+/// only there for an app that asks for glass.
 - (void)setComponentGlassEnabled:(BOOL)enabled style:(NSString *)style {
-    _componentGlassEnabled = enabled;
     NSString *nextStyle = [style isEqualToString:@"clear"] ? @"clear" : @"regular";
-    if (![_componentGlassStyle isEqualToString:nextStyle] || !_componentGlassEffect) {
+    if (enabled && ![_componentGlassStyle isEqualToString:nextStyle]) {
         _componentGlassStyle = nextStyle;
-        _componentGlassEffect = [self glassEffectForStyle:_componentGlassStyle];
-        for (UIVisualEffectView *view in _componentGlassViews) view.effect = _componentGlassEffect;
+        UIVisualEffect *effect = [self glassEffectForStyle:nextStyle];
+        for (UIView *part in _componentGlassViews) ((UIVisualEffectView *)part.subviews.firstObject).effect = effect;
     }
-    if (!enabled) {
-        for (UIVisualEffectView *view in _componentGlassViews) view.hidden = YES;
+    if (enabled == _componentGlassEnabled) return;
+    _componentGlassEnabled = enabled;
+    if (enabled) {
+        _overlayView = [[VenuleOverlayView alloc] initWithFrame:self.bounds];
+        _overlayView.userInteractionEnabled = NO;
+        _overlayView.backgroundColor = UIColor.clearColor;
+        _overlayView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self insertSubview:_overlayView atIndex:0]; // Below text fields, web pages and videos, which are above all of it.
+    } else {
+        for (UIView *part in _componentGlassViews) [part removeFromSuperview];
+        [_componentGlassViews removeAllObjects];
+        [_overlayView removeFromSuperview];
     }
-    [self bringSubviewToFront:_overlayView];
+    if (_renderer) ui_metal_set_overlay_layer(_renderer, enabled ? (__bridge void *)_overlayView.layer : NULL);
+    if (!enabled) _overlayView = nil;
+    self.retry = YES; // Draws all of it again, in the right layers.
+    if (!_suspended) _link.paused = NO;
+}
+
+- (BOOL)componentGlassEnabled { return _componentGlassEnabled; }
+
+/// A piece of glass in a box that cuts it off where the renderer cuts off what is on it, such as at the edge of a list.
+- (UIView *)newGlass {
+    UIView *part = [[UIView alloc] init];
+    part.userInteractionEnabled = NO;
+    part.accessibilityElementsHidden = YES;
+    part.clipsToBounds = YES;
+    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:[self glassEffectForStyle:_componentGlassStyle]];
+    glass.layer.masksToBounds = YES;
+    [part addSubview:glass];
+    return part;
 }
 
 - (void)syncComponentGlassViews:(const QuadInst *)quads count:(uint64_t)count {
-    if (!_componentGlassEnabled || !quads || !self.window) return;
-    NSUInteger needed = 0;
+    NSUInteger used = 0;
     for (uint64_t i = 0; i < count; i++) {
         const QuadInst *quad = &quads[i];
-        if ((quad->kind == VenuleQuadGlass || quad->kind == VenuleQuadGlassPill) &&
-            (quad->flags & VenuleQuadOverlay) != 0u) needed++;
+        if ((quad->kind != VenuleQuadGlass && quad->kind != VenuleQuadGlassPill) || !(quad->flags & VenuleQuadOverlay)) continue;
+        CGRect all = CGRectMake(quad->rect[0], quad->rect[1], quad->rect[2], quad->rect[3]), seen = all;
+        if (quad->clip[2] > 0) seen = CGRectIntersection(all, CGRectMake(quad->clip[0], quad->clip[1], quad->clip[2], quad->clip[3])); // All zeros means it isn't clipped.
+        if (CGRectIsEmpty(seen)) continue;
+        if (used == _componentGlassViews.count) {
+            UIView *part = [self newGlass];
+            [self insertSubview:part belowSubview:_overlayView];
+            [_componentGlassViews addObject:part];
+        }
+        UIView *part = _componentGlassViews[used++], *glass = part.subviews.firstObject;
+        part.hidden = NO;
+        part.frame = seen;
+        glass.frame = CGRectOffset(all, -seen.origin.x, -seen.origin.y);
+        glass.layer.cornerRadius = MIN(MAX(0, (CGFloat)quad->radii[0]), MIN(all.size.width, all.size.height) / 2);
     }
-    while (_componentGlassViews.count < needed) {
-        if (!_componentGlassEffect) _componentGlassEffect = [self glassEffectForStyle:_componentGlassStyle];
-        UIVisualEffectView *view = [[UIVisualEffectView alloc] initWithEffect:_componentGlassEffect];
-        view.userInteractionEnabled = NO;
-        view.accessibilityElementsHidden = YES;
-        view.backgroundColor = UIColor.clearColor;
-        view.layer.masksToBounds = YES;
-        [self insertSubview:view belowSubview:_overlayView];
-        [_componentGlassViews addObject:view];
-    }
-    NSUInteger index = 0;
-    for (uint64_t i = 0; i < count; i++) {
-        const QuadInst *quad = &quads[i];
-        if ((quad->kind != VenuleQuadGlass && quad->kind != VenuleQuadGlassPill) ||
-            (quad->flags & VenuleQuadOverlay) == 0u) continue;
-        UIVisualEffectView *view = _componentGlassViews[index++];
-        view.frame = CGRectMake((CGFloat)quad->rect[0], (CGFloat)quad->rect[1],
-                                (CGFloat)quad->rect[2], (CGFloat)quad->rect[3]);
-        view.layer.cornerRadius = MAX(0.0, (CGFloat)quad->radii[0]);
-        view.hidden = NO;
-    }
-    for (; index < _componentGlassViews.count; index++) _componentGlassViews[index].hidden = YES;
-    [self bringSubviewToFront:_overlayView];
+    for (; used < _componentGlassViews.count; used++) _componentGlassViews[used].hidden = YES;
 }
 
 - (void)suspend:(NSNotification *)notification {
@@ -674,7 +665,6 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (_systemGlassView) _systemGlassView.frame = self.bounds;
     if (_overlayView) _overlayView.frame = self.bounds;
     CGSize size = CGSizeMake(floor(self.bounds.size.width), floor(self.bounds.size.height));
     CGFloat scale = self.window.screen.scale;
@@ -744,7 +734,7 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
 - (BOOL)createRenderer:(CGSize)size scale:(CGFloat)scale {
     _renderer = ui_metal_create((__bridge void *)self.layer, size.width, size.height, scale, false);
     if (!_renderer) { NSLog(@"Cannot initialize Metal"); return NO; }
-    ui_metal_set_overlay_layer(_renderer, (__bridge void *)_overlayView.layer);
+    if (_overlayView) ui_metal_set_overlay_layer(_renderer, (__bridge void *)_overlayView.layer);
     [self registerFonts];
     return YES;
 }
@@ -1273,12 +1263,6 @@ __attribute__((constructor)) static void registerTyping(void) {
 }
 
 __attribute__((constructor)) static void registerSystemGlass(void) {
-    PhoneRegister(@"system.glass", ^(PhoneCall *call) {
-        VenuleSurface *surface = (VenuleSurface *)call.canvas;
-        [surface setSystemGlassEnabled:[[call arg:0] isEqualToString:@"on"] style:[call arg:1]];
-        call.answersSoon = YES;
-        [call replyWithValues:@[] body:nil];
-    });
     PhoneRegister(@"system.glass.components", ^(PhoneCall *call) {
         VenuleSurface *surface = (VenuleSurface *)call.canvas;
         [surface setComponentGlassEnabled:[[call arg:0] isEqualToString:@"on"] style:[call arg:1]];

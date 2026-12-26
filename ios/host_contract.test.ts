@@ -59,11 +59,14 @@ describe("iOS host integration", () => {
     const glass = await Bun.file(`${root}/../framework/core/glass.blood`).text();
     expect(source).toContain("UIGlassEffect");
     expect(source).toContain("@available(iOS 26.0");
-    expect(source).toContain('PhoneRegister(@"system.glass"');
     expect(source).toContain('PhoneRegister(@"system.glass.components"');
     expect(source).toContain("ui_metal_set_overlay_layer");
     expect(source).toContain("syncComponentGlassViews");
-    expect(glass).toContain('p.send("system.glass"');
+    // The second layer costs every frame, and one above text fields would hide them.
+    expect(source.match(/\[\[VenuleOverlayView alloc\]/g)).toHaveLength(1);
+    expect(/setComponentGlassEnabled:\(BOOL\)enabled style:\(NSString \*\)style \{[\s\S]*?\n\}/.exec(source)![0]).toContain("[[VenuleOverlayView alloc]");
+    expect(source).toContain("insertSubview:_overlayView atIndex:0");
+    expect(source).not.toContain("bringSubviewToFront:_overlayView");
     expect(glass).toContain('p.send("system.glass.components"');
     expect(glass).toContain("SystemGlassStyle");
   });

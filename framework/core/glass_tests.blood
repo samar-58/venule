@@ -36,15 +36,6 @@ test "frost and vibrancy stay distinct semantic materials" {
     assert vivid.vibrancy && vivid.frost == 0.0
 }
 
-test "system glass is an explicit host capability request" {
-    let phone = venule.Phone.new()
-    let id = phone.system_glass(true, .Clear)
-    let requests = phone.take()
-    assert id == 1u32 && requests.len() == 1u64
-    assert requests[0u64].service == "system.glass"
-    assert requests[0u64].args == ["on", "clear"]
-}
-
 test "component glass is an explicit host capability request" {
     let phone = venule.Phone.new()
     let _ = phone.system_glass_components(true, .Regular)
@@ -61,4 +52,22 @@ test "a sheet hides the page under it, whatever color an app gives it" {
 test "a bar has no rim, which only suits rounded surfaces" {
     let st = venule.bar_surface(ui.Color.srgb(210u8, 120u8, 80u8, 1.0))
     assert st.glass_rim is .None && st.glass is .Flat && st.frost == venule.SURFACE_FROST
+}
+
+@derive(std.Json)
+pub struct PillState {}
+pub enum PillMsg { Idle }
+
+impl venule.App<PillMsg> for PillState {
+    fn on(mut s: PillState, move _msg: PillMsg, mut _phone: venule.Cmds<PillMsg>) { let _ = s }
+    fn draw(_s: PillState, mut v: venule.View<PillMsg>) { v.glass_pill { v => v.text("pill") } }
+}
+
+test "a glass pill is only as wide as its content" {
+    let phone = venule.try_app<PillState, PillMsg>(PillState {})
+    let width = 0.0
+    for i in 0u64..phone.scene.slab.v.decl.len() {
+        if phone.scene.slab.shown.style[i].glass is .Pill { width = phone.scene.slab.shown.presented[i].w }
+    }
+    assert width > 0.0 && width < 390.0
 }

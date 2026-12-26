@@ -478,17 +478,17 @@ pub fn View.card<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
     v.shut(move g)
 }
 
-/// A compact horizontal Liquid Glass capsule for controls and floating actions.
+/// A see-through box with round ends, as wide as what is in it, for a few controls or a short text. See glass.blood.
 pub fn View.glass_pill<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
     let style = v.ui.style(glass_pill_tinted(v.look.surface))
-    let g = v.open(false, ui.Box { gap: v.look.gap, pad: ui.Insets.xy(v.look.edge, v.look.gap / 2.0), style })
+    let g = v.open(false, ui.Box { w: .Hug, gap: v.look.gap, pad: ui.Insets.xy(v.look.edge, v.look.gap / 2.0), style })
     v.room -= v.look.edge * 2.0
     body(mut v)
     v.room += v.look.edge * 2.0
     v.shut(move g)
 }
 
-/// A rounded backdrop blur container without a lit glass rim.
+/// A see-through box with round corners and no edge. The iPhone blurs what is behind it, and Android doesn't.
 pub fn View.frosted<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
     let style = v.ui.style(frosted_overlay_tinted(v.look.surface, v.look.radius))
     let g = v.open(true, ui.Box { gap: v.look.gap, pad: ui.Insets.all(v.look.edge), style })
