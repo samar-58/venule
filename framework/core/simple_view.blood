@@ -468,7 +468,7 @@ pub fn View.row<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
     v.shut(move g)
 }
 
-/// Things that belong together, on a surface of their own.
+/// Things that belong together, on a tint of `look.surface` with a lit edge.
 pub fn View.card<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
     let style = v.ui.style(glass_surface_tinted(v.look.surface, v.look.radius))
     let g = v.open(true, ui.Box { gap: v.look.gap, pad: ui.Insets.all(v.look.edge), style })

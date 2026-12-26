@@ -23,8 +23,8 @@
 ///
 /// Android's tiles come from openfreemap.org, which is free, also for apps that earn money, and promises nothing. For an
 /// app that lives by its map, set `style` and `dark_style` to those of a server you pay or run. The names of whom the map
-/// is from have to stay visible, and do. For Google's map instead, a library with the same services can take the place of
-/// this one: nothing here is about MapLibre but android/Map.java.
+/// is from have to stay visible, and do. For Google's map instead, a library of your own that answers the same requests can
+/// take the place of this one.
 ///
 /// Written without the short way, the same is `open`, `set`, `show`, `move_to` and `fit`, each sent with `Phone`.
 ///

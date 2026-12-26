@@ -3,9 +3,8 @@
 /// queue and make up replies, so no phone is needed to check an app's behavior.
 namespace venule
 
-/// Work for the native side. `service` names a handler: `camera.take` is registered in ios/PhoneCamera.m
-/// and is the method `take` of hosts/android/java/dev/venule/services/Camera.java. They also
-/// define what `args` and `body` mean.
+/// Work for the native side. `service` names who answers, such as `camera.take`, which also says what `args` and `body`
+/// mean: the topic of each feature lists them under "Wire format". Native code of an app's own answers in the same way.
 @derive(Eq, Show)
 pub struct Request {
     pub id: u32
@@ -139,7 +138,7 @@ pub fn Phone.take(mut p: Phone) -> Vec<Request> {
 }
 
 /// What the hosts need from an app, on top of `ui.App`. An app also has a function that starts it
-/// from saved bytes (empty on a first launch), which its android.blood and ios.blood call.
+/// from saved bytes, which are empty on a first launch.
 pub trait MobileApp<Msg> {
     /// State to keep if the system ends the app in the background. Empty keeps nothing.
     fn save(s: Self) -> Vec<u8>

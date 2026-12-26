@@ -1,5 +1,5 @@
-/// Things a finger moves sideways, holds or pinches. What they draw is here, and what fingers do to them is
-/// in touch.blood. The app isn't drawn again while something moves, only when more of it must exist.
+/// Things a finger moves sideways, holds or pinches. The app isn't drawn again while something moves, only when more of
+/// it must exist.
 ///
 ///     // Any number of items side by side:
 ///     venule.columns(mut v, "photos", ui.Box { w: .Fill, h: .Fixed(120.0) }, s.photos.len(), 130.0, |mut v, i| { draw_photo(mut v, s.photos[i]) })
