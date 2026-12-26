@@ -586,7 +586,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 // ---- While the app isn't on the screen ----
 //
 // It hears replies and its timers go on for as long as iOS lets the process run, but nothing is drawn: iOS allows
-// no GPU work then. See framework/core/background.blood.
+// no GPU work then. See framework/modules/background/background.blood.
 
 - (BOOL)offScreen { return _suspended && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground; }
 

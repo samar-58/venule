@@ -1,0 +1,3 @@
+[library]
+name = "calendar"
+services = ["calendar"]

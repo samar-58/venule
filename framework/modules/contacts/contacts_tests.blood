@@ -1,0 +1,31 @@
+namespace venule_tests
+
+test "a contact is asked for and its reply read" {
+    let phone = venule.Phone.new()
+    let _ = phone.pick_contact()
+    let sent = phone.take()
+
+    assert sent[0u64].service == "contacts.pick"
+    assert sent[0u64].args == []
+
+    let picked = venule.Reply {
+        id: 1u32, ok: true, values: ["Ada Lovelace", "2", "+1-555-0100", "+1-555-0101", "ada@example.com"], body: [],
+    }
+    let .Ok(c) = venule.contact_reply(picked) else { assert false; return }
+    assert c.name == "Ada Lovelace"
+    assert c.phones == ["+1-555-0100", "+1-555-0101"]
+    assert c.emails == ["ada@example.com"]
+
+    let no_phones = venule.Reply {
+        id: 2u32, ok: true, values: ["Bob", "0", "bob@example.com"], body: [],
+    }
+    let .Ok(c2) = venule.contact_reply(no_phones) else { assert false; return }
+    assert c2.phones == []
+    assert c2.emails == ["bob@example.com"]
+
+    let cancel = venule.Reply { id: 3u32, ok: false, values: ["cancelled"], body: [] }
+    assert venule.contact_reply(cancel) == .Err("cancelled")
+
+    let bad = venule.Reply { id: 4u32, ok: true, values: ["Ada", "5", "+1"], body: [] }
+    assert venule.contact_reply(bad) is .Err(_)
+}

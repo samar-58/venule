@@ -1,0 +1,3 @@
+[library]
+name = "motion"
+services = ["motion"]

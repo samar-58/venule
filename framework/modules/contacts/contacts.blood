@@ -1,0 +1,37 @@
+/// The phone's own contact picker, which needs no permission.
+/// Implemented in ios/PhoneContacts.m (CNContactPickerViewController) and Contacts.java (ContactsContract).
+///
+/// Wire format:
+/// - `contacts.pick`: args = [], body = []
+///   -> ok [name, phone_count, phone_0, ..., email_0, ...]
+///   Failure reasons: "cancelled", "unavailable"
+///   Android lists contacts with a phone number and gives the chosen number only, unless the app holds
+///   READ_CONTACTS. iOS always gives every number and email.
+namespace venule
+
+@derive(Eq, Show)
+pub struct Contact {
+    pub name: str
+    pub phones: Vec<str>
+    pub emails: Vec<str>
+}
+
+/// Opens the system contact picker (no permission required).
+pub fn Phone.pick_contact(mut p: Phone) -> u32 {
+    p.send("contacts.pick", [], [])
+}
+
+/// Decodes a reply from `pick_contact`.
+pub fn contact_reply(reply: Reply) -> Result<Contact, str> {
+    if !reply.ok { return .Err(reply.error()) }
+    if reply.values.len() < 2u64 { return .Err("malformed contact reply") }
+    let phone_count_opt: Option<u64> = try std.num.parse_u64(reply.values[1u64])
+    let .Some(phone_count) = phone_count_opt else { return .Err("malformed contact reply") }
+    let email_start = 2u64 + phone_count
+    if email_start > reply.values.len() { return .Err("malformed contact reply") }
+    let phones: Vec<str> = []
+    for i in 2u64..email_start { phones.push(reply.values[i].clone()) }
+    let emails: Vec<str> = []
+    for i in email_start..reply.values.len() { emails.push(reply.values[i].clone()) }
+    .Ok(Contact { name: reply.values[0u64].clone(), phones: move phones, emails: move emails })
+}

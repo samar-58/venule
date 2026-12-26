@@ -188,7 +188,7 @@ describe("work in the background", () => {
     expect(array(plist, "BGTaskSchedulerPermittedIdentifiers")).toEqual(name === "refresh" ? ["org.sample.shop.venule.refresh"] : []);
     // The class and the task it names have to be there.
     const [file, inner] = service.split("$") as [string, string];
-    expect(await Bun.file(join(root, `hosts/android/java/dev/venule/services/${file}.java`)).text()).toContain(`public static final class ${inner} extends`);
+    expect(await Bun.file(join(root, `framework/modules/${file.toLowerCase()}/android/${file}.java`)).text()).toContain(`public static final class ${inner} extends`);
   });
 
   test("the refresh task has the name of the app that is built", async () => {

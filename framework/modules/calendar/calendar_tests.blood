@@ -1,0 +1,12 @@
+namespace venule_tests
+
+test "a calendar event is asked for and its reply read" {
+    let phone = venule.Phone.new()
+    let _ = phone.add_event("Standup", 1700000000000i64, 1700003600000i64, "Room 2", "Bring notes")
+    let sent = phone.take()
+    assert sent[0u64].service == "calendar.add_event"
+    assert sent[0u64].args == ["Standup", "1700000000000", "1700003600000", "Room 2", "Bring notes"]
+
+    assert venule.add_event_reply(venule.Reply { id: 5u32, ok: true, values: [], body: [] }) is .Ok(())
+    assert venule.add_event_reply(venule.Reply { id: 6u32, ok: false, values: ["invalid time range"], body: [] }) == .Err("invalid time range")
+}
