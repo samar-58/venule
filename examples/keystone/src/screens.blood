@@ -1,0 +1,251 @@
+/// What Keystone looks like.
+namespace keystone
+
+/// Stone by day, slate by night, and a green that can be read outside in the sun.
+fn look(dark: bool) -> venule.Look {
+    let ink = if dark { ui.Color.srgb(232u8, 238u8, 236u8, 1.0) } else { ui.Color.srgb(24u8, 34u8, 31u8, 1.0) }
+    venule.Look {
+        page: if dark { ui.Color.srgb(14u8, 20u8, 19u8, 1.0) } else { ui.Color.srgb(246u8, 247u8, 244u8, 1.0) }
+        // Headers, tabs and sheets take their tint from this. Another one than the page's shows a seam under the clock.
+        surface: if dark { ui.Color.srgb(14u8, 20u8, 19u8, 1.0) } else { ui.Color.srgb(246u8, 247u8, 244u8, 1.0) }
+        // Not see-through ink, which gets too light to read in the sun.
+        ink, muted: if dark { ui.Color.srgb(160u8, 174u8, 169u8, 1.0) } else { ui.Color.srgb(82u8, 95u8, 90u8, 1.0) }
+        accent: if dark { ui.Color.srgb(112u8, 206u8, 178u8, 1.0) } else { ui.Color.srgb(14u8, 100u8, 80u8, 1.0) }
+        on_accent: if dark { ui.Color.srgb(10u8, 26u8, 21u8, 1.0) } else { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }
+        ..venule.Look.standard(dark)
+    }
+}
+
+fn draw_welcome(s: State, mut v: venule.View<Msg>) {
+    v.center { v =>
+        v.icon("map")
+        v.title("Keystone")
+        v.styled(v.translate("welcome.about"), ui.Style { font: ui.Font.sized(v.look.text, ui.FACE_REGULAR), color: .Some(v.look.muted), text_align: .Some(.Center) })
+        draw_problem(s, mut v)
+        // The sample is written to the database, which takes a moment to open.
+        if s.ready {
+            v.button(v.translate("welcome.start"), .Begin(false))
+            v.quiet_button(v.translate("welcome.sample"), .Begin(true))
+        }
+    }
+}
+
+fn draw_tabs(s: State, mut v: venule.View<Msg>) {
+    let items = [
+        venule.TabItem { icon: "checkmark.circle", label: v.translate("tasks") }
+        venule.TabItem { icon: "folder", label: v.translate("projects") }
+        venule.TabItem { icon: "camera", label: v.translate("evidence.title") }
+        venule.TabItem { icon: "gearshape", label: v.translate("settings") }
+    ]
+    v.tabs(items, s.tab, Msg.Tab) { v, tab =>
+        match tab {
+            0 => draw_tasks(s, mut v)
+            1 => draw_projects(s, mut v)
+            2 => draw_all_evidence(s, mut v)
+            _ => draw_settings(s, mut v)
+        }
+    }
+}
+
+// ---- The tabs ------------------------------------------------------------------------------------------------
+
+fn draw_tasks(s: State, mut v: venule.View<Msg>) {
+    v.screen_with(v.translate("tasks"), { v => if !s.projects.is_empty() { v.icon_button("plus", v.translate("task.new"), .NewTask) } }) { v =>
+        if s.has_projects && s.projects.is_empty() { draw_no_projects(s, mut v); return }
+        v.bar { v =>
+            v.field_for(.Search, v.translate("search"), s.search, Msg.Search)
+            v.choices([v.translate("show.left"), v.translate("show.today"), v.translate("show.done")], s.show, Msg.Show)
+            draw_problem(s, mut v)
+        }
+        if s.found.is_empty() {
+            if !s.has_found { return }
+            if !s.search.trim().is_empty() { v.empty("magnifyingglass", v.translate("none.found"), v.translate("none.found_about")) }
+            else if s.show == SHOW_DONE { v.empty("checkmark.circle", v.translate("none.done"), v.translate("none.done_about")) }
+            else if s.show == SHOW_TODAY { v.empty("checkmark.circle", v.translate("none.today"), v.translate("none.today_about")) }
+            else { v.empty("checkmark.circle", v.translate("none.left"), v.translate("none.left_about")) }
+            return
+        }
+        v.list(s.found.len(), 68.0) { v, i => draw_task_row(mut v, s.found[i], true) }
+    }
+}
+
+fn draw_projects(s: State, mut v: venule.View<Msg>) {
+    v.screen_with(v.translate("projects"), { v => if !s.projects.is_empty() { v.icon_button("plus", v.translate("project.new"), .NewProject) } }) { v =>
+        if s.has_projects && s.projects.is_empty() { draw_no_projects(s, mut v); return }
+        if !s.problem.is_empty() { v.bar { v => draw_problem(s, mut v) } }
+        v.list(s.projects.len(), 72.0) { v, i =>
+            let p = s.projects[i]
+            let left = if p.total == 0 { v.translate("project.none") } else if p.left == 0 { v.translate("project.finished") } else { v.translate_count("project.left", p.left, []) }
+            v.item_with(p.name, if p.area.is_empty() { left } else { "${p.area} · $left" }, .Open(.Project(p.id))) { v => v.icon("folder") }
+        }
+    }
+}
+
+fn draw_no_projects(s: State, mut v: venule.View<Msg>) {
+    v.empty("folder", v.translate("none.projects"), v.translate("none.projects_about"))
+    v.bar { v => draw_problem(s, mut v); v.button(v.translate("project.new"), .NewProject) }
+}
+
+fn draw_all_evidence(s: State, mut v: venule.View<Msg>) {
+    v.screen(v.translate("evidence.title")) { v =>
+        if !s.problem.is_empty() { v.bar { v => draw_problem(s, mut v) } }
+        if s.has_evidence && s.evidence.is_empty() { v.empty("camera", v.translate("none.evidence"), v.translate("none.evidence_about")); return }
+        v.list(s.evidence.len(), 76.0) { v, i => draw_evidence_row(mut v, s.evidence[i], s.evidence[i].task) }
+    }
+}
+
+fn draw_settings(s: State, mut v: venule.View<Msg>) {
+    v.screen(v.translate("settings")) { v =>
+        v.page { v =>
+            draw_problem(s, mut v)
+            v.heading(v.translate("shade.title"))
+            v.choices([v.translate("shade.phone"), v.translate("shade.light"), v.translate("shade.dark")], s.shade, Msg.Shade)
+            v.heading(v.translate("language"))
+            let languages = v.languages()
+            let mine = v.language()
+            v.choices(languages.map({ one => one.name.clone() }), languages.find_index({ one => one.tag == mine }) ?? 0, Msg.Speak)
+            v.heading(v.translate("reminders"))
+            v.note(v.translate("reminders_about"))
+            v.quiet_button(v.translate("phone_settings"), .PhoneSettings)
+            v.heading(v.translate("privacy"))
+            v.note(v.translate("privacy_about"))
+            v.danger_button(v.translate("erase.title"), .Erase)
+        }
+    }
+}
+
+// ---- What they open --------------------------------------------------------------------------------------------
+
+fn draw_project(s: State, mut v: venule.View<Msg>, id: i64) {
+    let .Some(p) = s.projects.find({ p => p.id == id }) else { draw_gone(s.has_projects, mut v); return }
+    v.screen_with(p.name, { v =>
+        v.icon_button("square.and.arrow.up", v.translate("project.share"), .ShareProject(p.clone()))
+        v.icon_button("pencil", v.translate("project.edit"), .EditProject)
+        v.icon_button("plus", v.translate("task.new"), .NewTask)
+    }) { v =>
+        if !p.area.is_empty() || !s.problem.is_empty() { v.bar { v => if !p.area.is_empty() { v.note(p.area) }; draw_problem(s, mut v) } }
+        if s.has_tasks && s.tasks.is_empty() { v.empty("checkmark.circle", v.translate("project.none"), v.translate("project.none_about")) }
+        else { v.list(s.tasks.len(), 68.0) { v, i => draw_task_row(mut v, s.tasks[i], false) } }
+        v.bar { v => v.danger_button(v.translate("project.delete"), .DeleteProject(p.id)) }
+    }
+}
+
+fn draw_task(s: State, mut v: venule.View<Msg>) {
+    let .Some(task) = s.task else { draw_gone(s.has_task, mut v); return }
+    v.screen_with(task.project, { v => v.icon_button("pencil", v.translate("task.edit"), .EditTask) }) { v =>
+        v.page { v =>
+            v.heading(task.title)
+            v.check(v.translate("task.done"), task.done_ms != 0, .Toggle(task.clone()))
+            if task.done_ms != 0 { v.note(v.translate_with("task.done_at", [("time", v.format_time(task.done_ms, .DateTimeShort))])) }
+            else if task.due_ms != 0 {
+                let when = v.format_time(task.due_ms, .DateTimeShort)
+                if task.due_ms < v.now_ms { v.problem(v.translate_with("task.late", [("time", when)])) } else { v.note(v.translate_with("task.due_at", [("time", when)])) }
+            }
+            if !task.notes.is_empty() { v.text(task.notes) }
+            v.heading(v.translate("evidence.title"))
+            draw_problem(s, mut v)
+            let mine = s.evidence.filter({ e => e.task_id == task.id })
+            if s.has_evidence && mine.is_empty() { v.note(v.translate("evidence.none")) }
+            for e in mine {
+                v.tap(called(v, e), .Open(.Evidence(e.id))) { v =>
+                    v.row { v =>
+                        draw_thumbnail(mut v, e, 64.0)
+                        v.col { v => v.text(called(v, e)); v.note(v.format_time(e.made_ms, .DateTimeShort)) }
+                    }
+                }
+            }
+            v.button(v.translate("evidence.add"), .Capture)
+            v.danger_button(v.translate("task.delete"), .DeleteTask(task.id))
+        }
+    }
+}
+
+fn draw_evidence(s: State, mut v: venule.View<Msg>, id: i64) {
+    let .Some(e) = s.evidence.find({ e => e.id == id }) else { draw_gone(s.has_evidence, mut v); return }
+    v.screen_with(e.task, { v => v.icon_button("square.and.arrow.up", v.translate("evidence.share"), .ShareEvidence(e.clone())) }) { v =>
+        v.page { v =>
+            if e.is_picture() { v.zoomable(.Stored(e.key.clone()), v.translate("evidence.photo_of"), 0.0, 360.0) } else { v.icon("doc") }
+            v.heading(called(v, e))
+            v.note("${v.format_time(e.made_ms, .DateTimeShort)} · ${size(mut v, e.size)}")
+            draw_problem(s, mut v)
+            if s.locating { v.busy() }
+            else if e.place.is_empty() { v.quiet_button(v.translate("place.add"), .AddPlace(e.id)) }
+            else {
+                v.row { v => v.icon("mappin.and.ellipse"); v.text(e.place) }
+                v.quiet_button(v.translate("place.show"), .ShowPlace(e.place.clone()))
+            }
+            v.danger_button(v.translate("evidence.delete"), .DeleteEvidence(e.id))
+        }
+    }
+}
+
+/// For what a link, a reminder or a screen that was left open is about, when it was deleted.
+fn draw_gone(looked: bool, mut v: venule.View<Msg>) {
+    v.screen("") { v => if looked { v.empty("magnifyingglass", v.translate("gone"), v.translate("gone_about")) } }
+}
+
+// ---- Forms -----------------------------------------------------------------------------------------------------
+
+fn draw_project_form(s: State, mut v: venule.View<Msg>) {
+    v.field(v.translate("project.name"), s.project_form.name, Msg.ProjectName)
+    v.field(v.translate("project.area"), s.project_form.area, Msg.ProjectArea)
+    v.on_return(.SaveProject)
+    draw_problem(s, mut v)
+    v.button(v.translate("save"), .SaveProject)
+}
+
+fn draw_task_form(s: State, mut v: venule.View<Msg>) {
+    let form = s.task_form
+    v.field(v.translate("task.title"), form.title, Msg.TaskTitle)
+    v.text_area(v.translate("task.notes"), form.notes, Msg.TaskNotes)
+    v.quiet_button(v.translate_with("task.in", [("project", form.project.clone())]), .PickProject)
+    // An hour from now, to begin with.
+    let at = v.local_time(if form.due_ms == 0 { v.now_ms + 3_600_000 } else { form.due_ms })
+    let start = venule.DateTime { year: at.date.year, month: at.date.month, day: at.date.day, hour: at.time.hour, minute: at.time.minute }
+    if form.due_ms == 0 { v.quiet_button(v.translate("task.due"), .PickDue(start)) } else {
+        v.quiet_button(v.translate_with("task.due_at", [("time", v.format_time(form.due_ms, .DateTimeShort))]), .PickDue(start))
+        v.quiet_button(v.translate("task.no_due"), .NoDue)
+    }
+    draw_problem(s, mut v)
+    v.button(v.translate("save"), .SaveTask)
+}
+
+// ---- Parts -----------------------------------------------------------------------------------------------------
+
+/// A round box to tick off, and the task, which opens.
+fn draw_task_row(mut v: venule.View<Msg>, task: Task, with_project: bool) {
+    let done = task.done_ms != 0
+    let when = if done { v.format_time(task.done_ms, .DayMonth) }
+        else if task.due_ms == 0 { "" }
+        else if task.due_ms < v.now_ms { v.translate_with("task.late", [("time", v.format_time(task.due_ms, .DayMonthTime))]) }
+        else { v.format_time(task.due_ms, .DayMonthTime) }
+    let parts: Vec<str> = []
+    if with_project { parts.push(task.project.clone()) }
+    if !when.is_empty() { parts.push(when) }
+    if task.evidence > 0 { parts.push(v.translate_count("evidence.count", task.evidence, [])) }
+    v.icon_button(if done { "checkmark.circle.fill" } else { "circle" }, v.translate_with(if done { "task.reopen" } else { "task.finish" }, [("task", task.title.clone())]), .Toggle(task.clone()))
+    v.item(task.title, std.text.join(parts, " · "), .Open(.Task(task.id)))
+}
+
+fn draw_evidence_row(mut v: venule.View<Msg>, e: Evidence, about: str) {
+    let when = v.format_time(e.made_ms, .DayMonthTime)
+    v.item_with(about, "$when · ${called(v, e)}", .Open(.Evidence(e.id))) { v => draw_thumbnail(mut v, e, 52.0) }
+}
+
+/// Files have names people know. A photo's is only a number.
+fn called(v: venule.View<Msg>, e: Evidence) -> str { if e.name.starts_with("photo-") && e.is_picture() { v.translate("evidence.photo_of") } else { e.name.clone() } }
+
+fn draw_thumbnail(mut v: venule.View<Msg>, e: Evidence, side: f32) {
+    if e.is_picture() { v.picture(.Stored(e.key.clone()), "", side, side) } else { v.icon("doc") }
+}
+
+fn size(mut v: venule.View<Msg>, bytes: i64) -> str {
+    if bytes < 1_000_000 { "${v.number(std.f64.max((bytes.to_f64() / 1000.0).round(), 1.0))} kB" } else { "${v.number((bytes.to_f64() / 100_000.0).round() / 10.0)} MB" }
+}
+
+/// Those of settings that people turned off have a button that leads there.
+fn draw_problem(s: State, mut v: venule.View<Msg>) {
+    if s.problem.is_empty() { return }
+    v.problem(v.translate(s.problem))
+    if s.problem == "problem.camera" || s.problem == "problem.place" || s.problem == "problem.reminders" { v.quiet_button(v.translate("phone_settings"), .PhoneSettings) }
+}

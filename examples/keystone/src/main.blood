@@ -1,0 +1,477 @@
+/// Keystone: field work on a phone. Projects have tasks, and tasks have evidence: photos and files, with the place they
+/// were made. All of it is on the phone and works without a network, and what is written, picked or photographed is
+/// still there when the phone ends the app halfway.
+///
+/// This file is what the app remembers and does. data.blood is its database, and screens.blood what it looks like.
+namespace keystone
+
+@derive(std.Json, Eq, Show)
+pub enum Route { Root, Project(i64), Task(i64), Evidence(i64) }
+
+@derive(std.Json)
+pub struct State {
+    onboarded: bool = false
+    tab: u64 = 0
+    /// The tabs are its first screen, and the rest slides over them.
+    screens: venule.Stack<Route> = venule.Stack.new(.Root)
+    /// The project and the task that are open, also under another screen, or 0.
+    project_id: i64 = 0
+    task_id: i64 = 0
+    search: str = ""
+    /// One of the `SHOW_`.
+    show: u64 = SHOW_LEFT
+
+    /// What is being written, in a sheet while it is open.
+    project_form: Project = Project {}
+    project_open: bool = false
+    task_form: Task = Task {}
+    task_open: bool = false
+    /// The task that the open camera or picker is for: the answer may come after the phone ended the app.
+    capture_task: i64 = 0
+    /// How many photos and files there ever were, so that no two get the same key.
+    captures: u64 = 0
+
+    /// 0 is like the phone, 1 light and 2 dark.
+    shade: u64 = 0
+    /// The database broke and was set aside. Photos that nothing points to anymore are then kept, not cleaned up.
+    keep_strays: bool = false
+
+    // The rest is read from the database again: see `forget`.
+    db: venule.Db = venule.Db { id: 0 }
+    ready: bool = false
+    /// The key of a text that says what went wrong, or "".
+    problem: str = ""
+    /// Something is being saved, so another tap on Save does nothing.
+    saving: bool = false
+    /// Where the phone is, is being found out.
+    locating: bool = false
+    projects: Vec<Project> = []
+    found: Vec<Task> = []
+    /// Those of the project that is open, and the task that is.
+    tasks: Vec<Task> = []
+    task: Option<Task> = .None
+    evidence: Vec<Evidence> = []
+    /// Which of these were read since the app started or something was opened.
+    has_projects: bool = false
+    has_found: bool = false
+    has_tasks: bool = false
+    has_task: bool = false
+    has_evidence: bool = false
+}
+
+pub enum Msg {
+    Opened, Migrated, Projects, Found, Tasks(i64), OneTask(i64), AllEvidence, Written
+    Begin(bool), Tab(u64), Search(str), Show(u64), Open(Route), Back, Link, Tapped
+    NewProject, EditProject, ProjectName(str), ProjectArea(str), SaveProject, ProjectSaved, CloseProject, DeleteProject(i64), SureProject(i64)
+    NewTask, EditTask, TaskTitle(str), TaskNotes(str), PickProject, PickedProject, PickDue(venule.DateTime), Due, DueAt, NoDue
+    SaveTask, TaskSaved(Task), CloseTask, Toggle(Task), DeleteTask(i64), SureTask(i64), MayRemind(Task)
+    Capture, CaptureFrom, Photo, File, Late, Kept(str)
+    AddPlace(i64), Placed(i64), ShowPlace(str), DeleteEvidence(i64), SureEvidence(i64), ShareEvidence(Evidence), Shareable(Evidence)
+    ShareProject(Project), Reported(str), Shared
+    Shade(u64), Speak(u64), PhoneSettings, Erase, SureErase, Stored, Strays(Vec<str>)
+}
+
+impl venule.App<Msg> for State {
+    fn main_language(_s: State) -> str { "en" }
+
+    fn look(s: State, dark: bool) -> venule.Look { look(if s.shade == 0 { dark } else { s.shade == 2 }) }
+
+    fn forget(mut s: State) {
+        s.db = venule.Db { id: 0 }
+        s.ready = false
+        s.problem = ""
+        s.saving = false
+        s.locating = false
+        s.projects = []
+        s.found = []
+        s.evidence = []
+        s.has_projects = false
+        s.has_found = false
+        s.has_evidence = false
+        s.leave_behind()
+    }
+
+    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) { let _ = phone.ask(phone.raw.db_open("keystone"), .Opened) }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            // ---- Reading ----
+            .Opened => match venule.db_open_reply(phone.reply) {
+                .Ok(db) => { s.db = db; let _ = phone.ask(phone.raw.db_migrate(db, STEPS), .Migrated) }
+                .Err(why) => s.failed(why, mut phone)
+            }
+            .Migrated => match venule.db_migrate_reply(phone.reply) {
+                .Ok(_) => {
+                    s.ready = true
+                    s.refresh(mut phone)
+                    // These can open a screen or save a photo, for which the database has to be there.
+                    let _ = phone.ask(phone.raw.late_answer(), .Late)
+                    let _ = phone.ask(phone.raw.watch_links(), .Link)
+                    let _ = phone.ask(phone.raw.watch_notification_taps(), .Tapped)
+                    s.clean_up(mut phone)
+                }
+                .Err(why) => if why == "database is newer" { s.problem = "problem.newer" } else { s.failed(why, mut phone) }
+            }
+            .Projects => match venule.db_query_reply(phone.reply) {
+                .Ok(table) => { s.projects = projects_in(table); s.has_projects = true }
+                .Err(why) => s.failed(why, mut phone)
+            }
+            .Found => match venule.db_query_reply(phone.reply) {
+                .Ok(table) => { s.found = tasks_in(table); s.has_found = true }
+                .Err(why) => s.failed(why, mut phone)
+            }
+            .Tasks(of) => match venule.db_query_reply(phone.reply) {
+                .Ok(table) => if s.project_id == of { s.tasks = tasks_in(table); s.has_tasks = true }
+                .Err(why) => s.failed(why, mut phone)
+            }
+            .OneTask(of) => match venule.db_query_reply(phone.reply) {
+                .Ok(table) => if s.task_id == of { s.task = .None; for one in tasks_in(table) { s.task = .Some(one.clone()) }; s.has_task = true }
+                .Err(why) => s.failed(why, mut phone)
+            }
+            .AllEvidence => match venule.db_query_reply(phone.reply) {
+                .Ok(table) => { s.evidence = evidence_in(table); s.has_evidence = true }
+                .Err(why) => s.failed(why, mut phone)
+            }
+            .Written => if venule.db_batch_reply(phone.reply) is .Err(why) { s.failed(why, mut phone) }
+
+            // ---- Going around ----
+            .Begin(with_sample) => {
+                s.onboarded = true
+                phone.haptic(.Success)
+                if with_sample {
+                    let l = phone.languages.clone()
+                    let tasks = [l.translate("sample.one"), l.translate("sample.two"), l.translate("sample.three")]
+                    s.write(mut phone, sample(l.translate("sample.name"), l.translate("sample.area"), tasks, phone.now_ms))
+                }
+            }
+            .Tab(which) => { s.tab = which; s.problem = "" }
+            .Search(text) => { s.search = text; s.find(mut phone) }
+            .Show(which) => { s.show = which; s.find(mut phone) }
+            .Open(route) => { s.open(route); s.refresh(mut phone) }
+            .Back => { s.problem = ""; s.back() }
+            .Link => if venule.link_reply(phone.reply) is .Ok(url) && place_of(url) is .Some(route) { s.jump(route, mut phone) }
+            .Tapped => if venule.notification_tap_reply(phone.reply) is .Ok(tap) && place_of(tap.id) is .Some(route) { s.jump(route, mut phone) }
+
+            // ---- Projects ----
+            .NewProject => { s.problem = ""; s.project_form = Project {}; s.project_open = true }
+            .EditProject => if s.projects.find({ p => p.id == s.project_id }) is .Some(p) { s.problem = ""; s.project_form = p.clone(); s.project_open = true }
+            .ProjectName(text) => { s.project_form.name = text; s.problem = "" }
+            .ProjectArea(text) => s.project_form.area = text
+            .CloseProject => { s.project_open = false; s.problem = "" }
+            .SaveProject => {
+                if s.saving { return }
+                if s.project_form.name.trim().is_empty() { s.problem = "problem.no_name"; return }
+                s.saving = true
+                let save = save_project(s.project_form, phone.now_ms)
+                let _ = phone.ask(phone.raw.db_run(s.db, save.sql, save.values), .ProjectSaved)
+            }
+            .ProjectSaved => {
+                s.saving = false
+                match venule.db_run_reply(phone.reply) {
+                    .Ok(done) => {
+                        s.project_open = false
+                        phone.haptic(.Success)
+                        // A new one is opened, to put tasks in.
+                        if s.project_form.id == 0 { s.open(.Project(done.last_insert_rowid)) }
+                        s.refresh(mut phone)
+                    }
+                    .Err(why) => s.failed(why, mut phone)
+                }
+            }
+            .DeleteProject(id) => sure(mut phone, "project.delete_sure", "project.delete_about", "delete", .SureProject(id))
+            .SureProject(id) => if venule.dialog_reply(phone.reply) is .Ok(0) {
+                for task in s.tasks { if task.project_id == id { let _ = phone.raw.cancel_notification("task/${task.id}") } }
+                if s.screens.top() is .Project(_) { s.back() }
+                s.write(mut phone, [venule.DbStatement { sql: "DELETE FROM projects WHERE id = ?", values: [int(id)] }])
+                s.clean_up(mut phone)
+            }
+
+            // ---- Tasks ----
+            .NewTask => {
+                s.problem = ""
+                if s.projects.is_empty() { s.project_form = Project {}; s.project_open = true; return }
+                // In the project that is open, or the one that got the last task.
+                let of = if s.project_id != 0 { s.project_id } else { s.task_form.project_id }
+                let i = s.projects.find_index({ p => p.id == of }) ?? 0
+                s.task_form = Task { project_id: s.projects[i].id, project: s.projects[i].name.clone() }
+                s.task_open = true
+            }
+            .EditTask => if s.task is .Some(task) { s.problem = ""; s.task_form = task.clone(); s.task_open = true }
+            .TaskTitle(text) => { s.task_form.title = text; s.problem = "" }
+            .TaskNotes(text) => s.task_form.notes = text
+            .CloseTask => { s.task_open = false; s.problem = "" }
+            .PickProject => {
+                let buttons = s.projects.map({ p => venule.DialogButton { label: p.name.clone() } })
+                buttons.push(venule.DialogButton { label: phone.languages.translate("cancel"), style: .Cancel })
+                phone.action_sheet(phone.languages.translate("task.project"), buttons, .PickedProject)
+            }
+            .PickedProject => if venule.dialog_reply(phone.reply) is .Ok(i) && i.to_u64() < s.projects.len() {
+                s.task_form.project_id = s.projects[i.to_u64()].id
+                s.task_form.project = s.projects[i.to_u64()].name.clone()
+            }
+            .PickDue(start) => phone.pick_date(.DateTime, .Some(start), .Due)
+            .Due => if venule.date_reply(phone.reply) is .Ok(at) {
+                let date = venule.LocalDate { year: at.year, month: at.month, day: at.day }
+                let time = venule.LocalTime { hour: at.hour, minute: at.minute }
+                let _ = phone.ask(phone.raw.from_local_time(date, time, ""), .DueAt)
+            }
+            .DueAt => if venule.resolved_time_reply(phone.reply) is .Ok(at) { s.task_form.due_ms = at.epoch_ms }
+            .NoDue => s.task_form.due_ms = 0
+            .SaveTask => {
+                if s.saving { return }
+                if s.task_form.title.trim().is_empty() { s.problem = "problem.no_title"; return }
+                s.saving = true
+                let save = save_task(s.task_form, phone.now_ms)
+                let _ = phone.ask(phone.raw.db_run(s.db, save.sql, save.values), .TaskSaved(s.task_form.clone()))
+            }
+            .TaskSaved(saved) => {
+                s.saving = false
+                match venule.db_run_reply(phone.reply) {
+                    .Ok(done) => {
+                        s.task_open = false
+                        phone.haptic(.Success)
+                        remind(Task { id: if saved.id == 0 { done.last_insert_rowid } else { saved.id }, ..saved }, mut phone)
+                        s.refresh(mut phone)
+                    }
+                    .Err(why) => s.failed(why, mut phone)
+                }
+            }
+            .Toggle(task) => {
+                phone.haptic(.Selection)
+                let done_ms = if task.done_ms == 0 { phone.now_ms } else { 0 }
+                s.write(mut phone, [venule.DbStatement { sql: "UPDATE tasks SET done_ms = ? WHERE id = ?", values: [moment(done_ms), int(task.id)] }])
+                remind(Task { done_ms, ..task }, mut phone)
+            }
+            .DeleteTask(id) => sure(mut phone, "task.delete_sure", "task.delete_about", "delete", .SureTask(id))
+            .SureTask(id) => if venule.dialog_reply(phone.reply) is .Ok(0) {
+                let _ = phone.raw.cancel_notification("task/$id")
+                if s.screens.top() is .Task(_) { s.back() }
+                s.write(mut phone, [venule.DbStatement { sql: "DELETE FROM tasks WHERE id = ?", values: [int(id)] }])
+                s.clean_up(mut phone)
+            }
+            .MayRemind(task) => match venule.permission_reply(phone.reply) {
+                .Ok(.Granted) => {
+                    let wait = (task.due_ms - phone.now_ms) / 1000
+                    if wait > 0 {
+                        let about = venule.LocalNotification { id: "task/${task.id}", title: task.title.clone(), body: task.project.clone(), delay_seconds: wait.to_u64() }
+                        let _ = phone.raw.schedule_notification(about)
+                    }
+                }
+                _ => s.problem = "problem.reminders"
+            }
+
+            // ---- Evidence ----
+            .Capture => {
+                s.problem = ""
+                s.capture_task = s.task_id
+                let l = phone.languages.clone()
+                let from = [
+                    venule.DialogButton { label: l.translate("evidence.take") }, venule.DialogButton { label: l.translate("evidence.photo") }
+                    venule.DialogButton { label: l.translate("evidence.file") }, venule.DialogButton { label: l.translate("cancel"), style: .Cancel }
+                ]
+                phone.action_sheet(l.translate("evidence.add"), from, .CaptureFrom)
+            }
+            .CaptureFrom => match venule.dialog_reply(phone.reply) {
+                .Ok(0) => phone.take_photo(2048, .Photo)
+                .Ok(1) => phone.pick_photo(2048, .Photo)
+                .Ok(2) => { let _ = phone.ask(phone.raw.pick_file([]), .File) }
+                _ => ()
+            }
+            .Photo => s.keep_photo(phone.reply.clone(), mut phone)
+            .File => s.keep_file(phone.reply.clone(), mut phone)
+            .Late => if venule.late_answer_reply(phone.reply) is .Ok(.Some(late)) {
+                if late.service.starts_with("camera.") { s.keep_photo(late.reply, mut phone) }
+                else if late.service == "files.pick" { s.keep_file(late.reply, mut phone) }
+            }
+            .Kept(key) => if !phone.reply.ok {
+                s.write(mut phone, [venule.DbStatement { sql: "DELETE FROM evidence WHERE key = ?", values: [text(key)] }])
+                s.problem = "problem.space"
+            }
+            .AddPlace(id) => if !s.locating { s.locating = true; s.problem = ""; phone.current_location(20_000, .Placed(id)) }
+            .Placed(id) => {
+                s.locating = false
+                match venule.location_reply(phone.reply) {
+                    .Ok(at) => s.write(mut phone, [venule.DbStatement { sql: "UPDATE evidence SET place = ? WHERE id = ?", values: [text("${exact(at.latitude)}, ${exact(at.longitude)}"), int(id)] }])
+                    .Err(_) => s.problem = "problem.place"
+                }
+            }
+            .ShowPlace(place) => phone.open_url("https://www.google.com/maps/search/?api=1&query=${place.replace(" ", "")}")
+            .DeleteEvidence(id) => sure(mut phone, "evidence.delete_sure", "", "delete", .SureEvidence(id))
+            .SureEvidence(id) => if venule.dialog_reply(phone.reply) is .Ok(0) {
+                if s.screens.top() is .Evidence(_) { s.back() }
+                s.write(mut phone, [venule.DbStatement { sql: "DELETE FROM evidence WHERE id = ?", values: [int(id)] }])
+                s.clean_up(mut phone)
+            }
+            .ShareEvidence(e) => { let _ = phone.ask(phone.raw.store_get(e.key), .Shareable(e)) }
+            .Shareable(e) => match venule.stored_reply(phone.reply) {
+                .Ok(.Some(bytes)) => { let _ = phone.ask(phone.raw.share_file(e.name, e.mime, bytes), .Shared) }
+                _ => s.problem = "problem.gone"
+            }
+            .ShareProject(p) => { let _ = phone.ask(phone.raw.db_query(s.db, REPORT, [int(p.id)]), .Reported(p.name)) }
+            .Reported(name) => match venule.db_query_reply(phone.reply) {
+                .Ok(table) => {
+                    let l = phone.languages.clone()
+                    let headings = [l.translate("report.task"), l.translate("report.notes"), l.translate("report.due"), l.translate("report.done"), l.translate("report.evidence")]
+                    let _ = phone.ask(phone.raw.share_file("${file_name(name)}.csv", "text/csv", report(table, headings)), .Shared)
+                }
+                .Err(why) => s.failed(why, mut phone)
+            }
+            .Shared => if venule.file_ack_reply(phone.reply) is .Err(why) && why != .Cancelled { s.problem = "problem.share" }
+
+            // ---- Settings ----
+            .Shade(which) => s.shade = which
+            .Speak(i) => if i < phone.languages.available.len() { let tag = phone.languages.available[i].tag.clone(); phone.languages.choose(mut phone.raw, tag) }
+            .PhoneSettings => { let _ = phone.raw.open_app_settings() }
+            .Erase => sure(mut phone, "erase.sure", "erase.about", "erase.yes", .SureErase)
+            .SureErase => if venule.dialog_reply(phone.reply) is .Ok(0) {
+                let _ = phone.raw.cancel_all_notifications()
+                s.keep_strays = false
+                s.task_form = Task {}
+                s.project_form = Project {}
+                s.search = ""
+                s.write(mut phone, [venule.DbStatement { sql: "DELETE FROM projects" }])
+                s.clean_up(mut phone)
+            }
+            // What is stored was listed. Then come the rows: evidence gets its row before its photo is stored, so a
+            // photo in this list that has no row by now has lost it.
+            .Stored => if venule.keys_reply(phone.reply) is .Ok(keys) && !keys.is_empty() { let _ = phone.ask(phone.raw.db_query(s.db, KEYS, []), .Strays(keys)) }
+            .Strays(keys) => if venule.db_query_reply(phone.reply) is .Ok(table) && !s.keep_strays {
+                let used: std.Set<str> = std.Set.new()
+                for i in 0u64..table.len() { if table.row(i) is .Some(row) { let _ = used.insert(row.text("key") ?? "") } }
+                for key in keys { if !used.contains(key) { let _ = phone.raw.store_delete(key) } }
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if !s.onboarded { draw_welcome(s, mut v); return }
+        v.screens(s.screens, .Back) { v, route =>
+            match route {
+                .Root => draw_tabs(s, mut v)
+                .Project(id) => draw_project(s, mut v, id)
+                .Task(_) => draw_task(s, mut v)
+                .Evidence(id) => draw_evidence(s, mut v, id)
+            }
+        }
+        v.sheet(s.project_open, v.translate(if s.project_form.id == 0 { "project.new" } else { "project.edit" }), .CloseProject) { v => draw_project_form(s, mut v) }
+        v.sheet(s.task_open, v.translate(if s.task_form.id == 0 { "task.new" } else { "task.edit" }), .CloseTask) { v => draw_task_form(s, mut v) }
+    }
+}
+
+/// Asks before something that can't be undone. Its answer is 0 for yes.
+fn sure(mut phone: venule.Cmds<Msg>, title: str, about: str, yes: str, move msg: Msg) {
+    let l = phone.languages.clone()
+    let buttons = [venule.DialogButton { label: l.translate(yes), style: .Destructive }, venule.DialogButton { label: l.translate("cancel"), style: .Cancel }]
+    phone.alert(l.translate(title), if about.is_empty() { "" } else { l.translate(about) }, buttons, move msg)
+}
+
+/// Has the phone remind people when `task` is due, or no longer.
+fn remind(task: Task, mut phone: venule.Cmds<Msg>) {
+    if task.done_ms == 0 && task.due_ms > phone.now_ms { phone.permission_request(.Notifications, .MayRemind(task.clone())) }
+    else { let _ = phone.raw.cancel_notification("task/${task.id}") }
+}
+
+/// Five decimals is about a metre.
+fn exact(degrees: f64) -> f64 { (degrees * 100_000.0).round() / 100_000.0 }
+
+/// Goes back a screen.
+fn State.back(mut s: State) {
+    let _ = s.screens.pop()
+    match s.screens.top() {
+        .Root => { s.project_id = 0; s.task_id = 0 }
+        .Project(_) => s.task_id = 0
+        _ => ()
+    }
+}
+
+/// Forgets what was read for the screens over the tabs.
+fn State.leave_behind(mut s: State) {
+    s.tasks = []
+    s.has_tasks = false
+    s.task = .None
+    s.has_task = false
+}
+
+fn State.open(mut s: State, route: Route) {
+    s.problem = ""
+    match route {
+        .Project(id) => { s.project_id = id; s.tasks = []; s.has_tasks = false }
+        .Task(id) => { s.task_id = id; s.task = .None; s.has_task = false }
+        _ => ()
+    }
+    s.screens.push(route.clone())
+}
+
+/// Opens what a link or a reminder is about, over the tabs, whatever was open.
+fn State.jump(mut s: State, route: Route, mut phone: venule.Cmds<Msg>) {
+    s.onboarded = true
+    s.project_open = false
+    s.task_open = false
+    while s.screens.can_pop() { s.back() }
+    s.open(route)
+    s.refresh(mut phone)
+}
+
+/// Reads what is on the screen, and on those under it.
+fn State.refresh(s: State, mut phone: venule.Cmds<Msg>) {
+    if !s.ready { return }
+    let _ = phone.ask(phone.raw.db_query(s.db, PROJECTS, []), .Projects)
+    s.find(mut phone)
+    let project = s.project_id
+    if project != 0 { let _ = phone.ask(phone.raw.db_query(s.db, "$TASKS $IN_PROJECT", [int(project)]), .Tasks(project)) }
+    let task = s.task_id
+    if task != 0 { let _ = phone.ask(phone.raw.db_query(s.db, "$TASKS $ONE", [int(task)]), .OneTask(task)) }
+    let _ = phone.ask(phone.raw.db_query(s.db, EVIDENCE, []), .AllEvidence)
+}
+
+fn State.find(s: State, mut phone: venule.Cmds<Msg>) {
+    if s.ready { let _ = phone.ask(phone.raw.db_query(s.db, "$TASKS $FOUND", [text(s.search.trim()), int(s.show.to_i64())]), .Found) }
+}
+
+/// Changes the database, all of it or nothing, and reads what is shown again. They take their turns there.
+fn State.write(s: State, mut phone: venule.Cmds<Msg>, statements: [venule.DbStatement]) {
+    let _ = phone.ask(phone.raw.db_batch(s.db, statements), .Written)
+    s.refresh(mut phone)
+}
+
+/// Deletes the photos and files of evidence that is gone, also of what went with a project or a task.
+fn State.clean_up(s: State, mut phone: venule.Cmds<Msg>) {
+    if s.ready && !s.keep_strays { let _ = phone.ask(phone.raw.store_keys("evidence/"), .Stored) }
+}
+
+/// The database didn't do something. One that is broken was set aside by the phone, and an empty one is opened.
+fn State.failed(mut s: State, why: str, mut phone: venule.Cmds<Msg>) {
+    if why != "database damaged" { s.problem = "problem.data"; return }
+    s.problem = "problem.damaged"
+    if s.keep_strays && !s.ready { return } // It is being opened, or broke right away again.
+    s.keep_strays = true
+    s.ready = false
+    let _ = phone.ask(phone.raw.db_open("keystone"), .Opened)
+}
+
+fn State.keep_photo(mut s: State, reply: venule.Reply, mut phone: venule.Cmds<Msg>) {
+    match venule.photo_reply(reply) {
+        .Ok(photo) => s.keep("photo-${phone.now_ms}.jpg", "image/jpeg", photo.jpeg.clone(), mut phone)
+        .Err(.Cancelled) => ()
+        .Err(.PermissionDenied { .. }) => s.problem = "problem.camera"
+        .Err(_) => s.problem = "problem.photo"
+    }
+}
+
+fn State.keep_file(mut s: State, reply: venule.Reply, mut phone: venule.Cmds<Msg>) {
+    match venule.picked_file_reply(reply) {
+        .Ok(file) => s.keep(file_name(file.name), file.mime_type, file.bytes.clone(), mut phone)
+        .Err(.Cancelled) => ()
+        .Err(.TooLarge) => s.problem = "problem.large"
+        .Err(_) => s.problem = "problem.file"
+    }
+}
+
+fn State.keep(mut s: State, name: str, mime: str, move bytes: Vec<u8>, mut phone: venule.Cmds<Msg>) {
+    if s.capture_task == 0 { return }
+    s.captures += 1
+    let key = "evidence/${phone.now_ms}-${s.captures}"
+    // The row first: see `Stored`.
+    s.write(mut phone, [add_evidence(Evidence { task_id: s.capture_task, key: key.clone(), name: name.clone(), mime: mime.clone(), size: bytes.len().to_i64(), made_ms: phone.now_ms })])
+    let _ = phone.ask(phone.raw.store_set(key, move bytes), .Kept(key))
+}

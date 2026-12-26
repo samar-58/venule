@@ -1,0 +1,48 @@
+{
+  "tasks": "Tasks", "projects": "Projects", "settings": "Settings", "language": "Language", "search": "Search tasks", "save": "Save", "cancel": "Cancel", "delete": "Delete",
+  "welcome": {
+    "about": "Keep field work together: what has to be done, and the photos that show it was. It all stays on this phone and works without a connection.",
+    "start": "Start with my own project", "sample": "Look around with a sample"
+  },
+  "sample": { "name": "Sample: Canal survey", "area": "North bank", "one": "Photograph the east gate", "two": "Check the wheelchair ramp", "three": "Count the tagged trees" },
+  "show": { "left": "To do", "today": "Today", "done": "Done" },
+  "none": {
+    "projects": "No projects yet", "projects_about": "A project holds the tasks for one place or job.",
+    "found": "Nothing found", "found_about": "Try other words, or look under another tab above.",
+    "left": "Nothing to do", "left_about": "Add a task with the plus above.",
+    "today": "Nothing due today", "today_about": "Tasks that are due today or late show up here.",
+    "done": "Nothing done yet", "done_about": "Tasks you tick off are kept here.",
+    "evidence": "No evidence yet", "evidence_about": "Open a task and add a photo or a file."
+  },
+  "project": {
+    "new": "New project", "edit": "Edit project", "name": "Name", "area": "Place or client (optional)", "share": "Share report",
+    "none": "No tasks yet", "none_about": "Add the first with the plus above.", "finished": "All done", "left": { "one": "{count} task to do", "other": "{count} tasks to do" },
+    "delete": "Delete project", "delete_sure": "Delete this project?", "delete_about": "Its tasks and all their evidence are deleted too. This can't be undone."
+  },
+  "task": {
+    "new": "New task", "edit": "Edit task", "title": "What has to be done?", "notes": "Notes (optional)", "project": "Which project?", "in": "In {project}",
+    "due": "Add a due time", "no_due": "Remove the due time", "due_at": "Due {time}", "late": "Late: {time}", "done": "Done", "done_at": "Done {time}",
+    "finish": "Finish {task}", "reopen": "Reopen {task}",
+    "delete": "Delete task", "delete_sure": "Delete this task?", "delete_about": "Its evidence is deleted too. This can't be undone."
+  },
+  "evidence": {
+    "title": "Evidence", "add": "Add evidence", "take": "Take a photo", "photo": "Choose a photo", "file": "Choose a file", "none": "Nothing yet. Add a photo or a file, up to 16 MB.",
+    "count": { "one": "{count} item", "other": "{count} items" }, "photo_of": "Photo", "share": "Share", "delete": "Delete evidence", "delete_sure": "Delete this evidence?"
+  },
+  "place": { "add": "Add where I am now", "show": "Show on a map" },
+  "report": { "task": "Task", "notes": "Notes", "due": "Due", "done": "Done", "evidence": "Evidence" },
+  "shade": { "title": "Colors", "phone": "Automatic", "light": "Light", "dark": "Dark" },
+  "reminders": "Reminders", "reminders_about": "A task with a due time reminds you when it is due.", "phone_settings": "Open phone settings",
+  "privacy": "Your data", "privacy_about": "Everything is on this phone only. Nothing is sent anywhere unless you share it.",
+  "erase": { "title": "Delete everything", "sure": "Delete everything?", "about": "All projects, tasks, photos and files are deleted from this phone. This can't be undone.", "yes": "Delete everything" },
+  "gone": "This isn't here anymore", "gone_about": "It was deleted.",
+  "problem": {
+    "no_name": "Give the project a name.", "no_title": "Say what has to be done.",
+    "data": "That didn't work. Is the phone full?", "damaged": "Your data was damaged and has been set aside. Photos are kept, and you can start again.",
+    "newer": "This data was made by a newer version of Keystone. Update the app to open it.",
+    "space": "That can't be saved. Is the phone full?", "photo": "That photo can't be used.", "file": "That file can't be opened.", "large": "That file is larger than 16 MB.",
+    "gone": "That file isn't on this phone anymore.", "share": "That can't be shared.",
+    "camera": "Allow the camera in the phone's settings to take photos.", "place": "Your place can't be found. Is location allowed in the phone's settings?",
+    "reminders": "The task is saved, but notifications are off, so you won't be reminded."
+  }
+}
