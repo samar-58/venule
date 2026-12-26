@@ -71,6 +71,11 @@ fn draw_home(s: Page, mut v: ui.View<Msg>) {
         |mut v| { v.button("delete", "Delete", did("delete")) }, draw_mail)
     venule.text_field(mut v, "name", "Your name", s.name, .Name, ui.FieldSpec {}, renamed)
     v.button("push", "Details", .Push)
+    let globe = v.open_col("globe", ui.Box { w: .Fill, h: .Fixed(24.0) })
+    v.on_click(did("globe"))
+    v.text("inside", "inside", plain)
+    v.end(move globe)
+    venule.spoken(mut v, venule.Spoken { label: "Globe", role: .Some(.Button) })
 }
 
 fn draw_details(s: Page, mut v: ui.View<Msg>) {
@@ -119,9 +124,16 @@ test "everything is read in the order it is on the screen, with its role and sta
     assert said == [
         "Home, heading", "Welcome", "Sound, heading", "Two dogs, image", "Wi-Fi, switch, on", "Send, button, disabled"
         "Volume, adjustable, 4 of 10", "More, button, collapsed, Shows the options", "Balance, 12 euros, button", "Ada, Lunch?"
-        "Photo, button", "Ada", "Lunch?", "Your name, text field", "Details, button"
+        "Photo, button", "Ada", "Lunch?", "Your name, text field", "Details, button", "Globe, button"
         "Feed, tab, selected, 1 of 2", "Settings, tab, 2 of 2"
     ]
+}
+
+test "a spoken name can be tapped" {
+    let phone = opened()
+    assert phone.says("Globe") == "Globe, button"
+    assert phone.tap("Globe")
+    assert phone.app.done == "globe"
 }
 
 test "gestures are offered as actions" {

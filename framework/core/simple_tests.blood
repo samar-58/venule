@@ -194,6 +194,13 @@ test "timers run while they are drawn" {
     assert phone.app.state.ticks == 3
 }
 
+test "wait advances a repeating timer at each due time" {
+    let phone = open()
+    send(mut phone, .Tick(true))
+    phone.wait(3000)
+    assert phone.app.state.ticks == 3
+}
+
 test "a request made in on sends its message, with what it carries" {
     let phone = open()
     send(mut phone, .Loaded(.Ok([Place { name: "Pier", stars: 7 }])))

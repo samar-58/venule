@@ -164,3 +164,22 @@ listed=0 picked=2 executed=2 passed=1 failed=1 skipped=0 refused=0
   expect(result.failures).toEqual(["it breaks\n  fail cases=1: blood failure: assert failed in my:app.it breaks (framework/my_shop/main.blood:9)"]);
   expect(readTests("error: broken")).toBeNull();
 });
+
+test("keeps a timed out test's name and reason", () => {
+  const text = `query-v2 test scope=workspace
+app.slow (depth 0, Direct) native
+  timeout: case timed out after 30 seconds
+listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0
+`;
+  const result = readTests(text)!;
+  expect(result).toMatchObject({ passed: 0, failed: 1 });
+  expect(result.failures).toEqual(["slow\n  timeout: case timed out after 30 seconds"]);
+});
+
+test("never returns an empty failure list", () => {
+  const result = readTests(`query-v2 test scope=workspace
+app.crashed (depth 0, Direct) native
+listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0
+`)!;
+  expect(result.failures).toEqual(["crashed\n  blood test failed without a diagnostic."]);
+});
