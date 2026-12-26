@@ -10,7 +10,7 @@ import { createInterface } from "node:readline/promises";
 import { loadAndroidHostConfig } from "./android.ts";
 import { APP_STORE_ENDPOINT, appStoreClient, compareBuilds, nextBuild, parseApiKey, type AppStoreClient, type TestGroup } from "./appstore.ts";
 import { loadIosHostConfig, parseMobileManifest, type MobileManifest } from "./manifest.ts";
-import { findTrack, MAX_VERSION_CODE, parseServiceAccount, PLAY_ENDPOINTS, playClient, type PlayClient, type PlayEndpoints, type Track, type TrackRelease } from "./play.ts";
+import { findTrack, MAX_VERSION_CODE, parseServiceAccount, PLAY_ENDPOINTS, playClient, type PlayClient, type PlayEndpoints, type TrackRelease } from "./play.ts";
 import { storeReadinessChecks } from "./signing.ts";
 import { type Env, isFile, readText, writeText } from "./sys.ts";
 import { inspectAab, inspectIpa, PublishError, readKey, realClock, type Clock } from "./upload.ts";
