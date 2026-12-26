@@ -172,8 +172,15 @@ pub fn TestPhone.wait<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Stor
     }
     t.scene.invalidate()
     loop {
-        let .Some(due_ns) = t.scene.next_deadline_ns() else { break }
-        if due_ns > end_ns { break }
+        let .Some(queued_ns) = t.scene.next_deadline_ns() else { break }
+        if queued_ns > end_ns { break }
+        // A phone cannot display infinitely many zero-delay frames at one instant, so give such a
+        // timer a millisecond of clock progress and keep the wait finite.
+        let due_ns = if queued_ns <= t.now_ns {
+            if t.now_ns >= end_ns { break }
+            let next = t.now_ns + 1_000_000u64
+            if next > end_ns { end_ns } else { next }
+        } else { queued_ns }
         t.now_ns = due_ns
         let elapsed_ns = if due_ns > start_ns { due_ns - start_ns } else { 0u64 }
         t.wall_ms = start_wall + (elapsed_ns / 1_000_000u64).to_i64()
