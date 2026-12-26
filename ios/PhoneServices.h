@@ -99,6 +99,10 @@ void PhoneAtClose(void (^work)(void));
 void PhoneAddAppDelegate(id<UIApplicationDelegate> part);
 NSArray<id<UIApplicationDelegate>> *PhoneAppDelegates(void);
 
+/// For a library that hears of notifications itself: puts the delegate for the app's own in place, if it isn't there
+/// yet, for the library to keep and pass those on to. Implemented in PhoneNotifications.m.
+void PhoneNotificationsPrepare(void);
+
 /// Tells the app a link opened it. Implemented in PhoneDevice.m.
 void PhoneLinkOpened(NSURL *url);
 

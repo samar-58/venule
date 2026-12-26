@@ -55,6 +55,8 @@ static void ensureNotificationDelegate(UNUserNotificationCenter *center) {
     if (center.delegate == nil) center.delegate = delegate;
 }
 
+void PhoneNotificationsPrepare(void) { ensureNotificationDelegate(UNUserNotificationCenter.currentNotificationCenter); }
+
 // ---- Calendar / DST helpers (mirror PhoneClock.m) ------------------------------------------------
 
 static BOOL notifParseInt64(NSString *text, int64_t *out) {
@@ -456,5 +458,5 @@ __attribute__((constructor)) static void registerNotificationServices(void) {
     PhoneRegister(@"notifications.watch_taps", ^(PhoneCall *call) { handleWatchTaps(call); });
     PhoneRegister(@"notifications.cancel", ^(PhoneCall *call) { call.answersSoon = YES; handleCancel(call); });
     PhoneRegister(@"notifications.cancel_all", ^(PhoneCall *call) { call.answersSoon = YES; handleCancelAll(call); });
-    PhoneAtLaunch(^{ ensureNotificationDelegate([UNUserNotificationCenter currentNotificationCenter]); });
+    PhoneAtLaunch(^{ PhoneNotificationsPrepare(); });
 }
