@@ -117,5 +117,5 @@ static void run(PhoneCall *call) {
 }
 
 __attribute__((constructor)) static void registerStorage(void) {
-    PhoneRegister(@"storage", ^(PhoneCall *call) { dispatch_async(storageQueue(), ^{ run(call); }); });
+    PhoneRegister(@"storage", ^(PhoneCall *call) { call.answersSoon = YES; dispatch_async(storageQueue(), ^{ run(call); }); });
 }

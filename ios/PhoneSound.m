@@ -620,6 +620,7 @@ static BOOL hasAudioBackgroundMode(void) {
                 [call failWithReason:@"playback failed"];
                 return;
             }
+            if (background) call.answersSoon = NO;
             if (background) [self updateNowPlayingForPlayer:p];
             if (background) [self endBetweenTracks];
             [call sendValues:@[@"started", @(sid).stringValue, @([p durationMs]).stringValue] body:nil];
@@ -824,7 +825,7 @@ static VenuleSoundManager *sharedSound(void) {
 
 __attribute__((constructor)) static void registerSoundServices(void) {
     PhoneRegister(@"sound.play", ^(PhoneCall *call) { [sharedSound() play:call]; });
-    PhoneRegister(@"sound.play_background", ^(PhoneCall *call) { [sharedSound() playBackground:call]; });
+    PhoneRegister(@"sound.play_background", ^(PhoneCall *call) { call.answersSoon = YES; [sharedSound() playBackground:call]; });
     PhoneRegister(@"sound.now_playing", ^(PhoneCall *call) { [sharedSound() nowPlaying:call]; });
     PhoneRegister(@"sound.watch_events", ^(PhoneCall *call) { [sharedSound() watchEvents:call]; });
     PhoneRegister(@"sound.pause", ^(PhoneCall *call) { [sharedSound() pause:call]; });

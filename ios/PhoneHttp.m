@@ -103,6 +103,7 @@ static NSString *reasonFor(NSError *error) {
 
 __attribute__((constructor)) static void registerHttp(void) {
     PhoneRegister(@"http.fetch", ^(PhoneCall *call) {
+        call.answersSoon = YES;
         static HttpSession *session;
         static dispatch_once_t once;
         dispatch_once(&once, ^{ session = [[HttpSession alloc] init]; });

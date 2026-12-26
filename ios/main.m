@@ -61,16 +61,13 @@ static id listenerFor(SEL selector) {
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     (void)application;
     PhoneSetHiddenApp(^(void (^done)(void)) { [theApp() runHidden:done]; });
-    PhoneNotificationsPrepare();
-    PhoneBackgroundPrepare();
-    PhoneLocationPrepare();
-    if (options[UIApplicationLaunchOptionsLocationKey]) PhoneRunHidden(^{});
+    PhoneRunAtLaunch(options);
     return YES;
 }
 /// Someone swiped the app away while it was running in the background. iOS says nothing when it ends one by itself.
 - (void)applicationWillTerminate:(UIApplication *)application {
     (void)application;
-    PhoneLocationEnd();
+    PhoneRunAtEnd();
 }
 - (UISceneConfiguration *)application:(UIApplication *)application
     configurationForConnectingSceneSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
@@ -79,12 +76,6 @@ static id listenerFor(SEL selector) {
     UISceneConfiguration *scene = [[UISceneConfiguration alloc] initWithName:nil sessionRole:session.role];
     scene.delegateClass = VenuleScene.class;
     return scene;
-}
-- (void)application:(UIApplication *)application
-    handleEventsForBackgroundURLSession:(NSString *)identifier
-                      completionHandler:(void (^)(void))completionHandler {
-    (void)application;
-    PhoneTransfersHandleBackgroundSession(identifier, completionHandler);
 }
 @end
 

@@ -71,8 +71,9 @@ static void loadImage(PhoneCall *call) {
 }
 
 __attribute__((constructor)) static void registerImages(void) {
-    PhoneRegister(@"image.load", ^(PhoneCall *call) { loadImage(call); });
+    PhoneRegister(@"image.load", ^(PhoneCall *call) { call.answersSoon = YES; loadImage(call); });
     PhoneRegister(@"image.free", ^(PhoneCall *call) {
+        call.answersSoon = YES;
         [call freeImage:(uint32_t)[call arg:0].longLongValue];
         [call replyWithValues:@[] body:nil];
     });

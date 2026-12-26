@@ -9,6 +9,9 @@ typedef NS_ENUM(uint32_t, PhoneState) { PhoneFailed = 0, PhoneDone = 1, PhoneMor
 @interface PhoneCall : NSObject
 @property(nonatomic, readonly) NSArray<NSString *> *args;
 @property(nonatomic, readonly) NSData *body;
+/// For a call that is answered by itself within seconds, such as one to storage or a server: an app at work in the
+/// background waits for those. Set it first thing. Not for what people have to answer, nor for what is watched.
+@property(nonatomic) BOOL answersSoon;
 /// The argument at `index`, or an empty string.
 - (NSString *)arg:(NSUInteger)index;
 - (void)replyWithValues:(NSArray<NSString *> *)values body:(NSData *)body;
@@ -65,8 +68,6 @@ void PhoneStart(id<PhoneSurface> surface, uint32_t request, NSString *service, N
 
 /// Drops every call `surface` made, stopping their work. Its app has closed.
 void PhoneClose(id<PhoneSurface> surface);
-/// Closes what the app left open once its work is done, without waiting. Implemented in PhoneDatabase.m.
-void PhoneDatabaseCloseAll(void);
 
 /// Whether `surface`'s app waits for an answer that comes by itself within seconds, such as one from storage or a
 /// server. What people have to answer, and what is watched, doesn't count. Main thread only.
@@ -79,11 +80,18 @@ void PhoneRunHidden(void (^done)(void));
 /// Says how. main.m sets it at launch.
 void PhoneSetHiddenApp(void (^run)(void (^done)(void)));
 
-/// At launch: goes on asking iOS to start the app when it moves, if it was following a run when it ended, but not
-/// for long if the app has lost interest. `PhoneLocationEnd` stops that, because someone quit the app.
-/// Implemented in PhoneLocation.m.
-void PhoneLocationPrepare(void);
-void PhoneLocationEnd(void);
+/// Adds work to run once the hidden app has been set up, in constructor order.
+void PhoneAtLaunch(void (^work)(void));
+/// Runs the launch work and makes the launch options available to it.
+void PhoneRunAtLaunch(NSDictionary *options);
+/// The options from the current launch, or nil before launch work runs.
+NSDictionary *PhoneLaunchOptions(void);
+/// Adds work to run when the app is terminated.
+void PhoneAtEnd(void (^work)(void));
+/// Runs the termination work.
+void PhoneRunAtEnd(void);
+/// Adds work to run after a surface closes.
+void PhoneAtClose(void (^work)(void));
 
 /// Lets a library hear what iOS only tells the app delegate, such as `application:didReceiveRemoteNotification:..`.
 /// Call it from a constructor or `registerServices`: iOS asks what the app listens to once, as it starts. What the
@@ -94,16 +102,7 @@ NSArray<id<UIApplicationDelegate>> *PhoneAppDelegates(void);
 /// Tells the app a link opened it. Implemented in PhoneDevice.m.
 void PhoneLinkOpened(NSURL *url);
 
-/// Attaches the notification delegate at launch so cold-start taps reach the app. Implemented in PhoneNotifications.m.
-void PhoneNotificationsPrepare(void);
-
 /// Keeps a report of a failure in the app's own code. Implemented in PhoneCrashes.m.
 void PhoneRecordCrash(NSString *message);
 /// Moves saved data the app can't be opened from to where it is never written over. Also in PhoneCrashes.m.
 void PhoneSetAside(NSURL *saved);
-
-/// Registers background refresh handlers and reconnects pending background transfers at launch.
-/// Implemented in PhoneBackground.m and PhoneTransfers.m.
-void PhoneBackgroundPrepare(void);
-void PhoneTransfersPrepare(void);
-void PhoneTransfersHandleBackgroundSession(NSString *identifier, void (^completionHandler)(void));

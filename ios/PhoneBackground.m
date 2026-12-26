@@ -151,7 +151,6 @@ static NSString *bgReasonForError(NSError *error) {
 }
 
 - (void)prepareAtLaunch {
-    PhoneTransfersPrepare();
     if (_registered) return;
     NSString *ident = bgRefreshIdentifier();
     if (!bgHasFetchMode() || !bgHasPermittedIdentifier(ident)) return;
@@ -569,16 +568,13 @@ static VenuleBackgroundManager *sharedBackground(void) {
     return manager;
 }
 
-void PhoneBackgroundPrepare(void) {
-    [sharedBackground() prepareAtLaunch];
-}
-
 __attribute__((constructor)) static void registerBackgroundServices(void) {
-    PhoneRegister(@"background.status", ^(PhoneCall *call) { [sharedBackground() status:call]; });
-    PhoneRegister(@"background.schedule_refresh", ^(PhoneCall *call) { [sharedBackground() scheduleRefresh:call]; });
-    PhoneRegister(@"background.cancel_refresh", ^(PhoneCall *call) { [sharedBackground() cancelRefresh:call]; });
-    PhoneRegister(@"background.list_refreshes", ^(PhoneCall *call) { [sharedBackground() listRefreshes:call]; });
-    PhoneRegister(@"background.refresh_result", ^(PhoneCall *call) { [sharedBackground() refreshResult:call]; });
+    PhoneRegister(@"background.status", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBackground() status:call]; });
+    PhoneRegister(@"background.schedule_refresh", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBackground() scheduleRefresh:call]; });
+    PhoneRegister(@"background.cancel_refresh", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBackground() cancelRefresh:call]; });
+    PhoneRegister(@"background.list_refreshes", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBackground() listRefreshes:call]; });
+    PhoneRegister(@"background.refresh_result", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBackground() refreshResult:call]; });
     PhoneRegister(@"background.watch_refreshes", ^(PhoneCall *call) { [sharedBackground() watchRefreshes:call]; });
-    PhoneRegister(@"background.clear_refresh_result", ^(PhoneCall *call) { [sharedBackground() clearRefreshResult:call]; });
+    PhoneRegister(@"background.clear_refresh_result", ^(PhoneCall *call) { call.answersSoon = YES; [sharedBackground() clearRefreshResult:call]; });
+    PhoneAtLaunch(^{ [sharedBackground() prepareAtLaunch]; });
 }

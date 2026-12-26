@@ -9,6 +9,28 @@ static NSMutableDictionary<NSString *, PhoneService> *services(void) {
 
 void PhoneRegister(NSString *name, PhoneService service) { services()[name] = [service copy]; }
 
+static NSMutableArray<void (^)(void)> *atLaunch, *atEnd, *atClose;
+static void add(NSMutableArray<void (^)(void)> *__strong *list, void (^work)(void)) {
+    if (!*list) *list = [NSMutableArray array];
+    [*list addObject:[work copy]];
+}
+static void runAll(NSArray<void (^)(void)> *list) { for (void (^work)(void) in list) work(); }
+
+static NSDictionary *g_launchOptions;
+
+void PhoneAtLaunch(void (^work)(void)) { add(&atLaunch, work); }
+void PhoneAtEnd(void (^work)(void)) { add(&atEnd, work); }
+void PhoneAtClose(void (^work)(void)) { add(&atClose, work); }
+
+void PhoneRunAtLaunch(NSDictionary *options) {
+    g_launchOptions = [options copy];
+    runAll(atLaunch);
+}
+
+NSDictionary *PhoneLaunchOptions(void) { return g_launchOptions; }
+
+void PhoneRunAtEnd(void) { runAll(atEnd); }
+
 static BOOL readU32(NSData *data, NSUInteger *at, uint32_t *value) {
     if (data.length - *at < 4) return NO;
     [data getBytes:value range:NSMakeRange(*at, 4)];
@@ -62,9 +84,9 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
     uint32_t _request;
     NSString *_service;
     BOOL _over; // Answered, cancelled or closed.
-    BOOL _going; // Has sent a partial reply. Main thread only.
 }
 @synthesize onCancel = _onCancel;
+@synthesize answersSoon = _answersSoon;
 
 - (instancetype)initWithSurface:(id<PhoneSurface>)surface request:(uint32_t)request service:(NSString *)service args:(NSArray<NSString *> *)args body:(NSData *)body {
     if ((self = [super init])) {
@@ -75,15 +97,6 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
         _body = body;
     }
     return self;
-}
-
-- (BOOL)isBusy {
-    if ([_service containsString:@"watch"]) return NO;
-    // The sound itself keeps the app running once it plays.
-    if ([_service isEqualToString:@"sound.play_background"]) return !_going;
-    for (NSString *quick in @[@"storage", @"http.", @"database.", @"transfers.", @"background.", @"notifications.", @"image."])
-        if ([_service hasPrefix:quick]) return YES;
-    return NO;
 }
 
 /// Whether `surface` made this call, or is gone. A `request` of 0 means any.
@@ -126,7 +139,7 @@ static NSMutableArray<PhoneCall *> *openCalls(void) {
         if (state != PhoneMore) {
             [openCalls() removeObject:self];
             [self end];
-        } else self->_going = YES;
+        }
         if (self->_request) [self->_surface deliverReply:self->_request state:state bytes:bytes];
     });
 }
@@ -191,7 +204,7 @@ void PhoneSetHiddenApp(void (^run)(void (^)(void))) { hiddenApp = [run copy]; }
 void PhoneRunHidden(void (^done)(void)) { if (hiddenApp) hiddenApp(done); else done(); }
 
 BOOL PhoneIsBusy(id<PhoneSurface> surface) {
-    for (PhoneCall *call in openCalls()) if ([call isRequest:0 of:surface] && [call isBusy]) return YES;
+    for (PhoneCall *call in openCalls()) if ([call isRequest:0 of:surface] && call.answersSoon) return YES;
     return NO;
 }
 
@@ -201,7 +214,7 @@ void PhoneClose(id<PhoneSurface> surface) {
         [openCalls() removeObject:call];
         stopCall(call);
     }
-    PhoneDatabaseCloseAll();
+    runAll(atClose);
 }
 
 /// iOS closes its pickers together with the app, so there is never one. See examples/host/answers.blood.

@@ -377,7 +377,7 @@ static void handleDbBatch(PhoneCall *call) {
     });
 }
 
-void PhoneDatabaseCloseAll(void) {
+static void closeAll(void) {
     if (!openDbs().count) return;
     closing = dispatch_group_create();
     for (VenuleDb *entry in openDbs().allValues) dispatch_group_async(closing, entry.queue, ^{ [entry close]; });
@@ -385,17 +385,18 @@ void PhoneDatabaseCloseAll(void) {
 }
 
 __attribute__((constructor)) static void registerDatabaseServices(void) {
+    PhoneAtClose(^{ closeAll(); });
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillTerminateNotification
                                                     object:nil
                                                      queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *note) {
         (void)note;
-        PhoneDatabaseCloseAll();
+        closeAll();
         if (closing) dispatch_group_wait(closing, DISPATCH_TIME_FOREVER);
     }];
-    PhoneRegister(@"database.open", ^(PhoneCall *call) { handleDbOpen(call); });
-    PhoneRegister(@"database.close", ^(PhoneCall *call) { handleDbClose(call); });
-    PhoneRegister(@"database.run", ^(PhoneCall *call) { handleDbRun(call); });
-    PhoneRegister(@"database.query", ^(PhoneCall *call) { handleDbQuery(call); });
-    PhoneRegister(@"database.batch", ^(PhoneCall *call) { handleDbBatch(call); });
+    PhoneRegister(@"database.open", ^(PhoneCall *call) { call.answersSoon = YES; handleDbOpen(call); });
+    PhoneRegister(@"database.close", ^(PhoneCall *call) { call.answersSoon = YES; handleDbClose(call); });
+    PhoneRegister(@"database.run", ^(PhoneCall *call) { call.answersSoon = YES; handleDbRun(call); });
+    PhoneRegister(@"database.query", ^(PhoneCall *call) { call.answersSoon = YES; handleDbQuery(call); });
+    PhoneRegister(@"database.batch", ^(PhoneCall *call) { call.answersSoon = YES; handleDbBatch(call); });
 }
