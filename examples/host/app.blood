@@ -12,6 +12,8 @@ pub const REPLY_MORE_FOLLOW: u32 = 1u32
 /// `REQ_CHANGED`, and from bit 8 up in how many milliseconds the app's next `cmds.after` is due, 0 for none.
 /// The host has to wake it with an `EV_TICK`.
 pub const STEP_HIDDEN: u32 = 0x4000_0000u32
+/// In the mods of any event: the app hears it, and the tick that follows draws what it changed.
+pub const STEP_LATER: u32 = 0x2000_0000u32
 pub const EV_BACK: u32 = 101u32
 pub const EV_FOREGROUND: u32 = 102u32
 pub const EV_BACKGROUND: u32 = 103u32
@@ -149,7 +151,9 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
     text: [u8],
 ) -> u32 needs { ui.WindowHost, Requests } {
     let hidden = (event.mods & STEP_HIDDEN) != 0u32
-    let ev = if hidden { ui.engine.HostEvent { mods: event.mods - STEP_HIDDEN, ..event } } else { event }
+    let later = !hidden && (event.mods & STEP_LATER) != 0u32
+    let ev = if hidden { ui.engine.HostEvent { mods: event.mods - STEP_HIDDEN, ..event } }
+        else if later { ui.engine.HostEvent { mods: event.mods - STEP_LATER, ..event } } else { event }
     let .Some(r) = std.hot.try_box_take<Running<A, Msg>>(handle) else { return 0u32 }
     if ev.kind == EV_CLOCK {
         let anchor = ClockAnchor.from_event(ev.a, ev.b, ev.t_ns)
@@ -181,7 +185,7 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         r.unseen = false
         r.surface.window.invalidate() // What it was drawn with out of sight isn't how the phone's text looks.
     }
-    if ev.kind == EV_REPLY && ev.mods == REPLY_MORE_FOLLOW {
+    if later || (ev.kind == EV_REPLY && ev.mods == REPLY_MORE_FOLLOW) {
         let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
         std.hot.box_put<Running<A, Msg>>(handle, move r)
         for request in requests { Requests.start(handle, request) }

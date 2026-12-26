@@ -22,6 +22,7 @@ enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
 enum { StepHidden = 1 << 30 }; // In the mods of any event: hear it, but draw nothing.
+enum { StepLater = 1 << 29 }; // The same, because a tick follows that draws.
 enum : uint32_t { WantsFrame = 1, Snapshot = 4, Turned = 0x20000000, HandlesBack = 0x40000000, Light = 0x80000000 };
 // What a screen reader can ask for, and what it is told: see examples/host/accessible.blood.
 enum { AskElements, AskPress, AskReveal, AskForward, AskBack, AskMore, AskLess, AskAction = 16 };
@@ -101,6 +102,19 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
            kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT || kind == UI_EV_A11Y_ACTION || kind == PhoneTouch || kind == PhoneEdit;
 }
 
+/// Knows how long the last frame waited for one of its three buffers. It only does when all are on their way to the screen.
+@interface VenuleLayer : CAMetalLayer
+@property(nonatomic) CFTimeInterval waited;
+@end
+@implementation VenuleLayer
+- (id<CAMetalDrawable>)nextDrawable {
+    CFTimeInterval start = CACurrentMediaTime();
+    id<CAMetalDrawable> drawable = [super nextDrawable];
+    _waited = CACurrentMediaTime() - start;
+    return drawable;
+}
+@end
+
 @interface VenuleSurface : UIView <PhoneSurface>
 @property(nonatomic) uint64_t handle;
 @property(nonatomic) UiMetal *renderer;
@@ -126,12 +140,15 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) int failures;
 @property(nonatomic) BOOL fromSaved; // It was opened with saved data, and hasn't been drawn since.
 @property(nonatomic) int64_t clockOffsetMs;
+@property(nonatomic) CFTimeInterval drawnFor; // When the last tick's frame was to be on the screen.
+@property(nonatomic) NSUInteger mayCatchUp; // For how many more ticks. See `tick:`.
 @property(nonatomic) CGSize size;
 @property(nonatomic) CGFloat scale;
 @property(nonatomic) BOOL traceEnabled, traceToLog, traceLaunched, traceResumed;
 @property(nonatomic) FILE *traceFile;
 @property(nonatomic) uint64_t traceEventStartUs, traceLaunchAtUs, traceLastAtUs, traceLastPresentedUs;
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text;
+- (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text time:(CFTimeInterval)time;
 - (void)reopenAppAfter:(void (^)(void))swap;
 - (void)traceRecordFrameStartUs:(uint64_t)startUs endUs:(uint64_t)endUs;
 - (BOOL)ask:(uint32_t)what of:(uint64_t)element;
@@ -337,7 +354,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     uint64_t _screen, _start, _focus, _spokenField;
     NSMutableDictionary<NSNumber *, NSNumber *> *_left; // Where it was on each screen, to go back there.
 }
-+ (Class)layerClass { return CAMetalLayer.class; }
++ (Class)layerClass { return VenuleLayer.class; }
 - (BOOL)canBecomeFirstResponder { return YES; }
 
 - (void)traceEmitPrefix:(NSString *)prefix object:(NSDictionary *)obj {
@@ -484,6 +501,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (!self.window) { [self suspend:nil]; return; }
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
     _link.paused = YES;
+    _link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120); // Phones that can't do it use what they have.
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     // iOS may give the app a window in the background, where it must not draw. It becomes active later.
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) _suspended = _wasSuspended = YES;
@@ -774,12 +792,25 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     return 0;
 }
 
+/// Things are drawn where they will be when the frame is seen, not where they are when this happens to run.
 - (void)tick:(CADisplayLink *)link {
-    (void)link;
-    [self send:_retry ? Resize : Tick mods:0 a:fixed(_size.width) b:fixed(_size.height) text:nil];
+    // One frame too many, such as one drawn between two ticks, makes all that follow wait behind it and be seen late.
+    // Leaving out a tick catches up. That is only done as a finger comes down, when it matters and nobody sees it.
+    if (_mayCatchUp && _mayCatchUp-- && ((VenuleLayer *)self.layer).waited > 0.001) {
+        _mayCatchUp = 0;
+        return;
+    }
+    _drawnFor = link.targetTimestamp;
+    [self send:_retry ? Resize : Tick mods:0 a:fixed(_size.width) b:fixed(_size.height) text:nil time:_drawnFor];
 }
 
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text {
+    // While ticks come anyway, one of them draws what a reply changes.
+    if (kind == PhoneReply && !_link.paused && !(mods & StepHidden)) mods |= StepLater;
+    return [self send:kind mods:mods a:a b:b text:text time:MAX(CACurrentMediaTime(), _drawnFor)];
+}
+
+- (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text time:(CFTimeInterval)time {
     BOOL drawn = !(mods & StepHidden);
     if (_failed || !_handle || _inFlight || !NSThread.isMainThread || (drawn && (_suspended || !_renderer))) return NO;
     uint64_t handle = _handle;
@@ -792,13 +823,14 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_traceEnabled) _traceEventStartUs = venuleBenchNowUs();
     _inFlight = YES;
     [active setObject:self forKey:key];
-    uint64_t nowNs = (uint64_t)(CACurrentMediaTime() * 1e9);
+    uint64_t nowNs = (uint64_t)(time * 1e9);
     bool reduceMotion = UIAccessibilityIsReduceMotionEnabled();
     int64_t wallMs = (int64_t)llround(NSDate.date.timeIntervalSince1970 * 1000.0);
-    int64_t offsetMs = wallMs - (int64_t)(nowNs / 1000000uLL);
+    uint64_t clockNs = (uint64_t)(CACurrentMediaTime() * 1e9); // `time` can be a touch's, from before the app was busy.
+    int64_t offsetMs = wallMs - (int64_t)(clockNs / 1000000uLL);
     if (!_clockSynced || llabs(offsetMs - _clockOffsetMs) > 500) {
         blood_ios_event(handle, PhoneClock, 0, (int32_t)(uint32_t)wallMs,
-                        (int32_t)(uint32_t)((uint64_t)wallMs >> 32), nowNs, reduceMotion, NULL, 0);
+                        (int32_t)(uint32_t)((uint64_t)wallMs >> 32), clockNs, reduceMotion, NULL, 0);
         _clockSynced = YES;
         _clockOffsetMs = offsetMs;
     }
@@ -813,6 +845,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         [self wakeIn:requests >> 8];
         return YES;
     }
+    if (mods & StepLater) { _link.paused = NO; return YES; }
     if (kind == PhoneReply && mods) return YES; // Another follows, and its answer counts.
     _link.paused = !_retry && !(requests & WantsFrame);
     if (requests & Snapshot) [self saveSoon];
@@ -865,8 +898,13 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 // examples/host/touch.blood decides what fingers mean, so they are reported as they are.
 - (void)touch:(uint32_t)phase { [self touch:phase by:_finger]; }
 - (void)touch:(uint32_t)phase by:(UITouch *)finger {
-    CGPoint p = [finger locationInView:self];
-    [self send:PhoneTouch mods:phase a:fixed(p.x) b:fixed(p.y) text:nil];
+    [self touch:phase at:[finger locationInView:self] time:finger.timestamp];
+}
+/// The next tick draws what it changes. Drawing here as well made two frames for one refresh, so that the finger
+/// was followed in every other one only.
+- (void)touch:(uint32_t)phase at:(CGPoint)p time:(CFTimeInterval)time {
+    if ((phase & 3) == TouchDown) _mayCatchUp = 2;
+    [self send:PhoneTouch mods:phase | StepLater a:fixed(p.x) b:fixed(p.y) text:nil time:time];
 }
 /// The edge where screens come from is the other one in languages written from right to left.
 - (BOOL)goesBackFrom:(CGPoint)p { return _handlesBack && (_turned ? p.x > self.bounds.size.width - 24 : p.x < 24); }
@@ -1035,7 +1073,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     uint32_t phase = state == UIGestureRecognizerStateBegan ? TouchDown : state == UIGestureRecognizerStateChanged ? TouchMove
         : state == UIGestureRecognizerStateEnded ? TouchUp : TouchCancel;
     if (phase == TouchDown && [self goesBackFrom:p]) phase |= TouchEdge;
-    [self send:PhoneTouch mods:phase a:fixed(p.x) b:fixed(p.y) text:nil];
+    [self touch:phase at:p time:CACurrentMediaTime()];
 }
 - (void)typed:(NSString *)text caretFrom:(CGFloat)top to:(CGFloat)bottom height:(CGFloat)height {
     __weak VenuleSurface *weakSelf = self;

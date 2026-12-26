@@ -11,5 +11,6 @@
     <key>MinimumOSVersion</key><string>17.4</string>
     <key>UIDeviceFamily</key><array><integer>1</integer></array>
     <key>UILaunchScreen</key><dict/>
+    <key>CADisableMinimumFrameDurationOnPhone</key><true/>
 </dict>
 </plist>
