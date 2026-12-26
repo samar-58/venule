@@ -205,6 +205,21 @@ test "wait advances a repeating timer at each due time" {
     assert phone.app.state.ticks == 3
 }
 
+test "timers of different lengths take turns in one wait" {
+    let phone = open()
+    send(mut phone, .Tick(true))
+    phone.wait(2400)
+    assert phone.app.state.ticks == 2 && phone.app.state.hint
+    // The hint ends at 2500 ms, between the second tick and the third.
+    phone.wait(200)
+    assert phone.app.state.ticks == 2 && !phone.app.state.hint
+    phone.wait(2400)
+    assert phone.app.state.ticks == 5
+    send(mut phone, .Tick(false))
+    phone.wait(3000)
+    assert phone.app.state.ticks == 5
+}
+
 test "wait ends when a timer has no delay" {
     let phone = open()
     send(mut phone, .Zero(true))

@@ -67,7 +67,7 @@ export function readTests(text: string): TestResult | null {
     .replace(/^(.*?) \(depth.*$/m, (_line, name: string) => name.slice(name.indexOf(".") + 1))
     .replace(/^\s*(?:backtrace:|#\d+ .*|rerun: .*|\(\))\n/gm, "")
     .replace(/#[0-9a-f]{12,}/g, "").trim();
-  const failures = parts.filter((part) => /^\s+fail /m.test(part) || /\b(?:timed? out|timeout)\b/i.test(part)).map(clean);
+  const failures = parts.filter((part) => /^\s+(?:fail|timeout) /m.test(part)).map(clean);
   const refused = [...text.matchAll(/^refused [\s\S]*?(?=^refused |^(?:ok )?listed=)/gm)].map((match) => match[0].trim());
   const allFailures = [...failures, ...new Set(refused.map((part) => part.replace(/^refused .*?: (?=\[)/, "")))];
   const failed = Number(totals[2]) + Number(totals[3]);
