@@ -363,4 +363,34 @@ public final class Database {
             }
         });
     }
+
+    /**
+     * Runs the statements this database hasn't had yet. SQLite keeps how many it had in {@code user_version}, which a
+     * rollback puts back too.
+     */
+    public static void migrate(Call call) {
+        call.answersSoon();
+        int count = call.argCount() - 1;
+        enqueue(call, db -> {
+            try {
+                long had;
+                db.beginTransactionNonExclusive();
+                try {
+                    had = queryLong(db, "PRAGMA user_version");
+                    if (had > count) { call.fail("database is newer"); return; }
+                    for (int i = (int) had; i < count; i++) {
+                        try (SQLiteStatement stmt = db.compileStatement(call.arg(i + 1))) { stmt.execute(); }
+                    }
+                    db.execSQL("PRAGMA user_version = " + count);
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
+                call.reply(String.valueOf(had), String.valueOf(count));
+            } catch (Exception e) {
+                if (!db.inTransaction()) undo(db);
+                throw e;
+            }
+        });
+    }
 }

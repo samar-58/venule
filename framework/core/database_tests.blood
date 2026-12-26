@@ -114,3 +114,16 @@ test "database reply decoders handle errors and truncated buffers" {
     let trailing = venule.Reply { id: 6u32, ok: true, values: [], body: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 99u8] }
     assert venule.db_query_reply(trailing) is .Err(_)
 }
+
+test "database migrations send every step and say how many ran" {
+    let phone = venule.Phone.new()
+    let id = phone.db_migrate(venule.Db { id: 3 }, ["CREATE TABLE a (x)", "ALTER TABLE a ADD COLUMN y"])
+    let sent = phone.take()
+    assert sent[0].id == id && sent[0].service == "database.migrate"
+    assert sent[0].args == ["3", "CREATE TABLE a (x)", "ALTER TABLE a ADD COLUMN y"] && sent[0].body.is_empty()
+
+    assert venule.db_migrate_reply(venule.Reply { id, ok: true, values: ["1", "2"], body: [] }) == .Ok(1)
+    assert venule.db_migrate_reply(venule.Reply { id, ok: true, values: ["2", "2"], body: [] }) == .Ok(0)
+    assert venule.db_migrate_reply(venule.Reply { id, ok: true, values: ["2", "1"], body: [] }) is .Err(_)
+    assert venule.db_migrate_reply(venule.Reply { id, ok: false, values: ["database is newer"], body: [] }) == .Err("database is newer")
+}

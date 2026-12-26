@@ -23,6 +23,8 @@
 ///               -> ok [col0, col1, ...], body = u32 row_count + u32 col_count + row_count * col_count encoded values
 /// - `database.batch`: args = [db_id], body = u32 stmt_count + (u32 sql_len + sql_utf8 + u32 val_count + encoded values)*
 ///               -> ok [total_changes]  (runs atomically in a transaction; rolls back on error)
+/// - `database.migrate`: args = [db_id, statement, ...], body = [] -> ok [how many it had, how many it has now]
+///               (atomic as well; fails with "database is newer" when it had more than are given)
 namespace venule
 
 @derive(Eq, Show, Copy, std.Json)
@@ -163,6 +165,29 @@ pub fn Phone.db_query(mut p: Phone, db: Db, sql: str, values: [DbValue]) -> u32 
 /// Runs `statements` atomically in a single transaction, rolling back all of them on any error.
 pub fn Phone.db_batch(mut p: Phone, db: Db, statements: [DbStatement]) -> u32 {
     p.send("database.batch", ["${db.id}"], encode_db_batch(statements))
+}
+
+/// Gives a database its tables, and changes them in later versions of the app. `steps` are statements, in the order they
+/// were ever added. Those the database already had are skipped, and the others run together or not at all. Add steps at
+/// the end only, and never change one that people have: each phone remembers how many it had, not what they were.
+///
+///     const STEPS: [str; 2] = [
+///         "CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL)",
+///         "ALTER TABLE notes ADD COLUMN starred INTEGER NOT NULL DEFAULT 0", // Version 2 of the app.
+///     ]
+///
+///     .Opened => if venule.db_open_reply(phone.reply) is .Ok(db) {
+///         s.db = db
+///         let _ = phone.ask(phone.raw.db_migrate(db, STEPS), .Ready)
+///     }
+///
+/// What is asked of the database after this waits for it. It fails with "database is newer" when a newer version of the
+/// app was here before, and changes nothing then. For a database that was made without it, the first steps should do
+/// nothing where they were done already: `CREATE TABLE IF NOT EXISTS`.
+pub fn Phone.db_migrate(mut p: Phone, db: Db, steps: [str]) -> u32 {
+    let args: Vec<str> = ["${db.id}"]
+    for step in steps { args.push(step.clone()) }
+    p.send("database.migrate", move args, [])
 }
 
 // ---- Wire encoding and decoding -----------------------------------------------------------------
@@ -323,6 +348,19 @@ pub fn db_batch_reply(reply: Reply) -> Result<i64, str> {
     .Ok(changes)
 }
 
+/// Decodes a reply from `db_migrate`: how many steps were run now.
+pub fn db_migrate_reply(reply: Reply) -> Result<u64, str> {
+    if !reply.ok { return .Err(db_error(reply)) }
+    if reply.values.len() < 2u64 { return .Err("malformed db migrate reply") }
+    let had: Option<u64> = try std.num.parse_u64(reply.values[0u64])
+    let has: Option<u64> = try std.num.parse_u64(reply.values[1u64])
+    match (had, has) {
+        (.Some(from), .Some(to)) if to >= from => .Ok(to - from)
+        _ => .Err("malformed db migrate reply")
+    }
+}
+
+/// Decodes a reply from `db_close`.
 pub fn db_ack_reply(reply: Reply) -> Result<(), str> {
     if !reply.ok { return .Err(db_error(reply)) }
     .Ok(())
