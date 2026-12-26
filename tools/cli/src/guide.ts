@@ -3,10 +3,12 @@
  * comments and signatures of the installed code, so it can't fall behind it.
  */
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { resolveLockedUiPackage } from "./android.ts";
+import { bloodFiles } from "./features.ts";
 import { firstApp } from "./framework.ts";
 import { LIBRARIES_GUIDE } from "./libraries.ts";
+import { findModules } from "./modules.ts";
 import { readText } from "./sys.ts";
 
 export interface GuideTopic {
@@ -170,12 +172,13 @@ const firstSentence = (text: string): string => /^[\s\S]*?[.:](?=\s|$)/.exec(tex
 const INTERNAL = new Set(["app", "touch"]);
 
 async function hostFiles(root: string): Promise<Map<string, string>> {
-  const folder = join(root, "framework/core");
-  const names = (await readdir(folder)).filter((name) => name.endsWith(".blood") && !name.endsWith("_tests.blood")).sort();
+  const core = join(root, "framework/core");
+  const paths = [...(await bloodFiles(core)).map((name) => join(core, name)), ...(await findModules(root)).flatMap((module) => module.blood)];
+  paths.sort((a, b) => (basename(a) < basename(b) ? -1 : 1));
   const files = new Map<string, string>();
-  for (const file of names) {
-    const name = file.replace(/\.blood$/, "");
-    if (!INTERNAL.has(name)) files.set(name, await readText(join(folder, file)));
+  for (const path of paths) {
+    const name = basename(path, ".blood");
+    if (!INTERNAL.has(name)) files.set(name, await readText(path));
   }
   return files;
 }
@@ -227,6 +230,12 @@ says what to add. On iPhone you write the reason people read when they are asked
 
 Full names such as \`android.permission.READ_CONTACTS\` and \`NSContactsUsageDescription\` work too. The build adds
 what is given without asking, such as the internet and vibration, when the app's code uses it.
+
+Sound, location, sign-in and other features are only in apps that use them: a build finds that out from the code, and
+\`venule doctor\` says which and where. When it misses one, a call fails with "isn't in this build". Name it then:
+
+    [app]
+    modules = ["sound"]
 
 Work in the background is declared the same way. Only when a package you added does the work, name it:
 

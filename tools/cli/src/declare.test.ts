@@ -12,7 +12,7 @@ let app = "";
 
 beforeEach(async () => {
   app = await mkdtemp(join(tmpdir(), "venule-declare-"));
-  for (const path of ["framework/core", "hosts/android/AndroidManifest.xml", "hosts/android/host.json", "hosts/android/res", "ios/Info.plist"]) {
+  for (const path of ["framework/core", "framework/modules", "hosts/android/AndroidManifest.xml", "hosts/android/host.json", "hosts/android/res", "ios/Info.plist"]) {
     await cp(join(root, path), join(app, path), { recursive: true });
   }
 });
@@ -99,10 +99,11 @@ describe("which features an app uses", () => {
     expect(await usedFeatures(app, await manifest())).toEqual([]);
   });
 
-  test("every request in framework/core that needs something is noticed", async () => {
+  test("every request of the framework that needs something is noticed", async () => {
     const sent = new Set<string>();
-    for (const name of (await readdir(join(root, "framework/core"))).filter((name) => /(?<!_tests)\.blood$/.test(name))) {
-      for (const [, service] of (await readFile(join(root, "framework/core", name), "utf8")).matchAll(/\bsend\(\s*"([a-z_]+\.[a-z_]+)"/g)) sent.add(service!);
+    for (const name of new Bun.Glob("framework/**/*.blood").scanSync(root)) {
+      if (name.endsWith("_tests.blood")) continue;
+      for (const [, service] of (await readFile(join(root, name), "utf8")).matchAll(/\bsend\(\s*"([a-z_]+\.[a-z_]+)"/g)) sent.add(service!);
     }
     // A service that was renamed would otherwise go undeclared without a word.
     for (const name of FEATURE_NAMES) {
@@ -113,7 +114,8 @@ describe("which features an app uses", () => {
 });
 
 test("the iPhone's code can leave out everything a build may ask it to", async () => {
-  const sources = await Promise.all((await readdir(join(root, "ios"))).filter((name) => /^Phone\w+\.m$/.test(name)).map((name) => readFile(join(root, "ios", name), "utf8")));
+  const paths = ["ios/Phone*.m", "framework/modules/*/ios/*.m"].flatMap((folder) => [...new Bun.Glob(folder).scanSync(root)]);
+  const sources = await Promise.all(paths.map((path) => readFile(join(root, path), "utf8")));
   const known = new Set(sources.flatMap((source) => [...source.matchAll(/VENULE_WITHOUT_([A-Z]+)/g)].map((match) => match[1]!)));
   expect([...known].sort()).toEqual(FEATURE_NAMES.flatMap((name) => feature(name).ios?.code ?? []).sort());
 });

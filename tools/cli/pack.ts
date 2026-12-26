@@ -17,7 +17,8 @@ const SHIPPED = [
   /^hosts\/android\/(?!res\/|host\.json$|AndroidManifest\.xml$)/,
   /^ios\/(?!.*\.test\.ts$)/,
   /^libraries\/(?!.*(?:_tests\.blood|\.test\.ts)$)/,
-  /^modules\/haptics\/module\.json$/,
+  /^framework\/modules\/(?!.*_tests\.blood$)/,
+  /^tools\/codegen\/module\.json$/,
 ];
 
 async function must(command: readonly string[]): Promise<string> {

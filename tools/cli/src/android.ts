@@ -4,6 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { zip } from "./archive.ts";
 import { coreFolder } from "./framework.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
+import { findModules, type Picked, writeLeftOutJava } from "./modules.ts";
 import { appToolchain, copyWorkspace, packageCache, packageLists } from "./packages.ts";
 import { type Env, readJson, readText, run, which, writeText } from "./sys.ts";
 
@@ -562,16 +563,18 @@ export async function copyAndroidAppSources(
       await cp(join(root, sourceRoot, directory, source), join(stageDir, "src", directory, source));
     }
   }
+  for (const path of (await findModules(root)).flatMap((module) => module.blood)) await cp(path, join(stageDir, "src", relative(join(root, sourceRoot), path)));
   await copyWorkspace(root, stageDir);
   return { entry, toolchain: (await appToolchain(root)) ?? "0.0.23" };
 }
 
-/** Compiles everything in hosts/android/java into `outDir`/classes.dex. */
-export async function compileAndroidJava(root: string, sdk: AndroidSdkProbe, minSdk: number, outDir: string): Promise<void> {
+/** Compiles hosts/android/java and the picked modules into `outDir`/classes.dex. */
+export async function compileAndroidJava(root: string, sdk: AndroidSdkProbe, minSdk: number, outDir: string, { included, leftOut }: Picked): Promise<void> {
   if (!sdk.androidJar || !sdk.d8) throw new Error("Compiling hosts/android/java needs an Android platform and d8 from build-tools.");
   const source = join(root, "hosts/android/java");
   const files = (await readdir(source, { recursive: true })).filter((name) => name.endsWith(".java")).sort();
   const classes = join(outDir, "java");
+  const left = await writeLeftOutJava(join(outDir, "LeftOut.java"), leftOut);
   await rm(classes, { recursive: true, force: true });
   await mkdir(classes, { recursive: true });
   const javaHome = process.env.JAVA_HOME;
@@ -580,7 +583,7 @@ export async function compileAndroidJava(root: string, sdk: AndroidSdkProbe, min
   const error =
     (await runTool([
       javac, "-nowarn", "--release", "11", "-encoding", "UTF-8", "-cp", sdk.androidJar, "-d", classes,
-      ...files.map((file) => join(source, file)),
+      ...files.map((file) => join(source, file)), ...included.flatMap((module) => module.java), left,
     ])) ??
     (await runTool([
       sdk.d8, "--release", "--min-api", String(minSdk), "--lib", sdk.androidJar, "--output", outDir,

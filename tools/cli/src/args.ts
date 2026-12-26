@@ -62,7 +62,7 @@ export const COMMANDS = [
     name: "codegen",
     summary: "Generate native module bindings from a module schema",
     options: [
-      { name: "--module", value: "path", summary: "Module schema (default: modules/haptics/module.json)" },
+      { name: "--module", value: "path", summary: "Module schema (default: tools/codegen/module.json)" },
       { name: "--out", value: "dir", summary: "Write the generated files to this directory" },
     ],
   },

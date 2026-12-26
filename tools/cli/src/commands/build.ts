@@ -27,6 +27,7 @@ import { undeclaredFeatures } from "../declare.ts";
 import { prepareAndroidLibraries, type AndroidLibraries } from "../libraries_android.ts";
 import { prepareIosLibraries, type IosLibraries } from "../libraries_ios.ts";
 import { parseMobileManifest } from "../manifest.ts";
+import { type Picked, pickModules } from "../modules.ts";
 import { isFile, readText, run } from "../sys.ts";
 
 export interface BuildCommandContext {
@@ -91,8 +92,10 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
   }
 
   let branding;
+  let modules: Picked;
   try {
     const manifest = parseMobileManifest(await readText(join(root, "venule.toml")));
+    modules = await pickModules(root, manifest);
     const missing = await undeclaredFeatures(root, manifest, "android");
     if (missing.length > 0) {
       output({ ok: false, command: "build", platform: "android", code: "E_UNDECLARED", message: UNDECLARED, errors: missing }, json);
@@ -134,7 +137,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
 
   let libraries: AndroidLibraries | null;
   try {
-    libraries = await prepareAndroidLibraries({ root, sdk: toolchain.sdk, minSdk: config.minSdk, abis: config.abis, outDir, staged: branding, release });
+    libraries = await prepareAndroidLibraries({ root, sdk: toolchain.sdk, minSdk: config.minSdk, abis: config.abis, outDir, staged: branding, release, modules });
   } catch (error) {
     output({ ok: false, command: "build", platform: "android", code: "E_ANDROID_LIBRARIES", message: error instanceof Error ? error.message : String(error) }, json);
     return 1;
@@ -318,7 +321,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
     let libraryFiles: readonly string[] = [];
     await rm(mapping, { force: true }); // An older build's would name the wrong lines.
     if (libraries !== null) libraryFiles = await libraries.compile(join(outDir, "apk-stage"));
-    else await compileAndroidJava(root, toolchain.sdk, config.minSdk, join(outDir, "apk-stage"));
+    else await compileAndroidJava(root, toolchain.sdk, config.minSdk, join(outDir, "apk-stage"), modules);
     if (libraries?.mapping) await cp(libraries.mapping, mapping);
     if (format === "aab") {
       await packAab(
@@ -400,6 +403,7 @@ async function buildAndroid(ctx: BuildCommandContext, args: readonly string[], j
       ...(debugSymbols === null ? {} : { debug_symbols: debugSymbols }),
       ...(libraries?.mapping ? { mapping } : {}),
       ...(libraries === null ? {} : { libraries: libraries.names, library_permissions: libraries.permissions }),
+      modules: modules.included.map(({ name }) => name),
       mode: release ? "release" : "debug",
       signing,
       branding: {
@@ -429,9 +433,11 @@ async function buildIos(ctx: BuildCommandContext, args: readonly string[], json:
   const outDir = resolve(home, optionValue(args, "--out", device ? "build/ios-device" : "build/ios"));
 
   let branding;
+  let modules: Picked;
   let appName = "Venule";
   try {
     const manifest = parseMobileManifest(await readText(join(root, "venule.toml")));
+    modules = await pickModules(root, manifest);
     const missing = await undeclaredFeatures(root, manifest, "ios");
     if (missing.length > 0) {
       output({ ok: false, command: "build", platform: "ios", code: "E_UNDECLARED", message: UNDECLARED, errors: missing }, json);
@@ -492,6 +498,7 @@ async function buildIos(ctx: BuildCommandContext, args: readonly string[], json:
             signed,
             ...(dsymMatch?.[1] ? { dsym: dsymMatch[1].trim() } : {}),
             ...(libraries === null ? {} : { libraries: libraries.names }),
+            modules: modules.included.map(({ name }) => name),
             ...(leftOut.length === 0 ? {} : { left_out: leftOut }),
             branding: {
               icon: branding.hasIcon,
