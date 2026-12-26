@@ -1,6 +1,7 @@
 [library]
 name = "map"
 version = "1.0.0"
+services = ["map"]
 
 # MapLibre with OpenGL, which more phones draw well with than Vulkan. No key, and no Google services on the phone.
 [libraries.android]

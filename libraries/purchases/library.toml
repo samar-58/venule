@@ -1,6 +1,7 @@
 [library]
 name = "purchases"
 version = "1.0.0"
+services = ["purchases"]
 
 [libraries.android]
 maven = ["com.android.billingclient:billing:9.2.1"]

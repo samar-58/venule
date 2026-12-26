@@ -3,7 +3,8 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copyAndroidAppSources } from "./android.ts";
-import { addLibrary, cached, loadLibraries, parseOrigin, readLock, writeLock } from "./libraries.ts";
+import { addLibrary, addText, cached, loadLibraries, parseOrigin, readLock, writeLock } from "./libraries.ts";
+import { readLibraryInfo } from "./library_info.ts";
 import { completeManifest, embeddedRules, firebaseValues, lockAndroid, parseSymbols, renderR } from "./libraries_android.ts";
 import { buildErrors, mergePlists, renderPackage } from "./libraries_ios.ts";
 import { CENTRAL, sha256Of } from "./maven.ts";
@@ -24,7 +25,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-const settings = (text: string) => Bun.write(join(root, "venule.toml"), text);
+const settings = (text: string) => Bun.write(join(root, "venule.toml"), `[app]\nname = "shop"\n${text}`);
 const bytes = (text: string) => new TextEncoder().encode(text);
 
 describe("settings", () => {
@@ -150,6 +151,7 @@ describe("venule add", () => {
       await library(source, "1.0.0");
       expect(await addLibrary(root, source)).toEqual({
         ok: true, command: "add", library: "qr", version: "1.0.0", path: "libraries/qr", files: ["ios/Qr.swift", "library.toml", "qr.blood"],
+        also: [],
       });
       expect((await loadLibraries(root))?.folders).toEqual([{ name: "qr", path: join(root, "libraries/qr") }]);
 
@@ -211,6 +213,67 @@ describe("venule add", () => {
     expect(parseOrigin("https://x.org/a.git@v1")).toEqual({ url: "https://x.org/a.git", ref: "v1", folder: "" });
     expect(addLibrary(root, ".")).rejects.toThrow("isn't a Venule library");
   });
+
+  const named = (name: string, lines: string) =>
+    Bun.write(join(root, name, "library.toml"), `[library]\nname = "${name}"\nversion = "1.0.0"\n${lines}\n`);
+  const inApp = () => readdir(join(root, "libraries")).catch(() => []);
+
+  test("brings what a library needs, or nothing at all", async () => {
+    const own = join(root, "venule/libraries");
+    await named("chat", 'needs = ["alerts", "missing"]');
+    await Bun.write(join(own, "alerts/library.toml"), '[library]\nname = "alerts"\nversion = "1.0.0"\nneeds = ["badges", "sound"]\n');
+    await Bun.write(join(own, "badges/library.toml"), '[library]\nname = "badges"\nversion = "1.0.0"\nneeds = ["alerts"]\n'); // Each needs the other.
+    await Bun.write(join(root, "venule/modules/sound/library.toml"), '[library]\nname = "sound"\n');
+    await expect(addLibrary(root, "./chat", own)).rejects.toThrow("chat needs a library called missing. Add that first.");
+    expect(await inApp()).toEqual([]);
+
+    await named("chat", 'needs = ["alerts"]');
+    const added = await addLibrary(root, "./chat", own);
+    expect(added.also).toEqual([{ library: "alerts", why: "needed by chat" }, { library: "badges", why: "needed by alerts" }]);
+    expect(addText(added)).toContain("Added badges too, needed by alerts.");
+    expect((await inApp()).sort()).toEqual(["alerts", "badges", "chat"]);
+    expect(Object.keys((await readLock(root)).added ?? {})).toEqual(["alerts", "badges", "chat"]);
+  });
+
+  test("refuses what doesn't fit the app, and builds do too", async () => {
+    const app = (text: string) => settings(`[venule]\nversion = "0.0.4"\n${text}`);
+    await app("");
+    for (const [lines, why] of [
+      ['minimum_venule = "0.0.10"', "chat needs Venule 0.0.10, and this app is on 0.0.4"],
+      ['minimum_ios = "18.0"', "chat needs iOS 18.0, and this app runs from 17.4"],
+      ["minimum_api = 35", "chat needs Android API 35, and this app runs from 28"],
+    ] as const) {
+      await named("chat", lines);
+      await expect(addLibrary(root, "./chat")).rejects.toThrow(why);
+      expect(await inApp()).toEqual([]);
+    }
+    await named("chat", 'minimum_venule = "0.0.4"\nminimum_ios = "18"\nservices = ["chat"]');
+    await app('[targets.ios]\nminimum_os = "18.0"\n');
+    await addLibrary(root, "./chat");
+    await named("talk", 'services = ["talk", "chat"]');
+    await expect(addLibrary(root, "./talk")).rejects.toThrow("chat and talk both answer chat, so an app can only have one of them.");
+    expect(await inApp()).toEqual(["chat"]);
+    await app(""); // Back to 17.4.
+    await expect(loadLibraries(root)).rejects.toThrow("chat needs iOS 18");
+  });
+});
+
+test("built-in libraries declare exactly their Android, iPhone and Blood services", async () => {
+  const ours = join(import.meta.dir, "../../../libraries");
+  for (const name of ["push", "purchases", "map"]) {
+    const folder = join(ours, name);
+    const capitalized = `${name[0]!.toUpperCase()}${name.slice(1)}`;
+    const info = await readLibraryInfo(folder);
+    const blood = await Bun.file(join(folder, `${name}.blood`)).text();
+    const sent = [...blood.matchAll(new RegExp(`phone\\.send\\(\\"${name}\\.([a-z_]+)`, "g"))].map(([, operation]) => operation!);
+    const java = await Bun.file(join(folder, `android/${capitalized}.java`)).text();
+    const javaOperations = [...java.matchAll(/public static void (\w+)\(Call/g)].map(([, operation]) => operation!.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`));
+    const ios = await Bun.file(join(folder, `ios/${capitalized}.${name === "purchases" ? "swift" : "m"}`)).text();
+    const iosOperations = sent.filter((operation) => ios.includes(`${name}.${operation}`));
+    expect([...new Set(info.services)]).toEqual([name]);
+    expect([...new Set(javaOperations)].sort()).toEqual([...new Set(sent)].sort());
+    expect([...new Set(iosOperations)].sort()).toEqual([...new Set(sent)].sort());
+  }
 });
 
 describe("Android", () => {
