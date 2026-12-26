@@ -103,6 +103,8 @@ pub struct Padded<A> {
     pub feeds: Feeds = Feeds {}
     /// The same for what moves sideways. See gestures.blood.
     pub slid: Vec<Scrolled> = []
+    /// Buttons whose words have to be put in the middle. See buttons.blood.
+    pub tall: Vec<u64> = []
     /// The field the phone is showing instead of Blood. See typing.blood.
     pub typing: Typing = Typing {}
     /// How far a finger has pulled the top screen aside. See navigation.blood.
@@ -128,6 +130,7 @@ impl<A: ui.App<Msg> + MobileApp<Msg>, Msg> ui.App<Msg> for Padded<A> {
         v.col("safe-area", ui.Box { w: .Fill, h: .Fill, pad: edges }, |mut v| { ui.App.draw(s.app, mut v) })
         lift_sheets(mut v, around)
         v.end(move screen)
+        center_words(mut v, s.tall)
         scale_text(mut v)
         finish_fields(mut v, s.typing.field, s.shade())
     }
@@ -297,6 +300,7 @@ priv fn show<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + st
         if !r.root.feeds.settle(mut r.surface.window, mut r.touch) { break }
         r.surface.step_hidden(r.root, handle)
     }
+    if find_tall(mut r.surface.window, mut r.root.tall) { r.surface.step_hidden(r.root, handle) }
     r.surface.show_single_line(handle, 0.0, 0u64)
 }
 
