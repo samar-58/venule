@@ -39,6 +39,8 @@ export interface MobileManifest {
     readonly icon?: string;
     readonly orientation?: AppOrientation;
     readonly schemes?: readonly string[];
+    /** Built-in native modules to include even when source analysis cannot see their calls. */
+    readonly modules?: readonly string[];
     readonly splash?: SplashManifest;
     /** The build finds this in the app's code. It only has to be here when a package does the work. */
     readonly background?: readonly BackgroundWork[];
@@ -363,6 +365,10 @@ export function parseMobileManifest(text: string): MobileManifest {
       }
     }
   }
+  const modules = optionalStringArray(appSection, "modules", "app");
+  if (modules !== undefined && !modules.every((name) => typeof name === "string" && /^[a-z][a-z0-9_]*$/.test(name))) {
+    throw new Error("Invalid app.modules (use names of lowercase letters, digits and underscores)");
+  }
 
   const background = optionalBackground(appSection);
   const signIn = parseSignIn(data["app.sign_in"], schemes ?? []);
@@ -422,6 +428,7 @@ export function parseMobileManifest(text: string): MobileManifest {
       ...(icon === undefined ? {} : { icon }),
       ...(orientation === undefined ? {} : { orientation }),
       ...(schemes === undefined ? {} : { schemes }),
+      ...(modules === undefined ? {} : { modules }),
       ...(splash === undefined ? {} : { splash }),
       ...(background === undefined ? {} : { background }),
       ...(signIn === undefined ? {} : { signIn }),

@@ -12,6 +12,7 @@ import {
   cached, cacheFolder, eachOf, firstDownload, type LibrarySettings, loadLibraries, readLock, writeLock,
 } from "./libraries.ts";
 import { CENTRAL, fetchUrl, type Fetch, GOOGLE, type MavenArtifact, resolveMaven, sha256Of } from "./maven.ts";
+import { type Picked, writeLeftOutJava } from "./modules.ts";
 import { readText, run, which, writeText } from "./sys.ts";
 
 export interface AndroidLibraries {
@@ -39,6 +40,7 @@ export interface AndroidLibraryOptions {
   /** The app as branding.ts prepared it. */
   readonly staged: StagedAndroidApp;
   readonly release: boolean;
+  readonly modules: Picked;
 }
 
 /** One library, unpacked. Paths are null when it has no such part. */
@@ -473,6 +475,8 @@ export async function prepareAndroidLibraries(options: AndroidLibraryOptions): P
     const sources = [
       ...(await filesIn(join(root, "hosts/android/java"), /\.java$/)),
       ...(await Promise.all(own.map(({ path }) => filesIn(path, /\.java$/)))).flat(),
+      ...options.modules.included.flatMap((module) => module.java),
+      await writeLeftOutJava(join(javaFolder, "dev/venule/LeftOut.java"), options.modules.leftOut),
       ...(await renderSymbols(javaFolder)),
     ];
     await must([

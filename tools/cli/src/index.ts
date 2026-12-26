@@ -24,6 +24,7 @@ import { checksText, initText, resultText, upgradeText } from "./report.ts";
 import { createAndroidKeystore, inspectAndroidKeystore, inspectIosProfile, storeReadinessChecks } from "./signing.ts";
 import { isFile, readJson, readText, run, which, writeText } from "./sys.ts";
 import { UpgradeError, upgradeProject } from "./upgrade.ts";
+import { pickModules } from "./modules.ts";
 import { addPackage } from "./packages.ts";
 
 /** The nearest directory at or above `start` that has this file. */
@@ -77,20 +78,8 @@ async function version(): Promise<string> {
 }
 
 async function loadModuleSchemas(): Promise<ModuleSchema[]> {
-  const modulesDirectory = join(root, "modules");
-  if (!existsSync(modulesDirectory)) return []; // Native modules are optional in an app.
-  const moduleNames = (await readdir(modulesDirectory, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
-
-  const schemas: ModuleSchema[] = [];
-  for (const moduleName of moduleNames) {
-    const path = join(modulesDirectory, moduleName, "module.json");
-    const schema = await readJson(path);
-    schemas.push(validateModuleSchema(schema));
-  }
-  return schemas;
+  const path = join(root, "tools/codegen/module.json");
+  return (await isFile(path)) ? [validateModuleSchema(await readJson(path))] : []; // Only the framework's repository has one.
 }
 
 async function loadModuleSchema(path: string): Promise<ModuleSchema> {
@@ -182,9 +171,9 @@ async function doctor(args: readonly string[], json: boolean): Promise<number> {
   const iosHost = await validateIosHost(root);
   const androidHost = await validateAndroidHost(root);
   const storeChecks = store ? await storeReadinessChecks(root) : [];
-  const missing = await readText(join(root, "venule.toml"))
-    .then((text) => parseMobileManifest(text))
-    .then((manifest) => undeclaredFeatures(root, manifest));
+  const manifest = parseMobileManifest(await readText(join(root, "venule.toml")));
+  const missing = await undeclaredFeatures(root, manifest);
+  const { because } = await pickModules(root, manifest);
   return finish(root === toolRoot ? "venule" : await projectName(), [
     { name: "manifest", ok: await isFile(join(root, "venule.toml")) },
     { name: "blood_package", ok: await isFile(join(root, "package.blood")) && await isFile(join(root, "package.lock")) },
@@ -194,6 +183,7 @@ async function doctor(args: readonly string[], json: boolean): Promise<number> {
     { name: "ios_host", ok: iosHost.ok, errors: iosHost.errors },
     { name: "android_host", ok: androidHost.ok, errors: androidHost.errors },
     { name: "declared_features", ok: missing.length === 0, errors: missing },
+    { name: "modules", ok: true, detail: [...because].map(([name, at]) => `${name} (${at})`).join(", ") || "none" },
     // Keeping documentation out of the tree is this repository's rule, not one for every app.
     ...(root === toolRoot ? [{ name: "repository_hygiene", ok: blockedFiles.length === 0, errors: blockedFiles }] : []),
     ...storeChecks,
@@ -305,7 +295,7 @@ async function add(args: readonly string[], json: boolean): Promise<number> {
 }
 
 async function codegen(args: readonly string[], json: boolean): Promise<number> {
-  const modulePath = optionValue(args, "--module", join(existsSync(join(root, "modules")) ? root : toolRoot, "modules/haptics/module.json"));
+  const modulePath = optionValue(args, "--module", join(toolRoot, "tools/codegen/module.json"));
   let schema: ModuleSchema;
   try {
     schema = await loadModuleSchema(modulePath);
@@ -373,7 +363,6 @@ async function releaseCheck(args: readonly string[], json: boolean): Promise<num
     "tools/bench/package.json",
     "tools/cli/package.json",
     "tools/codegen/package.json",
-    "modules/haptics/package.json",
   ];
   const workspaceVersions = await Promise.all(
     workspacePackagePaths.map(async (path) => {

@@ -28,6 +28,7 @@ import { librariesFolder, NATIVE } from "./libraries.ts";
 import { prepareAndroidLibraries } from "./libraries_android.ts";
 import { prepareIosLibraries } from "./libraries_ios.ts";
 import { parseBloodPackage, parseMobileManifest } from "./manifest.ts";
+import { pickModules } from "./modules.ts";
 import { workspacePackages } from "./packages.ts";
 import { FIREBASE, type Project, REPLACED } from "./project.ts";
 import { readText, run, writeText } from "./sys.ts";
@@ -165,12 +166,13 @@ async function androidSession(options: DevOptions): Promise<DevSession> {
         "-landroid", "-llog", "-ldl", "-o", join(out, "apk", loader),
       ]);
       const branding = await prepareAndroidBranding(root, await manifestOf(root), out, true);
-      const libraries = await prepareAndroidLibraries({ root, sdk, minSdk: config.minSdk, abis: config.abis, outDir: out, staged: branding, release: false });
+      const modules = await pickModules(root, await manifestOf(root), true);
+      const libraries = await prepareAndroidLibraries({ root, sdk, minSdk: config.minSdk, abis: config.abis, outDir: out, staged: branding, release: false, modules });
       const resources = await packageAndroidResources(root, sdk, out, config.libName, true, libraries?.staged ?? branding);
       if (!resources.ok) throw new Error(resources.stderr ?? "aapt2 failed");
       let libraryFiles: readonly string[] = [];
       if (libraries !== null) libraryFiles = await libraries.compile(join(out, "apk"));
-      else await compileAndroidJava(root, sdk, config.minSdk, join(out, "apk"));
+      else await compileAndroidJava(root, sdk, config.minSdk, join(out, "apk"), modules);
       const unsigned = join(out, "dev-unsigned.apk");
       const apk = join(out, "dev.apk");
       await packApk(sdk, resources.apkPath!, join(out, "apk"), ["classes.dex", loader, ...libraryFiles], unsigned);

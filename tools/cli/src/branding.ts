@@ -9,6 +9,7 @@ import { loadAndroidHostConfig } from "./android.ts";
 import { declarations, declareAndroid, declareIos, MANAGED_IOS, withoutXmlComments } from "./declare.ts";
 import { appLanguages, localeConfig } from "./languages.ts";
 import type { MobileManifest } from "./manifest.ts";
+import { leftOutObjectiveC, pickModules } from "./modules.ts";
 import { decodePng, encodePng, flattenImage, normalizeHexRgb, padToCanvas, parseHexColor, resizeImage } from "./png.ts";
 import { isFile, readText, writeText } from "./sys.ts";
 
@@ -543,6 +544,9 @@ export async function prepareIosBranding(
   await writeText(infoPlistPath, plist);
 
   await writeText(join(stageDir, "without"), `${without.join("\n")}\n`);
+  const { included, leftOut } = await pickModules(root, manifest, everything);
+  await writeText(join(stageDir, "modules"), included.map(({ name }) => `${name}\n`).join(""));
+  await writeText(join(stageDir, "LeftOut.m"), leftOutObjectiveC(leftOut));
   await writeText(join(stageDir, "entitlements"), Object.entries(entitlements).map(([name, value]) => `${name}\t${JSON.stringify(value)}\n`).join(""));
 
   const privacyManifestPath = join(stageDir, "PrivacyInfo.xcprivacy");

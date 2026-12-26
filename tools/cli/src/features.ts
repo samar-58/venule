@@ -177,7 +177,8 @@ export interface FeatureUse {
   readonly platform?: "android" | "ios";
 }
 
-async function bloodFiles(directory: string): Promise<string[]> {
+/** The Blood files in a folder, without tests. */
+export async function bloodFiles(directory: string): Promise<string[]> {
   const names = await readdir(directory, { recursive: true }).catch(() => [] as string[]);
   return names.filter((name) => name.endsWith(".blood") && !name.endsWith("_tests.blood")).sort();
 }
@@ -198,11 +199,12 @@ function featuresOf(source: string): FeatureName[] {
   });
 }
 
-/** What each `Phone` method in framework/core needs, read from its code, so a new one is noticed without a list here. */
-async function phoneMethods(directory: string): Promise<Map<string, ReadonlySet<FeatureName>>> {
+/** What each `Phone` method of the framework needs, read from its code, so a new one is noticed without a list here. */
+async function phoneMethods(directories: readonly string[]): Promise<Map<string, ReadonlySet<FeatureName>>> {
   const bodies = new Map<string, string>();
-  for (const name of await bloodFiles(directory)) {
-    const source = withoutComments(await readText(join(directory, name)));
+  const files = (await Promise.all(directories.map(async (from) => (await bloodFiles(from)).map((name) => join(from, name))))).flat();
+  for (const path of files) {
+    const source = withoutComments(await readText(path));
     for (const item of source.split(/^(?=(?:pub |priv )?fn )/m)) {
       const method = /^(?:pub |priv )?fn Phone\.(\w+)/.exec(item)?.[1];
       if (method !== undefined) bodies.set(method, item.slice(item.indexOf("(")));
@@ -222,17 +224,27 @@ async function phoneMethods(directory: string): Promise<Map<string, ReadonlySet<
   return needs;
 }
 
+/** The folder that has the framework's Blood code and the libraries'. */
+export async function sourcesFolder(root: string, manifest: MobileManifest): Promise<string> {
+  const source = await readText(join(root, "package.blood")).then((text) => parseBloodPackage(text).src).catch(() => null);
+  return source === null ? dirname(join(root, dirname(manifest.app.entry))) : join(root, source);
+}
+
+/** The app's own Blood code and its Venule libraries', without comments and tests. */
+export async function appSources(root: string, manifest: MobileManifest): Promise<Array<{ readonly path: string; readonly source: string }>> {
+  const folders = [join(root, dirname(manifest.app.entry)), join(await sourcesFolder(root, manifest), "libraries")];
+  const files = (await Promise.all(folders.map(async (from) => (await bloodFiles(from)).map((name) => join(from, name))))).flat();
+  return Promise.all(files.map(async (path) => ({ path: relative(root, path), source: withoutComments(await readText(path)) })));
+}
+
 /**
  * The features the app's own code asks for, and its Venule libraries', which are copied into it. Code in other Blood
  * packages isn't read: what only they use has to be declared in venule.toml.
  */
 export async function usedFeatures(root: string, manifest: MobileManifest): Promise<FeatureUse[]> {
-  const app = join(root, dirname(manifest.app.entry));
-  const source = await readText(join(root, "package.blood")).then((text) => parseBloodPackage(text).src).catch(() => null);
-  const folder = source === null ? dirname(app) : join(root, source);
-  const methods = await phoneMethods(coreFolder(folder));
-  const files = (await Promise.all([app, join(folder, "libraries")].map(async (from) => (await bloodFiles(from)).map((name) => join(from, name))))).flat();
-  const sources = await Promise.all(files.map(async (path) => ({ path: relative(root, path), source: withoutComments(await readText(path)) })));
+  const folder = await sourcesFolder(root, manifest);
+  const methods = await phoneMethods([coreFolder(folder), join(folder, "modules")]);
+  const sources = await appSources(root, manifest);
   // An app may have a function of its own by the same name. Which one is called can't be told apart here.
   const own = new Set(sources.flatMap(({ source }) => [...source.matchAll(/\bfn (?!Phone\.)\w+\.(\w+)/g)].map((match) => match[1]!)));
 

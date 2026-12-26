@@ -281,13 +281,13 @@ EOF_CHECK
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang $clang_args \
             -I "$tmp" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
-            "$tmp/ios_host_check.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$root/ios/swift/PhoneSwift.m" "$tmp/metal_mac.m" \
+            "$tmp/ios_host_check.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$root"/framework/modules/*/ios/*.m "$root/ios/swift/PhoneSwift.m" "$tmp/metal_mac.m" \
             $frameworks -o "$tmp/venule-ios-host-check"
         # And once more as an app that declares nothing builds it. App Review would turn that app down for any of
         # these, so a new file that uses one needs an #if VENULE_WITHOUT_... around it, as in PhoneServices.h.
         # shellcheck disable=SC2086
-        (cd "$tmp" && xcrun --sdk "$sdk" clang $clang_args -c -I "$tmp" -I "$ui_package" -I "$ui_package/mac" \
-            $(sed -n 's/^#.*\(VENULE_WITHOUT_[A-Z]*\).*/-D\1=1/p' "$root"/ios/Phone*.m | sort -u) "$root"/ios/Phone*.m)
+        (cd "$tmp" && xcrun --sdk "$sdk" clang $clang_args -c -I "$tmp" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
+            $(sed -n 's/^#.*\(VENULE_WITHOUT_[A-Z]*\).*/-D\1=1/p' "$root"/ios/Phone*.m "$root"/framework/modules/*/ios/*.m | sort -u) "$root"/ios/Phone*.m "$root"/framework/modules/*/ios/*.m)
         protected='AVCaptureDevice|AVAudioRecorder|UIImagePickerController|CLLocationManager|PHPhotoLibrary|EKEventStore|LAContext|CMMotionManager'
         for object in "$tmp"/Phone*.o; do
             if found=$(nm -u "$object" | grep -oE "_OBJC_CLASS_[$]_($protected)$"); then
@@ -330,12 +330,18 @@ void blood_android_native_activity_on_create(uint8_t *activity, uint8_t *saved_s
 }
 EOF_STUB
         SDK=$(xcrun --sdk "$sdk" --show-sdk-path)
-        # Every ios/Phone*.m registers its own services, so adding a file is enough to ship one.
+        # Every ios/Phone*.m registers its own services, so adding a file is enough to ship one. Of those in
+        # framework/modules, only what the app uses goes in: see tools/cli/src/modules.ts.
         # The ui package is in the shared cache at an app's first build and in its .blood later. Debug information, and
         # the id made from it, get one name for both.
         objects=
         patch_renderer "$tmp"
         set -- "$root/ios/main.m" "$root/ios/VenuleViewController.m" "$root"/ios/Phone*.m "$tmp/metal_mac.m"
+        for source in "$root"/framework/modules/*/ios/*.m; do
+            name=${source%/ios/*}
+            if [ -z "$stage" ] || grep -qx "${name##*/}" "$stage/modules"; then set -- "$@" "$source"; fi
+        done
+        if [ -n "$stage" ]; then set -- "$@" "$stage/LeftOut.m"; fi
         if [ "$mode" = dev ]; then set -- "$@" "$root/ios/VenuleDev.m"; fi
         for source in "$@"; do
             object="$tmp/$(basename "$source" .m).o"

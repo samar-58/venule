@@ -14,7 +14,7 @@ let app = "";
 
 beforeEach(async () => {
   app = await mkdtemp(join(tmpdir(), "venule-native-"));
-  for (const path of ["framework/core", "hosts/android/AndroidManifest.xml", "hosts/android/host.json", "hosts/android/res", "ios/Info.plist", "ios/host.xcconfig", "package.blood"]) {
+  for (const path of ["framework/core", "framework/modules", "hosts/android/AndroidManifest.xml", "hosts/android/host.json", "hosts/android/res", "ios/Info.plist", "ios/host.xcconfig", "package.blood"]) {
     await cp(join(root, path), join(app, path), { recursive: true });
   }
   await file("framework/shop/main.blood", "namespace apps.shop\n");

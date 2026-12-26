@@ -9,6 +9,12 @@ static NSMutableDictionary<NSString *, PhoneService> *services(void) {
 
 void PhoneRegister(NSString *name, PhoneService service) { services()[name] = [service copy]; }
 
+static NSMutableDictionary<NSString *, NSString *> *leftOut;
+void PhoneLeftOut(NSString *module, NSString *service) {
+    if (!leftOut) leftOut = [NSMutableDictionary dictionary];
+    leftOut[service] = module;
+}
+
 static NSMutableArray<void (^)(void)> *atLaunch, *atEnd, *atClose;
 static void add(NSMutableArray<void (^)(void)> *__strong *list, void (^work)(void)) {
     if (!*list) *list = [NSMutableArray array];
@@ -228,5 +234,9 @@ void PhoneStart(id<PhoneSurface> surface, uint32_t request, NSString *service, N
     PhoneService handler = service ? services()[service] : nil;
     if ([service isEqualToString:@"cancel"]) cancelCall(surface, call);
     else if (handler) handler(call);
-    else [call failWithReason:[@"unknown service: " stringByAppendingString:service ?: @"?"]];
+    else {
+        NSString *module = leftOut[[service componentsSeparatedByString:@"."].firstObject ?: @""];
+        [call failWithReason:module ? [module stringByAppendingString:@" isn't in this build. Add it to modules under [app] in venule.toml."]
+                                    : [@"unknown service: " stringByAppendingString:service ?: @"?"]];
+    }
 }

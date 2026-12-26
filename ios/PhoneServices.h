@@ -56,6 +56,9 @@ static inline void PhoneRefuse(NSString *name) {
     PhoneRegister(name, ^(PhoneCall *call) { [call failWithReason:@"permission denied"]; });
 }
 
+/// Says whose services a build left out, for a call to one to be told so. Called from what the build writes.
+void PhoneLeftOut(NSString *module, NSString *service);
+
 /// What a surface does for calls made by its app.
 @protocol PhoneSurface <NSObject>
 - (void)deliverReply:(uint32_t)request state:(PhoneState)state bytes:(NSData *)bytes;

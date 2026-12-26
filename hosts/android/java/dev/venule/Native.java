@@ -85,7 +85,8 @@ final class Native {
             Class<?> type = Class.forName("dev.venule.services." + camel(service.substring(0, dot), true));
             type.getMethod(camel(service.substring(dot + 1), false) + suffix, types).invoke(null, values);
         } catch (ClassNotFoundException | NoSuchMethodException | StringIndexOutOfBoundsException e) {
-            call.fail("unknown service: " + service);
+            String module = LeftOut.module(service.split("\\.")[0]);
+            call.fail(module == null ? "unknown service: " + service : module + " isn't in this build. Add it to modules under [app] in venule.toml.");
         } catch (InvocationTargetException e) {
             Log.e("VenulePhone", service, e.getCause());
             if (VenuleActivity.current() == null) { call.fail("unavailable"); return; } // What it needs a screen for.

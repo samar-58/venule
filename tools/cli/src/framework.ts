@@ -198,6 +198,7 @@ export async function frameworkFiles(root: string, name: string): Promise<Templa
   const hostFiles = await Promise.all(
     [
       ...(await listFiles(root, "framework/core", /(?<!_tests)\.blood$|\.c$/)),
+      ...(await readdir(join(root, SOURCES, "modules"), { recursive: true })).filter((path) => /(?<!_tests)\.(blood|toml|m|h|java)$/.test(path)).map((path) => `${SOURCES}/modules/${path}`),
       ...(await listFiles(root, "hosts/android", /\.(c|h|sh|vert|frag|patch)$/)),
       ...(await listFiles(root, "hosts/android/dev", /\.c$/)),
       ...(await listFiles(root, "hosts/android/java/dev/venule", /\.java$/)),
