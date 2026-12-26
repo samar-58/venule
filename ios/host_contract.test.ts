@@ -54,6 +54,20 @@ describe("iOS host integration", () => {
     expect(config).toContain("$(VENULE_UI_PACKAGE)/mac");
   });
 
+  test("keeps system glass capability-gated and opt-in", async () => {
+    const source = await read("VenuleViewController.m");
+    const glass = await Bun.file(`${root}/../framework/core/glass.blood`).text();
+    expect(source).toContain("UIGlassEffect");
+    expect(source).toContain("@available(iOS 26.0");
+    expect(source).toContain('PhoneRegister(@"system.glass"');
+    expect(source).toContain('PhoneRegister(@"system.glass.components"');
+    expect(source).toContain("ui_metal_set_overlay_layer");
+    expect(source).toContain("syncComponentGlassViews");
+    expect(glass).toContain('p.send("system.glass"');
+    expect(glass).toContain('p.send("system.glass.components"');
+    expect(glass).toContain("SystemGlassStyle");
+  });
+
   test("keeps the Blood iOS entrypoints retained and free of same-symbol FFI recursion", async () => {
     const app = await Bun.file(`${root}/../framework/classic/ios.blood`).text();
     expect(app).toContain('@export("blood_ios_open")');
