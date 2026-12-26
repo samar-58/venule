@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readdir } from "node:fs/promises";
 
 const root = `${import.meta.dir}`;
 
@@ -9,7 +10,8 @@ async function read(path: string): Promise<string> {
 describe("iOS host integration", () => {
   test("keeps optional services out of the host files", async () => {
     const hostFiles = ["main.m", "VenuleViewController.m", "PhoneServices.m", "PhoneServices.h"];
-    const sources = await Promise.all(hostFiles.map(read));
+    // The header has one function for libraries, such as those people added to their apps with an older version.
+    const sources = (await Promise.all(hostFiles.map(read))).map((source) => source.replace(/^\/\/\/ For a library that hears of notifications[\s\S]*?;\n/m, ""));
     const optional = [
       "live_camera", "sound", "transfers", "background", "location", "sign_in", "socket",
       "motion", "contacts", "biometrics", "notifications", "database", "embeds",
@@ -24,6 +26,16 @@ describe("iOS host integration", () => {
       for (const symbol of symbols) expect(source).not.toContain(symbol);
       for (const feature of optional) expect(source).not.toMatch(new RegExp(`@["']${feature}\\.`));
     }
+  });
+
+  test("has every function that Venule's libraries call", async () => {
+    const libraries = `${root}/../libraries`;
+    const native = (await readdir(libraries, { recursive: true })).filter((name) => /\.(m|swift)$/.test(name));
+    const headers = (await Promise.all((await readdir(root)).filter((name) => name.endsWith(".h")).map(read))).join("\n");
+    const called = new Set<string>();
+    for (const name of native) for (const [, one] of (await Bun.file(`${libraries}/${name}`).text()).matchAll(/\b(Phone[A-Z]\w+)\(/g)) called.add(one!);
+    expect(called.size).toBeGreaterThan(3);
+    expect([...called].filter((name) => !headers.includes(`${name}(`))).toEqual([]);
   });
 
   test("keeps the UIKit adapter on the pinned ui.ios and Metal ABI", async () => {
