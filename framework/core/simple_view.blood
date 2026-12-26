@@ -470,7 +470,27 @@ pub fn View.row<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
 
 /// Things that belong together, on a surface of their own.
 pub fn View.card<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
-    let style = v.ui.style(ui.Style { bg: .Some(v.look.surface), radius: v.look.radius })
+    let style = v.ui.style(glass_surface_tinted(v.look.surface, v.look.radius))
+    let g = v.open(true, ui.Box { gap: v.look.gap, pad: ui.Insets.all(v.look.edge), style })
+    v.room -= v.look.edge * 2.0
+    body(mut v)
+    v.room += v.look.edge * 2.0
+    v.shut(move g)
+}
+
+/// A compact horizontal Liquid Glass capsule for controls and floating actions.
+pub fn View.glass_pill<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
+    let style = v.ui.style(glass_pill_tinted(v.look.surface))
+    let g = v.open(false, ui.Box { gap: v.look.gap, pad: ui.Insets.xy(v.look.edge, v.look.gap / 2.0), style })
+    v.room -= v.look.edge * 2.0
+    body(mut v)
+    v.room += v.look.edge * 2.0
+    v.shut(move g)
+}
+
+/// A rounded backdrop blur container without a lit glass rim.
+pub fn View.frosted<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
+    let style = v.ui.style(frosted_overlay_tinted(v.look.surface, v.look.radius))
     let g = v.open(true, ui.Box { gap: v.look.gap, pad: ui.Insets.all(v.look.edge), style })
     v.room -= v.look.edge * 2.0
     body(mut v)
@@ -753,7 +773,7 @@ pub fn View.screen<Msg: std.Clone>(mut v: View<Msg>, title: str, body: (mut View
 ///     v.screen_with("Notes", { v => v.icon_button("plus", "New note", .New) }) { v => ... }
 pub fn View.screen_with<Msg: std.Clone>(mut v: View<Msg>, title: str, buttons: (mut View<Msg>) -> (), body: (mut View<Msg>) -> ()) {
     let look = v.look
-    let top = v.ui.open_col("header", ui.Box { w: .Fill, h: .Hug, style: v.ui.style(ui.Style { bg: .Some(look.page) }) })
+    let top = v.ui.open_col("header", ui.Box { w: .Fill, h: .Hug, style: v.ui.style(bar_surface(look.surface)) })
     let bar = v.ui.open_row("bar", ui.Box { w: .Fill, h: .Fixed { pt: HEADER_HEIGHT }, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 4.0) })
     v.boxes.push(0u64)
     if v.back.clone() is .Some(back) {
@@ -857,7 +877,7 @@ pub fn View.tabs<Msg>(mut v: View<Msg>, items: [TabItem], shown: u64, pick: u64 
     let beside = v.ui.width() >= WIDE
     let own = hold(mut v.ui, v.place())
     let all = if beside { v.ui.open_row("tabs", ui.Box { w: .Fill, h: .Fill }) } else { v.ui.open_col("tabs", ui.Box { w: .Fill, h: .Fill }) }
-    let bar = v.ui.style(ui.Style { bg: .Some(look.page) })
+    let bar = v.ui.style(bar_surface(look.surface))
     if beside { v.tab_bar(items, shown, true, bar, pick) }
     let g = v.ui.open_col_at("shown", shown, ui.Box { w: .Fill, h: .Fill })
     v.enter_place()
@@ -916,8 +936,9 @@ pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move
     let panel = v.ui.open_col("panel", ui.Box {
         w: .Fill, h: .Hug, max_w: READABLE, max_h: v.ui.vp().h * 0.85, gap: look.gap
         style: v.ui.style(ui.Style {
-            overlay: true, blocks_input: true, bg: .Some(look.surface), radii: .Some(ui.CornerRadii.new(18.0, 18.0, 0.0, 0.0))
+            radii: .Some(ui.CornerRadii.new(18.0, 18.0, 0.0, 0.0))
             pad: ui.Insets.all(look.edge), shadow_blur: 24.0, shadow_alpha: 0.24
+            ..sheet_surface(look.surface)
         })
     })
     v.ui.describe_dialog()
