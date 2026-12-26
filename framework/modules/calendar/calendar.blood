@@ -1,0 +1,33 @@
+/// The phone's own screen for a new calendar event, which needs no permission.
+/// Implemented in ios/PhoneCalendar.m (EKEventEditViewController) and Calendar.java (CalendarContract).
+///
+/// Wire format:
+/// - `calendar.add_event`: args = [title, start_ms, end_ms, place, notes], body = []
+///   start_ms, end_ms: decimal i64 Unix epoch milliseconds ("0" leaves the time unset)
+///   -> ok []
+///   Failure reasons: "invalid time range", "unavailable"
+namespace venule
+
+@derive(Eq, Show)
+pub struct CalendarEvent {
+    pub title: str
+    pub start_ms: i64
+    pub end_ms: i64
+    pub place: str = ""
+    pub notes: str = ""
+}
+
+/// Opens the system calendar screen pre-filled with an event (no permission required).
+pub fn Phone.add_event(mut p: Phone, title: str, start_ms: i64, end_ms: i64, place: str, notes: str) -> u32 {
+    p.send("calendar.add_event", [title.clone(), "${start_ms}", "${end_ms}", place.clone(), notes.clone()], [])
+}
+
+pub fn Phone.add_calendar_event(mut p: Phone, event: CalendarEvent) -> u32 {
+    p.add_event(event.title, event.start_ms, event.end_ms, event.place, event.notes)
+}
+
+/// Decodes a reply from `add_event` or `add_calendar_event`.
+pub fn add_event_reply(reply: Reply) -> Result<(), str> {
+    if !reply.ok { return .Err(reply.error()) }
+    .Ok(())
+}

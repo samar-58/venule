@@ -17,7 +17,7 @@ const hasJava = Bun.which("javac") !== null && run("javac", "-version").ok;
 
 test.skipIf(!hasJava)("Android's code reader reads what a camera sees, and never something else", () => {
   const built = run("javac", "-encoding", "UTF-8", "--release", "11", "-Xlint:-options", "-d", classes,
-    join(root, "java/dev/venule/services/Codes.java"), join(root, "test/CodesTest.java"));
+    join(root, "../../framework/modules/live_camera/android/Codes.java"), join(root, "test/CodesTest.java"));
   expect(built.output).toBe("");
   const { ok, output } = run("java", "-cp", classes, "dev.venule.services.CodesTest", join(root, "test/qr.txt"));
   expect(ok).toBe(true);

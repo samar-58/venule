@@ -15,7 +15,7 @@ import java.util.Map;
 
 /**
  * Lets the app go on while it isn't on the screen, and starts it without one. What that means for an app is in
- * framework/core/background.blood; app_host.c hands it the events. UI thread only.
+ * framework/modules/background/background.blood; app_host.c hands it the events. UI thread only.
  */
 public final class Hidden {
     private static final long QUIET_MS = 500, LONGEST_MS = 25_000, SAVE_EVERY_MS = 1000;
