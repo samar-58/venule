@@ -218,13 +218,6 @@ export async function runDev(options: DevOptions): Promise<void> {
     if (missing.length > 0) throw new Error(missing.join("\n"));
     return session.build(number);
   };
-  let build = 1;
-  let started = performance.now();
-  const elapsed = () => Math.round(performance.now() - started);
-  await session.start(await compile(build));
-  await project.finish();
-  options.report({ event: "started", build, ms: elapsed(), target: session.target });
-
   let wake: () => void = () => {};
   let changed = false;
   const appChanges = new Set<string>();
@@ -238,6 +231,13 @@ export async function runDev(options: DevOptions): Promise<void> {
   });
   options.signal.addEventListener("abort", () => wake());
   try {
+    let build = 1;
+    let started = performance.now();
+    const elapsed = () => Math.round(performance.now() - started);
+    // Start watching before the first build. A save during that build must cause the next one to run.
+    await session.start(await compile(build));
+    await project.finish();
+    options.report({ event: "started", build, ms: elapsed(), target: session.target });
     while (!options.signal.aborted) {
       if (!changed && appChanges.size === 0) {
         await new Promise<void>((resolve) => { wake = resolve; });

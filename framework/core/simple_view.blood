@@ -64,6 +64,19 @@ pub struct View<Msg> {
     priv back: Option<Msg> = .None
     /// What was drawn last.
     priv last: ui.Id = ui.Id.none()
+    /// The box a sheet's contents are in, while they are drawn. See `joins_sheet`.
+    priv sheet_body: Option<u32> = .None
+    /// Something in it scrolls by itself, so the sheet doesn't.
+    priv sheet_filled: bool = false
+}
+
+/// Whether what scrolls is somewhere inside a box on a sheet. It has no room of its own to scroll in there, so it is drawn
+/// whole and scrolls with the sheet. Straight on the sheet it takes the room that is left, and the sheet stands still.
+priv fn View.joins_sheet<Msg>(mut v: View<Msg>) -> bool {
+    let .Some(body) = v.sheet_body else { return false }
+    if v.ui.open[v.ui.open.len() - 1] != body { return true }
+    v.sheet_filled = true
+    false
 }
 
 priv fn View.leave<Msg>(mut v: View<Msg>, kind: u64, id: u64, anchor: u64, top: f32, count: u64) {
@@ -529,6 +542,16 @@ pub fn View.page<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
     let own = hold(mut v.ui, v.place())
     let room = v.room
     v.room = std.f32.min(room - v.look.edge * 2.0, READABLE)
+    if v.joins_sheet() {
+        let column = v.ui.open_col("page", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy((room - v.room) / 2.0, v.look.edge), gap: v.look.gap })
+        v.boxes.push(0u64)
+        body(mut v)
+        v.boxes.truncate(v.boxes.len() - 1)
+        v.room = room
+        v.ui.end(move column)
+        release(mut v.ui, own)
+        return
+    }
     let g = v.ui.open_scroll("page", ui.Box { h: .Fill, pad: ui.Insets.xy((room - v.room) / 2.0, v.look.edge) })
     let column = v.ui.open_col("column", ui.Box { w: .Fill, h: .Hug, gap: v.look.gap })
     v.boxes.push(0u64)
@@ -578,11 +601,25 @@ pub fn View.spring<Msg>(mut v: View<Msg>, name: str, target: f32) -> f32 {
 // ---- Lists ------------------------------------------------------------------------------------------------
 
 /// A list of any length. `row` draws the row with a number, and only those near the screen are drawn. All are
-/// `height` points high: `feed` has rows of different heights.
+/// `height` points high: `feed` has rows of different heights. In a box on a sheet, such as a card, all rows
+/// are drawn, so put a long list straight on the sheet.
 pub fn View.list<Msg>(mut v: View<Msg>, count: u64, height: f32, row: (mut View<Msg>, u64) -> ()) {
     // Like `rows`, which can't be given a closure that draws on `v`.
     let own = hold(mut v.ui, v.place())
     let height = height * growth(v.ui)
+    if v.joins_sheet() {
+        let list = v.ui.open_col("list", ui.Box { w: .Fill, h: .Hug })
+        for i in 0u64..count {
+            let line = v.ui.open_row_at("row", i, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center })
+            v.enter_place()
+            row(mut v, i)
+            v.leave_place()
+            v.ui.end(move line)
+        }
+        v.ui.end(move list)
+        release(mut v.ui, own)
+        return
+    }
     let id = v.ui.scope_id().child("list").bits
     let from = noted_offset(v.ui.decl.lists, id) - AHEAD
     let first = index_at(from, height, count)
@@ -610,12 +647,26 @@ pub fn View.feed<Msg>(mut v: View<Msg>, count: u64, row: (mut View<Msg>, u64) ->
     v.feed_of(Feed { count }, { i => i }, row)
 }
 
-/// The same with everything a `Feed` can do. `id` is the number a row keeps: see feed.blood.
+/// The same with everything a `Feed` can do. `id` is the number a row keeps: see feed.blood. In a box on a sheet,
+/// such as a card, all rows are drawn.
 ///
 ///     v.feed_of(venule.Feed { count: s.messages.len(), newest_last: true, gap: 8.0 }, { i => s.messages[i].id }) { v, i => v.text(s.messages[i].text) }
 pub fn View.feed_of<Msg>(mut v: View<Msg>, f: Feed, id: u64 -> u64, row: (mut View<Msg>, u64) -> ()) {
     // Like `feed`, which can't be given a closure that draws on `v`.
     let own = hold(mut v.ui, v.place())
+    if v.joins_sheet() {
+        let list = v.ui.open_col("feed", ui.Box { w: .Fill, h: .Hug, gap: f.gap })
+        for i in 0u64..f.count {
+            let line = v.ui.open_col_at("row", id(i), line_box(f))
+            v.enter_place()
+            row(mut v, i)
+            v.leave_place()
+            v.ui.end(move line)
+        }
+        v.ui.end(move list)
+        release(mut v.ui, own)
+        return
+    }
     let part = part_of(v.ui, v.ui.scope_id().child("feed"), f, id)
     let outer = v.ui.open_stack("feed", ui.Box { w: .Fill, h: .Fill })
     let scroll = open_feed(mut v.ui, ui.Box {}, f, part)
@@ -922,8 +973,8 @@ priv fn View.tab_bar<Msg>(mut v: View<Msg>, items: [TabItem], shown: u64, down: 
 }
 
 /// Something that comes up over the rest while `open`, with a button to close it, which sends `close`, as going back
-/// does. It reaches the bottom of the screen, and what is on it stays above the home indicator and the keyboard. Draw it
-/// last: nothing can follow it.
+/// does. It reaches the bottom of the screen, and what is on it stays above the home indicator and the keyboard. Its
+/// body scrolls when it is taller than the room left below the title. Draw it last: nothing can follow it.
 pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move close: Msg, body: (mut View<Msg>) -> ()) {
     if !open { return }
     let look = v.look
@@ -958,13 +1009,19 @@ pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move
     spoken(mut v.ui, Spoken { role: .Some(.Heading) })
     v.icon_button("xmark", word(v.ui, "close", "Close"), move close)
     v.ui.end(move bar)
-    // Larger text may need more than the sheet has room for.
-    let around = if growth(v.ui) > 1.0 { v.ui.open_scroll("body", ui.Box { w: .Fill, h: .Fill, gap: look.gap }) }
-        else { v.ui.open_col("body", ui.Box { w: .Fill, h: .Hug, gap: look.gap }) }
+    // It scrolls when there is more in it than there is room for, unless a page, a list or a feed in it does.
+    let around = v.ui.open_scroll("body", ui.Box { w: .Fill, h: .Fill, gap: look.gap })
     v.room = std.f32.min(clear.w, READABLE) - look.edge * 2.0
+    let body_at = v.ui.open[v.ui.open.len() - 1]
+    let outer = (v.sheet_body, v.sheet_filled)
+    v.sheet_body = .Some(body_at)
+    v.sheet_filled = false
     v.enter_place()
     body(mut v)
     v.leave_place()
+    if v.sheet_filled { v.ui.decl.kind[body_at.to_u64()] = .Col { align: .Start } }
+    v.sheet_body = outer.0
+    v.sheet_filled = outer.1
     v.ui.end(move around)
     v.boxes.truncate(v.boxes.len() - 1)
     v.ui.end(move panel)

@@ -18,12 +18,13 @@ pub struct State {
     rooms: venule.Stack<Room> = venule.Stack.new(.List)
     said: str = ""
     items: Vec<str> = ["one", "two", "three"]
+    names: Vec<str> = []
     big: bool = false
 }
 
 pub enum Msg {
     Name(str), News, Done, Choose(u64), Tab(u64), Page(u64), Add, Close, Open(u64), Deeper, Back
-    Said(str), Remove(u64), Ask, Asked, Pick, Picked
+    Said(str), Remove(u64), Ask, Asked, Pick, Picked, AddRow
 }
 
 const ACCENT: ui.Color = ui.Color { r: 0.1, g: 0.4, b: 0.9, a: 1.0 }
@@ -49,6 +50,7 @@ impl venule.App<Msg> for State {
             .Back => { let _ = s.rooms.pop() }
             .Said(text) => s.said = text
             .Remove(i) => { let _ = try s.items.remove(i) }
+            .AddRow => s.names.push(s.name.clone())
             .Ask => phone.alert("Sure?", "", [venule.DialogButton { label: "Yes" }], .Asked)
             .Asked => s.said = if venule.dialog_reply(phone.reply) is .Ok(0) { "yes" } else { "no" }
             .Pick => phone.pick_date(.Date, .None, .Picked)
@@ -62,6 +64,40 @@ impl venule.App<Msg> for State {
             "tabs" => v.tabs([venule.TabItem { icon: "house", label: "Home" }, venule.TabItem { icon: "gear", label: "More" }], s.tab, Msg.Tab) { v, tab => v.text("tab $tab") }
             "rooms" => v.screens_beside(s.rooms, .Back, "Choose one") { v, room => draw_room(s, mut v, room) }
             "lists" => draw_lists(s, mut v)
+            "long_sheet" => {
+                v.text("outside")
+                v.sheet(true, "Long", .Close) { v =>
+                    for i in 0u64..40u64 { v.text("Row $i") }
+                    v.button("Save", .Close)
+                }
+            }
+            "moving_sheet" => v.sheet(true, "Who?", .Close) { v =>
+                for name in s.names { v.text(name) }
+                v.field("Name", s.name, Msg.Name)
+                v.on_return(.AddRow)
+            }
+            "page_sheet" => v.sheet(true, "Page", .Close) { v =>
+                v.page { v =>
+                    for i in 0u64..40u64 { v.text("Page $i") }
+                    v.button("Page save", .Close)
+                }
+            }
+            "list_sheet" => v.sheet(true, "List", .Close) { v =>
+                v.list(40u64, 44.0) { v, i => v.text("List $i") }
+            }
+            "feed_sheet" => v.sheet(true, "Feed", .Close) { v =>
+                v.feed(40u64) { v, i => v.text("Feed $i") }
+            }
+            "plain_list" => v.screen("Plain") { v => v.list(40u64, 44.0) { v, i => v.text("List $i") } }
+            "search_sheet" => v.sheet(true, "Find", .Close) { v =>
+                v.field("Name", s.name, Msg.Name)
+                v.list(10_000u64, 44.0) { v, i => v.text("Found $i") }
+                v.button("Below", .Close)
+            }
+            "card_sheet" => v.sheet(true, "Card", .Close) { v =>
+                v.card { v => v.list(30u64, 44.0) { v, i => v.text("In card $i") } }
+                v.button("After", .Close)
+            }
             "pictures" => v.page { v =>
                 v.picture(.Asset("logo.png"), "Our logo", 100.0, 50.0)
                 if s.big { v.zoomable(.Web("https://example.com/a.jpg"), "", 0.0, 200.0) }
@@ -77,6 +113,69 @@ impl venule.App<Msg> for State {
             }
         }
     }
+}
+
+test "a normal-sized sheet scrolls to its last button" {
+    let phone = open("long_sheet")
+    assert phone.shows("Row 0")
+    assert !phone.shows("Save")
+    assert phone.swipe("Row 0", 0.0, -1000.0)
+    assert phone.shows("Save")
+    assert phone.tap("Save")
+}
+
+test "a short sheet hugs its contents" {
+    let phone = venule.TestPhone.start<venule.Simple<State, Msg>, Msg>(venule.Simple.open<State, Msg>("", State { adding: true }), 390.0, 844.0)
+    let .Some(close) = phone.find("Close") else { assert false; return }
+    assert close.y > 400.0
+}
+
+test "a sheet keeps a field focused when rows are added above it" {
+    let phone = open("moving_sheet")
+    assert phone.tap("Name")
+    let before = phone.scene.eph.focus
+    phone.type_text("Ada")
+    phone.press(.Enter)
+    assert phone.shows("Ada")
+    assert phone.scene.eph.focus == before
+}
+
+test "a page in a sheet scrolls to its last button" {
+    let phone = open("page_sheet")
+    assert !phone.shows("Page save")
+    assert phone.swipe("Page 0", 0.0, -1000.0)
+    assert phone.shows("Page save")
+}
+
+test "a test can swipe a list to its last row, on a page and in a sheet" {
+    for screen in ["plain_list", "list_sheet"] {
+        let phone = open(screen)
+        assert phone.shows("List 0") && !phone.shows("List 39")
+        for at in ["List 9", "List 17", "List 25", "List 31"] { let _ = phone.swipe(at, 0.0, -400.0) }
+        assert phone.shows("List 39") && !phone.shows("List 0")
+    }
+}
+
+test "a feed in a sheet scrolls" {
+    let phone = open("feed_sheet")
+    assert phone.shows("Feed 0") && !phone.shows("Feed 39")
+    for at in ["Feed 4", "Feed 14", "Feed 24", "Feed 34"] { let _ = phone.swipe(at, 0.0, -600.0) }
+    assert phone.shows("Feed 39")
+}
+
+test "a long list in a sheet draws only the rows near it, between what stays put" {
+    let phone = open("search_sheet")
+    assert phone.shows("Name") && phone.shows("Found 0") && phone.shows("Below") && !phone.shows("Found 60")
+    assert phone.scene.slab.v.decl.len() < 1000
+    assert phone.swipe("Found 3", 0.0, -300.0)
+    assert !phone.shows("Found 0") && phone.shows("Name") && phone.shows("Below")
+}
+
+test "a list in a card on a sheet is there to its last row, and scrolls with the sheet" {
+    let phone = open("card_sheet")
+    assert phone.shows("In card 0") && !phone.shows("After")
+    assert phone.swipe("In card 0", 0.0, -1200.0)
+    assert phone.shows("After") && phone.shows("In card 29")
 }
 
 fn draw_form(s: State, mut v: venule.View<Msg>) {

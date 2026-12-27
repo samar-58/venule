@@ -22,6 +22,9 @@ pub struct TestPhone<A, Msg> {
     hidden: bool = false
     fitted: Vec<Fitted> = []
     feeds: Feeds = Feeds {}
+    /// Where lists that don't draw all of their rows are scrolled to, downward and sideways.
+    scrolled: Vec<Scrolled> = []
+    slid: Vec<Scrolled> = []
 }
 
 /// Opens `app` on a screen `width` by `height` points and draws it once. Motion is reduced, so
@@ -91,6 +94,7 @@ pub fn TestPhone.set_time<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.
 /// Draws a frame if one is needed, like `Padded` does on a phone.
 fn TestPhone.draw<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
     t.feeds.follow(mut t.scene)
+    follow_scrolling(mut t.scene, mut t.scrolled)
     let _ = t.draw_once()
     for _again in 0u64..SETTLES {
         if !t.feeds.settle(mut t.scene, mut t.touch) { return }
@@ -112,13 +116,15 @@ fn TestPhone.draw_once<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Sto
 
 /// Whether the phone leaves what the app draws as it is.
 fn TestPhone.draws_plainly<A: ui.App<Msg> + MobileApp<Msg>, Msg>(t: TestPhone<A, Msg>) -> bool {
-    allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) == 1.0 && MobileApp.language(t.app) is .None && !t.feeds.any()
+    allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) == 1.0 && MobileApp.language(t.app) is .None && !t.feeds.any() && t.scrolled.is_empty() && t.slid.is_empty()
 }
 
 fn draw_changed<A: ui.App<Msg> + MobileApp<Msg>, Msg>(t: TestPhone<A, Msg>, mut v: ui.View<Msg>) {
     note_text_scale(mut v, allowed_scale(t.text_scale, MobileApp.largest_text(t.app)))
     note_fitted(mut v, t.fitted)
     if MobileApp.language(t.app) is .Some(l) { note_language(mut v, l) }
+    note_offsets(mut v, t.scrolled)
+    note_offsets(mut v, t.slid)
     note_feeds(mut v, t.feeds)
     ui.App.draw(t.app, mut v)
     scale_text(mut v)
@@ -140,11 +146,10 @@ pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.St
     }
     // After a message `ui` has drawn the app by itself, at the usual size.
     if !t.draws_plainly() { t.scene.invalidate() }
-    let moved: Vec<Scrolled> = []
     for _i in 0u64..8u64 {
         t.touch.place(mut t.scene)
         t.draw()
-        t.touch.follow(mut t.scene, mut moved)
+        t.touch.follow(mut t.scene, mut t.slid)
         let found: Vec<Msg> = MobileApp.drawn(mut t.app, mut t.scene)
         for msg in found { ui.dispatch(mut t.scene, mut t.app, msg) }
         if found.is_empty() && !t.scene.wants_frame_now() { break }
@@ -197,7 +202,8 @@ pub fn TestPhone.wait<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Stor
 }
 
 /// Where the first element labelled `label` is on the screen, a button before plain text, as far as it is visible.
-/// Visible text is preferred, then the name given to `venule.spoken`.
+/// Visible text is preferred, then the name given to `venule.spoken`, and then what is said after a name, such as the
+/// second line of an `item`. What is off the screen isn't found until it is scrolled to: `swipe` does that.
 pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> Option<ui.Rect> {
     let nodes: Vec<ui.engine.A11yNode> = []
     ui.ios.visible(t.scene, mut nodes)
@@ -208,13 +214,14 @@ pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) ->
         if std.text.from_utf8_lossy(names[from..from + node.label_len.to_u64()]) != label { continue }
         let drawn = t.scene.slab.v.decl.find(ui.Id { bits: node.id })
         let rect = on_screen(t.scene, if drawn is .Some(at) { at.to_u64() } else { 0u64 }, ui.Rect.new(node.x, node.y, node.w, node.h))
+        if !on_phone(t.scene, rect) { continue }
         if t.scene.control(ui.Id { bits: node.id }) is .Some(_) { return .Some(rect) }
         if found is .None { found = .Some(rect) }
     }
     if found is .Some(_) { return found }
     let spoken_found: Option<ui.Rect> = .None
     for e in move elements(t.scene) {
-        if !e.seen || e.label != label { continue }
+        if !e.seen || (e.label != label && e.value != label) || !on_phone(t.scene, e.at) { continue }
         if e.press { return .Some(e.at) }
         if spoken_found is .None { spoken_found = .Some(e.at) }
     }
@@ -265,11 +272,15 @@ pub fn TestPhone.assist<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.St
     true
 }
 
-/// Whether an element labelled exactly `label` is visible, or one whose second line is that, as in `item`.
+/// Whether an element called exactly `label` is visible on the phone right now, or one whose second line is that, as in `item`.
 pub fn TestPhone.shows<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> bool {
     if t.find(label) is .Some(_) { return true }
-    for e in move elements(t.scene) { if e.seen && !e.value.is_empty() && e.value == label { return true } }
+    for e in move elements(t.scene) { if e.seen && on_phone(t.scene, e.at) && !e.value.is_empty() && e.value == label { return true } }
     false
+}
+
+priv fn on_phone<Msg>(t: ui.Scene<Msg>, at: ui.Rect) -> bool {
+    at.w > 0.0 && at.h > 0.0 && at.x < t.slab.v.vw && at.y < t.slab.v.vh && at.x + at.w > 0.0 && at.y + at.h > 0.0
 }
 
 /// Taps the center of the element labelled `label`. False if it isn't visible.

@@ -12,6 +12,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.Layout;
 import android.text.TextWatcher;
+import android.text.method.DigitsKeyListener;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -174,6 +175,11 @@ public final class Typing {
         made.setIncludeFontPadding(false);
         if (!area) made.setSingleLine(true); // Before the type, which hides passwords. This would show them again.
         made.setInputType(inputType(kind) | (area ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
+        if (kind == DECIMAL) {
+            // By itself Android only takes a point, and drops a comma without a word: 23,41 would be 2341.
+            made.setKeyListener(DigitsKeyListener.getInstance("0123456789.,"));
+            made.setRawInputType(inputType(kind)); // The listener asks for a keyboard without either.
+        }
         // The keyboard never covers the app with a text box of its own.
         made.setImeOptions((area ? EditorInfo.IME_ACTION_NONE : kind == SEARCH ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE)
             | EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
