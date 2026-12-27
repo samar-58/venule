@@ -330,6 +330,8 @@ impl<S: App<Msg> + std.Json + std.Clone + std.Storable, Msg: std.Clone + std.Sto
             .Appearance { dark, .. } => { s.dark = dark; out.again = true }
             .Back => { if std.mem.replace(mut s.back, .None) is .Some(msg) { out.messages.push(msg) } }
             .Pulled => { if std.mem.replace(mut s.refresh, .None) is .Some(msg) { out.messages.push(msg) } }
+            // Phones end the largest of the apps nobody looks at first.
+            .Background => { let before = s.pictures.len(); s.forget_pictures(0); out.again = s.pictures.len() < before }
             .Reply { reply } => {
                 if s.cmds.languages.receive(mut s.cmds.raw, reply) { s.keep_words(); out.again = true; return out }
                 if App.reply(mut s.state, reply, mut s.cmds) { out.again = true; return out }
@@ -420,7 +422,7 @@ impl<S: App<Msg> + std.Json + std.Clone + std.Storable, Msg: std.Clone + std.Sto
         }
         s.going.retain { one => one.drawn }
         s.answers.clear()
-        s.forget_pictures()
+        s.forget_pictures(KEPT_PIXELS)
         for one in move std.mem.replace(mut s.cmds.later, []) {
             let due_ns = if one.due_ns != 0 { one.due_ns } else { w.now_ns + one.ms * 1_000_000 }
             w.later.push(ui.engine.Later<Msg> { due_ns, msg: one.msg })
@@ -438,13 +440,13 @@ priv fn Simple.keep_words<S, Msg>(mut s: Simple<S, Msg>) {
 
 /// Gives back the memory of pictures that haven't been on the screen for longest, when there are many. One that couldn't
 /// be loaded is tried again when it comes back.
-priv fn Simple.forget_pictures<S, Msg>(mut s: Simple<S, Msg>) {
+priv fn Simple.forget_pictures<S, Msg>(mut s: Simple<S, Msg>, kept: u64) {
     s.pictures.retain { one => one.picture is .Some(_) || one.frame == s.frame }
     let pixels: u64 = 0
     for one in s.pictures { if one.picture is .Some(p) && one.frame != s.frame { pixels += p.width.to_u64() * p.height.to_u64() } }
     // The first one is the oldest, but for those that came back.
     let i: u64 = 0
-    while pixels > KEPT_PIXELS && i < s.pictures.len() {
+    while pixels > kept && i < s.pictures.len() {
         if s.pictures[i].frame != s.frame && s.pictures[i].picture is .Some(p) {
             pixels -= p.width.to_u64() * p.height.to_u64()
             let _ = s.cmds.raw.free_image(p)

@@ -374,7 +374,7 @@ pub fn save_app<A: MobileApp<Msg> + std.Storable, Msg: std.Storable>(handle: u64
     let .Some(r) = std.hot.try_box_take<Running<A, Msg>>(handle) else { return 0u64 }
     let saved: Vec<u8> = MobileApp.save(r.root.app)
     if saved.len() <= out.len() {
-        for i in 0u64..saved.len() { out[i] = saved[i] }
+        let _ = std.slice.copy_bytes(mut out, saved)
         r.root.changed = false
     }
     std.hot.box_put<Running<A, Msg>>(handle, move r)
