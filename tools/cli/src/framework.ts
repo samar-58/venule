@@ -203,7 +203,7 @@ export async function frameworkFiles(root: string, name: string): Promise<Templa
       ...(await listFiles(root, "hosts/android/dev", /\.c$/)),
       ...(await listFiles(root, "hosts/android/java/dev/venule", /\.java$/)),
       ...(await listFiles(root, "hosts/android/java/dev/venule/services", /\.java$/)),
-      ...(await listFiles(root, "ios", /\.(m|h|sh|xcconfig|patch)$/)),
+      ...(await listFiles(root, "ios", /\.(m|h|sh|xcconfig|patch|base64)$/)),
       ...(await listFiles(root, "ios/swift", /\.(m|h|swift)$/)),
     ].map(async (path) => ({ path, content: await template(root, path) })),
   );

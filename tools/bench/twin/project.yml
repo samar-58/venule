@@ -1,0 +1,23 @@
+# The Journal's main screens in SwiftUI, to compare Venule with. `xcodegen` turns this into an Xcode project.
+name: Twin
+options:
+  createIntermediateGroups: true
+  deploymentTarget: { iOS: "17.4" }
+targets:
+  Twin:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.venule.twin
+        PRODUCT_NAME: Twin
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_CADisableMinimumFrameDurationOnPhone: YES
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
