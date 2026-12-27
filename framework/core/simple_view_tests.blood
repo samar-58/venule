@@ -329,6 +329,24 @@ test "a picture from the internet is fetched, then made" {
     assert fetches == 1
 }
 
+test "pictures off the screen are kept for later, until the app is left" {
+    let phone = venule.try_app<State, Msg>(State { part: "pictures", big: true })
+    let .Some(logo) = phone.last_request("image.load") else { assert false; return }
+    assert phone.reply(logo.id, true, ["7", "200", "100"], [])
+    assert phone.reply_http(200, "jpeg")
+    let .Some(load) = phone.last_request("image.load") else { assert false; return }
+    assert phone.reply(load.id, true, ["9", "400", "300"], [])
+    assert phone.scene.slab.v.decl.images.len() == 2
+    phone.app.state.big = false
+    phone.scene.invalidate()
+    phone.wait(100)
+    assert phone.scene.slab.v.decl.images.len() == 1 && phone.last_request("image.free") is .None
+    phone.hide()
+    assert phone.last_request("image.free") is .Some(freed) && freed.args == ["9"]
+    phone.show()
+    assert phone.scene.slab.v.decl.images.len() == 1 && phone.scene.slab.v.decl.images[0].image.raw == 7
+}
+
 test "what a screen without a button asks for starts too" {
     let phone = open("words")
     assert phone.last_request("languages.watch") is .Some(_) && phone.last_request("clock.watch") is .Some(_)
