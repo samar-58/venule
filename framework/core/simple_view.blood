@@ -640,7 +640,8 @@ pub fn View.feed_of<Msg>(mut v: View<Msg>, f: Feed, id: u64 -> u64, row: (mut Vi
     release(mut v.ui, own)
 }
 
-/// A row of a list that opens something: a title, a line about it, and an arrow.
+/// A row of a list that opens something: a title, a line about it, and an arrow. It shows what it is drawn on, such as the
+/// page, a card or a sheet.
 pub fn View.item<Msg>(mut v: View<Msg>, title: str, about: str, move msg: Msg) { v.item_with(title, about, move msg) { _v => } }
 
 /// The same with something before the title, such as a picture.
@@ -648,7 +649,7 @@ pub fn View.item_with<Msg>(mut v: View<Msg>, title: str, about: str, move msg: M
     let look = v.look
     let i = v.next_box()
     let g = v.ui.open_stack_ix(i, ui.Box { w: .Fill, h: .Fill })
-    v.press_area(title, ui.Style { bg: .Some(look.page), pressed_bg: .Some(look.ink.with_alpha(0.1)) }, move msg)
+    v.press_area(title, ui.Style { bg: .Some(ui.Color.clear()), pressed_bg: .Some(look.ink.with_alpha(0.1)) }, move msg)
     if !about.is_empty() { spoken(mut v.ui, Spoken { value: about.clone() }) }
     let action = v.last
     let line = v.ui.open_row("line", ui.Box { w: .Fill, h: .Fill, gap: look.gap, align: .Center, pad: ui.Insets.xy(look.edge, 0.0) })
@@ -668,7 +669,8 @@ pub fn View.item_with<Msg>(mut v: View<Msg>, title: str, about: str, move msg: M
     v.last = action
 }
 
-/// A row that a finger can pull aside, for a button behind it, such as "Delete". Draw it in the row of a list.
+/// A row that a finger can pull aside, for a button behind it, such as "Delete". Draw it in the row of a list. It
+/// shows what it is drawn on, and the button comes in beside it.
 pub fn View.swipe_row<Msg>(mut v: View<Msg>, label: str, move msg: Msg, front: (mut View<Msg>) -> ()) {
     // Like `swipe_row` in gestures.blood, which can't be given a closure that draws on `v`.
     let look = v.look
@@ -678,16 +680,18 @@ pub fn View.swipe_row<Msg>(mut v: View<Msg>, label: str, move msg: Msg, front: (
     leave(mut v.ui, NOTE_STRIP, strip, 0u64, width, ROW, 0u64)
     let outer = v.ui.open_stack("swiped", ui.Box { w: .Fill, h: .Fill })
     clip(mut v.ui)
-    let under = v.ui.open_row("under", ui.Box { w: .Fill, h: .Fill })
-    v.ui.spacer("rest", .Fill, .Fill)
+    // Nothing in front of the button hides it, so it isn't there until the row moves, and then stays at the row's edge.
+    let under = v.ui.open_row("under", ui.Box { w: .Fill, h: .Fill, style: v.ui.style(ui.Style { opacity: 0.0 }) })
+    leave(mut v.ui, NOTE_LANE, strip, v.ui.scope_id().bits, 1.0, 0u64, UNSEEN)
     let white = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
     let style = v.ui.style(ui.Style {
         font: ui.Font.sized(look.small, ui.FACE_SEMIBOLD), text_align: .Some(.Center), bg: .Some(look.danger), pressed_bg: .Some(look.danger.with_alpha(0.7))
         color: .Some(white), pad: ui.Insets.zero(), text_trim: .Cap // Which puts it in the middle.
     })
     v.ui.button_box("behind", label, .Fixed { pt: width }, .Fill, style, move msg)
+    v.ui.rect("rest", ui.Box { w: .Fill, h: .Fill, style: v.ui.style(ui.Style { bg: .Some(look.danger) }) }) // For a row pulled further than that.
     v.ui.end(move under)
-    let over = v.ui.open_col("front", ui.Box { w: .Fill, h: .Fill, style: v.ui.style(ui.Style { bg: .Some(look.page) }) })
+    let over = v.ui.open_col("front", ui.Box { w: .Fill, h: .Fill })
     leave(mut v.ui, NOTE_LANE, strip, v.ui.scope_id().bits, 0.0, 0u64, 0u64)
     v.enter_place()
     front(mut v)
@@ -918,7 +922,8 @@ priv fn View.tab_bar<Msg>(mut v: View<Msg>, items: [TabItem], shown: u64, down: 
 }
 
 /// Something that comes up over the rest while `open`, with a button to close it, which sends `close`, as going back
-/// does. Draw it last: nothing can follow it.
+/// does. It reaches the bottom of the screen, and what is on it stays above the home indicator and the keyboard. Draw it
+/// last: nothing can follow it.
 pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move close: Msg, body: (mut View<Msg>) -> ()) {
     if !open { return }
     let look = v.look
@@ -931,13 +936,16 @@ pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move
     v.ui.rect("backdrop", ui.Box { w: .Fill, h: .Fill, style: v.ui.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
     v.ui.on_click(close.clone())
     v.ui.decorative()
-    let anchor = v.ui.open_col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center })
+    // It covers the whole screen, and so has to stay clear of the edges itself.
+    let edges = screen_edges(v.ui)
+    let clear = clear_size(mut v.ui)
+    let anchor = v.ui.open_col("anchor", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { bottom: 0.0, ..edges } })
     v.ui.spacer("above", .Fixed { pt: 0.0 }, .Fill)
     let panel = v.ui.open_col("panel", ui.Box {
-        w: .Fill, h: .Hug, max_w: READABLE, max_h: v.ui.vp().h * 0.85, gap: look.gap
+        w: .Fill, h: .Hug, max_w: READABLE, max_h: clear.h * 0.85 + edges.bottom, gap: look.gap
         style: v.ui.style(ui.Style {
             radii: .Some(ui.CornerRadii.new(18.0, 18.0, 0.0, 0.0))
-            pad: ui.Insets.all(look.edge), shadow_blur: 24.0, shadow_alpha: 0.24
+            pad: ui.Insets { bottom: look.edge + edges.bottom, ..ui.Insets.all(look.edge) }, shadow_blur: 24.0, shadow_alpha: 0.24
             ..sheet_surface(look.surface)
         })
     })
@@ -953,7 +961,7 @@ pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move
     // Larger text may need more than the sheet has room for.
     let around = if growth(v.ui) > 1.0 { v.ui.open_scroll("body", ui.Box { w: .Fill, h: .Fill, gap: look.gap }) }
         else { v.ui.open_col("body", ui.Box { w: .Fill, h: .Hug, gap: look.gap }) }
-    v.room = std.f32.min(v.ui.vp().w, READABLE) - look.edge * 2.0
+    v.room = std.f32.min(clear.w, READABLE) - look.edge * 2.0
     v.enter_place()
     body(mut v)
     v.leave_place()

@@ -186,6 +186,7 @@ pub fn show_turned<A: ui.App<Msg> + MobileApp<Msg>, Msg>(
         if !app.feeds.settle(mut s.window, mut touch) { break }
         let _ = s.window.step_host_text(app, mut s.shell, text)
     }
+    if find_tall(mut s.window, mut app.tall) { let _ = s.window.step_host_text(app, mut s.shell, text) }
     let _ = s.shell.swap_defer_encode(false)
     if kind is .Idle { return }
 

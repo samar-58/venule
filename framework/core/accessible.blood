@@ -572,7 +572,9 @@ pub fn elements<Msg>(w: ui.Scene<Msg>) -> Vec<Element> {
                 if marks[j].hidden || !(d.kind[j] is .Button || d.msg[j] is .Some(_)) { continue }
                 let own = said_of(d, notes, j) ?? Spoken {}
                 let name = if !own.label.is_empty() { own.label.clone() } else { words_in(d, marks, j, d.end[j].to_u64(), true) }
-                inherited.push((end, Action { name: move name, does: .Press { id: d.id[j].bits } }))
+                // `ui` doesn't press what can't be seen, which this can't yet.
+                let does: Does = if d.msg[j] is .Some(at) && (marks[j].flags & ui.DISABLED) == 0u8 { .Send { at: at.to_u64() } } else { .Press { id: d.id[j].bits } }
+                inherited.push((end, Action { name: move name, does }))
             }
         }
         let grouped = holds && !moves && !mark.sheet && told

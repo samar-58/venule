@@ -1,0 +1,37 @@
+/// The words of tall buttons. Both phones draw what is much taller than its letters as text of several lines, which starts
+/// at the top. So that is where the words of a tall `button_box` would be. A label that fits in one line goes in the middle
+/// instead. Whether it fits is known when the frame is laid out, just before it is shown.
+namespace venule
+
+/// Finds the buttons that are too tall for `ui` to center their words by itself. Call it when a frame is laid out, and
+/// draw again before that is shown if it returns true: `center_words` then has others to center.
+pub fn find_tall<Msg>(mut w: ui.Scene<Msg>, mut tall: Vec<u64>) -> bool {
+    let now: Vec<u64> = []
+    let d = w.slab.v.decl
+    for i in 0u64..d.len() {
+        if !(d.kind[i] is .Button) || d.text_len[i] == 0u32 || i >= w.slab.laid.line.len() { continue }
+        let size = d.font[i].effective_pt()
+        let room = ui.engine.button_text_rect(w.slab.laid.target[i], d.pad_of(i))
+        if !(size > 0.0) || room.h <= size * ui.engine.RUN_WRAP_HEIGHT_RATIO || w.slab.laid.line[i] > room.w + 0.5 { continue }
+        if is_field(w.slab.v, i) || has_lines(d.bytes.view_of()[d.text_at[i].to_u64()..(d.text_at[i] + d.text_len[i]).to_u64()]) { continue }
+        now.push(d.id[i].bits)
+    }
+    if now == tall { return false }
+    tall = move now
+    w.invalidate()
+    true
+}
+
+priv fn has_lines(text: [u8]) -> bool {
+    for b in text { if b == 10u8 { return true } }
+    false
+}
+
+/// Puts the words of these buttons in the middle, after the app is drawn.
+pub fn center_words<Msg>(mut v: ui.View<Msg>, tall: Vec<u64>) {
+    for id in tall {
+        let .Some(node) = v.decl.find(ui.Id { bits: id }) else { continue }
+        let style = v.decl.styles[v.decl.style[node.to_u64()].to_u64()]
+        v.decl.style[node.to_u64()] = v.decl.intern_style(ui.engine.NO_SLOT, ui.Style { text_trim: .Cap, ..style })
+    }
+}

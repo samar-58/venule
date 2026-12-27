@@ -478,7 +478,7 @@ pub fn nav_beside<Route, Msg: std.Clone>(
 ) {
     let top = stack.depth() - 1u64
     // A list needs about as much as on a phone, however wide the rest is.
-    let side = if v.width() * 0.4 < 360.0 { v.width() * 0.4 } else { 360.0 }
+    let side = std.f32.min(clear_size(mut v).w * 0.4, 360.0)
     v.row(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(nav_theme(theme).bg) }) }) { mut v =>
         for column in 0u64..2u64 {
             let i = if column == 0u64 { 0u64 } else { top }
@@ -592,7 +592,7 @@ pub fn nav_sheet<Route, Msg: std.Clone>(
     let scrim_base = if theme is .Dark { t.bg } else { t.text }
     let scrim = scrim_base.with_alpha(scrim_alpha)
     let border = t.subtle.with_alpha(0.35)
-    let vh = v.vp().h
+    let vh = clear_size(mut v).h
     let max_panel_h: f32 = if vh > 0.0 { vh * 0.85 } else { 0.0 }
 
     let stack_st = v.style(ui.Style {

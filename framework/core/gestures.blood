@@ -26,7 +26,8 @@ namespace venule
 /// A strip is a box whose content moves sideways. first = strip, anchor = how many pages it has,
 /// top = how wide its content is, sticky = its kind.
 const NOTE_STRIP: u64 = 0xB1000000_57819000u64
-/// A part of a strip that moves. first = strip, anchor = the part, top = how many widths of the strip it is to the right.
+/// A part of a strip that moves. first = strip, anchor = the part, top = how many widths of the strip it is to the right,
+/// count = `UNSEEN` for one that only shows while the strip is moved.
 const NOTE_LANE: u64 = 0xB1000000_1A9E0000u64
 /// first = strip, anchor = the page the app wants, count = where in `msgs` are the messages for turning to the
 /// page before it, to it and to the one after.
@@ -36,6 +37,8 @@ const NOTE_HOLD: u64 = 0xB1000000_801D0000u64
 const NOTE_DOUBLE: u64 = 0xB1000000_D0B1E000u64
 /// first = box, anchor = picture, top = the largest scale.
 const NOTE_ZOOM: u64 = 0xB1000000_2003E000u64
+
+const UNSEEN: u64 = 1u64
 
 const FREE: u64 = 0u64
 const PAGES: u64 = 1u64
@@ -254,11 +257,16 @@ fn put<Msg>(mut w: ui.Scene<Msg>, id: u64, prop: ui.Prop, x: f32) {
 /// Moves everything to where it now is. Pictures that left the screen are forgotten, unless a finger is `held`.
 pub fn Moved.place<Msg>(mut m: Moved, mut w: ui.Scene<Msg>, held: bool) {
     let lanes: Vec<(u64, f32)> = []
+    let behind: Vec<(u64, f32, f32)> = []
     for note in w.slab.v.decl.lists {
         if note.end != NOTE_LANE { continue }
         let .Some(at) = rect_of(w, note.first) else { continue }
-        lanes.push((note.anchor, note.top * at.w - w.eph.scroll_at(ui.Id { bits: note.first }, w.now_ns).x))
+        let moved = w.eph.scroll_at(ui.Id { bits: note.first }, w.now_ns).x
+        if note.count != UNSEEN { lanes.push((note.anchor, note.top * at.w - moved)); continue }
+        if moved > 0.0 { behind.push((note.anchor, note.top * at.w - moved, 1.0)) }
+        else if w.motion.is_pinned(ui.Id { bits: note.anchor }, .Alpha) { behind.push((note.anchor, note.top * at.w, 0.0)) }
     }
+    for (lane, x, alpha) in behind { put(mut w, lane, .X, x); put(mut w, lane, .Alpha, alpha) }
     // Pages get their places before they are first drawn, or they would be on top of each other until the next frame.
     for note in w.slab.v.decl.lists {
         if note.end != NOTE_STRIP { continue }

@@ -19,7 +19,7 @@
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 // Venule's own events, numbered as in framework/core/app.blood.
-enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneAppBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist };
+enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneAppBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist, PhoneEdges = 111 };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
 enum { StepHidden = 1 << 30 }; // In the mods of any event: hear it, but draw nothing.
 enum { StepLater = 1 << 29 }; // The same, because a tick follows that draws.
@@ -148,6 +148,9 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) CFTimeInterval drawnFor; // When the last tick's frame was to be on the screen.
 @property(nonatomic) NSUInteger mayCatchUp; // For how many more ticks. See `tick:`.
 @property(nonatomic) CGSize size;
+@property(nonatomic) UIEdgeInsets edges, toldEdges; // What content stays clear of, and what the app was last told.
+@property(nonatomic, weak) UIView *clear; // Takes up the room that is left. See `clearMoved`.
+@property(nonatomic) BOOL follows; // The keyboard is on its way, and the app moves with it.
 @property(nonatomic) CGFloat scale;
 @property(nonatomic) BOOL traceEnabled, traceToLog, traceLaunched, traceResumed;
 @property(nonatomic) FILE *traceFile;
@@ -163,6 +166,7 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 - (void)setSystemGlassEnabled:(BOOL)enabled style:(NSString *)style;
 - (void)setComponentGlassEnabled:(BOOL)enabled style:(NSString *)style;
 - (void)syncComponentGlassViews:(const QuadInst *)quads count:(uint64_t)count;
+- (void)clearMoved;
 @end
 
 @interface VenuleOverlayView : UIView
@@ -284,7 +288,21 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
     if (!s || (flags & ~known_flags) != 0uLL || sidebar || (nq | nt | ni | nr | nl | nc) > UINT32_MAX) return 0;
     bool offscreen = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
     bool sync_tx = ((flags & UI_PRESENT_SYNC_TX) != 0uLL) && [NSThread isMainThread];
-    // Extend a solid root behind the safe area, using the same linear sRGB as Metal.
+    // The app stays clear of the status bar and the home indicator, but its page color belongs behind them too.
+    // As in hosts/android/app_host.c.
+    CGFloat top = s.toldEdges.top, bottom = s.size.height - s.toldEdges.bottom;
+    for (uint64_t i = 0; i < nq && i < 4; i++) {
+        QuadInst *part = (QuadInst *)&q[i]; // Blood fills this list again before it is next used.
+        if (part->fill[3] < 1 || part->rect[0] >= 1 || part->rect[2] <= s.size.width - 1 ||
+            fabs(part->rect[1] - top) >= 1 || fabs(part->rect[1] + part->rect[3] - bottom) >= 1) continue;
+        part->rect[1] = 0;
+        part->rect[3] = (float)s.size.height;
+        if (part->clip[2] > 0) { // All zeros means it isn't clipped.
+            part->clip[1] = 0;
+            part->clip[3] = (float)s.size.height;
+        }
+    }
+    // What is behind the surface shows for a moment when the phone is turned. Same linear sRGB as Metal.
     const QuadInst *page = NULL;
     for (uint64_t i = 0; i < nq && i < 4; i++) {
         if (q[i].fill[3] == 1 && q[i].rect[2] >= s.size.width && q[i].rect[3] >= s.size.height) page = &q[i];
@@ -361,6 +379,9 @@ static NSString *readText(Reader *in) {
 }
 
 static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
+
+/// Two edges in one number, as `EV_EDGES` in framework/core/app.blood has them.
+static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)fixed(low) | (uint32_t)fixed(high) << 16); }
 
 @implementation VenuleSurface {
     // For VoiceOver: everything in the last answer by its number, and what of that it is shown.
@@ -642,6 +663,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     (void)notification;
     _suspended = NO;
     _size = CGSizeZero;
+    [self clearMoved]; // The keyboard may have gone in the meantime.
     [self traceRecordResume];
     if (_recoverLater) {
         _recoverLater = NO;
@@ -657,7 +679,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     CGSize size = CGSizeMake(floor(self.bounds.size.width), floor(self.bounds.size.height));
     CGFloat scale = self.window.screen.scale;
     if (_failed || _suspended || !self.window || size.width < 1 || size.height < 1 || scale <= 0) return;
-    if (_handle && _renderer && CGSizeEqualToSize(_size, size) && _scale == scale) return;
+    if (_handle && _renderer && CGSizeEqualToSize(_size, size) && _scale == scale) { [self tellEdges]; return; }
     _finger = _secondFinger = nil;
     if (!_handle) {
         [self openWith:[NSData dataWithContentsOfURL:_snapshotURL]];
@@ -674,9 +696,42 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_newApp || _wasSuspended) [self sendAppearance:StepHidden]; // The resize draws it all, once.
     _newApp = NO;
     if (_wasSuspended) [self send:PhoneForeground mods:StepHidden a:0 b:0 text:nil];
+    _toldEdges = UIEdgeInsetsMake(-1, -1, -1, -1); // The app may be another one than before.
+    [self tellEdges];
     [self send:Resize mods:0 a:fixed(size.width) b:fixed(size.height) text:nil];
     _wasSuspended = NO;
     [self deliverWaiting];
+}
+
+/// The next tick draws what it changes.
+- (void)tellEdges {
+    if (UIEdgeInsetsEqualToEdgeInsets(_edges, _toldEdges)) return;
+    UIEdgeInsets edges = _edges;
+    if ([self send:PhoneEdges mods:StepLater a:twoEdges(edges.left, edges.top) b:twoEdges(edges.right, edges.bottom) text:nil]) _toldEdges = edges;
+    else if (_inFlight) dispatch_async(dispatch_get_main_queue(), ^{ [self setNeedsLayout]; }); // In the middle of an event.
+}
+
+static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
+    return UIEdgeInsetsMake(MAX(0, CGRectGetMinY(clear)), MAX(0, CGRectGetMinX(clear)),
+                            MAX(0, all.height - CGRectGetMaxY(clear)), MAX(0, all.width - CGRectGetMaxX(clear)));
+}
+
+/// UIKit has given `clear` another place. When the keyboard comes or goes, it says at once where that ends, and moves
+/// there with it. The app does the same, a frame at a time. When the phone is turned, it is there at once.
+- (void)clearMoved {
+    UIEdgeInsets to = edgesAround(_clear.frame, self.superview.bounds.size);
+    BOOL upright = to.top == _edges.top && to.left == _edges.left && to.right == _edges.right;
+    _follows = upright && _clear.layer.animationKeys.count > 0 && !self.paused && CGSizeEqualToSize(_size, self.superview.bounds.size);
+    if (_follows) { _link.paused = NO; return; }
+    _edges = to;
+    [self setNeedsLayout];
+}
+
+- (void)followKeyboard {
+    CALayer *shown = _clear.layer.presentationLayer;
+    _follows = shown && _clear.layer.animationKeys.count > 0;
+    _edges = edgesAround(_follows ? shown.frame : _clear.frame, self.superview.bounds.size);
+    [self tellEdges];
 }
 
 - (void)openWith:(NSData *)saved {
@@ -912,6 +967,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
         return;
     }
     _drawnFor = link.targetTimestamp;
+    if (_follows) [self followKeyboard];
     [self send:_retry ? Resize : Tick mods:0 a:fixed(_size.width) b:fixed(_size.height) text:nil time:_drawnFor];
 }
 
@@ -958,7 +1014,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     }
     if (mods & StepLater) { _link.paused = NO; return YES; }
     if (kind == PhoneReply && mods) return YES; // Another follows, and its answer counts.
-    _link.paused = !_retry && !(requests & WantsFrame);
+    _link.paused = !_retry && !_follows && !(requests & WantsFrame);
     if (requests & Snapshot) [self saveSoon];
     _handlesBack = (requests & HandlesBack) != 0;
     _turned = (requests & Turned) != 0;
@@ -1246,13 +1302,28 @@ __attribute__((constructor)) static void registerSystemGlass(void) {
     surface.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:surface];
     _surface = surface;
+    // Where nothing covers the app. UIKit works that out, the keyboard included.
+    UIView *clear = [[UIView alloc] init];
+    clear.hidden = YES;
+    clear.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:clear];
+    surface.clear = clear;
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [surface.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [surface.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [surface.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [surface.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
+        [surface.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [surface.leftAnchor constraintEqualToAnchor:self.view.leftAnchor],
+        [surface.rightAnchor constraintEqualToAnchor:self.view.rightAnchor],
+        [surface.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [clear.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [clear.leftAnchor constraintEqualToAnchor:safe.leftAnchor],
+        [clear.rightAnchor constraintEqualToAnchor:safe.rightAnchor],
+        [clear.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]
     ]];
+}
+/// The app draws on the whole screen, and is told how far its content stays from the edges, as on Android.
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [_surface clearMoved];
 }
 - (void)reopenAppAfter:(void (^)(void))swap { [_surface reopenAppAfter:swap]; }
 - (void)runHidden:(void (^)(void))done {

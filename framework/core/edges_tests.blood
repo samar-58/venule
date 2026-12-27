@@ -1,0 +1,224 @@
+/// What reaches the edges of the screen and what stays clear of them, what rows look like on what they are drawn on, and
+/// where the words of a tall button are.
+namespace venule_edges_tests
+
+const PAGE: ui.Color = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+const SURFACE: ui.Color = ui.Color { r: 0.2, g: 0.2, b: 0.25, a: 1.0 }
+
+@derive(std.Json)
+pub struct State { part: str = "", open: bool = false, removed: bool = false }
+
+pub enum Msg { Open, Close, Row(u64) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match msg { .Open => s.open = true, .Close => s.open = false, .Row(i) => { if i == 9 { s.removed = true } } }
+    }
+
+    fn look(_s: State, dark: bool) -> venule.Look { venule.Look { page: PAGE, surface: SURFACE, ..venule.Look.standard(dark) } }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        match s.part {
+            "buttons" => v.col { v =>
+                let style = v.ui.style(ui.Style { pad: ui.Insets.xy(8.0, 6.0), text_align: .Some(.Center) })
+                v.ui.button_box("tall", "Full report", .Hug, .Fixed(48.0), style, .Open)
+                v.ui.button_box("low", "Low", .Hug, .Fixed(30.0), style, .Open)
+                v.ui.button_box("long", "A label that is much too long for one line", .Fixed(100.0), .Fixed(90.0), style, .Open)
+                v.ui.button_box("lines", "Two\nlines", .Hug, .Fixed(90.0), style, .Open)
+                v.button("Usual", .Open)
+            }
+            "card" => v.card { v => v.note("On a card"); rows(mut v) }
+            "glass" => v.frosted { v => v.note("On glass"); rows(mut v) }
+            _ => {
+                v.col { v => v.text("First"); rows(mut v) }
+                v.sheet(s.open, "All", .Close) { v => v.note("On a sheet"); sheet_rows(mut v); v.button("Last", .Close) }
+            }
+        }
+    }
+}
+
+fn rows(mut v: venule.View<Msg>) { two_rows(mut v, "page") }
+fn sheet_rows(mut v: venule.View<Msg>) { two_rows(mut v, "sheet") }
+
+fn two_rows(mut v: venule.View<Msg>, on: str) {
+    let g = v.ui.open_col("rows", ui.Box { w: .Fill, h: .Fixed(128.0) })
+    v.list(2, 64.0) { v, i =>
+        if i == 0 { v.item("plain $on", "", .Row(i)) } else { v.swipe_row("Remove $on", .Row(9)) { v => v.item("pulled $on", "", .Row(i)) } }
+    }
+    v.ui.end(move g)
+}
+
+fn open(part: str) -> venule.TestPhone<venule.Simple<State, Msg>, Msg> { venule.try_app<State, Msg>(State { part: part.clone() }) }
+
+/// The color that is behind the words `label`, of everything drawn there before them.
+fn behind(p: venule.TestPhone<venule.Simple<State, Msg>, Msg>, label: str) -> ui.Color {
+    let d = p.scene.slab.v.decl
+    let shown = p.scene.slab.shown
+    let words = 0u64
+    for i in 0u64..d.len() {
+        let at = d.text_at[i].to_u64()
+        if d.kind[i] is .Text && std.text.from_utf8_lossy(d.bytes.view_of()[at..at + d.text_len[i].to_u64()]) == label { words = i }
+    }
+    assert words != 0
+    let at = shown.presented[words]
+    let (x, y) = (at.x + 1.0, at.y + at.h * 0.5)
+    let color = PAGE
+    for i in 0u64..words {
+        let box = shown.presented[i]
+        if x < box.x || x > box.x + box.w || y < box.y || y > box.y + box.h { continue }
+        let .Some(bg) = shown.style[i].bg else { continue }
+        let much = bg.a * shown.alpha[i]
+        color = ui.Color {
+            r: bg.r * much + color.r * (1.0 - much), g: bg.g * much + color.g * (1.0 - much), b: bg.b * much + color.b * (1.0 - much), a: 1.0
+        }
+    }
+    color
+}
+
+fn alike(a: ui.Color, b: ui.Color) -> bool { std.f32.abs(a.r - b.r) < 0.002 && std.f32.abs(a.g - b.g) < 0.002 && std.f32.abs(a.b - b.b) < 0.002 }
+
+test "a row shows the surface it is on" {
+    let phone = open("")
+    assert alike(behind(phone, "plain page"), PAGE) && alike(behind(phone, "pulled page"), PAGE)
+    phone.app.state.open = true
+    phone.wait(16)
+    assert alike(behind(phone, "On a sheet"), SURFACE)
+    assert alike(behind(phone, "plain sheet"), SURFACE) && alike(behind(phone, "pulled sheet"), SURFACE)
+    for (part, words) in [("card", "On a card"), ("glass", "On glass")] {
+        let other = open(part)
+        let surface = behind(other, words)
+        assert !alike(surface, PAGE)
+        assert alike(behind(other, "plain page"), surface) && alike(behind(other, "pulled page"), surface)
+    }
+}
+
+/// The button behind a row, if there is anything to see of it.
+fn behind_row(p: venule.TestPhone<venule.Simple<State, Msg>, Msg>) -> Option<ui.Rect> {
+    let d = p.scene.slab.v.decl
+    let shown = p.scene.slab.shown
+    for i in 0u64..d.len() {
+        let at = d.text_at[i].to_u64()
+        if d.kind[i] is .Button && std.text.from_utf8_lossy(d.bytes.view_of()[at..at + d.text_len[i].to_u64()]) == "Remove page" {
+            return if shown.alpha[i] > 0.0 { .Some(shown.presented[i]) } else { .None }
+        }
+    }
+    assert false
+    .None
+}
+
+test "the button behind a row is at the edge of the row, and only there once it is pulled" {
+    for part in ["", "card"] {
+        let phone = open(part)
+        let .Some(row) = phone.find("pulled page") else { assert false; return }
+        assert behind_row(phone) is .None
+        assert phone.swipe("pulled page", -200.0, 0.0)
+        let .Some(button) = behind_row(phone) else { assert false; return }
+        let .Some(pulled) = phone.find("pulled page") else { assert false; return }
+        assert button.w == 96.0
+        assert button.x + button.w == row.x + row.w
+        assert pulled.x + pulled.w <= button.x // Nothing of the two is on top of the other.
+        assert phone.swipe("pulled page", 200.0, 0.0) && behind_row(phone) is .None
+        // A screen reader presses it without pulling the row.
+        assert phone.assist("pulled page", "Remove page")
+        assert phone.app.state.removed
+    }
+}
+
+// ---- On a phone with a status bar and a home indicator ----
+
+/// The app on a screen of 390 by 844 points, in the edges a phone has, drawn as `step_app` does.
+struct Edged {
+    scene: ui.Scene<Msg>
+    shell: ui.Window
+}
+
+fn on_phone(move state: State, top: f32, bottom: f32) -> Edged {
+    let root = venule.Padded<venule.Simple<State, Msg>> {
+        app: venule.Simple.open<State, Msg>("", move state), insets: ui.Insets { left: 0.0, top, right: 0.0, bottom }
+    }
+    let phone = Edged { scene: ui.Scene.open<Msg>(256u64, 390.0, 844.0), shell: ui.Window.headless(.Dark) }
+    let _ = phone.scene.step(root, mut phone.shell, ui.OutlineText {})
+    if venule.find_tall(mut phone.scene, mut root.tall) { let _ = phone.scene.step(root, mut phone.shell, ui.OutlineText {}) }
+    assert !venule.find_tall(mut phone.scene, mut root.tall) // Once is enough.
+    phone
+}
+
+/// Where the words `label` are on the screen.
+fn Edged.find(p: Edged, label: str) -> ui.Rect {
+    let d = p.scene.slab.v.decl
+    for i in 0u64..d.len() {
+        let at = d.text_at[i].to_u64()
+        if d.text_len[i] > 0u32 && std.text.from_utf8_lossy(d.bytes.view_of()[at..at + d.text_len[i].to_u64()]) == label { return p.scene.slab.shown.presented[i] }
+    }
+    assert false
+    ui.Rect.zero()
+}
+
+/// The sheet: the only thing here with corners that differ.
+fn Edged.sheet(p: Edged) -> ui.Rect {
+    for i in 0u64..p.scene.slab.v.decl.len() { if p.scene.slab.shown.style[i].radii is .Some(_) { return p.scene.slab.shown.presented[i] } }
+    assert false
+    ui.Rect.zero()
+}
+
+test "an app starts below the status bar, and has the whole screen to draw on" {
+    let phone = on_phone(State {}, 62.0, 34.0)
+    assert phone.find("First").y == 62.0
+    assert phone.scene.slab.shown.presented[0] == ui.Rect.new(0.0, 0.0, 390.0, 844.0)
+    // Nothing cuts off what it draws outside its own box.
+    for clip in phone.scene.slab.shown.clip[0u64..4u64] { assert clip == ui.Rect.zero() || clip.y == 0.0 && clip.h == 844.0 }
+}
+
+test "a sheet reaches the bottom of the screen, and what is on it stays above the home indicator" {
+    let phone = on_phone(State { open: true }, 62.0, 34.0)
+    let panel = phone.sheet()
+    assert panel.y + panel.h == 844.0 && panel.x == 0.0 && panel.w == 390.0
+    let last = phone.find("Last")
+    assert std.f32.abs(last.y + last.h - (844.0 - 34.0 - 16.0)) < 0.01
+    let dims = false // What makes the rest darker covers the status bar as well.
+    for i in 0u64..phone.scene.slab.v.decl.len() {
+        let st = phone.scene.slab.shown.style[i]
+        if st.overlay && st.bg is .Some(bg) && bg.a == 0.45 && phone.scene.slab.shown.presented[i] == ui.Rect.new(0.0, 0.0, 390.0, 844.0) { dims = true }
+    }
+    assert dims
+}
+
+test "a sheet stays below the status bar when the keyboard is open" {
+    let panel = on_phone(State { open: true }, 62.0, 600.0).sheet()
+    assert panel.y > 62.0 && panel.y + panel.h == 844.0
+}
+
+/// How the words `label` are handed to the phone: whether they are one line in the middle, or text from the top.
+fn Edged.centers(p: Edged, label: str) -> bool {
+    let bytes = p.scene.slab.v.decl.bytes.view_of()
+    for run in p.shell.core.fb.runs {
+        let at = run.byte_off.to_u64()
+        if std.text.from_utf8_lossy(bytes[at..at + run.byte_len.to_u64()]) == label { return (run.align & ui.engine.RUN_TRIM_CAP) != 0u8 }
+    }
+    assert false
+    false
+}
+
+test "the words of a tall button are in its middle" {
+    let phone = on_phone(State { part: "buttons" }, 0.0, 0.0)
+    assert phone.centers("Full report")
+    // The phones center these as they are.
+    assert !phone.centers("Low") && !phone.centers("Usual")
+    // And these take more than a line.
+    assert !phone.centers("A label that is much too long for one line") && !phone.centers("Two\nlines")
+}
+
+layer Quiet: venule.Requests { fn start(_handle: u64, _request: venule.Request) {} }
+
+test "the iPhone says how far content stays from the edges" {
+    provide { ui.WindowHost, Quiet } {
+        let empty: Vec<u8> = []
+        let handle = venule.open_app<venule.Simple<State, Msg>, Msg>(venule.Simple.open<State, Msg>("", State {}))
+        // The numbers are the bits, so that a keyboard on a large screen fits as well.
+        let edges = ui.engine.HostEvent { kind: venule.EV_EDGES, mods: venule.STEP_LATER, a: 5 | (62 * 16) << 16, b: 8 | (1000 * 16) << 16, t_ns: 1u64 }
+        let _ = venule.step_app<venule.Simple<State, Msg>, Msg>(handle, edges, true, empty.view_of())
+        let told = std.hot.try_with_box_mut<venule.Running<venule.Simple<State, Msg>, Msg>, ui.Insets>(handle, { r => r.root.insets })
+        assert told is .Some(at) && at == ui.Insets { left: 0.3125, top: 62.0, right: 0.5, bottom: 1000.0 }
+        assert venule.close_app<venule.Simple<State, Msg>, Msg>(handle)
+    }
+}
