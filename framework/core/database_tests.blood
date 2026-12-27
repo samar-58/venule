@@ -1,5 +1,13 @@
 namespace venule_tests
 
+test "the rows a test makes up are the ones the phone would send" {
+    let rows: Vec<Vec<venule.DbValue>> = [[.Int { value: 7 }, .Text { value: "Milk" }], [.Null, .Bytes { value: [1u8, 2u8] }]]
+    assert venule.encode_db_rows(rows) == pack_rows(rows, 2u32)
+    assert venule.decode_db_rows(venule.encode_db_rows(rows)) == .Some(rows)
+    let none = venule.Reply { id: 1u32, ok: true, values: ["id", "title"], body: venule.encode_db_rows([]) }
+    assert venule.db_query_reply(none) is .Ok(table) && table.len() == 0 && table.columns.len() == 2
+}
+
 /// Packs rows in the same binary layout ios/PhoneDatabase.m and Database.java produce.
 fn pack_rows(rows: [Vec<venule.DbValue>], cols: u32) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
