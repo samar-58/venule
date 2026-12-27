@@ -1,4 +1,4 @@
-Keeps centred and right-aligned paragraphs of right-to-left text in their box, and their last line. Takes the shaders that ios/build-shaders.sh compiled, as on the Mac. Applied to the pinned ui package by ios/build.sh.
+Keeps centred and right-aligned paragraphs of right-to-left text in their box, and their last line. Takes the shaders that ios/build-shaders.sh compiled, as on the Mac, and makes its pipelines before they are needed. Applied to the pinned ui package by ios/build.sh.
 --- a/metal_mac.m
 +++ b/metal_mac.m
 @@ -37,9 +37,11 @@
@@ -54,3 +54,31 @@ Keeps centred and right-aligned paragraphs of right-to-left text in their box, a
      p->library = source_library(m->device, ui_shaders_msl, sizeof(ui_shaders_msl) - 1, diag, cap);
      return p->library && build_pipeline(p, PIPE_QUAD, diag, cap);
  }
+@@ -4907,6 +4910,27 @@
+         if (!build_pipeline(out, i, diag, cap)) return false;
+     }
+     return true;
++}
++
++// Venule: makes the stages nothing has needed yet on another thread, so that the first picture or line of an app
++// doesn't hold up a frame while the phone compiles them. `alive` says on the main thread whether `m` is still there.
++void venule_metal_prepare(UiMetal *m, bool (^alive)(void)) {
++    if (!m) return;
++    __block UiMetalPipelines ready = {0};
++    ready.library = m->pipelines.library;
++    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
++        char diag[512];
++        // Not the last two, for blurs that Venule doesn't draw. A stage that fails is made again when it is needed.
++        for (UiPipeline i = 0; i < PIPE_BLUR; i++) (void)build_pipeline(&ready, i, diag, sizeof(diag));
++        dispatch_async(dispatch_get_main_queue(), ^{
++            if (!alive()) return;
++            pthread_mutex_lock(&m->pso_mu);
++            for (UiPipeline i = 0; i < PIPE_BLUR && m->pipelines.library == ready.library; i++) {
++                if (!m->pipelines.state[i]) m->pipelines.state[i] = ready.state[i];
++            }
++            pthread_mutex_unlock(&m->pso_mu);
++        });
++    });
+ }
+ 
+ static bool frame_pipelines(UiMetal *m, const UiLastFrame *f, bool frost, UiMetalPipelines *out) {

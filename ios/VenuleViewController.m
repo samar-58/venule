@@ -33,6 +33,9 @@ enum { CanPress = 1, Disabled = 2, Selected = 4, CanBeOn = 8, IsOn = 16, CanOpen
 // Kinds and flags of what Blood draws. See `placeGlass`.
 enum { VenuleQuadGlassPill = 3, VenuleQuadOverlay = 4 };
 
+/// In ios/metal_mac.patch.
+void venule_metal_prepare(UiMetal *renderer, bool (^alive)(void));
+
 static uint64_t venuleBenchNowUs(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000uLL;
 }
@@ -117,6 +120,10 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
            kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT || kind == UI_EV_A11Y_ACTION || kind == PhoneTouch || kind == PhoneEdit;
 }
 
+#if VENULE_BENCH
+#import "VenuleBench.h"
+#endif
+
 /// Knows how long the last frame waited for one of its three buffers. It only does when all are on their way to the screen.
 @interface VenuleLayer : CAMetalLayer
 @property(nonatomic) CFTimeInterval waited;
@@ -128,6 +135,13 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
     CFTimeInterval start = CACurrentMediaTime();
     id<CAMetalDrawable> drawable = [super nextDrawable];
     _waited = CACurrentMediaTime() - start;
+#if VENULE_BENCH && !TARGET_OS_SIMULATOR
+    if (venuleBenchPlays()) {
+        int frame = venuleBenchFrameCount;
+        venuleBenchFrames[frame].waited = _waited;
+        [drawable addPresentedHandler:^(id<MTLDrawable> shown) { venuleBenchFrames[frame].seen = shown.presentedTime; }];
+    }
+#endif
 #if !TARGET_OS_SIMULATOR
     if (_texts > 0) {
         NSUInteger texts = _texts;
@@ -160,8 +174,9 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) BOOL wasSuspended;
 @property(nonatomic, weak) UITouch *finger;
 @property(nonatomic, weak) UITouch *secondFinger; // For making pictures larger.
-@property(nonatomic) BOOL suspended, retry, inFlight, clockSynced, failed, saveDue, catchingUp;
-@property(nonatomic) CFTimeInterval lastSave;
+@property(nonatomic) BOOL suspended, retry, inFlight, clockSynced, failed, catchingUp;
+@property(nonatomic) CFTimeInterval lastSave, saveCost, saveDue; // Since when there is something to save, or 0.
+@property(nonatomic) NSUInteger savedLength;
 @property(nonatomic) CFTimeInterval lastFailure;
 @property(nonatomic) int failures;
 @property(nonatomic) BOOL fromSaved; // It was opened with saved data, and hasn't been drawn since.
@@ -414,6 +429,11 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     NSMutableDictionary<NSNumber *, NSNumber *> *_left; // Where it was on each screen, to go back there.
     VenuleOverlayView *_overlayView;
     NSMutableArray<UIView *> *_glass; // See `placeGlass`.
+#if VENULE_BENCH
+    NSArray<NSString *> *_steps; // See `play`.
+    NSUInteger _step;
+    int _stepFrame;
+#endif
     CFTimeInterval _lastDrawn;
     BOOL _dropDue; // See `dropSpareImagesSoon`.
     NSUInteger _withoutGlass; // Frames since there was any.
@@ -666,11 +686,53 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     if (_finger && !_suspended) [self touch:TouchCancel];
     _finger = _secondFinger = nil;
     if (!_suspended && _handle) [self send:PhoneAppBackground mods:0 a:0 b:0 text:nil];
-    [self saveIfDue]; // The system may end the app from here on.
+    [self saveIfDue];
+    dispatch_sync(saving(), ^{}); // The system may end the app from here on.
     _suspended = _wasSuspended = YES;
     _link.paused = YES;
     [self traceRecordSuspend];
 }
+
+#if VENULE_BENCH
+/// Plays VENULE_BENCH_PLAY. See VenuleBench.h.
+- (void)play {
+    if (_steps || !getenv("VENULE_BENCH_PLAY")) return;
+    _steps = [@(getenv("VENULE_BENCH_PLAY")) componentsSeparatedByString:@"|"];
+    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(playFrame:)];
+    link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    venuleBenchWatch();
+}
+- (void)playFrame:(CADisplayLink *)link {
+    venuleBenchLastStep = _step == _steps.count ? 0 : CACurrentMediaTime();
+    if (_step == _steps.count) {
+        [link invalidate];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+            for (int i = 0; i < venuleBenchFrameCount; i++) {
+                VenuleBenchFrame f = venuleBenchFrames[i];
+                fprintf(stderr, "PLAY frame %.3f %.3f %.3f %.3f\n", f.tick * 1e3, (f.done - f.begun) * 1e3, f.waited * 1e3, f.seen * 1e3);
+            }
+            fprintf(stderr, "PLAY done\n");
+        });
+        return;
+    }
+    NSArray<NSString *> *step = [[_steps[_step] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] componentsSeparatedByString:@" "];
+    int frame = _stepFrame++, last = 0;
+    if (frame == 0) fprintf(stderr, "PLAY step %.3f worked %.1f %s\n", link.timestamp * 1e3, venuleBenchWorked(), _steps[_step].UTF8String);
+    if ([step[0] isEqualToString:@"wait"]) last = step[1].intValue;
+    if ([step[0] isEqualToString:@"memory"]) venuleBenchMemory();
+    if ([step[0] isEqualToString:@"tap"]) {
+        last = 5;
+        if (frame == 0 || frame == last) [self touch:frame ? TouchUp : TouchDown at:CGPointMake(step[1].doubleValue, step[2].doubleValue) time:link.timestamp];
+    }
+    if ([step[0] isEqualToString:@"drag"]) {
+        last = step[4].intValue;
+        CGFloat from = step[2].doubleValue, to = step[3].doubleValue;
+        [self touch:frame == 0 ? TouchDown : frame == last ? TouchUp : TouchMove at:CGPointMake(step[1].doubleValue, from + (to - from) * frame / last) time:link.timestamp];
+    }
+    if (frame >= last) { _step++; _stepFrame = 0; }
+}
+#endif
 
 - (void)willBeSeen:(NSNotification *)notification {
     if (notification.object != self.window.windowScene) return;
@@ -678,6 +740,10 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     if (venuleBenchShows()) UIApplication.sharedApplication.idleTimerDisabled = YES; // A phone that locks can't be measured.
     [self resume:nil];
     [self.window layoutIfNeeded];
+#if VENULE_BENCH
+    UIApplication.sharedApplication.idleTimerDisabled = YES;
+    [self play];
+#endif
 }
 
 - (void)resume:(NSNotification *)notification {
@@ -702,7 +768,7 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     if (_handle && _renderer && CGSizeEqualToSize(_size, size) && _scale == scale) { [self tellEdges]; return; }
     _finger = _secondFinger = nil;
     if (!_handle) {
-        [self openWith:[NSData dataWithContentsOfURL:_snapshotURL]];
+        [self openWith:[self savedState:nil]];
         if (_failed) return;
     }
     if (!_renderer) {
@@ -768,6 +834,12 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
     if (!_renderer) { NSLog(@"Cannot initialize Metal"); return NO; }
     if (_overlayView) [self drawOverlay];
     [self registerFonts];
+    // When the first frames are on their way, so that it doesn't slow them down.
+    __weak VenuleSurface *weakSelf = self;
+    UiMetal *renderer = _renderer;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+        if (weakSelf.renderer == renderer) venule_metal_prepare(renderer, ^{ return (bool)(weakSelf.renderer == renderer); });
+    });
     return YES;
 }
 
@@ -806,7 +878,7 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
     if (!_handle) {
         _suspended = _wasSuspended = YES;
         NSError *error = nil;
-        NSData *saved = [NSData dataWithContentsOfURL:_snapshotURL options:0 error:&error];
+        NSData *saved = [self savedState:&error];
         // Until the phone is first unlocked after a restart its files can't be read. The app would start empty then,
         // and save that over them.
         if (!saved && !([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError)) { done(); return; }
@@ -841,6 +913,7 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
 
 - (void)rest {
     [self saveIfDue];
+    dispatch_sync(saving(), ^{});
     NSArray<void (^)(void)> *resting = [_resting copy];
     [_resting removeAllObjects];
     for (void (^done)(void) in resting) done();
@@ -911,7 +984,7 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
 - (void)reopenAppAfter:(void (^)(void))swap {
     NSMutableData *saved = [NSMutableData dataWithLength:_handle && !_failed ? blood_ios_snapshot(_handle, NULL, 0) : 0];
     if (saved.length) blood_ios_snapshot(_handle, saved.mutableBytes, saved.length);
-    [self reopenAppWith:_failed ? [NSData dataWithContentsOfURL:_snapshotURL] : saved after:swap];
+    [self reopenAppWith:_failed ? [self savedState:nil] : saved after:swap];
 }
 
 - (void)reopenAppWith:(NSData *)saved after:(void (^)(void))swap {
@@ -964,7 +1037,7 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
         return;
     }
     if (_failures == 2 && _fromSaved) PhoneSetAside(_snapshotURL);
-    [self reopenAppWith:[NSData dataWithContentsOfURL:_snapshotURL] after:nil];
+    [self reopenAppWith:[self savedState:nil] after:nil];
 }
 
 - (UIViewController *)presenter {
@@ -991,7 +1064,17 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
     }
     _drawnFor = link.targetTimestamp;
     if (_follows) [self followKeyboard];
+#if VENULE_BENCH
+    CFTimeInterval begun = CACurrentMediaTime();
+#endif
     [self send:_retry ? Resize : Tick mods:0 a:fixed(_size.width) b:fixed(_size.height) text:nil time:_drawnFor];
+#if VENULE_BENCH
+    if (!venuleBenchPlays()) return;
+    VenuleBenchFrame *frame = &venuleBenchFrames[venuleBenchFrameCount++];
+    frame->tick = link.timestamp;
+    frame->begun = begun;
+    frame->done = CACurrentMediaTime();
+#endif
 }
 
 - (BOOL)send:(uint32_t)kind mods:(uint32_t)mods a:(int32_t)a b:(int32_t)b text:(NSData *)text {
@@ -1076,34 +1159,73 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
     [CATransaction commit];
 }
 
-/// Saves at most once a second, because an app that follows a sensor or a sound changes many times in one.
+/// Where files are written, one after the other. The thread that draws only waits for it when the app may end next.
+static dispatch_queue_t saving(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("venule.saving", DISPATCH_QUEUE_SERIAL); });
+    return queue;
+}
+
+/// An app that follows a sensor or a sound changes many times in a second, and putting all it remembers in one piece
+/// takes a while when that is much. So it is saved at most once a second, or in one fiftieth of the time, and not while
+/// something moves, which would stand still then. After five seconds it is saved all the same.
 - (void)saveSoon {
     if (_saveDue) return;
-    CFTimeInterval wait = _lastSave + 1 - CACurrentMediaTime();
-    if (wait <= 0) { [self saveState]; return; }
-    _saveDue = YES;
+    _saveDue = CACurrentMediaTime();
+    [self saveIn:MAX(0.25, _lastSave + MAX(1, _saveCost * 50) - _saveDue)];
+}
+
+- (void)saveIn:(CFTimeInterval)wait {
     __weak VenuleSurface *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakSelf saveIfDue]; });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        VenuleSurface *surface = weakSelf;
+        if (surface) [surface saveWhenStill];
+    });
+}
+
+- (void)saveWhenStill {
+    if (!_saveDue) return;
+    BOOL still = _link.paused && !_finger && CACurrentMediaTime() - _lastDrawn > 0.1;
+    if (!still && !_suspended && CACurrentMediaTime() - _saveDue < 5) [self saveIn:0.25];
+    else [self saveIfDue];
 }
 
 - (void)saveIfDue {
     if (!_saveDue) return;
-    _saveDue = NO;
+    _saveDue = 0;
     if (_handle && !_failed) [self saveState];
 }
 
 - (void)saveState {
-    _lastSave = CACurrentMediaTime();
-    NSError *error = nil;
-    NSMutableData *data = [NSMutableData dataWithLength:blood_ios_snapshot(_handle, NULL, 0)];
-    if (data.length && !blood_last_trap_code()) blood_ios_snapshot(_handle, data.mutableBytes, data.length);
+    CFTimeInterval start = CACurrentMediaTime();
+    // It is about as much as the last time. Only when there isn't room for it, it has to be done again.
+    NSMutableData *data = [NSMutableData dataWithLength:_savedLength + _savedLength / 8 + 4096];
+    uint64_t length = blood_ios_snapshot(_handle, data.mutableBytes, data.length);
+    if (length > data.length && !blood_last_trap_code()) {
+        data = [NSMutableData dataWithLength:length];
+        length = blood_ios_snapshot(_handle, data.mutableBytes, data.length);
+    }
     // The app's `save` can fail as well. That isn't the same as having nothing to save.
     if (blood_last_trap_code()) { [self fail]; return; }
-    if (data.length) {
-        if (![data writeToURL:_snapshotURL options:NSDataWritingAtomic error:&error]) NSLog(@"Cannot save app state: %@", error);
-    } else {
-        [NSFileManager.defaultManager removeItemAtURL:_snapshotURL error:nil];
-    }
+    data.length = _savedLength = length;
+    _lastSave = CACurrentMediaTime();
+    _saveCost = _lastSave - start;
+#if VENULE_BENCH
+    fprintf(stderr, "PLAY saved %lu bytes at %.0f in %.1f ms\n", (unsigned long)length, start * 1e3, _saveCost * 1e3);
+#endif
+    NSURL *url = _snapshotURL;
+    dispatch_async(saving(), ^{
+        NSError *error = nil;
+        if (!data.length) [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+        else if (![data writeToURL:url options:NSDataWritingAtomic error:&error]) NSLog(@"Cannot save app state: %@", error);
+    });
+}
+
+/// What was saved, with everything that is still being written.
+- (NSData *)savedState:(NSError **)error {
+    dispatch_sync(saving(), ^{});
+    return [NSData dataWithContentsOfURL:_snapshotURL options:0 error:error];
 }
 
 - (void)point:(uint32_t)kind at:(CGPoint)p {

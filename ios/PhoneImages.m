@@ -43,9 +43,11 @@ static void loadImage(PhoneCall *call) {
     uint32_t maxSide = (uint32_t)[call arg:1].longLongValue;
     __block BOOL cancelled = NO; // Main thread only.
     call.onCancel = ^{ cancelled = YES; };
-    void (^decode)(NSData *) = ^(NSData *encoded) {
-        if (!encoded) { [call failWithReason:@"missing"]; return; }
+    // Reading the file and making pixels of it both take too long for the thread that draws.
+    void (^decode)(NSData *(^)(void)) = ^(NSData *(^read)(void)) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSData *encoded = read();
+            if (!encoded) { [call failWithReason:@"missing"]; return; }
             CGImageRef image = PhoneCreateImage(encoded, maxSide);
             if (!image) { [call failWithReason:@"not an image"]; return; }
             size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
@@ -61,12 +63,13 @@ static void loadImage(PhoneCall *call) {
         });
     };
     if ([call arg:2].length) {
-        decode([NSData dataWithContentsOfURL:[NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:
-            [@"assets/" stringByAppendingString:key]]]);
+        decode(^{ return [NSData dataWithContentsOfURL:[NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:
+            [@"assets/" stringByAppendingString:key]]]; });
     } else if (key.length) {
-        PhoneStorageRead(key, decode);
+        PhoneStorageRead(key, ^(NSData *encoded) { decode(^{ return encoded; }); });
     } else {
-        decode(call.body);
+        NSData *encoded = call.body;
+        decode(^{ return encoded; });
     }
 }
 

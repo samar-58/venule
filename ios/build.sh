@@ -68,6 +68,7 @@ without=
 if [ -n "$stage" ] && [ -f "$stage/without" ]; then
     without=$(sed -n 's/^\([A-Z][A-Z]*\)$/-DVENULE_WITHOUT_\1=1/p' "$stage/without" | tr '\n' ' ')
 fi
+if [ -n "${VENULE_BENCH:-}" ]; then without="$without-DVENULE_BENCH=1 "; fi # See ios/VenuleBench.h.
 clang_args="$clang_mode $without-std=c23 -fobjc-arc -fmodules -Wall -Wextra -Werror -target $target"
 frameworks="-framework UIKit -framework Foundation -framework CoreFoundation -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface -framework AVFoundation -framework CoreLocation -framework PhotosUI -framework Security -framework UserNotifications"
 
