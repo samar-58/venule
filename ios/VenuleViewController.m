@@ -414,6 +414,8 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     NSMutableDictionary<NSNumber *, NSNumber *> *_left; // Where it was on each screen, to go back there.
     VenuleOverlayView *_overlayView;
     NSMutableArray<UIView *> *_glass; // See `placeGlass`.
+    CFTimeInterval _lastDrawn;
+    BOOL _dropDue; // See `dropSpareImagesSoon`.
     NSUInteger _withoutGlass; // Frames since there was any.
 }
 + (Class)layerClass { return VenuleLayer.class; }
@@ -1036,6 +1038,7 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
     if (mods & StepLater) { _link.paused = NO; return YES; }
     if (kind == PhoneReply && mods) return YES; // Another follows, and its answer counts.
     _link.paused = !_retry && !_follows && !(requests & WantsFrame);
+    [self dropSpareImagesSoon];
     if (requests & Snapshot) [self saveSoon];
     _handlesBack = (requests & HandlesBack) != 0;
     _turned = (requests & Turned) != 0;
@@ -1046,6 +1049,31 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
     }
     [_typing updateWhileHeld:_finger != nil light:_light];
     return YES;
+}
+
+/// Three images as large as the screen are most of the memory an app has here, and only something that moves needs them
+/// all. So once it has been still for a moment, those that aren't on the screen go. The next frame gets new ones.
+- (void)dropSpareImagesSoon {
+    _lastDrawn = CACurrentMediaTime();
+    if (_dropDue || !_link.paused) return;
+    _dropDue = YES;
+    __weak VenuleSurface *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [weakSelf dropSpareImages]; });
+}
+
+- (void)dropSpareImages {
+    _dropDue = NO;
+    if (!_link.paused || !_renderer) return; // It starts over when the app is still again.
+    if (CACurrentMediaTime() - _lastDrawn < 0.9) { [self dropSpareImagesSoon]; return; }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (CALayer *each in _overlayView ? @[self.layer, _overlayView.layer] : @[self.layer]) {
+        CAMetalLayer *layer = (CAMetalLayer *)each;
+        CGSize size = layer.drawableSize;
+        layer.drawableSize = CGSizeMake(1, 1); // Another size makes a layer let go of its images. What is seen stays.
+        layer.drawableSize = size;
+    }
+    [CATransaction commit];
 }
 
 /// Saves at most once a second, because an app that follows a sensor or a sound changes many times in one.
