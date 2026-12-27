@@ -44,7 +44,7 @@ pub enum InputKind {
     OneTimeCode
     /// Digits only.
     Number
-    /// Digits and a decimal point.
+    /// Digits and the phone's decimal separator. The text sent to the app keeps that separator, which can be a point or a comma.
     Decimal
     Phone
     Url
