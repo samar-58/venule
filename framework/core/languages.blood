@@ -14,9 +14,15 @@
 /// Everything else is a plain function to call while drawing:
 ///
 ///     s.languages.translate("inbox.title")
-///     s.languages.translate_with("greeting", [("name", s.name)])
+///     s.languages.translate_with("greeting", [("name", s.name.clone())])
 ///     s.languages.translate_count("inbox.unread", s.unread, [])
 ///     s.languages.money(1234.5, "EUR")
+///     s.languages.money_minor(123450, "EUR")                               // The same amount in whole cents.
+///
+/// A phone lays a text out from the side its first letter is read from. In a file for Arabic or Hebrew, put "\u200f" in
+/// front of each value that can be a name, or a sentence that starts with a Latin one reads the wrong way round:
+///
+///     { "pays": "\u200f{from} يدفع إلى \u200f{to}" }
 ///
 /// With one more line, in the app's MobileApp, screens are turned around for languages written from right to left
 /// (mirror.blood), and what the framework says by itself is in the app's language too:

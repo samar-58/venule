@@ -7,9 +7,11 @@
 /// of it turned around, and fingers are turned back before anything else sees them. So rows, grids, lists, pages,
 /// swipes, the slide of a new screen and everything the app measures are right without a thought.
 ///
-/// Pictures, video, symbols and what a canvas draws change places, but are not turned over themselves. A symbol that
-/// points on or back is one of two: `s.languages.forward_symbol()` and `back_symbol()`. What reads the same
-/// everywhere, such as the keys for a phone number or the buttons of a player, keeps its order with
+/// Pictures, video, symbols and what is painted in a box or a canvas change places, but are not turned over themselves:
+/// `x` in `paint_rect`, `paint_text` and `tris` counts from the left of the box in every language, so a bar that begins at
+/// its start needs `pin_x: .End` where `venule.right_to_left(v)` is true. A symbol that points on or back is one of two:
+/// `s.languages.forward_symbol()` and `back_symbol()`. What reads the same everywhere, such as the keys for a phone number
+/// or the buttons of a player, keeps its order with
 ///
 ///     v.row("keys", ...) { ... }
 ///     venule.keep_left_to_right(mut v) // After the box.
