@@ -1,0 +1,185 @@
+# Your own native code
+
+- **What it's for:** Reaching something on the phone that Venule doesn't cover, with your own code or a library.
+- **Use it when:** No page under [Asking the phone](/docs/phone) has it.
+- **Needs:** [Asking the phone](/docs/phone), Xcode and the Android tools. Some Swift or Objective-C, and Java.
+
+You write a file for each phone, and ask for it by name. This one sets the screen's brightness.
+
+The app:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { problem: str = "" }
+
+pub enum Msg { Dim, Dimmed }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Dim => { let _ = phone.ask(phone.raw.send("brightness.set", ["0.2"], []), .Dimmed) }
+            .Dimmed => s.problem = if phone.reply.ok { "" } else { phone.reply.error() }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.button("Dim", .Dim)
+            if !s.problem.is_empty() { v.problem(s.problem) }
+        }
+    }
+}
+
+test "a failure is shown" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Dim")
+    let .Some(asked) = phone.last_request("brightness.set") else { assert false; return }
+    assert asked.args == ["0.2"] && phone.reply(asked.id, false, ["no screen"], [])
+    assert phone.shows("no screen")
+}
+```
+
+The iPhone's answer. A class that follows `PhoneServices` is found by itself:
+
+```swift native/ios/Brightness.swift
+import Venule
+
+final class Brightness: NSObject, PhoneServices {
+    static func registerServices() {
+        service("brightness.set") { call in
+            guard let level = Double(call.arg(0)), (0...1).contains(level) else { return call.fail("out of range") }
+            guard let screen = call.canvas().window?.windowScene?.screen else { return call.fail("no screen") }
+            screen.brightness = level
+            call.reply()
+        }
+    }
+}
+```
+
+Android's answer. The service `brightness.set` is the method `set` of the class `Brightness`:
+
+```java native/android/Brightness.java
+package dev.venule.services;
+
+import android.view.WindowManager;
+import dev.venule.Call;
+import dev.venule.VenuleActivity;
+
+public final class Brightness {
+    public static void set(Call call) {
+        float level;
+        try { level = Float.parseFloat(call.arg(0)); } catch (NumberFormatException e) { level = -1; }
+        if (level < 0 || level > 1) { call.fail("out of range"); return; }
+        VenuleActivity activity = VenuleActivity.current();
+        WindowManager.LayoutParams window = activity.getWindow().getAttributes();
+        window.screenBrightness = level;
+        activity.getWindow().setAttributes(window);
+        call.reply();
+    }
+}
+```
+
+Tests don't run native code, so build for each phone too:
+
+```sh
+venule check && venule test
+venule build ios
+venule build android
+```
+
+## Only one phone
+
+When only one of them can do something, write only that file. On the other phone the request fails with `unknown service`, so handle the failure as above. A build takes in the files of the phone it is for: `native/ios/` for `venule build ios`, and `native/android/` for `venule build android`.
+
+The rest of an app is the same on both. When a text or a button has to differ, ask which phone it is:
+
+```blood
+// In `start`:
+let _ = phone.ask(phone.raw.device_info(), .Known)
+
+// In `on`:
+.Known => if venule.device_info_reply(phone.reply) is .Ok(info) { s.android = info.platform == "android" }
+```
+
+`venule guide platforms` has this without the internet.
+
+## The rules
+
+- **Names.** On Android, `my_thing.do_it` is the method `doIt` of the class `MyThing`, in the package `dev.venule.services`. On iPhone, the name is whatever you pass to `service`. Pick a first word of your own, so it can't clash with the framework's.
+- **Values are text.** `call.arg(0)` is the first one. The body is bytes. In the app they are `phone.reply.values` and `phone.reply.body`.
+- **Answer exactly once,** with `call.reply(..)` or `call.fail("reason")`.
+- **To answer many times,** use `call.send(..)` first. Set `onCancel` to stop the work when the app cancels.
+- **Don't block.** Both start on the main thread. On Android, `call.inBackground(() -> { .. })` moves work off it. On iPhone, use a `Task`. You can answer from any thread.
+
+A service that doesn't exist fails with `unknown service`. One of Venule's own that the build left out fails with `isn't in this build`: see [What goes into your app](/docs/phone#what-goes-into-your-app).
+
+You can write Objective-C instead of Swift: a `.m` file in `native/ios/` that imports `PhoneServices.h` and calls `PhoneRegister(@"brightness.set", ^(PhoneCall *call) { .. })` in a constructor.
+
+## Other files
+
+| In | Goes |
+|---|---|
+| `native/ios/Info.plist` | Into the app's own `Info.plist` |
+| `native/ios/resources/` | Into the app |
+| `native/android/AndroidManifest.xml` | Into the app's own manifest |
+| `native/android/res/`, `assets/` | Into the app. Java reads them from `dev.venule.R` |
+| `native/android/jni/arm64-v8a/` | Your `.so` files |
+| `native/android/rules.pro` | Rules for shrinking release builds |
+
+A build stops when your code uses something people must be asked for, such as the camera, and `venule.toml` doesn't declare it.
+
+## Other people's libraries
+
+Name them in `venule.toml`, and call them from your own Swift and Java. A Maven library:
+
+```toml venule.toml
+[libraries.android]
+maven = ["androidx.browser:browser:1.8.0"]
+```
+
+A Swift package:
+
+```toml venule.toml
+[libraries.ios.ZIPFoundation]
+package = "https://github.com/weichsel/ZIPFoundation"
+version = "0.9.20"
+```
+
+The first build downloads them and writes `libraries.lock`. Commit that file: later builds then use exactly the same ones.
+
+Some libraries bring permissions of their own. `venule doctor --store` lists them.
+
+## Libraries for Venule
+
+A library with its Blood, Swift and Java together is added in one go:
+
+```sh
+venule add push                                 # Venule's own: push, purchases and map
+venule add github:owner/repository@v1.0.0       # someone else's
+venule add csv                                  # one of Blood's own packages, without native code
+```
+
+One of the first two kinds is copied into `libraries/` in your app. To remove it, delete its folder. Its functions take the phone: `phone.ask(push.ask(mut phone.raw), .Asked)`.
+
+To share your own, make a folder with a `library.toml`, your Blood files in a namespace of their own, and `android/` and `ios/` laid out like `native/` above:
+
+```toml library.toml
+[library]
+name = "brightness"
+version = "1.0.0"
+services = ["brightness"]
+```
+
+`services` is the first word of what it answers: `brightness` for `brightness.set`. Two libraries that answer the same can't be in one app, and the build says so. These are for when you need them:
+
+| Setting | Says |
+|---|---|
+| `needs = ["sound", "push"]` | What it can't work without. Venule's own modules and libraries go in with it. Others have to be added first |
+| `minimum_ios = "18.0"`, `minimum_api = 30` | The oldest iOS and Android API it runs on |
+| `minimum_venule = "0.0.4"` | The oldest version of Venule it works with |
+
+`venule add` and builds refuse a library that doesn't fit the app, and say what to change.
+
+`venule guide libraries` has the rest: files of your own such as `.aar` and `.xcframework`, entitlements, and app extensions.

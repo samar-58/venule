@@ -1,0 +1,183 @@
+# Background work
+
+- **What it's for:** Downloads, uploads, music, location and fresh data while the app isn't on the screen.
+- **Use it when:** Something has to go on after the person leaves the app.
+- **Needs:** [Asking the phone](/docs/phone). Builds declare what is needed on both phones when your code uses these calls.
+
+**The phone stops an app soon after the person leaves it.** What the app had asked for gets a moment to finish, about 25 seconds. For anything longer, ask the phone to do one of these:
+
+| To do this while hidden | Use |
+|---|---|
+| Download or upload a file | `start_background_download`, `start_background_upload`, below |
+| Fetch something every now and then | `schedule_refresh`, [below](#fresh-data) |
+| Play music or a podcast | [`play_background_sound_file`](/docs/phone/sound#while-the-app-is-hidden) |
+| Follow the phone's location | [`watch_location_in_background`](/docs/phone/location#while-the-app-is-hidden) |
+| Remind someone | [Notifications](/docs/phone/notifications). They need nothing from this page |
+
+## Downloads
+
+Download an episode, even if the person leaves:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { text: str = "Not downloaded." }
+
+pub enum Msg { Download, Started, Changed }
+
+impl venule.App<Msg> for State {
+    // First tells what happened while the app was closed.
+    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) { let _ = phone.ask(phone.raw.watch_background_transfers(), .Changed) }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Download => {
+                let episode = venule.BackgroundDownload {
+                    id: "episode-1", url: "https://example.com/1.mp3", name: "episode-1.mp3", title: "Downloading episode 1"
+                }
+                let _ = phone.ask(phone.raw.start_background_download(episode), .Started)
+            }
+            .Started => if venule.background_transfer_started_reply(phone.reply) is .Err(_) { s.text = "Couldn't start." }
+            .Changed => {
+                let .Ok(transfer) = venule.background_transfer_reply(phone.reply) else { return }
+                if transfer.id != "episode-1" { return }
+                s.text = match transfer.state {
+                    .Queued => "Waiting to start."
+                    .Running { done_bytes, .. } => "${done_bytes} bytes so far"
+                    .Done { status, .. } => if status == 200 { "Ready to play." } else { "The server said ${status}." }
+                    .Failed { .. } => "The download failed."
+                    .Cancelled => "Not downloaded."
+                }
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.text(s.text)
+            v.button("Download", .Download)
+        }
+    }
+}
+
+test "a download that finished while the app was closed is noticed" {
+    let phone = venule.try_app<State, Msg>(State {})
+    let .Some(watch) = phone.last_request("transfers.bg_watch") else { assert false; return }
+    phone.event(.Reply { reply: venule.Reply { id: watch.id, ok: true, values: ["done", "episode-1", "download", "episode-1.mp3", "200", "40"], body: [], more: true } })
+    assert phone.shows("Ready to play.")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+- The `id` is yours, and names the transfer even after the app was closed. The `name` is the file's. `play_sound_file`, `play_background_sound_file` and uploads find it by that name. `store_get` does not.
+- Call `watch_background_transfers` in `start`. It first tells you about every transfer the phone remembers, then about each change.
+- When you have dealt with a finished one, call `clear_background_transfer`. Until then you hear about it at every start.
+- `wifi_only: true` waits for Wi-Fi. `title` is what Android shows in its notification.
+
+For a file the person waits for with the app open, a plain [`download`](/docs/phone/files) is simpler.
+
+## Fresh data
+
+The phone can fetch an address every now and then, and keep the answer for the app:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { news: str = "No news yet.", note: str = "" }
+
+pub enum Msg { KeepFresh, Scheduled, Refreshed }
+
+impl venule.App<Msg> for State {
+    // Also tells what was fetched while the app was closed.
+    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) { let _ = phone.ask(phone.raw.watch_refreshes(), .Refreshed) }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .KeepFresh => {
+                let news = venule.RefreshTask { id: "news", url: "https://example.com/news.txt", interval_minutes: 60 }
+                let _ = phone.ask(phone.raw.schedule_refresh(news), .Scheduled)
+            }
+            .Scheduled => s.note = match venule.schedule_refresh_reply(phone.reply) {
+                .Ok(minutes) => "Fetched every ${minutes} minutes at most."
+                .Err(why) => "Couldn't set it up: ${why}"
+            }
+            .Refreshed => if venule.watch_refreshes_reply(phone.reply) is .Ok(fresh) && fresh.outcome is .Fetched { status: 200, .. } {
+                s.news = fresh.outcome.text()
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.text(s.news)
+            v.button("Keep it fresh", .KeepFresh)
+            if !s.note.is_empty() { v.note(s.note) }
+        }
+    }
+}
+
+test "news fetched while the app was away is shown" {
+    let phone = venule.try_app<State, Msg>(State {})
+    let .Some(watch) = phone.last_request("background.watch_refreshes") else { assert false; return }
+    phone.event(.Reply { reply: venule.Reply { id: watch.id, ok: true, values: ["news", "ok", "200", "1735689600000", "false"], body: std.bytes.of_str("It rained."), more: true } })
+    assert phone.shows("It rained.")
+}
+
+test "keeping it fresh asks the phone" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Keep it fresh")
+    let .Some(plan) = phone.last_request("background.schedule_refresh") else { assert false; return }
+    phone.reply(plan.id, true, ["news", "60"], [])
+    assert phone.shows("Fetched every 60 minutes at most.")
+}
+```
+
+- The phone decides when. An hour means an hour at the earliest, and often much later. Never depend on it.
+- The shortest is 15 minutes. A smaller number becomes 15.
+- Only the newest answer is kept, up to 1 MB. `max_bytes` can raise that to 4 MB.
+
+When a refresh or a transfer has finished, the phone may start the app without a screen, from what it had saved. So `start` can run while nobody is looking. On Android 9 to 11 and with `venule dev` it can't. The answer then waits until the app is opened.
+
+## Calls
+
+Each is `phone.ask(phone.raw...., .Message)`.
+
+| Call | Read the answer with |
+|---|---|
+| `start_background_download(venule.BackgroundDownload { id: "a", url: "https://example.com/a", name: "a" })` | `venule.background_transfer_started_reply(phone.reply)` |
+| `start_background_upload(venule.BackgroundUpload { id: "b", url: "https://example.com/b", name: "b" })` | `venule.background_transfer_started_reply(phone.reply)` |
+| `watch_background_transfers()` | `venule.background_transfer_reply(phone.reply)`, many times |
+| `cancel_background_transfer("a")`, `clear_background_transfer("a")` | `venule.background_transfer_ack_reply(phone.reply)` |
+| `schedule_refresh(venule.RefreshTask { id: "news", url: "https://example.com/news" })` | `venule.schedule_refresh_reply(phone.reply)` |
+| `watch_refreshes()` | `venule.watch_refreshes_reply(phone.reply)`, many times |
+| `refresh_result("news")` | `venule.refresh_result_reply(phone.reply)`: the newest one, or `.None` |
+| `cancel_refresh("news")`, `cancel_all_refreshes()`, `clear_refresh_result("news")` | `venule.background_ack_reply(phone.reply)` |
+| `background_status()` | `venule.background_status_reply(phone.reply)`: whether the person allows refreshes |
+
+When only a library you added does such work, name it in `venule.toml`:
+
+```toml
+[app]
+background = ["sound", "location", "refresh", "transfers"]
+```
+
+## What can go wrong
+
+| Reason | Means |
+|---|---|
+| `already running` | A transfer with that `id` hasn't finished |
+| `transfer still active` | Cancel it before you clear it |
+| `permission denied` | iPhone: the person turned off Background App Refresh |
+| `unavailable` | The iOS simulator can't refresh. Use a real iPhone |
+| Starts with `manifest missing` or `Info.plist missing` | The build didn't know the app needs it. Name it under `background` |
+
+## iPhone and Android
+
+- Swiping the app away on iPhone ends its downloads and refreshes, until the person opens it again. Force-stopping an Android app in Settings does the same.
+- Android 14 and newer show a notification while a file is on its way.
+- Refreshes in the background haven't been tried on a real iPhone yet.

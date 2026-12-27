@@ -66,7 +66,7 @@ pub trait App<Msg> {
 @derive(Copy)
 pub struct Look {
     pub page: ui.Color
-    /// Cards.
+    /// What sheets are made of, and what cards, headers and tab bars tint with it.
     pub surface: ui.Color
     pub ink: ui.Color
     pub muted: ui.Color

@@ -1,0 +1,114 @@
+# Notifications
+
+- **What it's for:** Showing a reminder from the app itself: now, later, every day or every week.
+- **Use it when:** Something should reach the person at a time you know, even while the app is closed.
+- **Needs:** [Asking the phone](/docs/phone). Permission: `notifications`, on Android only in `venule.toml`.
+
+```toml
+[targets.android]
+permissions = ["notifications"]
+```
+
+Remind someone every morning at nine, and open the right screen when they tap the reminder:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { reminds: bool = false, stretching: bool = false, problem: str = "" }
+
+pub enum Msg { Remind, Allowed, Set, Tapped, Done }
+
+impl venule.App<Msg> for State {
+    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) { let _ = phone.ask(phone.raw.watch_notification_taps(), .Tapped) }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Remind => {
+                s.reminds = !s.reminds
+                s.problem = ""
+                if s.reminds { phone.permission_request(.Notifications, .Allowed) } else { let _ = phone.raw.cancel_notification("stretch") }
+            }
+            .Allowed => if venule.permission_reply(phone.reply) is .Ok(.Granted) {
+                let _ = phone.ask(phone.raw.schedule_daily_notification("stretch", "Stretch", "Two minutes are enough.", 9, 0), .Set)
+            } else {
+                s.reminds = false
+                s.problem = "Allow notifications in Settings to be reminded."
+            }
+            .Set => if venule.notification_reply(phone.reply) is .Err(why) { s.reminds = false; s.problem = why }
+            .Tapped => if venule.notification_tap_reply(phone.reply) is .Ok(tap) && tap.id == "stretch" { s.stretching = true }
+            .Done => s.stretching = false
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            if s.stretching { v.title("Time to stretch"); v.button("Done", .Done); return }
+            v.switch("Remind me at nine", s.reminds, .Remind)
+            if !s.problem.is_empty() { v.problem(s.problem) }
+        }
+    }
+}
+
+test "a reminder is set for every day, and taken back" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Remind me at nine")
+    let .Some(asked) = phone.last_request("permissions.request") else { assert false; return }
+    assert phone.reply(asked.id, true, ["granted"], [])
+    let .Some(daily) = phone.last_request("notifications.schedule_daily") else { assert false; return }
+    assert daily.args == ["stretch", "Stretch", "Two minutes are enough.", "9", "0"]
+    assert phone.tap("Remind me at nine") && phone.last_request("notifications.cancel") is .Some(_)
+}
+
+test "someone says no" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Remind me at nine")
+    let .Some(asked) = phone.last_request("permissions.request") else { assert false; return }
+    assert phone.reply(asked.id, true, ["denied"], []) && phone.shows("Allow notifications in Settings to be reminded.")
+}
+
+test "a tap opens the right screen" {
+    let phone = venule.try_app<State, Msg>(State {})
+    let .Some(taps) = phone.last_request("notifications.watch_taps") else { assert false; return }
+    assert phone.event(.Reply { reply: venule.Reply { id: taps.id, ok: true, values: ["stretch", "Stretch", ""], body: [], more: true } })
+    assert phone.shows("Time to stretch")
+}
+```
+
+## Calls
+
+Ask with `phone.ask(phone.raw.list_notifications(), .Listed)`.
+
+| Call | Read the answer with |
+|---|---|
+| `schedule_notification(venule.LocalNotification { id: "tea", title: "Tea", body: "It's ready.", delay_seconds: 60 })` | `venule.notification_reply(phone.reply)` |
+| `schedule_notification_at("trip", "Trip", "Leave now.", date, time)` | `venule.notification_reply(phone.reply)` |
+| `schedule_daily_notification("stretch", "Stretch", "", 9, 0)` | `venule.notification_reply(phone.reply)` |
+| `schedule_weekly_notification("bins", "Bins", "", .Tue, 19, 30)` | `venule.notification_reply(phone.reply)` |
+| `list_notifications()` | `venule.notification_list_reply(phone.reply)`: those still to come |
+| `watch_notification_taps()` | `venule.notification_tap_reply(phone.reply)` |
+| `cancel_notification("tea")`, `cancel_all_notifications()` | `venule.notification_reply(phone.reply)` |
+
+- The first three texts are the `id`, the title and the text below it. Scheduling the same `id` again replaces it.
+- `delay_seconds: 0` shows it right away.
+- `date` is a `venule.LocalDate { year: 2027, month: 3, day: 14 }`, and `time` a `venule.LocalTime { hour: 9, minute: 0 }`.
+- Times are the phone's own. Nine o'clock stays nine o'clock where the person travels.
+- Call `watch_notification_taps` in `start`. Its first answer is the notification that opened the app, if one did.
+
+These come from the phone. For notifications from a server, see [Push](/docs/phone/push).
+
+## What can go wrong
+
+| Reason | Means |
+|---|---|
+| `permission denied` | The person said no |
+| `notification id is required` | `id` was empty |
+| `time is in the past` | The date and time for `schedule_notification_at` have already been |
+| `invalid date or time`, `invalid time` | There is no such day or time |
+| `pending notification limit reached (64)` | iPhone only. An app can have 64 waiting |
+
+## iPhone and Android
+
+- iPhones show them on time. Android shows them within ten minutes, and later while the phone lies unused.
+- An Android app for alarms or a calendar can be on time with `"android.permission.SCHEDULE_EXACT_ALARM"` in its `permissions`. Google Play doesn't allow it for other apps.
+- Both keep scheduled ones when the phone restarts.

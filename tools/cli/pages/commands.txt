@@ -1,0 +1,151 @@
+# Commands
+
+- **What it's for:** Every `venule` command you need, with what it prints.
+- **Use it when:** You want to know what a command takes, or an agent has to read its output.
+- **Needs:** The tools from [Start](/docs/start).
+
+Run them anywhere in the app's folder. Each takes `--json`, which prints JSON with `ok` in it, and `--help`, which lists every option.
+
+| Exit code | Means |
+|---|---|
+| 0 | It worked |
+| 1 | A check or a build failed |
+| 2 | Wrong use, or a tool is missing |
+
+## The loop, quickest first
+
+| Command | Finds |
+|---|---|
+| `venule check` | Mistakes in the code, and permissions that aren't declared |
+| `venule test` | Wrong behavior, without a phone |
+| `venule dev` | How it looks and feels, on a phone or simulator |
+| `venule build ios`, `venule build android` | Problems in the native half |
+
+## venule init
+
+```sh
+venule init my-app
+```
+
+Makes a new app. The folder must be empty or not exist. `--name` sets a name that differs from the folder's.
+
+## venule check
+
+```text
+No mistakes found.
+```
+
+Otherwise it prints every mistake with its file and line. [Errors](/docs/errors) explains the common ones. With `--json`, the compiler's messages are in `compiler_result.diagnostics`, and permissions that aren't declared are in `errors`.
+
+## venule test
+
+```sh
+venule test
+venule test "restart"
+venule test --timeout 120
+```
+
+The second one only runs tests with that text in their name. A test is stopped after 30 seconds, or after as many as `--timeout` says. It prints how many `passed`, or the name of each that failed, with why and where. With `--json`, those are in `errors`. See [Testing](/docs/testing).
+
+## venule dev
+
+```sh
+venule dev
+venule dev ios
+venule dev android --target emulator-5554
+```
+
+Builds the app, opens it, and reloads it at every save. The state stays. If the code has a mistake, it prints that and leaves the running app alone.
+
+Without a platform it uses the phone that is running. `--target` picks one when there are several: a simulator's name or id, or an Android serial number. It can't reload on a real iPhone.
+
+It runs until you stop it, so an agent should start it in the background with `--json`. Each line is then one event:
+
+| `event` | Has |
+|---|---|
+| `started` | `build`, `ms`, `target` |
+| `reloaded` | `build`, `ms`, `target` |
+| `build-failed` | `message`: what the compiler said |
+| `native-changed` | `file`: a native file changed, so the whole app is built again |
+
+## venule build
+
+```sh
+venule build ios
+venule build android --release
+```
+
+It prints where the app is. With `--json`, that is `artifact`, and `modules` lists the [features that went in](/docs/phone#what-goes-into-your-app).
+
+| Option | Does |
+|---|---|
+| `--release` | Makes the optimized app for people |
+| `--device` | iPhone: for a real phone, not the simulator |
+| `--format` | `apk` or `aab` for Android, `app` or `ipa` for iPhone |
+| `--keystore`, `--key-alias` | Android: signs a release |
+| `--out` | Where to put it |
+
+[Shipping](/docs/shipping) has the whole way to the stores.
+
+## venule add
+
+```sh
+venule add map
+venule add github:owner/repository@v1.0.0
+```
+
+Adds a library: `map`, `push` or `purchases`, one from GitHub, or a folder. It goes in `libraries/`. Commit that and `libraries.lock`. A running `venule dev` has to be started again. See [Native code](/docs/native).
+
+## venule doctor
+
+Checks the app and your machine, and says how to install what is missing. `modules` says which [features go into the app](/docs/phone#what-goes-into-your-app), and where it uses them. `--store` also checks what the stores want.
+
+## venule guide
+
+```sh
+venule guide
+venule guide camera
+```
+
+Explains the version you have installed, one topic at a time, without the internet. Use it when these pages and your version might differ. Without a topic, it shows how an app is put together and lists every topic.
+
+| Topic | Has |
+|---|---|
+| `layout`, `drawing`, `camera`, `errors` and so on | These pages, each by the last word of its address |
+| `camera`, `location`, `testing`, `http`, `clock`, `simple_view` and more | Every function and type, and under "Wire format" what a [test](/docs/testing#answering-the-phone) answers |
+| `views`, `kit` | What `v.ui` can draw, and its ready-made controls |
+| `platforms` | [Code that only one phone has](/docs/native#only-one-phone) |
+| `libraries` | Maven libraries, Swift packages, and a library of your own to share |
+
+With `--json`, the text is in `text`, and without a topic the list is in `topics`. For a topic that doesn't exist, it lists those that do and ends with exit code 2.
+
+## venule upgrade
+
+Moves the app to the version of the `venule` command you have. `--dry-run` only shows what would change. An app made before apps had a `src/` folder is moved to one.
+
+## For the stores
+
+| Command | Does |
+|---|---|
+| `venule signing` | Makes an Android upload key, and reads iPhone provisioning profiles |
+| `venule publish` | Sends a release to TestFlight or Google Play. `venule publish setup` explains the first time |
+
+## Less often
+
+| Command | Does |
+|---|---|
+| `venule inspect` | Prints the app's ids, versions and native modules |
+| `venule run` | Builds for this computer and runs it. It opens no window |
+| `venule codegen` | Writes starting points for native code from a JSON description |
+| `venule bench` | Measures how long frames take. See [Speed](/docs/speed) |
+| `venule release` | For Venule's own repository, not for apps |
+
+## blood show
+
+The compiler can explain its own library, and Venule's functions. It works in `build/venule`, which `venule check` makes. Elsewhere `blood` can be another version: Venule always uses the one it was made for, and `venule doctor` says which.
+
+```sh
+cd build/venule
+~/.blood/bin/blood show std.num.parse_f64 --sig --docs
+~/.blood/bin/blood show venule.Phone.take_photo --sig --docs
+```

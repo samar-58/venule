@@ -1,0 +1,179 @@
+# Purchases
+
+- **What it's for:** Selling things and subscriptions in the app, through the App Store and Google Play.
+- **Use it when:** People pay for something they use inside the app. Goods and services outside it are not sold this way.
+- **Needs:** [Asking the phone](/docs/phone), and an account with each store. You can try it in the iOS simulator without one.
+
+> Buying has been tried with Apple's test store in the simulator. It hasn't been tried with real store accounts, on iPhone or on Android.
+
+Add the library to your app. Its functions then start with `purchases.`:
+
+```sh
+venule add purchases
+```
+
+The store knows what someone owns, not the app. So watch that from the start, and unlock only what the store lists:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {
+    price: str = ""
+    pro: bool = false
+    coins: u64 = 0
+    /// Purchases of coins that were handed over, so that none counts twice.
+    counted: Vec<str> = []
+    note: str = ""
+}
+
+pub enum Msg { Prices, Owned, Buy(str), Bought, Restore, Manage, Done }
+
+impl venule.App<Msg> for State {
+    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) {
+        let _ = phone.ask(purchases.watch(mut phone.raw), .Owned)
+        let _ = phone.ask(purchases.products(mut phone.raw, ["pro", "coins"]), .Prices)
+    }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Prices => if purchases.products_reply(phone.reply) is .Ok(found) {
+                for one in found { if one.id == "pro" { s.price = one.price.clone() } }
+            }
+            // Everything the person owns, now and after every change.
+            .Owned => if purchases.owned_reply(phone.reply) is .Ok(owned) {
+                s.pro = owned.has("pro")
+                for one in owned.purchases {
+                    if one.finished { continue }
+                    let coins = one.product == "coins"
+                    if coins && !s.counted.contains(one.id) { s.coins += 100; s.counted.push(one.id.clone()) }
+                    let _ = phone.ask(purchases.finish(mut phone.raw, one, coins), .Done)
+                }
+            }
+            .Buy(product) => { s.note = ""; let _ = phone.ask(purchases.buy(mut phone.raw, product), .Bought) }
+            // Unlocks nothing: what was bought comes to `.Owned`.
+            .Bought => s.note = match purchases.buy_reply(phone.reply) {
+                .Ok(.Done) | .Err(.Cancelled) => ""
+                .Ok(.Pending) => "Waiting for someone to agree or to pay."
+                .Err(.Unreachable) => "The store can't be reached. Try again later."
+                .Err(_) => "You can't buy this now."
+            }
+            .Restore => { let _ = phone.ask(purchases.restore(mut phone.raw), .Owned) }
+            .Manage => { let _ = phone.ask(purchases.manage(mut phone.raw), .Done) }
+            .Done => ()
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("Shop") { v =>
+            v.page { v =>
+                v.text("${s.coins} coins")
+                v.button("Buy 100 coins", .Buy("coins"))
+                if s.pro { v.text("You have Pro.") } else if !s.price.is_empty() { v.button("Get Pro for ${s.price}", .Buy("pro")) }
+                if !s.note.is_empty() { v.note(s.note) }
+                v.quiet_button("Restore purchases", .Restore)
+                v.quiet_button("Manage subscriptions", .Manage)
+            }
+        }
+    }
+}
+
+/// Says what the person owns, as the store does.
+fn tell(mut phone: venule.TestPhone<venule.Simple<State, Msg>, Msg>, move values: Vec<str>) {
+    let .Some(watch) = phone.last_request("purchases.watch") else { assert false; return }
+    let _ = phone.event(.Reply { reply: venule.Reply { id: watch.id, ok: true, values: move values, body: [], more: true } })
+}
+
+test "coins count once" {
+    let phone = venule.try_app<State, Msg>(State {})
+    // None suspended, then: id, product, proof, quantity, finished, when, shared, renewal, until.
+    tell(mut phone, ["0", "t1", "coins", "proof", "1", "false", "1735689600000", "false", "", ""])
+    tell(mut phone, ["0", "t1", "coins", "proof", "1", "false", "1735689600000", "false", "", ""])
+    assert phone.shows("100 coins")
+    assert phone.last_request("purchases.finish") is .Some(_)
+}
+
+test "Pro is there when the store says so, and gone after a refund" {
+    let phone = venule.try_app<State, Msg>(State {})
+    tell(mut phone, ["0", "t2", "pro", "proof", "1", "true", "1735689600000", "false", "", ""])
+    assert phone.shows("You have Pro.")
+    tell(mut phone, ["0"])
+    assert !phone.shows("You have Pro.")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+- Call `finish` for each purchase once the person has what they paid for. Until then it comes back at every start. Google pays back what isn't finished within three days.
+- The last value of `finish` is `true` for things that can be bought again, such as coins.
+- Don't unlock anything in `.Bought`. People also buy with a gift code or on another phone, and a parent may agree days later. All of it comes to `watch`.
+- When `watch` fails, keep what the app knew. It doesn't mean that nothing is owned.
+
+## Try it in the iOS simulator
+
+Apple's test store needs no account, and nothing costs money. Copy its file into your app:
+
+```sh
+mkdir -p native/ios
+cp libraries/purchases/testing/Purchases.storekit native/ios/
+venule dev ios
+```
+
+It has `coins`, `pro`, `pro_monthly` and `pro_yearly`. Write your own products in the file. It only goes into builds for the simulator.
+
+## Set it up
+
+Give a product the same id in both stores, with letters, digits, `_` and `.`. A subscription that is paid monthly or yearly is two products, such as `pro_monthly` and `pro_yearly`.
+
+- **App Store Connect** needs a signed Paid Apps agreement and the products.
+- **Play Console** needs a payments profile, the products, and one build uploaded to any track. Testers on its License testing list pay nothing. An emulator needs Google Play and such an account.
+
+## Calls
+
+Each takes the phone first, as in `purchases.watch(mut phone.raw)`.
+
+| Call | Read the answer with |
+|---|---|
+| `purchases.products(mut phone.raw, ["pro"])` | `purchases.products_reply(phone.reply)`. What the store doesn't sell is missing |
+| `purchases.watch(mut phone.raw)` | `purchases.owned_reply(phone.reply)`, many times |
+| `purchases.buy(mut phone.raw, "pro")` | `purchases.buy_reply(phone.reply)` |
+| `purchases.order(mut phone.raw, purchases.Order { product: "pro_yearly", instead_of: "pro_monthly" })` | `purchases.buy_reply(phone.reply)` |
+| `purchases.finish(mut phone.raw, one, false)` | `purchases.done_reply(phone.reply)` |
+| `purchases.restore(mut phone.raw)` | `purchases.owned_reply(phone.reply)` |
+| `purchases.manage(mut phone.raw)` | `purchases.done_reply(phone.reply)` |
+
+A `Product` has `title`, `about`, `price`, `period` (such as `P1M`) and perhaps an `offer` for new subscribers. A `Purchase` of a subscription has `subscription`, with `renewal` as `.Renews`, `.Ends` or `.Failing`.
+
+## What can go wrong
+
+| Error | Means |
+|---|---|
+| `.Cancelled` | The person changed their mind. Say nothing |
+| `.Unreachable` | No network, or the store has a problem |
+| `.Unavailable` | This phone or account can't buy |
+| `.Restricted` | A parent or company doesn't allow it |
+| `.NotForSale` | The store doesn't have it, or not in this country |
+| `.AlreadyOwned` | They have it |
+| `.Other { reason }` | Anything else |
+
+## Rules of the stores
+
+- Show the store's own `price`, never one you wrote.
+- Have a button for `restore` and one for `manage`.
+- Where you sell a subscription, say what it gives, how long it lasts and that it renews, with links to your terms and privacy policy.
+
+## Check purchases on your server
+
+An app that was changed can say that anything was paid for. If you have a server, send it the `product` and the `proof` of each purchase, and hand it over when the server agrees, before `finish`. The server asks the store whether the purchase is for this app and this product, was paid and not refunded, and wasn't handed over before.
+
+| | Apple | Google |
+|---|---|---|
+| `proof` is | Signed. Check the signature with Apple's App Store Server Library, or ask with its id | A purchase token. Ask with a service account |
+| Ask about a product | `GET https://api.storekit.itunes.apple.com/inApps/v1/transactions/<id>` | `GET https://androidpublisher.googleapis.com/androidpublisher/v3/applications/<app>/purchases/productsv2/tokens/<proof>` |
+| Ask about a subscription | The same, with `subscriptions` for `transactions` | The same, with `subscriptionsv2` for `productsv2` |
+| Compare | `bundleId`, `productId`, `environment`, `revocationDate` and `expiresDate` | The product, and that its state is `PURCHASED` or `SUBSCRIPTION_STATE_ACTIVE` |
+| Remember, so that it counts once | `transactionId` | The token |
+
+A Google subscription also still counts as `SUBSCRIPTION_STATE_IN_GRACE_PERIOD`, and as `SUBSCRIPTION_STATE_CANCELED` until its `expiryTime`. Both stores tell a server about renewals and refunds: Apple with App Store Server Notifications, Google with Real-time developer notifications.

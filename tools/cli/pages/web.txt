@@ -1,0 +1,101 @@
+# Web and video
+
+- **What it's for:** Showing a web page or a video inside the app.
+- **Use it when:** The app needs a page that already exists, such as terms or a payment form, or plays a video.
+- **Needs:** [Asking the phone](/docs/phone). No permission.
+
+Open a page and a video:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub enum Shown { Nothing, Page, Video }
+
+@derive(std.Json)
+pub struct State { shown: Shown = .Nothing, status: str = "" }
+
+pub enum Msg { Show(Shown), Heard(venule.EmbedEvent), Title, GotTitle }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Show(what) => { s.shown = what; s.status = "" }
+            .Heard(event) => s.status = match move event {
+                .Loading { .. } => "Loading"
+                .Loaded { title, .. } => title
+                .Ready { duration_ms } => "${duration_ms / 1000} seconds long"
+                .Message { text } => "The page says ${text}"
+                .Ended => "The end"
+                .Failed { why } => "Couldn't open it: ${why}"
+                .Closed => ""
+            }
+            .Title => { let _ = phone.ask(phone.raw.run_script(1, "document.title"), .GotTitle) }
+            .GotTitle => if venule.script_reply(phone.reply) is .Ok(title) { s.status = "Its title is ${title}" }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("Watch and read") { v =>
+            v.bar { v =>
+                match s.shown {
+                    .Nothing => { v.button("Open the page", .Show(.Page)); v.button("Play the video", .Show(.Video)) }
+                    .Page => { v.quiet_button("Read its title", .Title); v.quiet_button("Close", .Show(.Nothing)) }
+                    .Video => v.quiet_button("Close", .Show(.Nothing))
+                }
+                if !s.status.is_empty() { v.note(s.status) }
+            }
+            // Each is open for as long as it is drawn.
+            match s.shown {
+                .Nothing => ()
+                .Page => {
+                    v.ask("page", { mut phone => phone.open_web(1, "https://example.com") }) { reply => Msg.Heard(venule.embed_reply(reply)) }
+                    v.ui.surface("page", 1, .Fill, .Fill)
+                }
+                .Video => {
+                    v.ask("video", { mut phone => phone.open_video(2, "https://example.com/clip.mp4", false) }) { reply => Msg.Heard(venule.embed_reply(reply)) }
+                    v.ui.surface("video", 2, .Fill, .Fill)
+                }
+            }
+        }
+    }
+}
+
+test "a page opens, and closes when it is no longer drawn" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Open the page")
+    let .Some(open) = phone.last_request("embeds.web") else { assert false; return }
+    phone.event(.Reply { reply: venule.Reply { id: open.id, ok: true, values: ["loaded", "https://example.com", "Example"], body: [], more: true } })
+    assert phone.shows("Example")
+    assert phone.tap("Close")
+    let .Some(closed) = phone.last_request("cancel") else { assert false; return }
+    assert closed.args == ["${open.id}"]
+}
+```
+
+```sh
+venule check && venule test
+```
+
+`v.ask` opens it, and `v.ui.surface` says where it goes. Both take the same number, a slot of your choice. For two at once, use two slots. [Maps](/docs/phone/maps) count too.
+
+## Calls
+
+| Call | Read the answer with |
+|---|---|
+| `phone.open_web(1, "https://example.com")` | `venule.embed_reply(reply)`, many times |
+| `phone.open_html(1, "<h1>Hello</h1>")` | `venule.embed_reply(reply)`, many times |
+| `phone.open_video(1, "https://example.com/clip.mp4", false)` | `venule.embed_reply(reply)`, many times |
+| `phone.raw.run_script(1, "document.title")`, in `on` | `venule.script_reply(phone.reply)` |
+
+The last value of `open_video` is whether to repeat. A video can also be a file in `assets/`, as `"asset:intro.mp4"`, or one the app stored, as `"stored:clip.mp4"`.
+
+A page can talk to the app. In the page, call `venule.postMessage("done")`, and the app gets `.Message { text }`.
+
+## Keep in mind
+
+The phone draws pages and videos itself, on top of everything your app draws. When a sheet or dialog opens, leave out the `v.ui.surface` line and keep `v.ask`. The page keeps running, hidden.
+
+`.Failed { why }` holds the phone's words, or `bad-url`. `run_script` fails with `no page` when that slot isn't open.
+
+Pages use the phone's own browser engine, so test them on both. Only `https://` addresses open. To leave the app for the browser, use [`phone.open_url`](/docs/phone/device).

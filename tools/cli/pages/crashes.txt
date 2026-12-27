@@ -1,0 +1,166 @@
+# When your app fails
+
+- **What it's for:** What people see when your code fails, finding out about it, and keeping their data safe.
+- **Use it when:** You are about to give the app to other people, or change `State`.
+- **Needs:** [How an app works](/docs/how-it-works) and [Asking the phone](/docs/phone).
+
+Your code can fail while the app runs: it reads past the end of a list, or an `assert` isn't true. The framework then does this by itself:
+
+| Failure | What happens |
+|---|---|
+| The first | The app opens again, with the state it last saved |
+| A second within ten seconds, while the app opens | The saved state is set aside, and the app starts with a new `State {}` |
+| A third within ten seconds | People see "Something went wrong." and a Try again button |
+
+[Storage](/docs/phone/storage), files and [databases](/docs/phone/database) are never touched.
+
+## Hear about failures
+
+The phone keeps a report of each failure, up to 20. Nothing is sent anywhere until your app does it. Ask the person first:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { report: str = "" }
+
+pub enum Msg { Reports, Send, Sent, Discard }
+
+impl venule.App<Msg> for State {
+    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) { let _ = phone.ask(phone.raw.crash_reports(), .Reports) }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Reports => if venule.crash_reports_reply(phone.reply) is .Ok(reports) {
+                s.report = ""
+                for one in reports { s.report.push("${one.when_ms} ${one.app_version} ${one.system} ${one.phone}: ${one.message}\n") }
+            }
+            .Send => phone.http(venule.HttpRequest { method: "POST", url: "https://example.com/reports", body: std.bytes.of_str(s.report) }, .Sent)
+            // Cleared only once they have arrived.
+            .Sent => if venule.http_reply(phone.reply) is .Ok(response) && response.succeeded() { s.clear(mut phone) }
+            .Discard => s.clear(mut phone)
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            if s.report.is_empty() { v.text("All is well."); return }
+            v.text("The app had a problem. Send a report?")
+            v.button("Send", .Send)
+            v.quiet_button("Don't send", .Discard)
+        }
+    }
+}
+
+fn State.clear(mut s: State, mut phone: venule.Cmds<Msg>) {
+    s.report = ""
+    let _ = phone.raw.clear_crash_reports()
+}
+
+fn failed_before() -> venule.TestPhone<venule.Simple<State, Msg>, Msg> {
+    let phone = venule.try_app<State, Msg>(State {})
+    let .Some(list) = phone.last_request("crashes.list") else { assert false; return phone }
+    assert phone.reply(list.id, true, ["1735689600000", "index 3 out of 2 (main.blood:12)", "1.0.2", "iOS 26.3", "iPhone15,5"], [])
+    phone
+}
+
+test "a report is sent, then cleared" {
+    let phone = failed_before()
+    assert phone.tap("Send")
+    let .Some(sent) = phone.last_request("http.fetch") else { assert false; return }
+    assert std.text.from_utf8_lossy(sent.body[..]).contains("main.blood:12")
+    assert phone.reply_http(200, "") && phone.shows("All is well.")
+    assert phone.last_request("crashes.clear") is .Some(_)
+}
+
+test "a report that can't be sent is kept" {
+    let phone = failed_before()
+    assert phone.tap("Send") && phone.fail_http("unreachable")
+    assert phone.shows("Send") && phone.last_request("crashes.clear") is .None
+}
+```
+
+```sh
+venule check && venule test
+```
+
+A `CrashReport` has `when_ms`, `message` with the file and line, `app_version`, `system` and `phone`.
+
+Failures outside your Blood code, such as in [your own native code](/docs/native), end the app instead. App Store Connect and Google Play Console collect those.
+
+## Change what you save
+
+People update the app and still have the state that an older version saved. Most changes need nothing from you:
+
+| You | Then |
+|---|---|
+| Add a field | It starts with its default |
+| Remove a field | What was saved in it is dropped |
+| Change a field's type | If the old value can't be read as the new type, the field starts with its default. The others are kept |
+| Rename a field | That is one removed and one added, so its value is lost |
+
+To rename something without losing it, keep the old field for a while, and move its value in `start`:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {
+    /// The first version called this `name`.
+    title: str = ""
+    name: str = ""
+    count: u64 = 0
+}
+
+pub enum Msg { More }
+
+impl venule.App<Msg> for State {
+    fn start(mut s: State, mut _phone: venule.Cmds<Msg>) {
+        if s.title.is_empty() && !s.name.is_empty() { s.title = s.name.clone(); s.name = "" }
+    }
+
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .More => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.title("${s.title}: ${s.count}")
+            v.button("More", .More)
+        }
+    }
+}
+
+test "what the first version saved still opens" {
+    let saved = r#"{"name":"Push-ups","color":"red","count":"none"}"#
+    let phone = venule.try_app<State, Msg>(venule.restored<State>(std.bytes.of_str(saved).view_of(), State {}))
+    assert phone.shows("Push-ups: 0") && phone.tap("More")
+    phone.restart(State {})
+    assert phone.shows("Push-ups: 1")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+`venule.restored` reads a saved state as the app does when it opens. Keep a test like this one for every version you gave to people.
+
+## Data that was set aside
+
+A state that the app can't open with isn't deleted. When a later version can read it, give it back. Ask in `start`:
+
+```blood
+let _ = phone.ask(phone.raw.set_aside_data(), .Aside)
+```
+
+And in `on`:
+
+```blood
+.Aside => if venule.set_aside_data_reply(phone.reply) is .Ok(.Some(saved)) {
+    s = venule.restored<State>(saved[..], State {})
+    let _ = phone.raw.drop_set_aside_data()
+}
+```
+
+This replaces what the person did since. If that matters, ask them first, or take over only some fields.

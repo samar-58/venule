@@ -1,0 +1,146 @@
+# Sound
+
+- **What it's for:** Playing and recording sound.
+- **Use it when:** The app plays a sound or music, or records a voice note.
+- **Needs:** [Asking the phone](/docs/phone). Playing needs no permission. Recording needs the microphone, declared in `venule.toml`:
+
+```toml venule.toml
+[targets.ios.permissions]
+microphone = "Record voice notes."
+
+[targets.android]
+permissions = ["microphone"]
+```
+
+Record a voice note, keep it, and play it:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {
+    /// The recording in progress, or 0.
+    recording: u32 = 0
+    /// Whether there is a note to play.
+    kept: bool = false
+    status: str = ""
+}
+
+pub enum Msg { Record, Allowed, Recording, Stop, Kept, Play, Playing, Done }
+
+impl venule.App<Msg> for State {
+    // A recording doesn't outlive the app.
+    fn forget(mut s: State) { s.recording = 0; s.status = "" }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Record => phone.permission_request(.Microphone, .Allowed)
+            .Allowed => { let _ = phone.ask(phone.raw.record_sound(30), .Recording) }
+            .Recording => match venule.record_sound_reply(phone.reply) {
+                .Ok(.Started { sound }) => { s.recording = sound.raw; s.status = "Recording" }
+                .Ok(.Level { .. }) => ()
+                .Ok(.Finished { recording }) => {
+                    s.recording = 0
+                    s.status = "${recording.duration_ms / 1000} seconds"
+                    let _ = phone.ask(phone.raw.store_set("note.m4a", recording.bytes.clone()), .Kept)
+                }
+                .Err(why) => { s.recording = 0; s.status = "Couldn't record: ${why}" }
+            }
+            .Stop => { let _ = phone.ask(phone.raw.stop_recording(venule.SoundId { raw: s.recording }), .Done) }
+            .Kept => s.kept = phone.reply.ok
+            .Play => { let _ = phone.ask(phone.raw.play_sound_file("note.m4a", false, 1.0), .Playing) }
+            .Playing => s.status = match venule.play_sound_reply(phone.reply) {
+                .Ok(.Finished { .. }) => "Played to the end"
+                .Ok(_) => "Playing"
+                .Err(why) => "Couldn't play: ${why}"
+            }
+            .Done => ()
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            if s.recording != 0 { v.danger_button("Stop", .Stop) } else { v.button("Record", .Record) }
+            if s.kept { v.quiet_button("Play", .Play) }
+            if !s.status.is_empty() { v.note(s.status) }
+        }
+    }
+}
+
+test "a recording is made and can be played" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Record")
+    let .Some(question) = phone.last_request("permissions.request") else { assert false; return }
+    phone.reply(question.id, true, ["granted"], [])
+    let .Some(record) = phone.last_request("sound.record") else { assert false; return }
+    phone.event(.Reply { reply: venule.Reply { id: record.id, ok: true, values: ["started", "1"], body: [], more: true } })
+    assert phone.tap("Stop")
+    phone.reply(record.id, true, ["finished", "4000", "audio/mp4"], [1, 2])
+    assert phone.shows("4 seconds")
+    let .Some(kept) = phone.last_request("storage") else { assert false; return }
+    assert kept.body == [1, 2]
+    phone.reply(kept.id, true, [], [])
+    assert phone.tap("Play")
+    let .Some(play) = phone.last_request("sound.play") else { assert false; return }
+    assert play.args[0] == "note.m4a"
+}
+```
+
+```sh
+venule check && venule test
+```
+
+## Calls
+
+Each is `phone.ask(phone.raw...., .Message)`.
+
+| Call | Read the answer with |
+|---|---|
+| `record_sound(30)` | `venule.record_sound_reply(phone.reply)`, many times |
+| `stop_recording(sound)` | `venule.sound_ack_reply(phone.reply)` |
+| `play_sound_file("song.m4a", false, 1.0)` | `venule.play_sound_reply(phone.reply)`, many times |
+| `play_sound_bytes(bytes, false, 1.0)` | `venule.play_sound_reply(phone.reply)`, many times |
+| `play_background_sound_file("song.m4a", false, 1.0, venule.NowPlaying { title: "Song" })` | `venule.play_sound_reply(phone.reply)`, many times |
+| `set_now_playing(sound, venule.NowPlaying { title: "Song" })` | `venule.sound_ack_reply(phone.reply)` |
+| `watch_sound_events()` | `venule.sound_event_reply(phone.reply)`, many times |
+| `pause_sound(sound)`, `resume_sound(sound)`, `stop_sound(sound)`, `seek_sound(sound, 5000)` | `venule.sound_ack_reply(phone.reply)` |
+
+- When playing, the second value is whether to repeat, and the third is the volume from 0 to 1.
+- `play_sound_file` plays something from [storage](/docs/phone/storage) or a finished [download](/docs/phone/files) by its name.
+- `record_sound` takes the longest time in seconds. `0` means 60. The recording arrives with `.Finished`, as AAC in an m4a file, whether time ran out or you stopped it.
+- `sound` is the `SoundId` from `.Started`, not the number that `ask` returns. To keep it in the state, keep `sound.raw`.
+
+| While playing | While recording |
+|---|---|
+| `.Started { sound, duration_ms }` | `.Started { sound }` |
+| `.Position { position_ms, duration_ms }`, 4 times a second | `.Level { level, elapsed_ms }`, with a level from 0 to 1 |
+| `.Paused`, `.Resumed` | |
+| `.Finished` or `.Stopped`, the last one | `.Finished { recording }`, the last one |
+
+## While the app is hidden
+
+`play_sound_file` pauses when the app is hidden. `play_background_sound_file` goes on, and puts the title and buttons on the lock screen. Builds declare what that needs by themselves.
+
+A `venule.NowPlaying` has a `title`, and if you want an `artist`, an `album`, and `artwork` as the bytes of a PNG or JPEG. `can_next: true` and `can_previous: true` show those buttons.
+
+- Start it while the app is open.
+- Play, pause, stop and moving to another place work on the lock screen by themselves.
+- Next and previous reach the app as `.RemoteCommand { command }` through `watch_sound_events`. Start the next song right then, or when `.Finished` comes. While the app is hidden it has ten seconds for that, before the phone takes the lock screen's controls away.
+- `watch_sound_events` also gives `.Interruption { reason }`: a call, unplugged headphones, or another app that needs the sound for a moment.
+
+## What can go wrong
+
+| Reason | Means |
+|---|---|
+| `permission denied`, `permission restricted` | Recording without permission |
+| `unavailable` | The microphone can't be used now |
+| `missing`, `missing audio` | Nothing with that name, or no bytes |
+| `unsupported audio`, `playback decode failed` | The phone can't play that kind of file |
+| `not found` | That sound has already ended |
+| `audio focus denied` | Android: another app, such as a call, has the sound |
+| `background start not allowed` | Android: it was started while the app was hidden |
+
+## iPhone and Android
+
+- A phone call pauses playing. You get `.Paused`.
+- When the app is hidden, a recording ends with what it has.

@@ -1,0 +1,110 @@
+# Coming from React Native
+
+- **What it's for:** Finding the Venule word for something you already know.
+- **Use it when:** You have written React Native, or SwiftUI, and want to skip the basics.
+- **Needs:** Nothing.
+
+The biggest change: there are no components with state of their own. The whole app is one value, like a single reducer that every screen shares.
+
+A counter in React Native:
+
+```jsx
+export default function App() {
+  const [count, setCount] = useState(0);
+  return (
+    <View style={{ flex: 1, justifyContent: 'center', padding: 16 }}>
+      <Text>{count}</Text>
+      <Button title="Add" onPress={() => setCount(count + 1)} />
+    </View>
+  );
+}
+```
+
+The same in Venule. This one also remembers its count after a restart:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { count: u64 = 0 }
+
+pub enum Msg { Add }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Add => s.count += 1 }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.title("${s.count}")
+            v.button("Add", .Add)
+        }
+    }
+}
+
+test "adding counts up" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Add") && phone.shows("1")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+## Word for word
+
+| React Native | SwiftUI | Venule |
+|---|---|---|
+| `useState` | `@State` | A field of `State` |
+| `setState`, `dispatch` | Changing `@State` | A message, handled in `on` |
+| A component | A `View` | A function that takes `mut v: venule.View<Msg>` |
+| Props | Parameters | Parameters |
+| `key` | `id` | Not needed for most things |
+| `useEffect` on start | `onAppear` | `fn start` |
+| `useEffect` with cleanup | `.task` | `v.ask`, `v.every` and `v.load_json` in `draw`. They stop when they are no longer drawn |
+| `fetch(url)` and `.json()` | `URLSession` | `v.load_json(url, Msg.Loaded)`: see [Network](/docs/phone/network) |
+| `setInterval`, `setTimeout` | `Timer` | `v.every`, `v.after`, `phone.after` |
+| `<View>` | `VStack` | `v.col`, `v.card` |
+| `flexDirection: 'row'` | `HStack` | `v.row` |
+| `<Text>` | `Text` | `v.text`, `v.title`, `v.heading`, `v.note` |
+| `<Image>` | `AsyncImage` | `v.picture` |
+| `<ScrollView>` | `ScrollView` | `v.page` |
+| `<FlatList>` | `List` | `v.list`, or `v.feed` for rows of any height |
+| `<FlatList horizontal>` | `ScrollView(.horizontal)` | `v.columns` |
+| `react-native-pager-view` | `TabView` with `.page` | `v.pages` |
+| `Swipeable` | `.swipeActions` | `v.swipe_row` |
+| `RefreshControl` | `.refreshable` | `v.refresh` |
+| `<Pressable>` | `Button { }` | `v.tap` |
+| `onLongPress` | `.onLongPressGesture` | `v.on_long_press` |
+| `<TextInput>` | `TextField` | `v.field` |
+| `<TextInput multiline>` | `TextEditor` | `v.text_area` |
+| `<Switch>` | `Toggle` | `v.switch` |
+| `<ActivityIndicator>` | `ProgressView` | `v.busy` |
+| `StyleSheet.create`, a theme | Modifiers | `fn look`, and `v.styled` for one text |
+| `useColorScheme` | `colorScheme` | Dark mode works by itself. `v.dark` says which it is |
+| Stack navigator | `NavigationStack` | `v.screens` with a `venule.Stack` |
+| Tab navigator, modal | `TabView`, `.sheet` | `v.tabs`, `v.sheet` |
+| `BackHandler` | | `v.screens` sends your message to go back |
+| `Date.now()` | `Date()` | `phone.now_ms`, `v.now_ms` |
+| `Animated.spring` | `withAnimation` | `v.spring` |
+| AsyncStorage | `UserDefaults` | Nothing to do: `State` is saved. For more, [Storage](/docs/phone/storage) |
+| SecureStore | Keychain | Secrets, in [Storage](/docs/phone/storage) |
+| `i18next` | String catalogs | [Languages](/docs/languages) |
+| `app.json` | `Info.plist` | `venule.toml` |
+| `npm install` | Swift packages | `venule add`: see [Libraries](/docs/native#other-peoples-libraries) |
+| Native modules | | [Your own native code](/docs/native) |
+| Metro, fast refresh | Previews | `venule dev` |
+| Jest and a renderer | XCTest | `venule test` with [try_app](/docs/testing) |
+
+## What feels different
+
+- **No `await`.** Ask, return, and get the answer as a message later. The app never waits.
+- **No re-render to tune.** `draw` runs after every message. There is no `memo` or `useCallback`.
+- **No npm packages in the app.** You have [Blood's own library](/docs/blood#handy-functions), `venule`, and [libraries](/docs/native#other-peoples-libraries) for each phone.
+- **Things have a look already.** Text, buttons and fields suit light, dark and larger text without a style.
+- **Whole lists are cheap to describe.** `v.list` only draws the rows on the screen.
+- **A route is an enum,** not text. The compiler tells you when a screen is missing.
+
+[What's missing](/docs/missing) lists what React Native has and Venule doesn't.

@@ -1,0 +1,249 @@
+# Lists
+
+- **What it's for:** Long lists, feeds, chats, rows that swipe, pulling down to refresh, and things side by side.
+- **Use it when:** You show more than a screenful of the same kind of thing.
+- **Needs:** [Layout and styling](/docs/layout).
+
+| You have | Use |
+|---|---|
+| A few rows | A `for` loop in `v.page` |
+| Many rows, all as high as each other | `v.list` |
+| Many rows of different heights | `v.feed` |
+| A chat, or rows that are added above others | `v.feed_of` |
+| Things side by side | `v.columns` |
+| Whole pages to turn | `v.pages` |
+
+All but the first draw only what is near the screen, so ten thousand rows are fine. They scroll by themselves, so they don't need `v.page` around them.
+
+## Rows of one height
+
+Swipe a row to delete it, tap it to open it, pull the list down to refresh it:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct Mail { id: u64, from: str, about: str = "" }
+
+const URL: str = "https://example.com/mail.json"
+
+@derive(std.Json)
+pub struct State {
+    mails: Vec<Mail> = []
+    loading: bool = true
+    problem: str = ""
+    opened: str = ""
+}
+
+pub enum Msg { Refresh, Loaded(Result<Vec<Mail>, str>), Open(u64), Delete(u64) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Refresh => s.loading = true
+            .Loaded(result) => {
+                s.loading = false
+                match move result {
+                    .Ok(mails) => { s.mails = mails; s.problem = "" }
+                    .Err(why) => s.problem = why
+                }
+            }
+            .Open(i) => s.opened = s.mails[i].from.clone()
+            .Delete(i) => { let _ = try s.mails.remove(i) }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.loading { v.load_json(URL, Msg.Loaded) }
+        v.screen("Mail") { v =>
+            if !s.problem.is_empty() { v.bar { v => v.problem(s.problem) } }
+            v.refresh(s.loading, .Refresh)
+            v.list(s.mails.len(), 64.0) { v, i =>
+                let mail = s.mails[i]
+                v.swipe_row("Delete", .Delete(i)) { v => v.item(mail.from, mail.about, .Open(i)) }
+            }
+        }
+    }
+}
+
+test "mail is loaded, opened and deleted" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.reply_http(200, "[{\"id\":1,\"from\":\"Ada\"},{\"id\":2,\"from\":\"Grace\",\"about\":\"Lunch?\"}]")
+    assert phone.tap("Grace") && phone.app.state.opened == "Grace"
+    assert phone.swipe("Ada", -200.0, 0.0) && phone.tap("Delete")
+    assert !phone.shows("Ada") && phone.shows("Grace")
+}
+
+test "pulling the list down loads it again" {
+    let phone = venule.try_app<State, Msg>(State { loading: false })
+    assert phone.event(.Pulled)
+    assert phone.app.state.loading
+}
+```
+
+- `v.list(count, height) { v, i => .. }` draws row `i`, counted from 0. The height is in points, and grows with larger text.
+- `v.item("title", "about", msg)` is a ready-made row with an arrow. `v.item_with` also takes a function that draws something before the title, such as a picture or an icon.
+- `v.item` and `v.swipe_row` have no color of their own. They show the page, card or sheet they are on.
+- `v.swipe_row("Delete", msg) { v => .. }` brings in a red button at the end of the row when a finger pulls it aside. Nobody can see that it's there, so offer the same thing somewhere else too.
+- `v.refresh(busy, msg)` goes just before the list. It works with `v.page` and feeds too.
+- For an empty list, draw `v.empty(..)` instead of the list.
+
+## Rows of different heights
+
+`v.feed(count) { v, i => .. }` makes each row as high as what is in it. To load more, ask when a row near the end is drawn:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { posts: Vec<str> = ["Good morning"], page: u64 = 1, ended: bool = false }
+
+pub enum Msg { More(Result<Vec<str>, str>) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .More(.Ok(posts)) => {
+                if posts.is_empty() { s.ended = true }
+                for post in posts { s.posts.push(post.clone()) }
+                s.page += 1
+            }
+            .More(.Err(_)) => s.ended = true
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.feed(s.posts.len()) { v, i =>
+            v.bar { v => v.card { v => v.text(s.posts[i]) } }
+            if i + 1 == s.posts.len() && !s.ended { v.load_json("https://example.com/posts/${s.page}.json", Msg.More) }
+        }
+    }
+}
+
+test "the next page is loaded at the end" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.reply_http(200, "[\"A longer post\",\"Bye\"]")
+    assert phone.shows("A longer post") && phone.app.state.page == 2
+}
+```
+
+## A chat
+
+`v.feed_of` can do more. It takes a `venule.Feed`, a function that gives each row a number of its own, and one that draws the row:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct Message { id: u64, text: str }
+
+@derive(std.Json)
+pub struct State {
+    messages: Vec<Message> = []
+    draft: str = ""
+    go: venule.Go = venule.Go {}
+}
+
+pub enum Msg { Draft(str), Send, Oldest }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Draft(text) => s.draft = text
+            .Send => {
+                if s.draft.trim().is_empty() { return }
+                s.messages.push(Message { id: s.messages.len() + 1, text: s.draft.clone() })
+                s.draft = ""
+                s.go.to_end()
+            }
+            .Oldest => s.go.to(0)
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen_with("Chat", { v => v.text_button("Oldest", .Oldest) }) { v =>
+            v.feed_of(venule.Feed { count: s.messages.len(), newest_last: true, gap: 8.0, go: s.go }, { i => s.messages[i].id }) { v, i =>
+                v.bar { v => v.text(s.messages[i].text) }
+            }
+            v.bar { v =>
+                v.row { v =>
+                    v.field("Message", s.draft, Msg.Draft)
+                    v.on_return(.Send)
+                    v.icon_button("paperplane", "Send", .Send)
+                }
+            }
+        }
+    }
+}
+
+test "a message is sent and shown" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Message")
+    phone.type_text("Hello")
+    assert phone.tap("Send") && phone.shows("Hello")
+    assert phone.app.state.draft == ""
+}
+```
+
+| `venule.Feed` | Meaning |
+|---|---|
+| `count` | How many rows |
+| `newest_last` | Opens at the end, and follows new rows and the keyboard unless someone has scrolled away |
+| `gap` | Points under each row |
+| `go` | Where to scroll to. Keep a `venule.Go` in `State` and call `s.go.to(row)` or `s.go.to_end()` in `on` |
+| `heads` | The numbers of rows that stay at the top while what is under them is scrolled past, lowest first. Give those a background |
+
+The number must stay the same when rows are added above, so use the id of the message, not its place. Two rows with the same number are an error. `venule.row_id("text")` makes a number from text.
+
+## Side by side
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { page: u64 = 0, picked: str = "" }
+
+pub enum Msg { Turned(u64), Pick(u64) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Turned(page) => s.page = page
+            .Pick(i) => { s.picked = "Color ${i + 1}"; s.page = 1 }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.pages("steps", 2, s.page, 0.0, Msg.Turned) { v, page =>
+            v.page { v =>
+                if page == 0 {
+                    v.title("Pick a color")
+                    v.columns("colors", 500, 130.0, 60.0) { v, i => v.quiet_button("Color ${i + 1}", .Pick(i)) }
+                } else {
+                    v.title("All done")
+                    v.text(s.picked)
+                }
+            }
+        }
+    }
+}
+
+test "a swipe turns the page" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.swipe("Pick a color", -250.0, 0.0)
+    assert phone.app.state.page == 1 && phone.shows("All done")
+}
+
+test "a color is picked" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert !phone.shows("Color 9")
+    assert phone.tap("Color 2")
+    phone.wait(1000) // The page slides.
+    assert phone.shows("All done")
+}
+```
+
+- `v.columns("name", count, width, height) { v, i => .. }` is a sideways list.
+- `v.pages("name", count, page, height, turned) { v, i => .. }` shows one page at a time. A finger turns it, which sends `turned`. Store the new page, or it slides back. Set the same field to turn it yourself. A height of `0.0` is all the room that is left.
+- The names tell two on one screen apart.
+- A sideways list inside a page moves first. At its end, the next swipe turns the page.

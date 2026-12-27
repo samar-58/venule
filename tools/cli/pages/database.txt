@@ -1,0 +1,152 @@
+# Database
+
+- **What it's for:** Keeping many things in SQLite, and searching them.
+- **Use it when:** The app has more than a short list, or needs to search, sort or change single rows.
+- **Needs:** [Asking the phone](/docs/phone). No permission.
+
+A list of tasks:
+
+```blood src/main.blood
+namespace app
+
+const MAKE: str = "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL)"
+
+@derive(std.Json)
+pub struct State { db: venule.Db = venule.Db { id: 0 }, tasks: Vec<str> = [], title: str = "", problem: str = "" }
+
+pub enum Msg { Opened, Title(str), Add, Changed, Found }
+
+impl venule.App<Msg> for State {
+    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) { let _ = phone.ask(phone.raw.db_open("tasks"), .Opened) }
+
+    /// They come from the database again.
+    fn forget(mut s: State) { s.tasks = [] }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Opened => match venule.db_open_reply(phone.reply) {
+                .Ok(db) => { s.db = db; let _ = phone.ask(phone.raw.db_run(db, MAKE, []), .Changed) }
+                .Err(why) => s.problem = "Couldn't open the tasks: $why"
+            }
+            .Title(text) => s.title = text
+            .Add => {
+                let title = s.title.trim()
+                if title.is_empty() { return }
+                let _ = phone.ask(phone.raw.db_run(s.db, "INSERT INTO tasks (title) VALUES (?)", [venule.DbValue.text(title)]), .Changed)
+                s.title = ""
+            }
+            .Changed => match venule.db_run_reply(phone.reply) {
+                .Ok(_) => { let _ = phone.ask(phone.raw.db_query(s.db, "SELECT title FROM tasks ORDER BY id", []), .Found) }
+                .Err(why) => s.problem = "Couldn't save: $why"
+            }
+            .Found => match venule.db_query_reply(phone.reply) {
+                .Ok(table) => {
+                    s.tasks = []
+                    for i in 0u64..table.len() { if table.row(i) is .Some(row) { s.tasks.push(row.text("title") ?? "") } }
+                }
+                .Err(why) => s.problem = "Couldn't read: $why"
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("Tasks") { v =>
+            v.bar { v =>
+                v.field("New task", s.title, Msg.Title)
+                v.on_return(.Add)
+                v.button("Add", .Add)
+                if !s.problem.is_empty() { v.problem(s.problem) }
+            }
+            v.list(s.tasks.len(), 48.0) { v, i => v.bar { v => v.text(s.tasks[i]) } }
+        }
+    }
+}
+
+/// What the phone sends back for one column of text: how many rows, how many columns, then each value.
+fn titles(items: [str]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(items.len().to_u32())
+    out.push_u32_le(1)
+    for item in items {
+        let value = venule.encode_db_values([venule.DbValue.text(item)])
+        out.push_bytes(value.view_of()[4..]) // Without the number of values it starts with.
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "a task is added, and read from the database" {
+    let phone = venule.try_app<State, Msg>(State {})
+    let .Some(open) = phone.last_request("database.open") else { assert false; return }
+    assert phone.reply(open.id, true, ["1"], [])
+    assert phone.tap("New task")
+    phone.type_text("Water the plants")
+    assert phone.tap("Add")
+    let .Some(insert) = phone.last_request("database.run") else { assert false; return }
+    assert insert.args == ["1", "INSERT INTO tasks (title) VALUES (?)"]
+    assert insert.body == venule.encode_db_values([venule.DbValue.text("Water the plants")])
+    assert phone.reply(insert.id, true, ["1", "1"], [])
+    let .Some(query) = phone.last_request("database.query") else { assert false; return }
+    assert phone.reply(query.id, true, ["title"], titles(["Water the plants"]))
+    assert phone.shows("Water the plants")
+}
+```
+
+## Calls
+
+Ask with `phone.ask(phone.raw.db_open("tasks"), .Opened)`.
+
+| Call | Read the answer with |
+|---|---|
+| `db_open("tasks")` | `venule.db_open_reply(phone.reply)`: a `venule.Db` to pass to the rest |
+| `db_run(db, sql, values)` | `venule.db_run_reply(phone.reply)`: `changes` and `last_insert_rowid` |
+| `db_query(db, sql, values)` | `venule.db_query_reply(phone.reply)`: a table |
+| `db_batch(db, statements)` | `venule.db_batch_reply(phone.reply)`: all of them, or none |
+| `db_migrate(db, steps)` | `venule.db_migrate_reply(phone.reply)`: how many steps ran now |
+| `db_close(db)` | `venule.db_ack_reply(phone.reply)` |
+
+- Open it in `start`, every time. Calls to one database run in the order you send them.
+- `db_batch` takes a list of `venule.DbStatement { sql: "..", values: [..] }`. If one fails, none of them happen.
+- `db_open(":memory:")` makes one that disappears with the app.
+
+## Changing tables in a later version
+
+People keep their data when they update the app, so its tables have to change with it. List every statement that ever made or changed a table, in order, and give the whole list to `db_migrate` each time the database opens:
+
+```blood
+const STEPS: [str; 2] = [
+    "CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL)",
+    "ALTER TABLE tasks ADD COLUMN due_ms INTEGER", // Version 2 of the app.
+]
+
+// In `on`:
+.Opened => match venule.db_open_reply(phone.reply) {
+    .Ok(db) => { s.db = db; let _ = phone.ask(phone.raw.db_migrate(db, STEPS), .Ready) }
+    .Err(why) => s.problem = why
+}
+```
+
+- Each phone remembers how many steps it had, and runs only the rest. They all happen, or none do.
+- Add steps at the end. Never change, remove or reorder one that people have: it won't run again for them.
+- Queries you send after it wait until it is done.
+- A database that was made without `db_migrate` starts at none. Write its first steps as `CREATE TABLE IF NOT EXISTS`.
+
+## Values
+
+Write `?` in the SQL and pass the values separately. Never put text from a person into the SQL itself.
+
+`venule.DbValue.text("Buy milk")`, `.int(5)`, `.float(2.5)`, `.bytes(data)` and `.null()` make values.
+
+A row reads them back by column name: `row.text("title")`, `row.int("id")`, `row.float("price")`, `row.bytes("photo")`. Each is an `Option`, because the column may be missing or empty: `row.text("title") ?? ""`.
+
+## What can go wrong
+
+| Reason | Means |
+|---|---|
+| `database damaged` | The phone broke the file, which happens now and then. It is set aside as `tasks.damaged`, and opening `tasks` again starts an empty one. `tasks.damaged` can be opened too, to save what can still be read |
+| `invalid database name`, `database not open`, `database closed` | The name isn't allowed, or the `Db` isn't open |
+| `database is newer` | From `db_migrate`: a newer version of the app was on this phone before. Nothing was changed. Ask people to update |
+| Anything else | SQLite's own message, such as `no such table: tasks` |
+
+## iPhone and Android
+
+The same on both. Each phone uses its own version of SQLite, so avoid very new SQL.

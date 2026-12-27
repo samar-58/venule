@@ -1,0 +1,121 @@
+# Navigation
+
+- **What it's for:** Moving between screens, tabs and sheets, and going back.
+- **Use it when:** The app has more than one screen.
+- **Needs:** [Layout and styling](/docs/layout).
+
+Two tabs, a recipe that opens from a list, and a sheet:
+
+```blood src/main.blood
+namespace app
+
+/// The screens of the Recipes tab.
+@derive(std.Json)
+pub enum Screen { All, Recipe(u64) }
+
+@derive(std.Json)
+pub struct State {
+    tab: u64 = 0
+    screens: venule.Stack<Screen> = venule.Stack.new(.All)
+    filtering: bool = false
+    quick: bool = false
+}
+
+const RECIPES: [str; 3] = ["Dal", "Dosa", "Idli"]
+
+pub enum Msg { Tab(u64), Open(u64), Back, Filter, Close, Quick }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Tab(which) => s.tab = which
+            .Open(i) => s.screens.push(.Recipe(i))
+            .Back => { let _ = s.screens.pop() }
+            .Filter => s.filtering = true
+            .Close => s.filtering = false
+            .Quick => s.quick = !s.quick
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.tabs([venule.TabItem { icon: "book", label: "Recipes" }, venule.TabItem { icon: "person", label: "Me" }], s.tab, Msg.Tab) { v, tab =>
+            if tab == 0 {
+                v.screens(s.screens, .Back) { v, screen => draw_screen(mut v, screen) }
+            } else {
+                v.screen("Me") { v => v.page { v => v.text("Nothing here yet") } }
+            }
+        }
+        v.sheet(s.filtering, "Filter", .Close) { v => v.switch("Only quick ones", s.quick, .Quick) }
+    }
+}
+
+fn draw_screen(mut v: venule.View<Msg>, screen: Screen) {
+    match screen {
+        .All => v.screen_with("Recipes", { v => v.text_button("Filter", .Filter) }) { v =>
+            v.list(RECIPES.len(), 60.0) { v, i => v.item(RECIPES[i], "", .Open(i)) }
+        }
+        .Recipe(i) => v.screen("Recipe") { v => v.page { v => v.title(RECIPES[i]) } }
+    }
+}
+
+test "a recipe opens, is still open after a restart, and going back returns to the list" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Dosa") && phone.shows("Recipe")
+    phone.restart(State {})
+    assert phone.shows("Recipe") && phone.event(.Back)
+    assert phone.shows("Idli")
+    // Nothing is left to go back to, so the phone may leave the app.
+    assert !phone.event(.Back)
+}
+
+test "going back closes the sheet" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Filter") && phone.shows("Only quick ones")
+    assert phone.event(.Back) && !phone.shows("Only quick ones")
+}
+
+test "the tabs switch" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Me") && phone.shows("Nothing here yet")
+}
+```
+
+## Screens
+
+`venule.Stack<Screen>` holds the open screens, the last on top. `Screen` is your own enum with a variant for each screen. It needs `@derive(std.Json)`, because the stack is saved with the rest of the state.
+
+| Call in `on` | Does |
+|---|---|
+| `s.screens.push(.Recipe(3))` | Opens a screen on top |
+| `s.screens.pop()` | Goes back. Returns `false` on the first screen, so write `let _ =` in front |
+| `s.screens.replace(.Recipe(4))` | Shows another one in place of the top one |
+| `s.screens.reset(.All)` | Closes everything and starts again |
+| `s.screens.top()` | The one on top, for `if s.screens.top() is .Recipe(i) { .. }` |
+
+`v.screens(s.screens, .Back) { v, screen => .. }` draws the top one and slides screens in and out. While one slides over another both are drawn, so draw from the `screen` you are given, not from `s.screens.top()`.
+
+`v.screen("Title") { v => .. }` draws a header, with a back button when there is something to go back to. `v.screen_with("Title", { v => .. }) { v => .. }` also draws buttons at the end of the header.
+
+Put an id in a screen, such as `Recipe(u64)`, and look the thing up when you draw. It may have been deleted, so say something when it isn't there.
+
+Headers and tab bars are a tint of `surface` in your [`look`](/docs/layout#see-through-boxes) over the color of `page`. A sheet has the whole color of `surface`.
+
+## Going back
+
+The back button, Android's Back and a finger from the left edge on iPhone all send the message you gave to `v.screens`. An open sheet gets its own message first. On the first screen nothing is sent, and Android leaves the app. You don't have to do anything for that.
+
+## Tabs
+
+`v.tabs(items, shown, Msg.Tab) { v, tab => .. }` draws the bar and the tab that shows. Use [icons that both phones have](/docs/layout#icons). For screens inside more than one tab, keep a `Stack` for each.
+
+## Sheets
+
+`v.sheet(open, "Title", .Close) { v => .. }` comes up over everything while `open` is true. Draw it last in `draw`. Its close button, a tap beside it and going back all send the close message.
+
+For a question with a few answers, use the phone's own [dialogs](/docs/phone/dialogs).
+
+## Tablets
+
+Where there is room, `v.tabs` puts the bar at the side. `v.screens_beside(s.screens, .Back, "Choose a recipe") { v, screen => .. }` works like `v.screens`, and shows the first screen beside the others where there is room. The text is what is said while nothing is open. Open things from the list with `s.screens.select(.Recipe(3))`: it replaces what was open.
+
+A new iPhone app is for iPhones only. On an iPad it runs in the size of a phone.

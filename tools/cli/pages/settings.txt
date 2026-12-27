@@ -1,0 +1,111 @@
+# Settings
+
+- **What it's for:** Everything that can be in `venule.toml`.
+- **Use it when:** You want to change the app's name, icon, orientation, permissions or libraries.
+- **Needs:** Nothing.
+
+`venule.toml` is in the app's folder. Only `name` has to be there. A section can't be there twice, and a build says what is wrong in it.
+
+```toml venule.toml
+[app]
+name = "my-app"
+display_name = "My App"
+version = "1.0.0"
+icon = "assets/icon.png"
+orientation = "portrait"
+
+[app.splash]
+background = "#0c0c0e"
+
+[venule]
+version = "0.0.4"
+
+[targets.ios]
+bundle_id = "com.example.myapp"
+build_number = 1
+
+[targets.ios.permissions]
+camera = "Take photos of your receipts."
+
+[targets.android]
+application_id = "com.example.myapp"
+version_code = 1
+permissions = ["camera"]
+```
+
+## The app
+
+| Under `[app]` | Is |
+|---|---|
+| `name` | The project's name, in lowercase letters, numbers and hyphens |
+| `display_name` | The name under the icon |
+| `version` | What people see in the store: `"1.0.0"` |
+| `icon` | A square PNG, 1024 by 1024 or larger |
+| `orientation` | `"portrait"` or `"landscape"` keeps the app that way up. `"default"`, or nothing, turns it with the phone. Tablets with Android 16 ignore it |
+| `schemes` | Links that open the app: `["myapp"]` for `myapp://`. See [Device](/docs/phone/device) |
+| `modules` | Features to put in the app that the build doesn't find by itself: see [What goes into an app](/docs/phone) |
+| `background` | [Work in the background](/docs/phone/background) that a package of yours does: `"sound"`, `"location"`, `"refresh"`, `"transfers"` |
+
+| Under `[app.splash]` | Is |
+|---|---|
+| `background` | The color while the app opens, as `"#0c0c0e"` |
+| `image` | A picture in the middle of it |
+
+| Under `[app.sign_in]` | Is |
+|---|---|
+| `redirects` | Where providers send people back to, for Android. See [Signing in](/docs/phone/signin) |
+| `apple` | `true` for Sign in with Apple |
+
+`version` under `[venule]` is the version of Venule the app is built with. `venule upgrade` changes it.
+
+## iPhone
+
+| Under `[targets.ios]` | Is |
+|---|---|
+| `bundle_id` | The app's own name at Apple, yours for good once published |
+| `build_number` | A whole number, higher for every upload |
+| `uses_non_exempt_encryption` | `false` if HTTPS is all the app uses. Apple asks after every upload otherwise |
+| `privacy_tracking` | `true` if the app follows people across other companies' apps and websites |
+| `privacy_tracking_domains` | The servers it does that with |
+| `minimum_os` | The oldest iOS it runs on. `"17.4"`, or newer when a library needs it |
+
+`[targets.ios.permissions]` has the reasons people read when they are asked. Say what it is for, in your own words:
+
+| Name | For |
+|---|---|
+| `camera`, `microphone`, `face_id`, `contacts`, `motion` | What they say |
+| `location`, `location_always` | Where the phone is, while the app is open or always |
+| `photos`, `photos_read` | Saving to the photo library, and reading all of it |
+| `calendars` | Adding to the calendar |
+
+Apple's full names, such as `NSBluetoothAlwaysUsageDescription`, work too.
+
+## Android
+
+| Under `[targets.android]` | Is |
+|---|---|
+| `application_id` | The app's own name at Google, yours for good once published |
+| `version_code` | A whole number, higher for every upload |
+| `permissions` | What the app may ask for: see below |
+| `adaptive_icon_background` | The color behind the icon, as `"#0c0c0e"` |
+| `adaptive_icon_foreground` | Another picture for the icon's front |
+| `target_api` | The Android version the app was made for. Leave it out: `venule upgrade` keeps up with what Google Play asks for |
+| `minimum_api` | The oldest Android it runs on. `28`, which is Android 9, or newer when a library needs it |
+| `abi` | Leave it out. Only `"arm64-v8a"` works |
+
+`permissions` takes `camera`, `location`, `coarse_location`, `microphone`, `notifications`, `contacts`, `biometrics`, `vibrate`, `internet`, `network_state` and `boot_completed`, and full names such as `android.permission.BLUETOOTH_CONNECT`. The build adds what is given without asking, such as the internet. See [Permissions](/docs/phone#permissions).
+
+An `Info.plist` or `AndroidManifest.xml` of your own [in `native/`](/docs/native#other-files) can declare permissions too. Once `venule.toml` lists some for a phone, its list decides about the names above, and yours only about others.
+
+## Other people's libraries
+
+[Your own native code](/docs/native) explains when you need them.
+
+| Section | Takes |
+|---|---|
+| `[libraries.android]` | `maven = ["group:artifact:1.2.3"]`, with an exact version. `repositories = ["https://.."]` for more places to look, and `files = ["native/android/vendor.aar"]` |
+| `[libraries.android.placeholders]` | Values a library's manifest writes as `${name}` |
+| `[libraries.ios.Name]` | A Swift package: `package`, an exact `version`, and `products` if they aren't called `Name` |
+| `[libraries.ios.Name]` | Or a finished framework: `xcframework`, a path or an address, and for an address its `checksum` |
+| `[libraries.ios]` | `linker_flags = ["-lsqlite3"]` |
+| `[libraries.ios.entitlements]` | What the app is signed for: `"com.apple.developer.healthkit" = true` |

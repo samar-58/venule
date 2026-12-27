@@ -1,0 +1,101 @@
+# Contacts and calendar
+
+- **What it's for:** Letting someone choose a contact, or add an event to their calendar.
+- **Use it when:** The app needs one phone number or email, or suggests a date to remember.
+- **Needs:** [Asking the phone](/docs/phone). The person chooses on the phone's own screen, so nothing is asked first.
+
+For the calendar, iPhones want a reason in `venule.toml`:
+
+```toml venule.toml
+[targets.ios.permissions]
+calendars = "Add your lunch to the calendar."
+```
+
+Choose a contact and add a lunch:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { name: str = "", phone: str = "", note: str = "" }
+
+pub enum Msg { Choose, Chosen, Add, Added }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Choose => { let _ = phone.ask(phone.raw.pick_contact(), .Chosen) }
+            .Chosen => match venule.contact_reply(phone.reply) {
+                .Ok(contact) => {
+                    s.name = contact.name.clone()
+                    s.phone = if contact.phones.is_empty() { "" } else { contact.phones[0].clone() }
+                }
+                .Err("cancelled") => ()
+                .Err(why) => s.note = "Couldn't choose: ${why}"
+            }
+            .Add => {
+                let start = phone.now_ms + 86_400_000 // This time tomorrow.
+                let lunch = venule.CalendarEvent { title: "Lunch with ${s.name}", start_ms: start, end_ms: start + 3_600_000 }
+                let _ = phone.ask(phone.raw.add_calendar_event(lunch), .Added)
+            }
+            .Added => if venule.add_event_reply(phone.reply) is .Err(why) { s.note = "Couldn't add it: ${why}" }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("Lunch") { v =>
+            v.page { v =>
+                v.button("Choose a contact", .Choose)
+                if !s.name.is_empty() {
+                    v.text("${s.name} ${s.phone}")
+                    v.quiet_button("Add to calendar", .Add)
+                }
+                if !s.note.is_empty() { v.note(s.note) }
+            }
+        }
+    }
+}
+
+test "a chosen contact can be put in the calendar" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Choose a contact")
+    let .Some(pick) = phone.last_request("contacts.pick") else { assert false; return }
+    // The name, how many numbers, the numbers, and then the emails.
+    phone.reply(pick.id, true, ["Ana", "1", "555 0100", "ana@example.com"], [])
+    assert phone.shows("Ana 555 0100")
+    assert phone.tap("Add to calendar")
+    let .Some(event) = phone.last_request("calendar.add_event") else { assert false; return }
+    assert event.args[0] == "Lunch with Ana"
+}
+```
+
+```sh
+venule check && venule test
+```
+
+## Calls
+
+| Call | Read the answer with |
+|---|---|
+| `phone.raw.pick_contact()` | `venule.contact_reply(phone.reply)` |
+| `phone.raw.add_calendar_event(venule.CalendarEvent { .. })` | `venule.add_event_reply(phone.reply)` |
+
+A `Contact` has a `name`, and lists of `phones` and `emails`. Either list can be empty.
+
+A `CalendarEvent` has a `title`, `start_ms` and `end_ms`, and if you want a `place` and `notes`. Times are milliseconds since 1970 in UTC, like `phone.now_ms`. `0` leaves the time for the person to fill in.
+
+## What can go wrong
+
+| Reason | Means |
+|---|---|
+| `cancelled` | The person closed the picker |
+| `unavailable` | Android: no contacts or calendar app |
+| `invalid time range` | The event ends before it starts |
+
+`add_event_reply` is `.Ok` when the calendar screen was shown. It doesn't say whether the person saved the event.
+
+## iPhone and Android
+
+- iPhone gives all of the contact's numbers and emails.
+- Android lists contacts with a phone number, and gives only the number that was chosen. To get everything, add `"android.permission.READ_CONTACTS"` to the Android `permissions` in `venule.toml`.
+- The app can't read the whole address book or the calendar.

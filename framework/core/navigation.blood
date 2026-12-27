@@ -27,7 +27,7 @@ priv const TAB_LABEL_PT: f32 = 12.0
 /// leave room for the screen.
 priv const TITLE_GROWS: f32 = 2.0
 priv const TAB_GROWS: f32 = 1.5
-/// How a screen slides in and out. A finger that lets go of one uses it too: see touch.blood.
+/// How a screen slides in and out. A finger that lets go of one uses it too.
 const SLIDE: ui.motion.Token = ui.motion.Token {
     enter: ui.motion.Spring { duration: 0.35, bounce: 0.0 }, exit: ui.motion.Spring { duration: 0.35, bounce: 0.0 }
 }

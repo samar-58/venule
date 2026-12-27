@@ -1,0 +1,111 @@
+# Files
+
+- **What it's for:** Choosing and sharing files, saving photos to the library, downloads and uploads.
+- **Use it when:** Someone brings a file into the app or takes one out, or something is too big for a plain request.
+- **Needs:** [Asking the phone](/docs/phone). Only `save_photo` needs a permission, and only on iPhone.
+
+Choose a PDF, share a note and download a book:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { text: str = "No file yet." }
+
+pub enum Msg { Choose, Chosen, Share, Shared, Download, Downloaded }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Choose => { let _ = phone.ask(phone.raw.pick_file(["application/pdf"]), .Chosen) }
+            .Chosen => match venule.picked_file_reply(phone.reply) {
+                .Ok(file) => s.text = "${file.name}, ${file.bytes.len()} bytes"
+                .Err(.Cancelled) => ()
+                .Err(.TooLarge) => s.text = "That file is over 16 MB."
+                .Err(_) => s.text = "Couldn't open the file."
+            }
+            .Share => { let _ = phone.ask(phone.raw.share_file("note.txt", "text/plain", std.bytes.of_str("Hello")), .Shared) }
+            .Shared => if venule.file_ack_reply(phone.reply) is .Err(_) { s.text = "Couldn't share the file." }
+            .Download => { let _ = phone.ask(phone.raw.download("https://example.com/book.pdf", "book.pdf"), .Downloaded) }
+            // This message comes many times: as the download goes on, and when it is done.
+            .Downloaded => match venule.download_reply(phone.reply) {
+                .Ok(.Progress { received, total }) => s.text = if total is .Some(all) { "$received of $all bytes" } else { "$received bytes" }
+                .Ok(.Done { status, bytes, .. }) => s.text = if status == 200 { "Saved $bytes bytes" } else { "The server said $status." }
+                .Err(.Unreachable) => s.text = "You appear to be offline."
+                .Err(_) => s.text = "The download failed."
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.text(s.text)
+            v.button("Choose a PDF", .Choose)
+            v.quiet_button("Share a note", .Share)
+            v.quiet_button("Download", .Download)
+        }
+    }
+}
+
+test "a chosen file shows its name and size" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Choose a PDF")
+    let .Some(pick) = phone.last_request("files.pick") else { assert false; return }
+    assert phone.reply(pick.id, true, ["plan.pdf", "application/pdf"], [1u8, 2u8, 3u8]) && phone.shows("plan.pdf, 3 bytes")
+}
+
+test "a download shows how far it is, then finishes" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Download")
+    let .Some(get) = phone.last_request("transfers.download") else { assert false; return }
+    assert phone.event(.Reply { reply: venule.Reply { id: get.id, ok: true, values: ["progress", "10", "40"], body: [], more: true } })
+    assert phone.shows("10 of 40 bytes")
+    assert phone.reply(get.id, true, ["done", "200", "40", "book.pdf"], []) && phone.shows("Saved 40 bytes")
+}
+```
+
+## Calls
+
+Ask with `phone.ask(phone.raw.pick_file([]), .Chosen)`.
+
+| Call | Read the answer with |
+|---|---|
+| `pick_file(["application/pdf"])` | `venule.picked_file_reply(phone.reply)`: `name`, `mime_type` and `bytes` |
+| `pick_file_limited(types, max_bytes)` | `venule.picked_file_reply(phone.reply)` |
+| `share_file("note.txt", "text/plain", bytes)` | `venule.file_ack_reply(phone.reply)` |
+| `save_photo(jpeg)` | `venule.file_ack_reply(phone.reply)` |
+| `download(url, "book.pdf")` | `venule.download_reply(phone.reply)`, many times |
+| `upload(url, headers, "book.pdf")` | `venule.upload_reply(phone.reply)`, many times |
+
+- An empty list of types allows any kind of file. `pick_file` stops at 16 MB.
+- `download` writes the file to the app's own folder under the name you give, and never holds it in memory. `upload` and [sounds](/docs/phone/sound) use that name. `upload` also sends what was kept with `store_set`.
+- A download that stops carries on from there next time, if the server allows it.
+- `download_with` and `upload_with` take headers, a timeout and a size limit.
+- `save_photo` puts a JPEG in the phone's photo library. On iPhone, give a reason for `photos` in `venule.toml`:
+
+```toml
+[targets.ios.permissions]
+photos = "Save your collages to your photos."
+```
+
+## What can go wrong
+
+Choosing, sharing and saving photos: `FileError`
+
+| Error | Means |
+|---|---|
+| `.Cancelled` | The person closed the picker |
+| `.TooLarge` | Over the limit |
+| `.PermissionDenied { reason }` | The person said no to saving photos |
+| `.Unavailable { reason }` | No app can do it, or another of the phone's screens is open |
+| `.Failed { reason }` | Anything else, such as `not an image` for `save_photo` with something that isn't a JPEG |
+
+Downloads and uploads: `TransferError`. `.Unreachable`, `.Timeout`, `.BadUrl`, `.Insecure` and `.TooLarge` mean the same as in [Network](/docs/phone/network#what-can-go-wrong). `.Missing` means there is no file with that name to upload.
+
+A server's 404 is not a failure. It arrives as `.Done` with that `status`.
+
+## iPhone and Android
+
+- iPhone asks people before the first `save_photo`. Android asks up to version 9 only, and the build declares that by itself.
+- These downloads and uploads are for while the app is open. For ones that go on afterwards, see [Background work](/docs/phone/background).
+- Android may end the app while a picker is open: see [how to get the file then](/docs/phone#when-android-ended-the-app-meanwhile).

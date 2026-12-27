@@ -1,0 +1,105 @@
+# Maps
+
+- **What it's for:** A map in the app, with markers, lines and areas.
+- **Use it when:** The app shows where things are. To only find out where the phone is, use [Location](/docs/phone/location).
+- **Needs:** [Asking the phone](/docs/phone). No key and no account: it is Apple's map on iPhone and MapLibre's on Android.
+
+Add the library to your app. Its functions then start with `map.`:
+
+```sh
+venule add map
+```
+
+Show two cafés, and which one was tapped:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {
+    camera: map.Camera = map.Camera { at: map.Place { latitude: 52.52, longitude: 13.405 }, zoom: 13.0 }
+    chosen: str = ""
+}
+
+pub enum Msg { Map(map.Event) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Map(event) => match move event {
+                .Moved { camera, .. } => s.camera = camera
+                .Marker { id } => s.chosen = id
+                .Button { .. } => s.camera = State {}.camera
+                _ => ()
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        let cafes: Vec<map.Marker> = [
+            map.Marker { id: "Blue Door", at: map.Place { latitude: 52.523, longitude: 13.401 }, title: "Blue Door" }
+            map.Marker { id: "Corner", at: map.Place { latitude: 52.516, longitude: 13.411 }, title: "Corner", color: map.BLUE }
+        ]
+        v.screen("Cafés") { v =>
+            let shown = map.Map {
+                camera: s.camera, markers: cafes.clone(), dark: v.dark
+                buttons: [map.Button { id: "home", label: "Back to start" }]
+            }
+            map.view(mut v, 1, shown, Msg.Map)
+            v.bar { v => v.text(if s.chosen.is_empty() { "Tap a marker" } else { s.chosen.clone() }) }
+        }
+    }
+}
+
+test "a tapped marker is named under the map" {
+    let phone = venule.try_app<State, Msg>(State {})
+    let .Some(open) = phone.last_request("map.open") else { assert false; return }
+    phone.event(.Reply { reply: venule.Reply { id: open.id, ok: true, values: ["marker", "Corner"], body: [], more: true } })
+    assert phone.shows("Corner")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+The map shows what it is given. Change `camera`, and it moves there. Keep the camera from `.Moved` in the state, so that the map is in the same place next time.
+
+The number is a slot of your choice. Two maps on one screen need different ones, and [web pages and videos](/docs/phone/web) count too.
+
+## What a map can have
+
+| Field of `map.Map` | What it does |
+|---|---|
+| `camera` | The middle and the `zoom`: 3 shows a continent, 10 a city, 14 a neighborhood, 18 a building |
+| `markers` | `map.Marker { id, at, title, color }` |
+| `lines` | `map.Line { points, color, width }`, such as a route |
+| `areas` | `map.Area { points, color, width }`, filled lightly |
+| `buttons` | `map.Button { id, label, corner }`, drawn on the map by the phone |
+| `fit` | Moves the map so that all these places can be seen |
+| `me` | Shows where the phone is |
+| `dark` | Dark colors. Pass `v.dark` |
+| `in_page` | For a map in `v.page`: one finger scrolls the page, two move the map |
+| `height` | In points. `0.0` takes the room there is |
+| `style`, `dark_style` | Android: the address of a MapLibre style |
+
+Colors are numbers such as `0xE53935`, or `map.RED`, `map.BLUE` and `map.GREEN`.
+
+## What a map says
+
+| Event | Means |
+|---|---|
+| `.Ready` | It is there |
+| `.Moved { camera, south_west, north_east, by_finger }` | It came to rest somewhere else |
+| `.Tapped { at }` | A finger tapped the map, but no marker |
+| `.Marker { id }`, `.Button { id }` | One was tapped |
+| `.Here { at, accuracy }` | Where the phone is, with `me` |
+| `.Failed { why }` | Something went wrong, such as no network. It may recover |
+| `.Closed` | It is no longer drawn |
+
+## Keep in mind
+
+- The phone draws the map above everything your app draws. Only `buttons` can be on top of it. Put the rest beside or under the map, and don't draw the map while a sheet covers it.
+- `me` needs permission. Ask with `phone.permission_request(.Location, .Allowed)` first, and [declare the location](/docs/phone/location) in `venule.toml`.
+- Android's map comes from openfreemap.org. It is free, and promises nothing. If your app lives by its map, set `style` and `dark_style` to a server you pay for or run.
+- On Android, MapLibre brings location permissions with it. If the app never asks where the phone is, turn them away: see `venule guide libraries`.

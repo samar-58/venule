@@ -1,0 +1,121 @@
+# How an app works
+
+- **What it's for:** The one idea behind every Venule app, and the two functions you write.
+- **Use it when:** You know the tools and want to know why the code is shaped the way it is.
+- **Needs:** Nothing. [Blood in ten minutes](/docs/blood) helps with the syntax.
+
+An app is one value, its state. `draw` turns it into a screen, and `on` changes it when a message arrives. Nothing else holds state, and nothing waits.
+
+Here is a whole app, a tea timer:
+
+```blood src/main.blood
+namespace app
+
+/// Everything the app remembers. It is saved and put back by itself.
+@derive(std.Json)
+pub struct State { seconds: u64 = 180, running: bool = false }
+
+/// Everything that can happen.
+pub enum Msg { Start, Tick }
+
+impl venule.App<Msg> for State {
+    /// Changes the state when a message arrives. The screen is drawn again afterwards.
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Start => s.running = true
+            .Tick => {
+                s.seconds -= 1
+                if s.seconds == 0 { s.running = false; phone.haptic(.Success) }
+            }
+        }
+    }
+
+    /// Turns the state into a screen. It can't change anything.
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.running { v.every("clock", 1000, .Tick) }
+        v.center { v =>
+            v.title(if s.seconds == 0 { "Tea!" } else { "${s.seconds}" })
+            if !s.running && s.seconds > 0 { v.button("Start", .Start) }
+        }
+    }
+}
+
+test "the timer counts down, and goes on after a restart" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.shows("180") && phone.tap("Start")
+    phone.wait(1000)
+    assert phone.shows("179")
+
+    phone.restart(State {})
+    phone.wait(1000)
+    assert phone.shows("178")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+## The loop
+
+1. The app starts with the state that was saved, or a new `State {}`.
+2. `draw` makes the screen from the state.
+3. Something happens: a tap, a timer or an answer from the phone. It becomes a message.
+4. `on` changes the state.
+5. Back to 2.
+
+`draw` can't change the state, and `on` can't draw. So the screen always matches what the app knows.
+
+## The files
+
+| File | Holds |
+|---|---|
+| `src/main.blood` | The app. More `.blood` files beside it are part of it |
+| `assets/` | Pictures, sounds and [languages](/docs/languages), if it has any |
+| `venule.toml` | Its name, icon, permissions and the version of Venule |
+| `native/` | [Your own Swift and Java](/docs/native), if it has any |
+| `build/` | What is made of it. You can delete it at any time |
+
+## The functions
+
+`on` and `draw` are all an app needs. The others have a default, so write one only when you want it:
+
+| Function | Job |
+|---|---|
+| `on(mut s, move msg, mut phone)` | Changes the state, for every message |
+| `draw(s, mut v)` | Makes the screen, after every message |
+| `start(mut s, mut phone)` | Runs once when the app starts, after the saved state is back |
+| `event(s, event)` | Makes a message of something the phone tells every app: `.Foreground` or `.Background` |
+| `forget(mut s)` | Clears what shouldn't be saved, in the copy that is about to be |
+| `look(s, dark)` | The app's [colors, text sizes and spacing](/docs/layout) |
+| `main_language(s)` | Puts the app in the person's [language](/docs/languages) |
+
+The names `State` and `Msg` are yours to choose.
+
+## Messages
+
+A message is one variant of `Msg`. A button is given the one it sends: `v.button("Start", .Start)`. It can carry values: `.Tick(i)` for row `i`. A field is given a function that makes the message from the new text: `v.field("Name", s.name, Msg.Name)`, with `Name(str)` in `Msg`.
+
+## Asking for something
+
+- **While something is on the screen,** say it in `draw`. `v.every` above runs while the timer does. `v.after`, `v.load_json` and `v.ask` work the same way: they start when they are first drawn, and stop when they no longer are.
+- **Once, because of a message,** ask in `on`: `phone.haptic(.Success)`, or `phone.current_location(10_000, .Located)`. The answer comes as a message.
+
+[Asking the phone](/docs/phone) shows both, and each feature has a page. `phone.after(300, .Tick)` sends a message later, whatever is on the screen by then.
+
+## Saving
+
+The state is saved soon after a change, and when the app is hidden. When the app starts again it is put back, so people return to where they were.
+
+- Every field needs a default. A new version of the app can then add a field: see [Change what you save](/docs/crashes#change-what-you-save).
+- Clear what is only true for now, such as `loading` or an error, in `forget`:
+
+```blood
+fn forget(mut s: State) { s.problem = "" }
+```
+
+- The state is one small value that is written often. Keep long lists in a [database](/docs/phone/database), and photos and secrets in [storage](/docs/phone/storage).
+
+## When there is no short way
+
+`phone.raw` has every request the phone can answer, and `v.ui` is Blood's own view, for what `v` has no short form for. Both work inside an app like this one. `venule guide classic` describes an older way, where an app draws, saves and asks for everything itself. You don't need it for a new app.

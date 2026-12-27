@@ -1,0 +1,119 @@
+# Live connections
+
+- **What it's for:** Keeping a WebSocket open, so messages arrive right away.
+- **Use it when:** Chat, live scores, or anything where the server speaks first.
+- **Needs:** [Asking the phone](/docs/phone). No permission.
+
+Connect, say hello and hear it back:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {
+    /// The open connection, or 0. The same number sends and closes.
+    socket: u32 = 0
+    /// Whether to connect again when the connection is lost.
+    wanted: bool = false
+    ready: bool = false
+    messages: Vec<str> = []
+    status: str = "Not connected."
+}
+
+pub enum Msg { Connect, Heard, Send, Sent, Disconnect, Again }
+
+fn State.connect(mut s: State, mut phone: venule.Cmds<Msg>) {
+    s.wanted = true
+    s.status = "Connecting"
+    s.socket = phone.ask(phone.raw.socket_open("wss://ws.postman-echo.com/raw", []), .Heard)
+}
+
+fn State.lost(mut s: State, why: str, mut phone: venule.Cmds<Msg>) {
+    s.socket = 0
+    s.ready = false
+    s.status = why.clone()
+    phone.after(3000, .Again)
+}
+
+impl venule.App<Msg> for State {
+    // A connection doesn't outlive the app, so it isn't saved.
+    fn forget(mut s: State) { s = State { messages: s.messages.clone() } }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Connect => s.connect(mut phone)
+            .Heard => match venule.socket_reply(phone.reply) {
+                .Ok(.Opened) => { s.ready = true; s.status = "Connected." }
+                .Ok(.Text { text }) => s.messages.push(text.clone())
+                .Ok(.Binary { data }) => s.messages.push("${data.len()} bytes")
+                .Ok(.Closed { .. }) => s.lost("The server closed it.", mut phone)
+                .Err(.Unreachable) => s.lost("You appear to be offline.", mut phone)
+                .Err(_) => s.lost("The connection failed.", mut phone)
+            }
+            .Send => { let _ = phone.ask(phone.raw.socket_send_text(s.socket, "hello"), .Sent) }
+            .Sent => if venule.socket_send_reply(phone.reply) is .Err(_) { s.status = "Couldn't send that." }
+            .Disconnect => { phone.cancel(s.socket); s = State { messages: s.messages.clone() } }
+            .Again => if s.wanted && s.socket == 0 { s.connect(mut phone) }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("Echo") { v =>
+            v.page { v =>
+                v.note(s.status)
+                if !s.wanted { v.button("Connect", .Connect) } else {
+                    if s.ready { v.button("Say hello", .Send) }
+                    v.quiet_button("Disconnect", .Disconnect)
+                }
+                for message in s.messages { v.text(message) }
+            }
+        }
+    }
+}
+
+test "messages arrive, and a lost connection is made again" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Connect")
+    let .Some(open) = phone.last_request("socket.open") else { assert false; return }
+    phone.event(.Reply { reply: venule.Reply { id: open.id, ok: true, values: ["opened"], body: [], more: true } })
+    assert phone.tap("Say hello")
+    let .Some(sent) = phone.last_request("socket.send_text") else { assert false; return }
+    assert sent.args == ["${open.id}", "hello"]
+    phone.event(.Reply { reply: venule.Reply { id: open.id, ok: true, values: ["text", "hello"], body: [], more: true } })
+    assert phone.shows("hello")
+    phone.reply(open.id, true, ["closed", "1000", ""], [])
+    assert phone.shows("The server closed it.")
+    phone.wait(3000)
+    assert phone.shows("Connecting")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+## Calls
+
+| Call | Read the answer with |
+|---|---|
+| `phone.raw.socket_open("wss://example.com/chat", [])` | `venule.socket_reply(phone.reply)`, many times |
+| `phone.raw.socket_send_text(s.socket, "hello")` | `venule.socket_send_reply(phone.reply)` |
+| `phone.raw.socket_send_bytes(s.socket, data)` | `venule.socket_send_reply(phone.reply)` |
+| `phone.cancel(s.socket)` | Closes it. No message comes after that |
+
+Open it in `on` with `phone.ask`, not in `draw` with `v.ask`: you need its number to send. The second value of `socket_open` is a list of `venule.Header`, for example for signing in. Wait for `.Opened` before you send.
+
+## What can go wrong
+
+| Error | Means |
+|---|---|
+| `.Unreachable`, `.Timeout`, `.BadUrl` | As in [Network](/docs/phone/network#what-can-go-wrong) |
+| `.Insecure` | The address was `ws://`, or the certificate can't be trusted |
+| `.TooLarge` | A message over 16 MB |
+| `.Failed { reason }` | Anything else |
+
+`.Ok(.Closed { code, reason })` means the server closed it.
+
+Phones lose connections often, and a connection doesn't connect again by itself. The example tries every three seconds. In a real app, wait longer each time.
+
+The connection doesn't last while the app is hidden. Timers such as `phone.after` wait too, so the example connects again when the app is back.

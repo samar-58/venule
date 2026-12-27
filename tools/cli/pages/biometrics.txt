@@ -1,0 +1,85 @@
+# Biometrics
+
+- **What it's for:** Checking that it is really the person who owns the phone.
+- **Use it when:** Something in the app should be locked: a diary, a payment, a password.
+- **Needs:** [Asking the phone](/docs/phone), and a reason for Face ID in `venule.toml`.
+
+```toml venule.toml
+[targets.ios.permissions]
+face_id = "Open your diary."
+```
+
+Unlock with Face ID, a fingerprint or the passcode:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { open: bool = false, note: str = "" }
+
+pub enum Msg { Unlock, Checked, Left }
+
+impl venule.App<Msg> for State {
+    // Locked again when the app starts, and when someone leaves it.
+    fn forget(mut s: State) { s.open = false; s.note = "" }
+    fn event(_s: State, event: venule.PhoneEvent) -> Option<Msg> { if event is .Background { .Some(.Left) } else { .None } }
+
+    fn on(mut s: State, move msg: Msg, mut phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Unlock => { let _ = phone.ask(phone.raw.authenticate("Open your diary"), .Checked) }
+            .Checked => match venule.authenticate_reply(phone.reply) {
+                .Ok(_) => { s.open = true; s.note = "" }
+                .Err(.Cancelled) => ()
+                .Err(.NotSetUp) => s.note = "Set up a passcode on this phone first."
+                .Err(.Unavailable) => s.note = "That isn't possible now. Try again later."
+                .Err(.Failed { reason }) => s.note = "It didn't work: ${reason}"
+            }
+            .Left => s.open = false
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            if s.open { v.text("Dear diary") } else { v.button("Unlock", .Unlock) }
+            if !s.note.is_empty() { v.note(s.note) }
+        }
+    }
+}
+
+test "it opens for the owner, and locks when they leave" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Unlock")
+    let .Some(question) = phone.last_request("biometrics.authenticate") else { assert false; return }
+    phone.reply(question.id, true, [], [])
+    assert phone.shows("Dear diary")
+    phone.event(.Background)
+    assert !phone.shows("Dear diary")
+}
+
+test "it stays locked when someone cancels" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Unlock")
+    let .Some(question) = phone.last_request("biometrics.authenticate") else { assert false; return }
+    phone.reply(question.id, false, ["cancelled"], [])
+    assert phone.shows("Unlock")
+}
+```
+
+```sh
+venule check && venule test
+```
+
+The text in `authenticate` says why you ask, and the person sees it. If the face or finger doesn't work, the phone offers its passcode.
+
+It only answers yes or no. To protect a token, keep it as a [secret](/docs/phone/storage) and ask before you read it.
+
+## What can go wrong
+
+| Error | Means |
+|---|---|
+| `.Cancelled` | The person closed it. Stay locked, and let them try again |
+| `.NotSetUp` | The phone has no face, finger or passcode set up |
+| `.Unavailable` | No such hardware, or too many wrong tries |
+| `.Failed { reason }` | Anything else |
+
+In the iOS simulator, choose Features, Face ID, then Enrolled and Matching Face.

@@ -518,7 +518,7 @@ A folder with library.toml, Blood files in a namespace of their own, and android
     minimum_api = 30
 library.toml takes the same [libraries..] sections. Add one with
     venule add github:owner/repository@v1.0.0
-    venule add push                                 # Venule's own: push, purchases, map. How to use them is in their .blood file.
+    venule add push                                 # Venule's own: push, purchases, map. \`venule guide push\` and so on.
 which copies it into libraries/ in the app. To remove it, delete that folder.
 Its functions take the phone. With \`qr.make(mut phone: venule.Phone, text: str) -> u32\`, an app calls
     let _ = phone.ask(qr.make(mut phone.raw, "hello"), .Made)    // and gets .Made, with the answer in phone.reply

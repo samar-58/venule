@@ -1,0 +1,442 @@
+# Layout and styling
+
+- **What it's for:** Putting text, buttons, fields, pictures and icons on the screen, and changing how they look.
+- **Use it when:** You are writing `draw`.
+- **Needs:** [How an app works](/docs/how-it-works).
+
+`draw` gets `v`, a `venule.View<Msg>`. Each call on `v` puts one more thing on the screen, under the one before. Everything already has a look that suits light and dark mode, larger text and languages written from right to left.
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { following: bool = false }
+
+pub enum Msg { Follow }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Follow => s.following = !s.following }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("Profile") { v =>
+            v.page { v =>
+                v.card { v =>
+                    v.row { v =>
+                        v.icon("person.fill")
+                        v.col { v =>
+                            v.heading("Asha Rao")
+                            v.note("Makes maps")
+                        }
+                    }
+                    v.button(if s.following { "Following" } else { "Follow" }, .Follow)
+                }
+            }
+        }
+    }
+}
+
+test "following is a tap" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Follow")
+    assert phone.shows("Following")
+}
+```
+
+You don't add space for the notch, the system bars or the keyboard. The framework keeps the app clear of them.
+
+## Boxes
+
+| Call | What it does with the things in it |
+|---|---|
+| `v.screen("Title") { v => .. }` | Puts a header above them. `v.screen_with` also takes buttons for the header: see [Navigation](/docs/navigation) |
+| `v.page { v => .. }` | Under each other, and scrolls. Use one on a screen |
+| `v.col { v => .. }` | Under each other |
+| `v.row { v => .. }` | Beside each other |
+| `v.card { v => .. }` | Under each other, on a tint of their own with a lit edge |
+| `v.glass_pill { v => .. }`, `v.frosted { v => .. }` | On other tints: see [See-through boxes](#see-through-boxes) |
+| `v.bar { v => .. }` | Under each other with room around them, and doesn't scroll. For a field above a list |
+| `v.center { v => .. }` | In the middle of the room that is left |
+| `v.space()` | Takes the room that is left, and so pushes what follows away |
+
+Use `if`, `for` and `match` freely inside. When `draw` gets long, move a part into a function. It takes `mut v`, and you say `mut v` when you call it:
+
+```blood src/try.blood
+namespace app
+
+fn draw_names(mut v: venule.View<Msg>, names: Vec<str>) {
+    v.card { v =>
+        if names.is_empty() { v.note("Nobody yet") }
+        for name in names { v.text(name) }
+    }
+}
+
+fn draw_team(mut v: venule.View<Msg>) {
+    v.page { v => draw_names(mut v, ["Ada", "Grace"]) }
+}
+```
+
+For more than about fifty rows, use a [list](/docs/lists).
+
+## Text
+
+| Call | Looks |
+|---|---|
+| `v.title("..")` | Very large |
+| `v.heading("..")` | Large |
+| `v.text("..")` | Ordinary |
+| `v.note("..")` | Small and quiet |
+| `v.problem("..")` | Small and red, for what went wrong |
+| `v.styled("..", ui.Style { .. })` | Your own [style](#your-own-style) |
+
+They take text only. Put a number in text with `"${s.count}"`. Long text wraps.
+
+## Buttons
+
+| Call | For |
+|---|---|
+| `v.button("Save", .Save)` | The main thing to do. As wide as there is room |
+| `v.quiet_button("Later", .Later)` | Other things |
+| `v.danger_button("Delete", .Delete)` | What can't be undone |
+| `v.text_button("Edit", .Edit)` | A few words in a header or a row, no wider than they are |
+| `v.icon_button("plus", "New note", .New)` | An icon. The second text is its name |
+| `v.tap("Open Dune", .Open) { v => .. }` | Makes everything inside one button. The text is its name |
+
+The last value is the message it sends. A name is what screen readers say and what a [test](/docs/testing) taps, so say what it does.
+
+## Fields and switches
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State {
+    name: str = ""
+    price: str = ""
+    about: str = ""
+    news: bool = false
+    agreed: bool = false
+    size: u64 = 0
+    saved: str = ""
+}
+
+pub enum Msg { Name(str), Price(str), About(str), News, Agree, Size(u64), Save }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Name(text) => s.name = text
+            .Price(text) => s.price = text
+            .About(text) => s.about = text
+            .News => s.news = !s.news
+            .Agree => s.agreed = !s.agreed
+            .Size(which) => s.size = which
+            .Save => {
+                let price: Option<f64> = try std.num.parse_f64(s.price)
+                s.saved = if price is .Some(p) { "${s.name} costs ${p}" } else { "Write the price as a number." }
+            }
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("New product") { v =>
+            v.page { v =>
+                v.field("Name", s.name, Msg.Name)
+                v.field_for(.Decimal, "Price", s.price, Msg.Price)
+                v.on_return(.Save)
+                v.text_area("What is it?", s.about, Msg.About)
+                v.choices(["Small", "Medium", "Large"], s.size, Msg.Size)
+                v.switch("Tell me when it sells", s.news, .News)
+                v.check("I made it myself", s.agreed, .Agree)
+                v.button("Save", .Save)
+                v.note(s.saved)
+            }
+        }
+    }
+}
+
+test "a product is typed in and saved" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Name")
+    phone.type_text("Tea")
+    assert phone.tap("Price")
+    phone.type_text("2.5")
+    assert phone.tap("Large") && phone.tap("Tell me when it sells")
+    assert phone.tap("Save") && phone.shows("Tea costs 2.5")
+    assert phone.app.state.size == 2 && phone.app.state.news
+}
+```
+
+- The text lives in your `State`. A field shows it and sends the whole new text in a message: `Name(str)` in `Msg`, and `Msg.Name` in `draw`. Store it, or nothing you type stays.
+- To empty a field, set its text to `""`.
+- The label is shown while the field is empty, and is its name. Two fields on one screen need different labels.
+- `v.on_return` belongs to the field drawn just before it.
+- `v.text_area` has several lines and grows with its text. Return starts a new line there.
+
+`v.field_for` picks the keyboard and what the phone suggests:
+
+| Kind | For |
+|---|---|
+| `.Text` | Sentences, corrected. What `v.field` uses |
+| `.Plain` | Codes and names of things. Never corrected |
+| `.Number`, `.Decimal` | Digits, and digits with a decimal point |
+| `.Name`, `.Email`, `.Phone`, `.Url`, `.Search` | What they say |
+| `.Username`, `.Password`, `.NewPassword`, `.OneTimeCode` | Signing in. Passwords show as dots |
+
+People can still paste anything, so check the text before you use it.
+
+## Colors and sizes
+
+`fn look` changes them for the whole app. Leave it out for the standard look.
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { done: bool = false }
+
+pub enum Msg { Done }
+
+impl venule.App<Msg> for State {
+    fn look(_s: State, dark: bool) -> venule.Look {
+        venule.Look {
+            accent: if dark { ui.Color.srgb(120u8, 200u8, 150u8, 1.0) } else { ui.Color.srgb(20u8, 110u8, 60u8, 1.0) }
+            on_accent: if dark { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) } else { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) }
+            radius: 20.0
+            ..venule.Look.standard(dark)
+        }
+    }
+
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Done => s.done = true }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.center { v =>
+            v.icon(if s.done { "checkmark.circle.fill" } else { "circle" })
+            v.button("Done", .Done)
+        }
+    }
+}
+```
+
+| Field of `Look` | What it colors or sizes | Standard size |
+|---|---|---|
+| `page` | The background | |
+| `surface` | Sheets, and the tint of cards, headers and tab bars | |
+| `ink`, `muted` | Text, and quiet text | |
+| `accent`, `on_accent` | Buttons and icons, and the text on a button | |
+| `danger` | Problems and danger buttons | |
+| `text`, `small`, `heading`, `title` | Text sizes in points | 17, 14, 20, 34 |
+| `radius` | Round corners | 12 |
+| `gap` | Between things | 12 |
+| `edge` | Around a page and inside a card | 16 |
+
+`dark` follows the phone. To let people choose, keep the choice in `State` and use it in `look` instead of `dark`. In `draw`, `v.look` has the same values and `v.dark` says which mode it is.
+
+Text follows the size people set on their phone, and boxes grow with it.
+
+## See-through boxes
+
+Cards, headers and tab bars are a thin tint of `surface` over what is behind them. So in your own `look`, `surface` shows as a mix with the color of `page`: a strong one gives a pale card. Only sheets have the whole color.
+
+| Box | Is |
+|---|---|
+| `v.card { v => .. }` | A tint with round corners and a lit edge. Under each other |
+| `v.glass_pill { v => .. }` | A little stronger, with round ends. Beside each other, no wider than what is in it |
+| `v.frosted { v => .. }` | The faintest, without an edge. Under each other |
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { size: u64 = 3 }
+
+pub enum Msg { Less, More }
+
+impl venule.App<Msg> for State {
+    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) {
+        phone.system_glass_components(true, .Regular)
+    }
+
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Less => if s.size > 1 { s.size -= 1 }
+            .More => s.size += 1
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.page { v =>
+            v.card { v => v.heading("Table for ${s.size}"); v.note("Tonight at eight") }
+            v.glass_pill { v =>
+                v.icon_button("minus", "One less", .Less)
+                v.icon_button("plus", "One more", .More)
+            }
+            v.frosted { v => v.note("You can change this until six.") }
+        }
+    }
+}
+
+test "one more" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.last_request("system.glass.components") is .Some(asked) && asked.args == ["on", "regular"]
+    assert phone.tap("One more") && phone.shows("Table for 4")
+}
+```
+
+The iPhone blurs what is behind such a box, and lights the edge of a card and a pill. Android blurs nothing and draws a thin pale line at the edge. So words behind the box stay sharp there: put it over a plain background.
+
+To give a box of your own on [`v.ui`](#more-than-this) such a style, call `v.ui.style(venule.glass_pill_tinted(v.look.surface))`. `venule.glass_surface_tinted(color, 12.0)` is the style of a card, and `venule.frosted_overlay_tinted(color, 12.0)` that of `v.frosted`. `venule guide glass` has them all.
+
+### The iPhone's own glass
+
+One call asks the iPhone for the glass it draws itself. Android ignores it. It is off until you ask, and the phone forgets it when the app ends, so ask in `start`:
+
+| Call | Does |
+|---|---|
+| `phone.system_glass_components(true, .Regular)` | Puts a piece of glass behind each `v.card` and `v.glass_pill`. Their tint, edge and contents are drawn on top. Bars, `v.frosted` and sheets don't get one |
+
+- While it is on, the app is drawn in two layers. That takes more memory and more work for each frame, and nothing is blurred behind bars and `v.frosted`.
+- `false` takes it away again. The second value is Apple's `.Regular` or `.Clear` glass.
+- From iOS 26 it is Apple's Liquid Glass. On an older iPhone it is the system's blur, and then `.Clear` is the same as `.Regular`.
+
+## Pictures
+
+```blood src/try.blood
+namespace app
+
+fn draw_pictures(mut v: venule.View<Msg>) {
+    v.picture(.Asset("logo.png"), "Our logo", 80.0, 80.0)
+    v.picture(.Web("https://example.com/cover.jpg"), "Cover of Dune", 0.0, 220.0)
+}
+```
+
+| From | Is |
+|---|---|
+| `.Asset("logo.png")` | A file in `assets/` |
+| `.Stored("photo/1")` | What the app saved under that key in [storage](/docs/phone/storage) |
+| `.Web("https://..")` | An address on the internet |
+
+Then come what screen readers say, and the width and height in points. A width of `0.0` is as wide as there is room for. Say `""` for a picture that adds nothing.
+
+The picture fills its box, and what sticks out is cut off. It loads when it is drawn, and its memory is given back later. One that can't be loaded shows an icon instead. JPEG, PNG, WebP and GIF work; a GIF shows its first frame. To let people zoom, see [Gestures](/docs/gestures#zoom-a-picture).
+
+## Icons
+
+`v.icon("star.fill")` draws an icon, by the names of Apple's SF Symbols. These work on both phones:
+
+```text
+arrow.clockwise arrow.down arrow.left arrow.right arrow.up bag bell bell.fill book bookmark
+bookmark.fill bubble.left calendar camera cart chart.bar checkmark checkmark.circle
+checkmark.circle.fill chevron.down chevron.left chevron.right chevron.up circle circle.fill clock
+cloud creditcard doc ellipsis envelope exclamationmark.triangle eye eye.slash folder gear gearshape
+globe heart heart.fill house house.fill info.circle line.3.horizontal link list.bullet location lock
+lock.fill magnifyingglass map mappin mappin.and.ellipse message mic minus moon paperplane pause.fill
+pencil person person.2 person.fill phone photo play.fill plus plus.circle plus.circle.fill
+speaker.wave.2 square.and.arrow.up square.and.pencil star star.fill sun.max tag trash video wifi
+xmark xmark.circle.fill
+```
+
+**Any other name shows nothing on Android**, though it may work on iPhone.
+
+For an icon with a size and color of its own, use `v.ui`. Say the color: an icon doesn't take the one of the box around it.
+
+```blood src/try.blood
+namespace app
+
+fn draw_large_star(mut v: venule.View<Msg>) {
+    let gold = ui.Color.srgb(240u8, 180u8, 40u8, 1.0)
+    // A name for it, the icon, the box, the icon's size, how bold it is, and its color.
+    v.ui.system_symbol("star", "star.fill", 48.0, 32.0, ui.FACE_SEMIBOLD, .Color { color: gold })
+}
+```
+
+## Waiting and nothing there
+
+- `v.busy()` shows that something is going on.
+- `v.empty("book", "No notes yet", "Tap the plus to write one.")` fills the rest of the screen with an icon, a title and what to do.
+
+## Movement
+
+`v.spring("name", target)` gives a number that moves to its target by itself. Set another target, and it goes there over a few frames:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { large: bool = false }
+
+pub enum Msg { Grow }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Grow => s.large = !s.large }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        let size = v.spring("size", if s.large { 60.0 } else { 20.0 })
+        v.center { v =>
+            v.styled("Hello", ui.Style { font: ui.Font.sized(size, ui.FACE_BOLD), color: .Some(v.look.accent) })
+            v.button(if s.large { "Smaller" } else { "Larger" }, .Grow)
+        }
+    }
+}
+```
+
+For people who asked their phone for less movement it goes there at once.
+
+## Your own style
+
+`v.styled` takes a `ui.Style`. The fields you'll use most:
+
+| Field | Example |
+|---|---|
+| `font` | `ui.Font.sized(17.0, ui.FACE_MEDIUM)`. Also `FACE_REGULAR`, `FACE_SEMIBOLD`, `FACE_BOLD`, `FACE_MONO` |
+| `color`, `bg` | `.Some(v.look.accent)`, or your own `.Some(ui.Color.srgb(220u8, 31u8, 58u8, 1.0))` |
+| `text_align` | `.Some(.Center)` |
+| `pad` | `ui.Insets.all(12.0)` or `ui.Insets.xy(16.0, 8.0)` |
+| `radius`, `border_w`, `border` | `12.0`, `1.0`, `.Some(v.look.muted)` |
+| `opacity` | `0.5` |
+| `gradient` | `.Some(ui.Gradient { from: top, to: bottom, vertical: true })`, between two colors |
+| `shadow_blur`, `shadow_dy`, `shadow_alpha` | `12.0`, `4.0`, `0.3` |
+
+A gradient mixes light, not what the eye sees, so its middle looks brighter than you may expect. For one that fades out, such as a glow, see [Drawing](/docs/drawing#filled-shapes-and-glows). `letter_spacing` in a `ui.Font` only works on Android.
+
+For a font of your own, put the file in `assets/fonts/` with a number from 16 to 31 in front, such as `16-Inter.ttf`. Then `ui.Font.sized(17.0, 16u8)` uses it.
+
+## More than this
+
+`v.ui` is Blood's own view, for what has no short form here. It has sliders, progress bars and more in `ui.kit`, and boxes you size yourself. Things on `v.ui` need a key, a name that is different from their neighbours':
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { volume: f32 = 0.5 }
+
+pub enum Msg { Volume(f32) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Volume(now) => s.volume = now }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        let theme: ui.tokens.Theme = if v.dark { .Dark } else { .Light }
+        let green = v.ui.style(ui.Style { bg: .Some(v.look.accent), radius: 8.0 })
+        v.page { v =>
+            v.heading("Volume")
+            ui.kit.slider(mut v.ui, "volume", "Volume", s.volume, ui.kit.SliderSpec { width: 300.0 }, theme, { now => Msg.Volume(now) })
+            v.ui.row("level", ui.Box { w: .Fill, h: .Fixed(24.0) }) { mut u =>
+                u.rect("bar", ui.Box { w: .Fixed(300.0 * s.volume), h: .Fill, style: green })
+            }
+        }
+    }
+}
+```
+
+Inside `v.ui.row(..) { mut u => .. }` draw with `u`, not with `v`. Or open a box and close it, and go on with `v`: `let box = v.ui.open_row("level", ui.Box {})`, and then `v.ui.end(move box)`.
+
+For shapes, charts and glows, see [Drawing](/docs/drawing). [api.json](/docs/api.json) has every function and type of `v.ui`, and `venule guide kit` the controls. They were made for desktop apps too, so look at their sizes on a phone.

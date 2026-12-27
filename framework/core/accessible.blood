@@ -7,6 +7,11 @@
 ///     venule.text_limit(mut v, 1.0)
 ///
 /// What an app measures or places itself, it can multiply by `venule.text_scale(v)`.
+///
+/// Wire format:
+/// - `accessible.announce`: args = [text] -> ok [], also when no screen reader is on
+/// - `accessible.watch`: args = [] -> partial replies [screen reader, reduced motion, bold text], each "true" or
+///   "false", now and after each change, until cancelled
 namespace venule
 
 // ---- Larger text ----------------------------------------------------------------------------------
@@ -874,11 +879,7 @@ priv fn reveal<Msg>(mut w: ui.Scene<Msg>, id: ui.Id) {
 //
 // Implemented in ios/PhoneSystem.m and services/Accessible.java.
 //
-// Wire formats:
-// - `accessible.announce`: args = [text] -> ok [], also when no screen reader is on
-// - `accessible.watch`: args = [] -> partial replies [screen reader, reduced motion, bold text], each "true" or
-//   "false", now and after each change, until cancelled
-// - `accessible.elements`: sent by the host, not by apps. See `pack_elements`.
+// `accessible.elements` is sent by the host, not by apps. See `pack_elements`.
 
 /// Has a screen reader say something that isn't on the screen, or that its user might miss, as in
 /// "3 items deleted". Nothing happens when none is on.
