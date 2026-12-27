@@ -52,7 +52,8 @@ else
     target=${VENULE_IOS_TARGET:-arm64-apple-ios17.4-simulator}
 fi
 if [ -n "${VENULE_IOS_RELEASE:-}" ]; then
-    blood_mode=--release
+    # Smaller code is as fast here: the same frames and the same time to save, on an iPhone 15 Plus. `z` is slower.
+    blood_mode="--release --opt s"
     clang_mode="-O2 -DNDEBUG -g"
 elif [ "$mode" = device ]; then
     blood_mode=
