@@ -123,5 +123,5 @@ No mistakes found.
 
 - [Your first app](/docs/tutorial) builds a real one in three steps.
 - [How an app works](/docs/how-it-works) explains the idea behind it.
-- [The example apps](https://github.com/samar-58/venule/tree/main/examples) show how larger ones are put together: `todo` in one file, `journal` with photos, places and three languages, and `keystone` for work in the field. Keystone keeps projects and tasks in a database, attaches photos and files, reminds people, and works without a network, in English and Arabic.
+- [The example apps](https://github.com/samar-58/venule/tree/main/examples) show how larger ones are put together: `todo` in one file, and `journal` with photos, places and three languages.
 - Coding agents should read [Agents](/docs/agents) first.
