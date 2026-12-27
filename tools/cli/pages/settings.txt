@@ -18,7 +18,7 @@ orientation = "portrait"
 background = "#0c0c0e"
 
 [venule]
-version = "0.0.4"
+version = "0.0.5"
 
 [targets.ios]
 bundle_id = "com.example.myapp"
