@@ -634,6 +634,13 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     for (UIView *part in _glass) if (part.overrideUserInterfaceStyle != style) part.overrideUserInterfaceStyle = style;
 }
 
+/// An iPhone shows a frame two refreshes after it was begun. So there have to be three images for the layer, as the one
+/// below has. With the two that ui gives it, every frame waited for one of them, and there were only 30 in a second.
+- (void)drawOverlay {
+    ui_metal_set_overlay_layer(_renderer, (__bridge void *)_overlayView.layer);
+    ((CAMetalLayer *)_overlayView.layer).maximumDrawableCount = 3;
+}
+
 - (void)showOverlay:(BOOL)shown {
     if (shown == (_overlayView != nil)) return;
     if (shown) {
@@ -642,7 +649,7 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
         _overlayView.backgroundColor = UIColor.clearColor;
         _overlayView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [self insertSubview:_overlayView atIndex:0]; // Below text fields, web pages and videos, which are above all of it.
-        if (_renderer) ui_metal_set_overlay_layer(_renderer, (__bridge void *)_overlayView.layer);
+        if (_renderer) [self drawOverlay];
     } else {
         for (UIView *part in _glass) [part removeFromSuperview];
         [_glass removeAllObjects];
@@ -757,7 +764,7 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
     _renderer = ui_metal_create((__bridge void *)self.layer, size.width, size.height, scale, false);
     venuleBenchMark("renderer made");
     if (!_renderer) { NSLog(@"Cannot initialize Metal"); return NO; }
-    if (_overlayView) ui_metal_set_overlay_layer(_renderer, (__bridge void *)_overlayView.layer);
+    if (_overlayView) [self drawOverlay];
     [self registerFonts];
     return YES;
 }
