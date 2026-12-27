@@ -153,10 +153,43 @@ pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.St
     t.requests.append_move(move queued)
 }
 
-/// Lets `ms` milliseconds pass, advancing both wall-clock time and `Effect.After` timers.
+/// Lets `ms` milliseconds pass, advancing both wall-clock time and `Effect.After` timers. Each timer is delivered at
+/// its due time, with a draw between timers, as it would be on a phone. Timers started or stopped by a message take
+/// effect before the next due time is chosen.
 pub fn TestPhone.wait<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>, ms: u64) {
-    t.now_ns += ms * 1_000_000u64
-    t.wall_ms += ms.to_i64()
+    let start_ns = t.now_ns
+    let start_wall = t.wall_ms
+    let end_ns = start_ns + ms * 1_000_000u64
+    let end_wall = start_wall + ms.to_i64()
+    if t.scene.next_deadline_ns() is .None {
+        t.now_ns = end_ns
+        t.wall_ms = end_wall
+        MobileApp.clock(mut t.app, t.wall_ms)
+        t.scene.invalidate()
+        t.scene.input(mut t.app, .Tick { now_ns: t.now_ns })
+        t.settle()
+        return
+    }
+    t.scene.invalidate()
+    loop {
+        let .Some(queued_ns) = t.scene.next_deadline_ns() else { break }
+        if queued_ns > end_ns { break }
+        // A phone cannot display infinitely many zero-delay frames at one instant, so give such a
+        // timer a millisecond of clock progress and keep the wait finite.
+        let due_ns = if queued_ns <= t.now_ns {
+            if t.now_ns >= end_ns { break }
+            let next = t.now_ns + 1_000_000u64
+            if next > end_ns { end_ns } else { next }
+        } else { queued_ns }
+        t.now_ns = due_ns
+        let elapsed_ns = if due_ns > start_ns { due_ns - start_ns } else { 0u64 }
+        t.wall_ms = start_wall + (elapsed_ns / 1_000_000u64).to_i64()
+        MobileApp.clock(mut t.app, t.wall_ms)
+        t.scene.input(mut t.app, .Tick { now_ns: t.now_ns })
+        t.settle()
+    }
+    t.now_ns = end_ns
+    t.wall_ms = end_wall
     MobileApp.clock(mut t.app, t.wall_ms)
     t.scene.invalidate()
     t.scene.input(mut t.app, .Tick { now_ns: t.now_ns })
@@ -164,6 +197,7 @@ pub fn TestPhone.wait<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Stor
 }
 
 /// Where the first element labelled `label` is on the screen, a button before plain text, as far as it is visible.
+/// Visible text is preferred, then the name given to `venule.spoken`.
 pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> Option<ui.Rect> {
     let nodes: Vec<ui.engine.A11yNode> = []
     ui.ios.visible(t.scene, mut nodes)
@@ -177,7 +211,14 @@ pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) ->
         if t.scene.control(ui.Id { bits: node.id }) is .Some(_) { return .Some(rect) }
         if found is .None { found = .Some(rect) }
     }
-    found
+    if found is .Some(_) { return found }
+    let spoken_found: Option<ui.Rect> = .None
+    for e in move elements(t.scene) {
+        if !e.seen || e.label != label { continue }
+        if e.press { return .Some(e.at) }
+        if spoken_found is .None { spoken_found = .Some(e.at) }
+    }
+    spoken_found
 }
 
 /// What a screen reader says for each element on the screen, in reading order. See `Element.says`.

@@ -59,15 +59,35 @@ export function readTests(text: string): TestResult | null {
   const totals = /^(?:ok )?listed=\d+ .*?\bpassed=(\d+) failed=(\d+) skipped=\d+ refused=(\d+)/m.exec(text);
   if (totals === null) return null;
   const parts = text.slice(0, totals.index).split(/^(?=\S.* \(depth \d+, \w+\) \S+$)/m);
-  const failures = parts.filter((part) => /^\s+fail /m.test(part)).map((part) => part
+  const nameOf = (part: string): string => {
+    const heading = /^(.*?) \(depth.*$/m.exec(part)?.[1];
+    return heading === undefined ? "" : heading.slice(heading.indexOf(".") + 1).trim();
+  };
+  const clean = (part: string): string => part
     .replace(/^(.*?) \(depth.*$/m, (_line, name: string) => name.slice(name.indexOf(".") + 1))
     .replace(/^\s*(?:backtrace:|#\d+ .*|rerun: .*|\(\))\n/gm, "")
-    .replace(/#[0-9a-f]{12,}/g, "").trim());
+    .replace(/#[0-9a-f]{12,}/g, "").trim();
+  const failures = parts.filter((part) => /^\s+(?:fail|timeout) /m.test(part)).map(clean);
   const refused = [...text.matchAll(/^refused [\s\S]*?(?=^refused |^(?:ok )?listed=)/gm)].map((match) => match[0].trim());
-  return { passed: Number(totals[1]), failed: Number(totals[2]) + Number(totals[3]), failures: [...failures, ...new Set(refused.map((part) => part.replace(/^refused .*?: (?=\[)/, "")))] };
+  const allFailures = [...failures, ...new Set(refused.map((part) => part.replace(/^refused .*?: (?=\[)/, "")))];
+  const failed = Number(totals[2]) + Number(totals[3]);
+  if (allFailures.length < failed) {
+    const known = new Set(allFailures.map((failure) => failure.split("\n", 1)[0]));
+    const candidates = [...parts.filter((part) => !/^\s+pass /m.test(part)), ...parts];
+    for (const part of candidates) {
+      const name = nameOf(part);
+      if (name !== "" && !known.has(name)) {
+        allFailures.push(`${name}\n  blood test failed without a diagnostic.`);
+        known.add(name);
+        if (allFailures.length >= failed) break;
+      }
+    }
+    while (allFailures.length < failed) allFailures.push(`unknown test\n  blood test failed without a diagnostic.`);
+  }
+  return { passed: Number(totals[1]), failed, failures: allFailures };
 }
 
-export async function runTestCommand({ project, output }: CheckContext, only: string, json: boolean): Promise<number> {
+export async function runTestCommand({ project, output }: CheckContext, only: string, timeout: string, json: boolean): Promise<number> {
   const { root } = project;
   const compiler = await findBlood();
   if (compiler === null) {
@@ -75,7 +95,7 @@ export async function runTestCommand({ project, output }: CheckContext, only: st
     return 2;
   }
   await fetchPackages(root, compiler);
-  const { stdout, stderr, exitCode } = await run([compiler, "test", "--show-output", ...(only === "" ? [] : ["-k", only])], { cwd: root });
+  const { stdout, stderr, exitCode } = await run([compiler, "test", "--show-output", ...(only === "" ? [] : ["-k", only]), ...(timeout === "" ? [] : ["--timeout", timeout])], { cwd: root });
   const result = readTests(`${stdout}\n${stderr}`);
   if (exitCode === 2 && (result === null || result.passed + result.failed === 0)) {
     output({ ok: false, command: "test", code: "E_NO_TESTS", message: only === "" ? 'The app has no tests yet. `test "what it checks" { .. }` can stand in any of its files.' : `No test has ${JSON.stringify(only)} in its name.` }, json);

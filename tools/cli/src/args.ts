@@ -40,7 +40,10 @@ export const COMMANDS = [
   {
     name: "test",
     summary: "Run the app's tests, which need no phone",
-    options: [{ name: "--only", value: "text", summary: "Only tests with this in their name, also as `venule test <text>`" }],
+    options: [
+      { name: "--only", value: "text", summary: "Only tests with this in their name, also as `venule test <text>`" },
+      { name: "--timeout", value: "seconds", summary: "Stop a test after this many seconds (Blood's default is 30)" },
+    ],
   },
   {
     name: "upgrade",

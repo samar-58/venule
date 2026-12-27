@@ -1036,9 +1036,10 @@ priv fn View.ask_for<Msg>(mut v: View<Msg>, whom: f32, id: u64, start: (mut Phon
     }
 }
 
-/// Sends `msg` every `ms` milliseconds while this is drawn.
+/// Sends `msg` every `ms` milliseconds while this is drawn. A zero period is treated as one millisecond so a test or
+/// phone cannot request infinitely many frames at one instant.
 pub fn View.every<Msg>(mut v: View<Msg>, key: str, ms: u64, move msg: Msg) {
-    v.leave_message(NOTE_TIMER, ui.key("every").child(key).bits, ms, 1.0, move msg)
+    v.leave_message(NOTE_TIMER, ui.key("every").child(key).bits, if ms == 0u64 { 1u64 } else { ms }, 1.0, move msg)
 }
 
 /// Sends `msg` once, when this has been drawn for `ms` milliseconds.

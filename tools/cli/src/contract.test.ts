@@ -50,6 +50,8 @@ describe("venule command contract", () => {
     expect(benchHelp.stdout).toContain("--format <auto|host-jsonl|android-framestats>");
     expect(benchHelp.stdout).toContain("--source <simulator|device>");
     expect(benchHelp.stdout).toContain("--trace-out <path>");
+    const testHelp = await venule(["test", "--help"]);
+    expect(testHelp.stdout).toContain("--timeout <seconds>");
   });
 
   test.each([

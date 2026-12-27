@@ -581,7 +581,7 @@ async function main(): Promise<number> {
     if (invocation.command === "upgrade") return upgrade(args, json);
     if (invocation.command === "add") return add(args, json);
     if (invocation.command === "check") return await runCheckCommand(checkCtx, json);
-    if (invocation.command === "test") return await runTestCommand(checkCtx, optionValue(args, "--only", ""), json);
+    if (invocation.command === "test") return await runTestCommand(checkCtx, optionValue(args, "--only", ""), optionValue(args, "--timeout", ""), json);
     if (invocation.command === "guide") return showGuide(args, json);
     if (invocation.command === "inspect") return inspect(json);
     if (invocation.command === "codegen") return codegen(args, json);
