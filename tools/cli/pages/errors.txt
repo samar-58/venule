@@ -21,7 +21,12 @@ These compile, and no message appears.
 | An icon is missing on Android | Android doesn't draw that name | Use one of [these](/docs/layout#icons) |
 | A page turns back by itself | `on` doesn't store the new page | `.Turned(page) => s.page = page` |
 | A request fails with `isn't in this build`, though it worked in `venule dev` | The build didn't see that the app uses that feature | Name it under `modules`: see [What goes into your app](/docs/phone#what-goes-into-your-app) |
-| Every text is empty or shows its key | The file in `assets/languages` is missing, or lacks the key | See [Languages](/docs/languages) |
+| Every text is empty or shows its key | The file in `assets/languages` is missing, or lacks the key. A text in a group is `"basket.empty"` | See [Languages](/docs/languages#texts) |
+| In Arabic a sentence says the opposite | It starts with a name in Latin letters | Put a mark in front of [names](/docs/languages#texts-with-names-in-them) |
+| In Arabic a bar or a drawing starts at the wrong side | What you paint isn't turned around | See [Drawing](/docs/drawing#from-right-to-left) |
+| What you painted stays small with larger text | Only text on `v` and `v.ui` grows by itself | See [Larger text](/docs/accessibility#larger-text) |
+| A test can't find `EUR 12.50`, though it is printed | That space is a no-break space | See [Money and numbers](/docs/testing#money-and-numbers) |
+| The database fails on a phone, and the tests pass | Tests never run SQL | See [Testing it](/docs/phone/database#testing-it) |
 | On the iPhone simulator, the app closes when you open it from the home screen | `venule dev` made it, and it only runs while `venule dev` starts it | Run `venule dev`, or `venule build ios` for one that stands alone |
 
 ## The app
@@ -718,6 +723,58 @@ namespace app
 
 struct Named { name: str }
 fn make(name: str) -> Named { Named { name: name.clone() } }
+```
+
+### Values put into a list or a pair
+
+`[("name", name)]` makes a new list, and a list keeps what is in it. So it needs a copy too, also when you only pass it on. `translate_with` is where most people meet this.
+
+```blood src/try.blood wrong
+namespace app
+
+fn greet(v: venule.View<Msg>, name: str) -> str { v.translate_with("hello", [("name", name)]) }
+```
+
+```text
+[access] rejected moved_read_param: cannot move out of read parameter `name`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn greet(v: venule.View<Msg>, name: str) -> str { v.translate_with("hello", [("name", name.clone())]) }
+```
+
+### A list that can't grow
+
+`[first]` is a list of exactly that many things, unless something says that it is a `Vec`. So say it.
+
+```blood src/try.blood wrong
+namespace app
+
+fn count(first: str) -> u64 {
+    let lines = [first.clone()]
+    lines.push("The end")
+    lines.len()
+}
+```
+
+```text
+[check] rejected dot_call: no method `.push` on `[str; 1]`
+```
+
+Write:
+
+```blood src/try.blood
+namespace app
+
+fn count(first: str) -> u64 {
+    let lines: Vec<str> = [first.clone()]
+    lines.push("The end")
+    lines.len()
+}
 ```
 
 ### Returning part of a list

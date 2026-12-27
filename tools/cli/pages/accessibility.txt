@@ -76,7 +76,16 @@ test "the rating is read, and changed without seeing it" {
 
 ## Larger text
 
-Text can be more than three times its usual size, and boxes grow with it. What you size yourself doesn't:
+Text can be more than three times its usual size. Some things grow with it by themselves, and some don't:
+
+| Grows by itself | Doesn't grow |
+|---|---|
+| All text on `v`, and text and buttons on `v.ui` | `paint_text` |
+| The height of a box with text in it. A `.Fixed` height is then the least it has | The width of a box you sized. Its text wraps instead |
+| The row height of `v.list` | `paint_rect`, `tris` and a canvas |
+| The width of each thing in `v.columns` | Icons, pictures, and boxes without text |
+
+So don't multiply the height of `v.list` or the width of `v.columns` yourself, or they grow twice. For what is on the right:
 
 | Use | For |
 |---|---|
@@ -84,6 +93,8 @@ Text can be more than three times its usual size, and boxes grow with it. What y
 | `venule.text_limit(mut v.ui, 1.3)` | The most that the thing drawn just before it may grow. `1.0` keeps it as it is |
 
 Limit only what has no room to grow, such as a number inside a ring.
+
+If you paint letters in a circle, multiply all of it: the box, the circle and the font. [Words](/docs/drawing#words) has an example. `phone.set_text_size(2.0)` tries it in a test.
 
 ## Less movement
 

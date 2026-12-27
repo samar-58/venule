@@ -105,6 +105,8 @@ They take text only. Put a number in text with `"${s.count}"`. Long text wraps.
 
 The last value is the message it sends. A name is what screen readers say and what a [test](/docs/testing) taps, so say what it does.
 
+What is inside a `v.tap` can't be found by its own text any more, neither by a screen reader nor by a test. It is one button, and has one name. So put in the name what people need to hear: `v.tap("Dinner, ${price}", .Open(i)) { v => .. }`.
+
 ## Fields and switches
 
 ```blood src/main.blood
@@ -173,6 +175,7 @@ test "a product is typed in and saved" {
 - The label is shown while the field is empty, and is its name. Two fields on one screen need different labels.
 - `v.on_return` belongs to the field drawn just before it.
 - `v.text_area` has several lines and grows with its text. Return starts a new line there.
+- A tap beside the field closes the keyboard.
 
 `v.field_for` picks the keyboard and what the phone suggests:
 
@@ -185,6 +188,47 @@ test "a product is typed in and saved" {
 | `.Username`, `.Password`, `.NewPassword`, `.OneTimeCode` | Signing in. Passwords show as dots |
 
 People can still paste anything, so check the text before you use it.
+
+### Above the keyboard
+
+The keyboards for numbers have no Return on an iPhone, so there `v.on_return` never sends its message. Give people a button that stays in sight. While the keyboard is open the screen ends above it, so what you draw under a `v.page` sits right on top of the keyboard:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { amount: str = "", saved: str = "" }
+
+pub enum Msg { Amount(str), Save }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Amount(text) => s.amount = text
+            .Save => s.saved = s.amount.clone()
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.screen("Expense") { v =>
+            v.page { v =>
+                v.field_for(.Number, "Amount", s.amount, Msg.Amount)
+                if !s.saved.is_empty() { v.note("Saved ${s.saved}") }
+            }
+            v.bar { v => v.button("Save", .Save) }
+        }
+    }
+}
+
+test "an amount is saved" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Amount")
+    phone.type_text("12")
+    assert phone.tap("Save") && phone.shows("Saved 12")
+}
+```
+
+No call tells you whether somebody is typing, or how tall the keyboard is. The test phone has no keyboard either.
 
 ## Colors and sizes
 
@@ -235,7 +279,7 @@ impl venule.App<Msg> for State {
 
 `dark` follows the phone. To let people choose, keep the choice in `State` and use it in `look` instead of `dark`. In `draw`, `v.look` has the same values and `v.dark` says which mode it is.
 
-Text follows the size people set on their phone, and boxes grow with it.
+Text follows the size people set on their phone, and boxes with text in them get higher. [Larger text](/docs/accessibility#larger-text) lists what grows and what doesn't.
 
 ## See-through boxes
 

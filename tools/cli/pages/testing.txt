@@ -76,6 +76,8 @@ A big app can keep its tests in a file of their own, such as `src/app_tests.bloo
 | `phone.reply_http(200, "{}")` | Has the server answer the newest request |
 | `phone.fail_http("unreachable")` | Has the newest request fail. Also `"timeout"` |
 | `phone.last_request("camera.take")` | The newest request with that name, with its `args` and `body` |
+| `phone.requests` | Every request so far, the oldest first. See [Several requests at once](#several-requests-at-once) |
+| `phone.reads()` | Everything on the screen, as a list of texts. Print it with `let _ = dbg(phone.reads())` when something isn't found |
 | `phone.reply(id, true, values, body)` | Answers a request of any kind |
 | `phone.event(.Back)` | The phone's own Back. Also `.Pulled`, `.Foreground` and `.Background` |
 | `phone.set_time(ms)` | Sets [the time](/docs/phone/time) |
@@ -154,6 +156,55 @@ A test starts at midnight on January 1, 2025, in UTC. `phone.set_time(ms)` chang
 
 A test may take 30 seconds of real time. One that takes longer is stopped, and named like any other that fails. `venule test --timeout 120` gives each test two minutes.
 
+## Money and numbers
+
+`v.money_minor(1250, "EUR")` doesn't come out in a test as it does on your phone:
+
+| In the test | Reads |
+|---|---|
+| Before `phone.speak` | `€12.50`. Dollars, euros, pounds, rupees and yen have their sign, and other currencies their code |
+| After `phone.speak`, in any language | `EUR 12.50`. Every currency is its code and two decimals, also yen |
+| `v.number(1234.5)`, always | `1,234.5` |
+
+**The space in `EUR 12.50` isn't an ordinary one.** It is a no-break space, so that the code and the amount stay on one line. It looks the same when you print it, and `phone.shows("EUR 12.50")` is `false`. Write it as `\u{A0}`, or let the app write the amount for you:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { cents: i64 = 10_000, opened: bool = false }
+
+pub enum Msg { Open }
+
+impl venule.App<Msg> for State {
+    fn main_language(_s: State) -> str { "en" }
+
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .Open => s.opened = true }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.page { v => v.button("Lisbon, ${v.money_minor(s.cents, "EUR")}", .Open) }
+    }
+}
+
+test "the amount is on the button" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.shows("Lisbon, €100.00")
+    assert phone.speak("en", "{}")
+    assert phone.shows("Lisbon, EUR\u{A0}100.00")
+}
+
+test "the trip opens, however the amount is written" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.speak("en", "{}")
+    let amount = phone.app.cmds.languages.money_minor(10_000, "EUR")
+    assert phone.tap("Lisbon, $amount") && phone.app.state.opened
+}
+```
+
+Dates come out in English there, such as `1 Jan 2025`. See [Date and time](/docs/phone/time#testing-it).
+
 ## Answering the phone
 
 For anything but HTTP, find the request and answer it with the values the phone would send:
@@ -164,6 +215,56 @@ assert phone.reply(place.id, true, ["19.0761", "72.8777", "5", "0"], [])
 ```
 
 A failure is `false` and the reason: `phone.reply(place.id, false, ["permission denied"], [])`. Each [phone feature](/docs/phone) page has a test you can copy, and `venule guide <topic>` lists the names and values under "Wire format". In [api.json](/docs/api.json), `service` is the name each function asks with.
+
+### Several requests at once
+
+`last_request` only finds the newest. When more than one waits, go through `phone.requests` and pick by what was asked. Each has an `id`, a `service`, and `args`. For HTTP, `args[1]` is the address, and for a database query it is the SQL:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { euro: Option<f64> = .None, yen: Option<f64> = .None }
+
+pub enum Msg { Euro(Result<f64, str>), Yen(Result<f64, str>) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Euro(.Ok(rate)) => s.euro = .Some(rate)
+            .Yen(.Ok(rate)) => s.yen = .Some(rate)
+            .Euro(.Err(_)) | .Yen(.Err(_)) => ()
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.euro is .None { v.load_json("https://example.com/eur.json", Msg.Euro) }
+        if s.yen is .None { v.load_json("https://example.com/jpy.json", Msg.Yen) }
+        v.page { v =>
+            if s.euro is .Some(rate) { v.text("Euro $rate") }
+            if s.yen is .Some(rate) { v.text("Yen $rate") }
+        }
+    }
+}
+
+/// The id of the request for `url`, or 0 if there is none.
+fn asked(phone: venule.TestPhone<venule.Simple<State, Msg>, Msg>, url: str) -> u32 {
+    for one in phone.requests { if one.service == "http.fetch" && one.args[1] == url { return one.id } }
+    0
+}
+
+test "two rates arrive, the last one first" {
+    let phone = venule.try_app<State, Msg>(State {})
+    let (euro, yen) = (asked(phone, "https://example.com/eur.json"), asked(phone, "https://example.com/jpy.json"))
+    assert phone.reply(yen, true, ["200"], std.bytes.of_str("163.5")) && phone.shows("Yen 163.5")
+    assert phone.reply(euro, true, ["200"], std.bytes.of_str("1.08")) && phone.shows("Euro 1.08")
+    assert !phone.reply(euro, true, ["200"], std.bytes.of_str("2")) // It was answered already.
+}
+```
+
+`phone.requests` keeps requests that were answered. Answering one again returns `false`.
+
+### More than one answer
 
 `phone.reply` always sends the last answer. For an earlier one of many, send `phone.event(.Reply { reply: venule.Reply { id, ok: true, values: ["10"], body: [], more: true } })`.
 
@@ -188,9 +289,11 @@ slow
 If a test can't find something you can see on the phone:
 
 - The text differs. `shows("Tasks")` doesn't match `Tasks (3)`.
+- It has a space that doesn't break, as [money](#money-and-numbers) does, or a [mark for Arabic](/docs/languages#texts-with-names-in-them). Both look like nothing when you print them.
+- It is inside a `v.tap`. All of that is one button, and only the name you gave it is found.
 - It is below the screen. The test phone is 390 by 844 points.
 - The answer it waits for never came. `phone.reply` is `false` when the app didn't ask for it.
 
 ## What it doesn't check
 
-Tests never run the iPhone or Android half, and text is measured with stand-in sizes. So look at the app on both phones before you call it done. `venule dev` is the quickest way.
+Tests never run the iPhone or Android half. **They never run SQL either:** you make up what the [database](/docs/phone/database#testing-it) answers, so a mistake in a statement only shows on a phone. And text is measured with stand-in sizes. So look at the app on both phones before you call it done. `venule dev` is the quickest way.

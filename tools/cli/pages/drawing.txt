@@ -131,7 +131,7 @@ test "a day more" {
 ```
 
 - Draw before you put anything else in the box: what you paint is its background.
-- `pin_x` and `pin_y` measure from the `.Center` or the `.End` of the box instead of its start.
+- `pin_x: .End` puts it against the right edge of the box, and `pin_y: .End` against the bottom. `x` still goes right and `y` down from there: `x: 0.0` touches the edge, `x: -8.0` is 8 points inside it, and `x: 8.0` sticks out. `.Center` does the same from the middle.
 - `border_w` and `border_color` draw an edge. For only an edge, use `fill: ui.Color.clear()`.
 - It returns `false`, and draws nothing, for a size or a color that isn't a number.
 
@@ -203,18 +203,19 @@ test "a glow has two triangles for each side of each ring" {
 
 ## Words
 
-`v.ui.paint_text` draws words on the open box, at an exact place. Screen readers don't see them:
+`v.ui.paint_text` draws words on the open box, at an exact place. Screen readers don't see them. They don't [grow with larger text](/docs/accessibility#larger-text) either, so multiply their size and the room for them:
 
 ```blood src/try.blood
 namespace app
 
 fn draw_mark(mut v: venule.View<Msg>) {
     let ink = v.look.muted
-    let axis = v.ui.open_stack("axis", ui.Box { w: .Fill, h: .Fixed(20.0) })
+    let larger = venule.text_scale(v.ui)
+    let axis = v.ui.open_stack("axis", ui.Box { w: .Fill, h: .Fixed(20.0 * larger) })
     let _ = v.ui.paint_text("Now", ui.PaintText {
-        at: ui.Rect { x: 0.0, y: 0.0, w: 60.0, h: 20.0 }
+        at: ui.Rect { x: 0.0, y: 0.0, w: 60.0 * larger, h: 20.0 * larger }
         color: ink
-        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+        font: ui.Font.sized(13.0 * larger, ui.FACE_REGULAR)
         pin_x: .End
     })
     v.ui.end(move axis)
@@ -299,6 +300,51 @@ test "the ball falls, bounces and comes to rest" {
 - `v.spring` goes straight to its target for people who asked for less movement. For your own rules, look at [`reduced_motion`](/docs/accessibility#less-movement).
 
 To let a finger move what you draw, see [Dragging](/docs/gestures#drag-anything).
+
+## From right to left
+
+In Arabic and Hebrew the framework turns the screen around, but **not what you paint**. The box goes to the other side, and `x` in it still counts from its left edge. That is true of `paint_rect`, `paint_text`, `tris` and a canvas. A bar that should start where the line starts has to be told:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { saved: f32 = 0.6 }
+
+pub enum Msg { More }
+
+impl venule.App<Msg> for State {
+    fn main_language(_s: State) -> str { "en" }
+
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg { .More => if s.saved < 0.9 { s.saved += 0.1 } }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        let ink = v.look.accent
+        let turned = venule.right_to_left(v.ui)
+        v.page { v =>
+            let bar = v.ui.open_stack("bar", ui.Box { w: .Fixed(300.0), h: .Fixed(16.0) })
+            let _ = v.ui.paint_rect(ui.PaintRect {
+                at: ui.Rect { x: 0.0, y: 0.0, w: 300.0 * s.saved, h: 16.0 }
+                fill: ink
+                radius: 8.0
+                pin_x: if turned { .End } else { .Start }
+            })
+            v.ui.end(move bar)
+            venule.spoken(mut v.ui, venule.Spoken { label: "Saved", value: "${(s.saved * 100.0).round()} percent", role: .Some(.Image) })
+            v.button("Save more", .More)
+        }
+    }
+}
+
+test "the bar is there in Arabic too" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.speak("ar", "{}") && phone.shows("Saved")
+}
+```
+
+For several things in one box, such as the bars of a chart, take each place from the other side: `let x = if turned { wide - x - w } else { x }`, where `wide` is the width of the box and `w` that of the thing.
 
 ## The edges of the screen
 
