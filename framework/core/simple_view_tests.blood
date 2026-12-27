@@ -88,6 +88,16 @@ impl venule.App<Msg> for State {
             "feed_sheet" => v.sheet(true, "Feed", .Close) { v =>
                 v.feed(40u64) { v, i => v.text("Feed $i") }
             }
+            "plain_list" => v.screen("Plain") { v => v.list(40u64, 44.0) { v, i => v.text("List $i") } }
+            "search_sheet" => v.sheet(true, "Find", .Close) { v =>
+                v.field("Name", s.name, Msg.Name)
+                v.list(10_000u64, 44.0) { v, i => v.text("Found $i") }
+                v.button("Below", .Close)
+            }
+            "card_sheet" => v.sheet(true, "Card", .Close) { v =>
+                v.card { v => v.list(30u64, 44.0) { v, i => v.text("In card $i") } }
+                v.button("After", .Close)
+            }
             "pictures" => v.page { v =>
                 v.picture(.Asset("logo.png"), "Our logo", 100.0, 50.0)
                 if s.big { v.zoomable(.Web("https://example.com/a.jpg"), "", 0.0, 200.0) }
@@ -130,19 +140,42 @@ test "a sheet keeps a field focused when rows are added above it" {
     assert phone.scene.eph.focus == before
 }
 
-test "a page in a sheet uses the sheet's scroll" {
+test "a page in a sheet scrolls to its last button" {
     let phone = open("page_sheet")
     assert !phone.shows("Page save")
     assert phone.swipe("Page 0", 0.0, -1000.0)
     assert phone.shows("Page save")
 }
 
-test "a list in a sheet uses the sheet's scroll" {
-    let phone = open("list_sheet")
-    assert phone.shows("List 0")
-    assert !phone.shows("List 39")
-    assert phone.swipe("List 0", 0.0, -1500.0)
-    assert phone.shows("List 39")
+test "a test can swipe a list to its last row, on a page and in a sheet" {
+    for screen in ["plain_list", "list_sheet"] {
+        let phone = open(screen)
+        assert phone.shows("List 0") && !phone.shows("List 39")
+        for at in ["List 9", "List 17", "List 25", "List 31"] { let _ = phone.swipe(at, 0.0, -400.0) }
+        assert phone.shows("List 39") && !phone.shows("List 0")
+    }
+}
+
+test "a feed in a sheet scrolls" {
+    let phone = open("feed_sheet")
+    assert phone.shows("Feed 0") && !phone.shows("Feed 39")
+    for at in ["Feed 4", "Feed 14", "Feed 24", "Feed 34"] { let _ = phone.swipe(at, 0.0, -600.0) }
+    assert phone.shows("Feed 39")
+}
+
+test "a long list in a sheet draws only the rows near it, between what stays put" {
+    let phone = open("search_sheet")
+    assert phone.shows("Name") && phone.shows("Found 0") && phone.shows("Below") && !phone.shows("Found 60")
+    assert phone.scene.slab.v.decl.len() < 1000
+    assert phone.swipe("Found 3", 0.0, -300.0)
+    assert !phone.shows("Found 0") && phone.shows("Name") && phone.shows("Below")
+}
+
+test "a list in a card on a sheet is there to its last row, and scrolls with the sheet" {
+    let phone = open("card_sheet")
+    assert phone.shows("In card 0") && !phone.shows("After")
+    assert phone.swipe("In card 0", 0.0, -1200.0)
+    assert phone.shows("After") && phone.shows("In card 29")
 }
 
 fn draw_form(s: State, mut v: venule.View<Msg>) {
