@@ -20,6 +20,7 @@ test("the basics begin with the app that init writes", async () => {
   expect(basics).toContain("    impl venule.App<Msg> for State {");
   expect(basics).toContain("venule check");
   expect(await guide(root, "classic")).toContain("impl venule.MobileApp<Msg> for App {");
+  expect(await guide(root, "platforms")).toContain("native/android");
 });
 
 test("a topic shows what an app can call, not how it works inside", async () => {

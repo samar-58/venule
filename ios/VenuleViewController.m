@@ -30,6 +30,11 @@ enum { RoleText, RoleHeading, RoleButton, RoleLink, RoleImage, RoleSwitch, RoleT
 enum { CanPress = 1, Disabled = 2, Selected = 4, CanBeOn = 8, IsOn = 16, CanOpen = 32, IsOpen = 64, ReadOnly = 128, Secret = 256,
     SeveralLines = 512, CanAdjust = 1024, Seen = 2048, Sideways = 4096, CanGoForward = 8192, CanGoBack = 16384 };
 
+// The pinned ui renderer partitions QUAD_OVERLAY primitives into this sibling
+// layer. Native glass views sit between the base Metal layer and this layer so
+// UIKit can sample the already-rendered page without covering overlay content.
+enum { VenuleQuadGlass = 2, VenuleQuadGlassPill = 3, VenuleQuadOverlay = 4 };
+
 static uint64_t venuleBenchNowUs(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000uLL;
 }
@@ -155,6 +160,16 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 - (void)elementsChanged;
 - (void)focused:(uint64_t)element;
 - (BOOL)scroll:(UIAccessibilityScrollDirection)direction from:(uint64_t)list;
+- (void)setSystemGlassEnabled:(BOOL)enabled style:(NSString *)style;
+- (void)setComponentGlassEnabled:(BOOL)enabled style:(NSString *)style;
+- (void)syncComponentGlassViews:(const QuadInst *)quads count:(uint64_t)count;
+@end
+
+@interface VenuleOverlayView : UIView
+@end
+
+@implementation VenuleOverlayView
++ (Class)layerClass { return CAMetalLayer.class; }
 @end
 
 /// Something Blood drew, as VoiceOver knows it. Lists and sheets are kept too, but not shown to it.
@@ -282,6 +297,7 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
         CGColorRelease(color);
         CGColorSpaceRelease(space);
     }
+    if (!offscreen) [s syncComponentGlassViews:q count:nq];
     bool record_trace = s.traceEnabled && s.traceResumed && !offscreen;
     ParagraphFrame words = {
         .runs = runs, .run_count = (uint32_t)nr, .icons = icons, .icon_count = (uint32_t)ni,
@@ -353,6 +369,12 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     BOOL _stale, _watched, _lookPosted;
     uint64_t _screen, _start, _focus, _spokenField;
     NSMutableDictionary<NSNumber *, NSNumber *> *_left; // Where it was on each screen, to go back there.
+    UIVisualEffectView *_systemGlassView;
+    VenuleOverlayView *_overlayView;
+    NSMutableArray<UIVisualEffectView *> *_componentGlassViews;
+    BOOL _componentGlassEnabled;
+    NSString *_componentGlassStyle;
+    UIVisualEffect *_componentGlassEffect;
 }
 + (Class)layerClass { return VenuleLayer.class; }
 - (BOOL)canBecomeFirstResponder { return YES; }
@@ -484,6 +506,13 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     _resting = [NSMutableArray array];
     _unfinished = UIBackgroundTaskInvalid;
     _left = [NSMutableDictionary dictionary];
+    _componentGlassViews = [NSMutableArray array];
+    _componentGlassStyle = @"regular";
+    _overlayView = [[VenuleOverlayView alloc] initWithFrame:self.bounds];
+    _overlayView.userInteractionEnabled = NO;
+    _overlayView.backgroundColor = UIColor.clearColor;
+    _overlayView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self addSubview:_overlayView];
     _stale = YES;
     self.multipleTouchEnabled = YES;
     [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
@@ -519,6 +548,85 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
     if (_renderer) ui_metal_destroy(_renderer);
 }
 
+- (void)setSystemGlassEnabled:(BOOL)enabled style:(NSString *)style {
+    if (!enabled) {
+        _systemGlassView.hidden = YES;
+        return;
+    }
+    UIVisualEffect *effect = [self glassEffectForStyle:style];
+    if (!_systemGlassView) {
+        _systemGlassView = [[UIVisualEffectView alloc] initWithEffect:effect];
+        _systemGlassView.userInteractionEnabled = NO;
+        _systemGlassView.accessibilityElementsHidden = YES;
+        _systemGlassView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self insertSubview:_systemGlassView belowSubview:_overlayView];
+    } else {
+        _systemGlassView.effect = effect;
+    }
+    _systemGlassView.frame = self.bounds;
+    _systemGlassView.hidden = NO;
+    [self bringSubviewToFront:_overlayView];
+}
+
+- (UIVisualEffect *)glassEffectForStyle:(NSString *)style {
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000 // Xcode 16 doesn't know UIGlassEffect. Apps it builds get the blur.
+    if (@available(iOS 26.0, *)) {
+        UIGlassEffectStyle glassStyle = [style isEqualToString:@"clear"] ? UIGlassEffectStyleClear : UIGlassEffectStyleRegular;
+        UIGlassEffect *glass = [UIGlassEffect effectWithStyle:glassStyle];
+        glass.interactive = NO;
+        return glass;
+    }
+#endif
+    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+}
+
+- (void)setComponentGlassEnabled:(BOOL)enabled style:(NSString *)style {
+    _componentGlassEnabled = enabled;
+    NSString *nextStyle = [style isEqualToString:@"clear"] ? @"clear" : @"regular";
+    if (![_componentGlassStyle isEqualToString:nextStyle] || !_componentGlassEffect) {
+        _componentGlassStyle = nextStyle;
+        _componentGlassEffect = [self glassEffectForStyle:_componentGlassStyle];
+        for (UIVisualEffectView *view in _componentGlassViews) view.effect = _componentGlassEffect;
+    }
+    if (!enabled) {
+        for (UIVisualEffectView *view in _componentGlassViews) view.hidden = YES;
+    }
+    [self bringSubviewToFront:_overlayView];
+}
+
+- (void)syncComponentGlassViews:(const QuadInst *)quads count:(uint64_t)count {
+    if (!_componentGlassEnabled || !quads || !self.window) return;
+    NSUInteger needed = 0;
+    for (uint64_t i = 0; i < count; i++) {
+        const QuadInst *quad = &quads[i];
+        if ((quad->kind == VenuleQuadGlass || quad->kind == VenuleQuadGlassPill) &&
+            (quad->flags & VenuleQuadOverlay) != 0u) needed++;
+    }
+    while (_componentGlassViews.count < needed) {
+        if (!_componentGlassEffect) _componentGlassEffect = [self glassEffectForStyle:_componentGlassStyle];
+        UIVisualEffectView *view = [[UIVisualEffectView alloc] initWithEffect:_componentGlassEffect];
+        view.userInteractionEnabled = NO;
+        view.accessibilityElementsHidden = YES;
+        view.backgroundColor = UIColor.clearColor;
+        view.layer.masksToBounds = YES;
+        [self insertSubview:view belowSubview:_overlayView];
+        [_componentGlassViews addObject:view];
+    }
+    NSUInteger index = 0;
+    for (uint64_t i = 0; i < count; i++) {
+        const QuadInst *quad = &quads[i];
+        if ((quad->kind != VenuleQuadGlass && quad->kind != VenuleQuadGlassPill) ||
+            (quad->flags & VenuleQuadOverlay) == 0u) continue;
+        UIVisualEffectView *view = _componentGlassViews[index++];
+        view.frame = CGRectMake((CGFloat)quad->rect[0], (CGFloat)quad->rect[1],
+                                (CGFloat)quad->rect[2], (CGFloat)quad->rect[3]);
+        view.layer.cornerRadius = MAX(0.0, (CGFloat)quad->radii[0]);
+        view.hidden = NO;
+    }
+    for (; index < _componentGlassViews.count; index++) _componentGlassViews[index].hidden = YES;
+    [self bringSubviewToFront:_overlayView];
+}
+
 - (void)suspend:(NSNotification *)notification {
     (void)notification;
     if (_finger && !_suspended) [self touch:TouchCancel];
@@ -544,6 +652,8 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (_systemGlassView) _systemGlassView.frame = self.bounds;
+    if (_overlayView) _overlayView.frame = self.bounds;
     CGSize size = CGSizeMake(floor(self.bounds.size.width), floor(self.bounds.size.height));
     CGFloat scale = self.window.screen.scale;
     if (_failed || _suspended || !self.window || size.width < 1 || size.height < 1 || scale <= 0) return;
@@ -579,6 +689,7 @@ static int32_t fixed(CGFloat x) { return (int32_t)lrint(x * 16); }
 - (BOOL)createRenderer:(CGSize)size scale:(CGFloat)scale {
     _renderer = ui_metal_create((__bridge void *)self.layer, size.width, size.height, scale, false);
     if (!_renderer) { NSLog(@"Cannot initialize Metal"); return NO; }
+    ui_metal_set_overlay_layer(_renderer, (__bridge void *)_overlayView.layer);
     [self registerFonts];
     return YES;
 }
@@ -1103,6 +1214,21 @@ __attribute__((constructor)) static void registerElements(void) {
 
 __attribute__((constructor)) static void registerTyping(void) {
     PhoneRegister(@"typing.place", ^(PhoneCall *call) { [(VenuleSurface *)call.canvas placeTyping:call]; });
+}
+
+__attribute__((constructor)) static void registerSystemGlass(void) {
+    PhoneRegister(@"system.glass", ^(PhoneCall *call) {
+        VenuleSurface *surface = (VenuleSurface *)call.canvas;
+        [surface setSystemGlassEnabled:[[call arg:0] isEqualToString:@"on"] style:[call arg:1]];
+        call.answersSoon = YES;
+        [call replyWithValues:@[] body:nil];
+    });
+    PhoneRegister(@"system.glass.components", ^(PhoneCall *call) {
+        VenuleSurface *surface = (VenuleSurface *)call.canvas;
+        [surface setComponentGlassEnabled:[[call arg:0] isEqualToString:@"on"] style:[call arg:1]];
+        call.answersSoon = YES;
+        [call replyWithValues:@[] body:nil];
+    });
 }
 
 @implementation VenuleViewController {

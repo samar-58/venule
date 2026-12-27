@@ -1,0 +1,64 @@
+namespace venule_glass_tests
+
+fn theme(dark: bool) -> ui.tokens.Theme { if dark { .Dark } else { .Light } }
+
+test "surface material is a translucent rounded glass surface" {
+    let st = venule.glass_surface(theme(true), 14.0)
+    assert st.overlay
+    assert !st.blocks_input
+    assert st.frost == venule.SURFACE_FROST
+    assert st.glass is .Surface
+    assert st.radius == 14.0
+    assert st.glass_rim is .Some(_)
+    assert st.bg is .Some(c) && c.a == venule.SURFACE_TINT_ALPHA
+}
+
+test "pill material uses capsule corners" {
+    let st = venule.glass_pill(theme(false))
+    assert st.glass is .Pill
+    assert st.corners is .Capsule
+    assert st.frost == venule.PILL_FROST
+    assert st.bg is .Some(c) && c.a == venule.PILL_TINT_ALPHA
+}
+
+test "custom surface tint keeps app palette while normalizing material alpha" {
+    let tint = ui.Color.srgb(210u8, 120u8, 80u8, 1.0)
+    let st = venule.glass_surface_tinted(tint, 18.0)
+    assert st.bg is .Some(c) && c.r == tint.r && c.g == tint.g && c.b == tint.b && c.a == venule.SURFACE_TINT_ALPHA
+    assert st.radius == 18.0
+}
+
+test "frost and vibrancy stay distinct semantic materials" {
+    let frost = venule.frosted_overlay(theme(true), 10.0)
+    let vivid = venule.vibrant_content(theme(false), 10.0)
+    assert frost.glass is .Flat && frost.frost == venule.FROSTED_STRENGTH
+    assert !frost.vibrancy
+    assert vivid.vibrancy && vivid.frost == 0.0
+}
+
+test "system glass is an explicit host capability request" {
+    let phone = venule.Phone.new()
+    let id = phone.system_glass(true, .Clear)
+    let requests = phone.take()
+    assert id == 1u32 && requests.len() == 1u64
+    assert requests[0u64].service == "system.glass"
+    assert requests[0u64].args == ["on", "clear"]
+}
+
+test "component glass is an explicit host capability request" {
+    let phone = venule.Phone.new()
+    let _ = phone.system_glass_components(true, .Regular)
+    let requests = phone.take()
+    assert requests[0u64].service == "system.glass.components"
+}
+
+test "a sheet hides the page under it, whatever color an app gives it" {
+    let st = venule.sheet_surface(ui.Color.srgb(210u8, 120u8, 80u8, 0.4))
+    assert st.bg is .Some(c) && c.a == 1.0
+    assert st.overlay && st.blocks_input && st.frost == 0.0
+}
+
+test "a bar has no rim, which only suits rounded surfaces" {
+    let st = venule.bar_surface(ui.Color.srgb(210u8, 120u8, 80u8, 1.0))
+    assert st.glass_rim is .None && st.glass is .Flat && st.frost == venule.SURFACE_FROST
+}

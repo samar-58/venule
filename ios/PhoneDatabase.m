@@ -377,6 +377,37 @@ static void handleDbBatch(PhoneCall *call) {
     });
 }
 
+/// Runs the statements this database hasn't had yet. SQLite keeps how many it had in `user_version`, which a rollback
+/// puts back too.
+static void handleDbMigrate(PhoneCall *call) {
+    VenuleDb *entry = lookupDb(call);
+    if (!entry) return;
+    NSUInteger count = call.args.count - 1;
+    NSArray<NSString *> *steps = [call.args subarrayWithRange:NSMakeRange(1, count)];
+    dispatch_async(entry.queue, ^{
+        if (![entry canWork:call]) return;
+        if (sqlite3_exec(entry.db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) != SQLITE_OK) { [entry fail:call]; return; }
+        long long had = -1;
+        sqlite3_stmt *ask = NULL;
+        if (sqlite3_prepare_v2(entry.db, "PRAGMA user_version", -1, &ask, NULL) == SQLITE_OK && sqlite3_step(ask) == SQLITE_ROW)
+            had = sqlite3_column_int64(ask, 0);
+        NSString *problem = had < 0 ? sqliteError(entry.db) : had > (long long)count ? @"database is newer" : nil;
+        sqlite3_finalize(ask);
+        for (NSUInteger i = (NSUInteger)MAX(had, 0); !problem && i < count; i++)
+            if (sqlite3_exec(entry.db, steps[i].UTF8String, NULL, NULL, NULL) != SQLITE_OK) problem = sqliteError(entry.db);
+        NSString *mark = [NSString stringWithFormat:@"PRAGMA user_version = %lu;", (unsigned long)count];
+        if (!problem && (sqlite3_exec(entry.db, mark.UTF8String, NULL, NULL, NULL) != SQLITE_OK
+                || sqlite3_exec(entry.db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK)) problem = sqliteError(entry.db);
+        if (problem) {
+            if (entry.foundDamage) [entry setAside];
+            else sqlite3_exec(entry.db, "ROLLBACK;", NULL, NULL, NULL);
+            [call failWithReason:entry.damaged ? Damaged : problem];
+            return;
+        }
+        [call replyWithValues:@[@(had).stringValue, @(count).stringValue] body:nil];
+    });
+}
+
 static void closeAll(void) {
     if (!openDbs().count) return;
     closing = dispatch_group_create();
@@ -399,4 +430,5 @@ __attribute__((constructor)) static void registerDatabaseServices(void) {
     PhoneRegister(@"database.run", ^(PhoneCall *call) { call.answersSoon = YES; handleDbRun(call); });
     PhoneRegister(@"database.query", ^(PhoneCall *call) { call.answersSoon = YES; handleDbQuery(call); });
     PhoneRegister(@"database.batch", ^(PhoneCall *call) { call.answersSoon = YES; handleDbBatch(call); });
+    PhoneRegister(@"database.migrate", ^(PhoneCall *call) { call.answersSoon = YES; handleDbMigrate(call); });
 }

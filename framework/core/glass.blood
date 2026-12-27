@@ -1,0 +1,196 @@
+/// Venule's platform-neutral Liquid Glass material layer.
+///
+/// Apps describe the material they want here and keep raw `ui.Style` glass fields
+/// out of application code. The pinned `ui` renderer turns these styles into the
+/// appropriate backdrop, glass, frost, and vibrancy passes for the active host.
+/// Host-specific window glass stays in the host layer, separate from these
+/// per-view materials.
+namespace venule
+
+/// The semantic glass materials exposed to apps and framework components.
+@derive(Eq, Show, Copy)
+pub enum GlassMaterial {
+    /// A rounded translucent surface with a lit rim.
+    Surface
+    /// A compact capsule used for controls and floating controls.
+    Pill
+    /// A backdrop blur without the Liquid Glass rim treatment.
+    Frosted
+    /// Content that samples the backdrop while retaining its own foreground ink.
+    Vibrancy
+}
+
+/// The native iOS system glass style requested through the host capability.
+@derive(Eq, Show, Copy)
+pub enum SystemGlassStyle { Regular, Clear }
+
+/// Default tint strength for a surface glass fill. The alpha is deliberately
+/// low so the backdrop remains visible in both light and dark themes.
+pub const SURFACE_TINT_ALPHA: f32 = 0.18
+pub const PILL_TINT_ALPHA: f32 = 0.22
+pub const FROST_TINT_ALPHA: f32 = 0.12
+
+/// Default backdrop strengths. These are renderer-independent material values.
+pub const SURFACE_FROST: f32 = 0.38
+pub const PILL_FROST: f32 = 0.32
+pub const FROSTED_STRENGTH: f32 = 0.55
+
+/// Enables or disables the opt-in iOS system glass surface. iOS 26 and later
+/// use `UIGlassEffect`, with a system blur fallback on earlier iOS versions.
+pub fn Phone.system_glass(mut p: Phone, enabled: bool, style: SystemGlassStyle) -> u32 {
+    let state = if enabled { "on" } else { "off" }
+    let kind = if style is .Clear { "clear" } else { "regular" }
+    p.send("system.glass", [state, kind], [])
+}
+
+/// Convenience form for app event handlers. The host applies the effect and
+/// replies immediately, so callers generally do not need to track its request.
+pub fn Cmds.system_glass<Msg>(mut c: Cmds<Msg>, enabled: bool, style: SystemGlassStyle) {
+    let _ = c.raw.system_glass(enabled, style)
+}
+
+/// Enables native iOS glass behind overlay components that already use Venule's
+/// glass materials. The renderer keeps the component's rim, tint, and content
+/// in Metal while UIKit supplies the system backdrop treatment underneath it.
+pub fn Phone.system_glass_components(mut p: Phone, enabled: bool, style: SystemGlassStyle) -> u32 {
+    let state = if enabled { "on" } else { "off" }
+    let kind = if style is .Clear { "clear" } else { "regular" }
+    p.send("system.glass.components", [state, kind], [])
+}
+
+/// Convenience form for app event handlers.
+pub fn Cmds.system_glass_components<Msg>(mut c: Cmds<Msg>, enabled: bool, style: SystemGlassStyle) {
+    let _ = c.raw.system_glass_components(enabled, style)
+}
+
+priv fn glass_tint(theme: ui.tokens.Theme, alpha: f32) -> ui.Color {
+    let t = if theme is .Dark { ui.Theme.dark() } else { ui.Theme.light() }
+    t.surface.with_alpha(alpha)
+}
+
+priv fn tint_alpha(material: GlassMaterial) -> f32 {
+    match material {
+        .Surface => SURFACE_TINT_ALPHA
+        .Pill => PILL_TINT_ALPHA
+        .Frosted => FROST_TINT_ALPHA
+        .Vibrancy => 0.0
+    }
+}
+
+priv fn glass_rim() -> ui.GlassRim {
+    ui.GlassRim {
+        width: 0.75
+        glow_spread: 12.0
+        glow: 0.06
+        prism: 0.02
+        sheen: 0.55
+        corner: 0.45
+        wash: 0.02
+    }
+}
+
+/// Builds a semantic material style. `radius` is used for rounded surfaces and
+/// ignored by the capsule and vibrancy variants.
+@budget(max_heap_allocs: 0)
+pub fn glass_style(theme: ui.tokens.Theme, material: GlassMaterial, radius: f32) -> ui.Style {
+    let tint = glass_tint(theme, tint_alpha(material))
+    glass_style_tinted(tint, material, radius)
+}
+
+/// Builds a semantic material with an app-provided surface tint. This keeps
+/// custom `Look.surface` palettes intact while retaining the same renderer
+/// behavior and fallback values as `glass_style`.
+@budget(max_heap_allocs: 0)
+pub fn glass_style_tinted(tint: ui.Color, material: GlassMaterial, radius: f32) -> ui.Style {
+    match material {
+        .Surface => ui.Style {
+            overlay: true
+            blocks_input: false
+            frost: SURFACE_FROST
+            glass: .Surface
+            glass_rim: .Some { value: glass_rim() }
+            radius
+            bg: .Some(tint.with_alpha(SURFACE_TINT_ALPHA))
+        }
+        .Pill => ui.Style {
+            overlay: true
+            blocks_input: false
+            frost: PILL_FROST
+            glass: .Pill
+            glass_rim: .Some { value: glass_rim() }
+            corners: .Capsule
+            bg: .Some(tint.with_alpha(PILL_TINT_ALPHA))
+        }
+        .Frosted => ui.Style {
+            overlay: true
+            blocks_input: false
+            frost: FROSTED_STRENGTH
+            radius
+            bg: .Some(tint.with_alpha(FROST_TINT_ALPHA))
+        }
+        .Vibrancy => ui.Style {
+            overlay: true
+            blocks_input: false
+            vibrancy: true
+            radius
+        }
+    }
+}
+
+/// Rounded Liquid Glass surface for navigation chrome and cards.
+@budget(max_heap_allocs: 0)
+pub fn glass_surface(theme: ui.tokens.Theme, radius: f32) -> ui.Style {
+    glass_style(theme, .Surface, radius)
+}
+
+/// Rounded Liquid Glass surface using an app-provided tint.
+@budget(max_heap_allocs: 0)
+pub fn glass_surface_tinted(surface: ui.Color, radius: f32) -> ui.Style {
+    glass_style_tinted(surface, .Surface, radius)
+}
+
+/// Capsule Liquid Glass surface for compact controls.
+@budget(max_heap_allocs: 0)
+pub fn glass_pill(theme: ui.tokens.Theme) -> ui.Style {
+    glass_style(theme, .Pill, 0.0)
+}
+
+/// Capsule Liquid Glass surface using an app-provided tint.
+@budget(max_heap_allocs: 0)
+pub fn glass_pill_tinted(surface: ui.Color) -> ui.Style {
+    glass_style_tinted(surface, .Pill, 0.0)
+}
+
+/// Backdrop blur without a lit glass rim.
+@budget(max_heap_allocs: 0)
+pub fn frosted_overlay(theme: ui.tokens.Theme, radius: f32) -> ui.Style {
+    glass_style(theme, .Frosted, radius)
+}
+
+/// Backdrop blur using an app-provided tint.
+@budget(max_heap_allocs: 0)
+pub fn frosted_overlay_tinted(surface: ui.Color, radius: f32) -> ui.Style {
+    glass_style_tinted(surface, .Frosted, radius)
+}
+
+/// Backdrop-sampling content style.
+@budget(max_heap_allocs: 0)
+pub fn vibrant_content(theme: ui.tokens.Theme, radius: f32) -> ui.Style {
+    glass_style(theme, .Vibrancy, radius)
+}
+
+/// What sheets are made of. It is solid: a tint alone lets the words of the page under a sheet show through its own.
+@budget(max_heap_allocs: 0)
+fn sheet_surface(surface: ui.Color) -> ui.Style {
+    ui.Style { overlay: true, blocks_input: true, bg: .Some(surface.with_alpha(1.0)) }
+}
+
+/// What headers and tab bars are made of: the glass of a surface without its lit rim, which would draw a bright box
+/// around a bar that is as wide as the screen.
+@budget(max_heap_allocs: 0)
+fn bar_surface(surface: ui.Color) -> ui.Style {
+    let style = glass_surface_tinted(surface, 0.0)
+    style.glass = .Flat
+    style.glass_rim = .None
+    style
+}

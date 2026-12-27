@@ -104,6 +104,7 @@ export function initText(result: InitResult, compiler: string | null): string {
     `  ${venule} dev`,
     "",
     `The app is src/main.blood. \`${venule} test\` runs its tests, and \`${venule} guide\` explains how to write more.`,
+    `For Android or iOS-specific code, run \`${venule} guide platforms\`.`,
   ].join("\n");
 }
 
