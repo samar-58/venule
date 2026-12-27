@@ -1,7 +1,20 @@
-Keeps centred and right-aligned paragraphs of right-to-left text in their box, and their last line. Applied to the pinned ui package by ios/build.sh.
+Keeps centred and right-aligned paragraphs of right-to-left text in their box, and their last line. Takes the shaders that ios/build-shaders.sh compiled, as on the Mac. Applied to the pinned ui package by ios/build.sh.
 --- a/metal_mac.m
 +++ b/metal_mac.m
-@@ -3512,7 +3512,8 @@
+@@ -37,9 +37,11 @@
+ 
+ // C23 embeds the guarded types followed by the shaders as one NUL-terminated MSL string.
+ #include "shaders_msl.h"
+-#if TARGET_OS_OSX
+ #import <CommonCrypto/CommonDigest.h>
++#if TARGET_OS_OSX
+ #include "shaders_metallib.inc"
++#else
++#include "shaders.h"
+ #endif
+ 
+ #define RING_COUNT        3
+@@ -3743,7 +3745,8 @@
                  if (fs) m->txb_frame_builds++;
  #endif
                  CGMutablePathRef path = fs ? CGPathCreateMutable() : NULL;
@@ -11,7 +24,7 @@ Keeps centred and right-aligned paragraphs of right-to-left text in their box, a
                  frame = (fs && path) ? CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, NULL) : NULL;
                  if (frame && __builtin_expect(m->trace.enabled, 0)) {
                      m->trace.cur.line_builds++;
-@@ -3537,9 +3538,11 @@
+@@ -3768,9 +3771,11 @@
                          CTLineRef ln = (CTLineRef)CFArrayGetValueAtIndex(lines, first + li);
                          float bx = tr->rect[0] + (float)origins[li].x;
                          if (al == 1u || al == 2u) {
@@ -25,3 +38,19 @@ Keeps centred and right-aligned paragraphs of right-to-left text in their box, a
                          ok = emit_ct_line_glyphs(m, ln, tr->size_milli, tr->face, bx, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count);
                          if (!ok) break;
                      }
+@@ -4878,7 +4883,6 @@
+ // a device that rejects the offline library, takes the same MSL path as live reload.
+ static bool open_ui_pipelines(UiMetal *m, char *diag, size_t cap) {
+     UiMetalPipelines *p = &m->pipelines;
+-#if TARGET_OS_OSX
+     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+     _Static_assert(sizeof(ui_metallib_source_hash) == sizeof(digest) + 1, "Metal source digest size");
+     CC_SHA256(ui_shaders_msl, sizeof(ui_shaders_msl) - 1, digest);
+@@ -4893,7 +4897,6 @@
+             return true;
+         }
+     }
+-#endif
+     p->library = source_library(m->device, ui_shaders_msl, sizeof(ui_shaders_msl) - 1, diag, cap);
+     return p->library && build_pipeline(p, PIPE_QUAD, diag, cap);
+ }

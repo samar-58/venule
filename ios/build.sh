@@ -87,6 +87,9 @@ patch_renderer() {
         echo "ios/metal_mac.patch does not fit the locked ui package." >&2
         exit 1
     }
+    # The shaders, compiled already. See ios/build-shaders.sh.
+    cp "$root/ios/shaders.h" "$1/shaders.h"
+    base64 -d -i "$root/ios/shaders.$sdk.base64" -o "$1/shaders.metallib"
 }
 
 build_archive() {
@@ -278,6 +281,11 @@ const char *blood_last_trap_msg(void) { return ""; }
 int main(void) { return 0; }
 EOF_CHECK
         patch_renderer "$tmp"
+        hash=$(cat "$ui_package/mac/ui_types.metal.inc" "$ui_package/mac/shaders.metal.inc" | shasum -a 256 | cut -d' ' -f1 | sed 's/../\\x&/g')
+        grep -qF "$hash" "$root/ios/shaders.h" || {
+            echo "The ui package has other shaders than ios/shaders.h. Run: ios/build-shaders.sh $ui_package" >&2
+            exit 1
+        }
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang $clang_args \
             -I "$tmp" -I "$root/ios" -I "$ui_package" -I "$ui_package/mac" \
@@ -370,12 +378,13 @@ EOF_STUB
             fi
             entitlements="-Wl,-sectcreate,__TEXT,__entitlements,$tmp/simulator.plist"
         fi
-        # Frameworks nothing uses would still be listed in the app. Code loaded later by `dev` may want them.
-        unused=-Wl,-dead_strip_dylibs
-        if [ "$mode" = dev ]; then unused=; fi
+        # Code and frameworks nothing uses would still be in the app. Code loaded later by `dev` may want them, and finds
+        # the functions of the app it is loaded into by their names.
+        unused="-Wl,-dead_strip,-dead_strip_dylibs"
+        if [ "$mode" = dev ]; then unused=-Wl,-export_dynamic; fi
         # shellcheck disable=SC2086
         xcrun --sdk "$sdk" clang -target "$target" -isysroot "$SDK" $entitlements $unused \
-            $objects "$tmp/android_stub.o" $blood ${libraries:+"@$libraries/link.txt"} -Wl,-export_dynamic $frameworks -o "$tmp/Venule"
+            $objects "$tmp/android_stub.o" $blood ${libraries:+"@$libraries/link.txt"} $frameworks -o "$tmp/Venule"
         app="$out/Venule.app"
         rm -rf "$app"
         mkdir -p "$app"
