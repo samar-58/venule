@@ -22,6 +22,9 @@ pub struct TestPhone<A, Msg> {
     hidden: bool = false
     fitted: Vec<Fitted> = []
     feeds: Feeds = Feeds {}
+    /// Where lists that don't draw all of their rows are scrolled to, downward and sideways.
+    scrolled: Vec<Scrolled> = []
+    slid: Vec<Scrolled> = []
 }
 
 /// Opens `app` on a screen `width` by `height` points and draws it once. Motion is reduced, so
@@ -91,6 +94,7 @@ pub fn TestPhone.set_time<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.
 /// Draws a frame if one is needed, like `Padded` does on a phone.
 fn TestPhone.draw<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Storable>(mut t: TestPhone<A, Msg>) {
     t.feeds.follow(mut t.scene)
+    follow_scrolling(mut t.scene, mut t.scrolled)
     let _ = t.draw_once()
     for _again in 0u64..SETTLES {
         if !t.feeds.settle(mut t.scene, mut t.touch) { return }
@@ -112,13 +116,15 @@ fn TestPhone.draw_once<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Sto
 
 /// Whether the phone leaves what the app draws as it is.
 fn TestPhone.draws_plainly<A: ui.App<Msg> + MobileApp<Msg>, Msg>(t: TestPhone<A, Msg>) -> bool {
-    allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) == 1.0 && MobileApp.language(t.app) is .None && !t.feeds.any()
+    allowed_scale(t.text_scale, MobileApp.largest_text(t.app)) == 1.0 && MobileApp.language(t.app) is .None && !t.feeds.any() && t.scrolled.is_empty() && t.slid.is_empty()
 }
 
 fn draw_changed<A: ui.App<Msg> + MobileApp<Msg>, Msg>(t: TestPhone<A, Msg>, mut v: ui.View<Msg>) {
     note_text_scale(mut v, allowed_scale(t.text_scale, MobileApp.largest_text(t.app)))
     note_fitted(mut v, t.fitted)
     if MobileApp.language(t.app) is .Some(l) { note_language(mut v, l) }
+    note_offsets(mut v, t.scrolled)
+    note_offsets(mut v, t.slid)
     note_feeds(mut v, t.feeds)
     ui.App.draw(t.app, mut v)
     scale_text(mut v)
@@ -140,11 +146,10 @@ pub fn TestPhone.settle<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.St
     }
     // After a message `ui` has drawn the app by itself, at the usual size.
     if !t.draws_plainly() { t.scene.invalidate() }
-    let moved: Vec<Scrolled> = []
     for _i in 0u64..8u64 {
         t.touch.place(mut t.scene)
         t.draw()
-        t.touch.follow(mut t.scene, mut moved)
+        t.touch.follow(mut t.scene, mut t.slid)
         let found: Vec<Msg> = MobileApp.drawn(mut t.app, mut t.scene)
         for msg in found { ui.dispatch(mut t.scene, mut t.app, msg) }
         if found.is_empty() && !t.scene.wants_frame_now() { break }
@@ -196,8 +201,9 @@ pub fn TestPhone.wait<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Stor
     t.settle()
 }
 
-/// Where the first visible element called `label` is on the screen, a button before plain text.
-/// An element outside the phone's screen is not found until its scroll area brings it into view.
+/// Where the first element labelled `label` is on the screen, a button before plain text, as far as it is visible.
+/// Visible text is preferred, then the name given to `venule.spoken`, and then what is said after a name, such as the
+/// second line of an `item`. What is off the screen isn't found until it is scrolled to: `swipe` does that.
 pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> Option<ui.Rect> {
     let nodes: Vec<ui.engine.A11yNode> = []
     ui.ios.visible(t.scene, mut nodes)
