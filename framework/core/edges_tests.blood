@@ -28,7 +28,6 @@ impl venule.App<Msg> for State {
                 v.button("Usual", .Open)
             }
             "card" => v.card { v => v.note("On a card"); rows(mut v) }
-            "glass" => v.frosted { v => v.note("On glass"); rows(mut v) }
             _ => {
                 v.col { v => v.text("First"); rows(mut v) }
                 v.sheet(s.open, "All", .Close) { v => v.note("On a sheet"); sheet_rows(mut v); v.button("Last", .Close) }
@@ -84,12 +83,9 @@ test "a row shows the surface it is on" {
     phone.wait(16)
     assert alike(behind(phone, "On a sheet"), SURFACE)
     assert alike(behind(phone, "plain sheet"), SURFACE) && alike(behind(phone, "pulled sheet"), SURFACE)
-    for (part, words) in [("card", "On a card"), ("glass", "On glass")] {
-        let other = open(part)
-        let surface = behind(other, words)
-        assert !alike(surface, PAGE)
-        assert alike(behind(other, "plain page"), surface) && alike(behind(other, "pulled page"), surface)
-    }
+    let card = open("card")
+    assert alike(behind(card, "On a card"), SURFACE)
+    assert alike(behind(card, "plain page"), SURFACE) && alike(behind(card, "pulled page"), SURFACE)
 }
 
 /// The button behind a row, if there is anything to see of it.

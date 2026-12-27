@@ -88,6 +88,10 @@ impl venule.App<Msg> for State {
             "feed_sheet" => v.sheet(true, "Feed", .Close) { v =>
                 v.feed(40u64) { v, i => v.text("Feed $i") }
             }
+            "glass" => v.screen("Glass") { v =>
+                v.card { v => v.text("On a card") }
+                v.glass_pill { v => v.icon_button("plus", "Add", .AddRow); v.text("One") }
+            }
             "plain_list" => v.screen("Plain") { v => v.list(40u64, 44.0) { v, i => v.text("List $i") } }
             "search_sheet" => v.sheet(true, "Find", .Close) { v =>
                 v.field("Name", s.name, Msg.Name)
@@ -386,4 +390,26 @@ test "a date is written, and the phone is asked how" {
     let phone = venule.try_app<Bill, BillMsg>(Bill {})
     assert phone.shows("Thursday, 24 December 2026")
     assert phone.last_request("clock.watch") is .Some(_)
+}
+
+test "cards and bars have the colors of the look, and nothing see-through" {
+    let phone = open("glass")
+    for i in 0u64..phone.scene.slab.v.decl.len() {
+        let st = phone.scene.slab.shown.style[i]
+        assert st.frost == 0.0 && !st.vibrancy && !(st.glass is .Surface)
+    }
+}
+
+test "a glass pill is as wide as what is in it, and marks the place for the iPhone's glass" {
+    let phone = open("glass")
+    let marks = 0u64
+    for i in 1u64..phone.scene.slab.v.decl.len() {
+        if !(phone.scene.slab.shown.style[i].glass is .Pill) { continue }
+        marks += 1
+        let (solid, mark) = (phone.scene.slab.shown.presented[i - 1], phone.scene.slab.shown.presented[i])
+        assert solid == mark && mark.w > 60.0 && mark.w < 200.0
+        assert phone.scene.slab.shown.style[i - 1].bg is .Some(c) && c.a == 1.0
+    }
+    assert marks == 1
+    assert phone.tap("Add") && phone.app.state.names.len() == 1
 }

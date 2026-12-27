@@ -16,7 +16,7 @@ This is version 0.0.4. Parts of Venule can still change in ways that need change
 - Updates without the stores. An app is compiled, so every change to its code is a new version in the App Store and Google Play.
 - Builds in the cloud. You need a Mac for iPhone apps, and make Apple's certificates and profiles yourself.
 - SVG pictures, moving GIFs, and text that people can select.
-- Blur on Android. A [see-through box](/docs/layout#see-through-boxes) blurs what is behind it on an iPhone, and only tints it on Android.
+- Blur. Only [Apple's glass](/docs/layout#buttons-that-float) on an iPhone lets what is behind it through, and Android has none.
 - Space between letters on an iPhone. `letter_spacing` in a `ui.Font` works on Android only.
 - A way to ask whether somebody is typing, or how tall the keyboard is. [Buttons under a page](/docs/layout#above-the-keyboard) stay above it by themselves.
 - A cookie jar or a cache for [requests](/docs/phone/network).
@@ -44,4 +44,4 @@ Most of this version was tried only on the iPhone simulator and the Android emul
 - Filling in saved passwords and codes from text messages hasn't been tried with a real account.
 - Android's screen reader, TalkBack, hasn't been tried by a person.
 - Motion sensors haven't been tried on a real iPhone.
-- The [iPhone's own glass](/docs/layout#the-iphones-own-glass) hasn't been tried on a real iPhone.
+- [Apple's glass](/docs/layout#buttons-that-float) hasn't been tried on a real iPhone.

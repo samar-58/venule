@@ -294,7 +294,7 @@ pub fn nav_header<Msg>(
     trailing: (mut ui.View<Msg>) -> (),
 ) {
     let t = nav_theme(theme)
-    let header_st = v.style(bar_surface(t.surface))
+    let header_st = v.style(ui.Style { bg: .Some(t.surface) })
     let title_st = v.style(ui.Style {
         font: ui.Font.sized(TITLE_FONT_PT, ui.FACE_SEMIBOLD)
         color: .Some(t.text)
@@ -511,7 +511,7 @@ pub fn tab_bar<Msg>(
 ) {
     if items.len() == 0u64 { return }
     let t = nav_theme(theme)
-    let bar_st = v.style(bar_surface(t.surface))
+    let bar_st = v.style(ui.Style { bg: .Some(t.surface) })
     let active_bg = t.accent.with_alpha(0.14)
     let hover_bg = t.text.with_alpha(0.06)
     let pressed_bg = t.text.with_alpha(0.12)
@@ -605,13 +605,15 @@ pub fn nav_sheet<Route, Msg: std.Clone>(
         pad: ui.Insets.zero()
     })
     let panel_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(t.surface)
         border_w: 1.0
         border: .Some(border)
         radii: .Some(ui.CornerRadii.new(SHEET_RADIUS, SHEET_RADIUS, 0.0, 0.0))
         pad: ui.Insets.all(16.0)
         shadow_blur: 16.0
         shadow_alpha: 0.24
-        ..sheet_surface(t.surface)
     })
     let title_st = v.style(ui.Style {
         font: ui.Font.sized(TITLE_FONT_PT, ui.FACE_SEMIBOLD)
