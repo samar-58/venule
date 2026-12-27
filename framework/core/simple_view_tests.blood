@@ -97,8 +97,8 @@ test "a normal-sized sheet scrolls to its last button" {
 
 test "a short sheet hugs its contents" {
     let phone = venule.TestPhone.start<venule.Simple<State, Msg>, Msg>(venule.Simple.open<State, Msg>("", State { adding: true }), 390.0, 844.0)
-    assert phone.shows("Close")
-    assert phone.scene.scroll_range(100.0, 700.0) is .None
+    let .Some(close) = phone.find("Close") else { assert false; return }
+    assert close.y > 400.0
 }
 
 fn draw_form(s: State, mut v: venule.View<Msg>) {
