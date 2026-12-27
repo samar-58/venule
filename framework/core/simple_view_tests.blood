@@ -358,3 +358,32 @@ test "both lines of a list's row are found and read out" {
     assert phone.says("Goa").contains("14 March")
     assert phone.tap("Goa") && phone.app.state.opened
 }
+
+@derive(std.Json)
+pub struct Bill { tongue: str = "" }
+pub enum BillMsg { Paid }
+
+impl venule.App<BillMsg> for Bill {
+    fn main_language(s: Bill) -> str { s.tongue.clone() }
+    fn on(mut _s: Bill, move _msg: BillMsg, mut _phone: venule.Cmds<BillMsg>) {}
+    fn draw(_s: Bill, mut v: venule.View<BillMsg>) {
+        v.text(v.money_minor(-1250, "EUR"))
+        v.text(v.money_minor(500, "JPY"))
+        let day = v.format_date(venule.LocalDate { year: 2026, month: 12, day: 24 }, .DateFull)
+        v.note(day)
+    }
+}
+
+test "whole cents are money, also in an app without languages" {
+    let phone = venule.try_app<Bill, BillMsg>(Bill {})
+    assert phone.shows("-€12.50") && phone.shows("¥500")
+    // With a language, the test phone writes every currency as its code.
+    let other = venule.try_app<Bill, BillMsg>(Bill { tongue: "en" })
+    assert other.speak("en", "{}") && other.shows("-EUR\u{A0}12.50")
+}
+
+test "a date is written, and the phone is asked how" {
+    let phone = venule.try_app<Bill, BillMsg>(Bill {})
+    assert phone.shows("Thursday, 24 December 2026")
+    assert phone.last_request("clock.watch") is .Some(_)
+}

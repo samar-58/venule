@@ -62,18 +62,6 @@ impl venule.App<Msg> for State {
     }
 }
 
-/// What the phone sends back for one column of text: how many rows, how many columns, then each value.
-fn titles(items: [str]) -> Vec<u8> {
-    let out = std.bytes.Bytes.new()
-    out.push_u32_le(items.len().to_u32())
-    out.push_u32_le(1)
-    for item in items {
-        let value = venule.encode_db_values([venule.DbValue.text(item)])
-        out.push_bytes(value.view_of()[4..]) // Without the number of values it starts with.
-    }
-    std.bytes.Bytes.into_vec(move out)
-}
-
 test "a task is added, and read from the database" {
     let phone = venule.try_app<State, Msg>(State {})
     let .Some(open) = phone.last_request("database.open") else { assert false; return }
@@ -86,7 +74,7 @@ test "a task is added, and read from the database" {
     assert insert.body == venule.encode_db_values([venule.DbValue.text("Water the plants")])
     assert phone.reply(insert.id, true, ["1", "1"], [])
     let .Some(query) = phone.last_request("database.query") else { assert false; return }
-    assert phone.reply(query.id, true, ["title"], titles(["Water the plants"]))
+    assert phone.reply(query.id, true, ["title"], venule.encode_db_rows([[venule.DbValue.text("Water the plants")]]))
     assert phone.shows("Water the plants")
 }
 ```
@@ -137,6 +125,28 @@ Write `?` in the SQL and pass the values separately. Never put text from a perso
 `venule.DbValue.text("Buy milk")`, `.int(5)`, `.float(2.5)`, `.bytes(data)` and `.null()` make values.
 
 A row reads them back by column name: `row.text("title")`, `row.int("id")`, `row.float("price")`, `row.bytes("photo")`. Each is an `Option`, because the column may be missing or empty: `row.text("title") ?? ""`.
+
+## Testing it
+
+**A test never runs your SQL.** The test phone has no database: you play it, and make up what it answers. So a test passes with a mistake in a statement, and only a phone shows it. Two things help:
+
+- Try each statement once in SQLite itself. A Mac has it:
+
+```sh
+sqlite3 :memory: "CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL); INSERT INTO tasks (title) VALUES ('Tea'); SELECT title FROM tasks ORDER BY id"
+```
+
+- Show what `.Err(why)` says, as the example above does. On a phone it is SQLite's own message.
+
+What the test answers looks like this:
+
+| For | Answer |
+|---|---|
+| `database.open` | `phone.reply(id, true, ["1"], [])` with the number of the `Db` |
+| `database.run` | `phone.reply(id, true, ["1", "7"], [])` with how many rows changed, and the id of the row that was added last |
+| `database.query` | `phone.reply(id, true, ["id", "title"], venule.encode_db_rows(rows))` with the names of the columns, and the rows |
+
+`rows` has a list of values for each row, in the order of the columns: `[[venule.DbValue.int(1), venule.DbValue.text("Tea")], [venule.DbValue.int(2), venule.DbValue.text("Milk")]]`. No rows are `venule.encode_db_rows([])`. When several queries wait at once, [find the one you mean](/docs/testing#several-requests-at-once).
 
 ## What can go wrong
 

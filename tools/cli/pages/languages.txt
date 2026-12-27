@@ -11,7 +11,8 @@ Put a file for each language in `assets/languages`:
   "title": "Basket",
   "hello": "Hello {name}",
   "things": { "one": "{count} thing", "other": "{count} things" },
-  "language": "Language"
+  "language": "Language",
+  "basket": { "empty": "Nothing in it yet" }
 }
 ```
 
@@ -20,9 +21,12 @@ Put a file for each language in `assets/languages`:
   "title": "Mandje",
   "hello": "Hallo {name}",
   "things": { "one": "{count} ding", "other": "{count} dingen" },
-  "language": "Taal"
+  "language": "Taal",
+  "basket": { "empty": "Er zit nog niets in" }
 }
 ```
+
+`"basket"` is a group. `v.translate("basket.empty")` is the text in it.
 
 Then say which one has every text, with `fn main_language`. The rest is in `draw`:
 
@@ -54,7 +58,7 @@ impl venule.App<Msg> for State {
             v.page { v =>
                 v.heading(v.translate_with("hello", [("name", "Ada")]))
                 v.text(v.translate_count("things", s.count.to_i64(), []))
-                v.text(v.money(12.5, "EUR"))
+                v.text(v.money_minor(1250, "EUR"))
                 v.note(day)
                 v.note(v.translate("language"))
                 v.choices(languages.map({ one => one.name.clone() }), languages.find_index({ one => one.tag == mine }) ?? 0, Msg.Speak)
@@ -76,8 +80,8 @@ The app follows the phone's languages, best first. The person can also choose on
 
 | Call in `draw` | Gives |
 |---|---|
-| `v.translate("title")` | The text for a key. For one inside another, join them with a dot: `"inbox.title"` |
-| `v.translate_with("hello", [("name", s.name)])` | The same with values put in for `{name}` |
+| `v.translate("title")` | The text for a key. For one in a group, join them with a dot: `"basket.empty"` |
+| `v.translate_with("hello", [("name", s.name.clone())])` | The same with values put in for `{name}`. Each value is a text of its own, so what is in the state needs `.clone()` |
 | `v.translate_count("things", 3, [])` | The form for that count, with `{count}` filled in |
 | `v.languages()`, `v.language()` | Every language there is a file for, with its `tag` and `name`, and the tag of the one in use |
 
@@ -92,25 +96,88 @@ The app follows the phone's languages, best first. The person can also choose on
 | Call in `draw` | Gives, for example |
 |---|---|
 | `v.number(1234.5)` | `1,234.5` or `1.234,5` |
-| `v.money(12.5, "EUR")` | `€12.50` or `€ 12,50` |
+| `v.money_minor(1250, "EUR")` | `€12.50` or `€ 12,50`, from whole cents |
+| `v.money(12.5, "EUR")` | The same, from a decimal number |
 | `v.format_time(ms, .DateMedium)` | `24 Dec 2026`, in the phone's time zone |
+| `v.format_date(date, .DateMedium)` | The same for a `venule.LocalDate`, such as a birthday |
 | `v.format_time_of_day(venule.LocalTime { hour: 21, minute: 30 })` | `9:30 PM` or `21:30` |
 | `v.local_time(ms)` | The date and time of day as numbers, in the phone's time zone |
 
 `ms` is a moment in Unix milliseconds. `v.now_ms` and `phone.now_ms` are now. The styles are `.DayMonth`, `.DateShort`, `.DateMedium`, `.DateFull`, `.TimeShort`, `.DateTimeShort`, `.DayMonthTime`, `.WeekdayShort`, `.WeekdayLong` and `.MonthYear`.
 
-Dates work without language files. `v.number` and `v.money` need `fn main_language`. The dates need `v` to change, so work them out in a line of their own before you give them to a call on `v`, as `day` above.
+**Keep money in whole cents,** and show it with `v.money_minor`. It counts in the smallest unit the currency has, so 500 of `"JPY"` is `¥500`. It takes an `i64`: `v.money_minor(cents.to_i64(), "EUR")`. In `on` it is `phone.languages.money_minor(1250, "EUR")`. [Blood](/docs/blood#money) reads cents from a field.
+
+Dates work without language files. `v.number`, `v.money` and `v.money_minor` need `fn main_language`. The dates need `v` to change, so work them out in a line of their own before you give them to a call on `v`, as `day` above.
 
 To read a number that somebody typed, `phone.languages.read_number(text)` knows the language's comma and point, and gives an `Option<f64>`. [Time](/docs/phone/time) has more about dates.
 
 ## From right to left
 
-In Arabic, Hebrew and other languages written from right to left, the framework turns the whole screen around: rows, lists, swipes, and the way screens slide in. You don't write anything for it. Keep thinking of the left as where a line begins.
+In Arabic, Hebrew and other languages written from right to left, the framework turns the whole screen around: rows, lists, swipes, and the way screens slide in. Keep thinking of the left as where a line begins. Two things need your help: texts with names in them, and what you paint yourself.
 
-Pictures and icons change places, but aren't mirrored. For an arrow that points on or back, choose one by `venule.right_to_left(v.ui)`.
+### Texts with names in them
+
+**A text that starts with a name can say the opposite in Arabic.** The phone looks at the first letter of a text to decide where the text begins. In "Dan pays Ada", written in Arabic, that is the D of Dan. So the whole text runs from the left, and someone who reads from the right reads that Ada pays Dan. Nothing warns you.
+
+Put `\u200f` in front of every value in the files for Arabic and Hebrew. Nobody sees this mark. For the phone it is a letter that is read from the right:
+
+```json assets/languages/en.json
+{ "pays": "{from} pays {to}", "tasks": "{name} has {count} tasks" }
+```
+
+```json assets/languages/ar.json
+{ "pays": "\u200f{from} يدفع إلى \u200f{to}", "tasks": "\u200f{name}\u200f {count} مهام" }
+```
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { from: str = "Dan", to: str = "Ada" }
+
+pub enum Msg { Nothing }
+
+impl venule.App<Msg> for State {
+    fn main_language(_s: State) -> str { "en" }
+
+    fn on(mut _s: State, move _msg: Msg, mut _phone: venule.Cmds<Msg>) {}
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        v.page { v =>
+            v.text(v.translate_with("pays", [("from", s.from.clone()), ("to", s.to.clone())]))
+            v.text(v.translate_with("tasks", [("name", s.from.clone()), ("count", v.number(3.0))]))
+        }
+    }
+}
+
+const ARABIC: str = "{\"pays\":\"\\u200f{from} يدفع إلى \\u200f{to}\",\"tasks\":\"\\u200f{name}\\u200f {count} مهام\"}"
+
+test "in Arabic, Dan is still the one who pays" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.speak("ar", ARABIC)
+    // The marks are part of the text, also where a test looks for it.
+    assert phone.shows("\u{200F}Dan يدفع إلى \u{200F}Ada")
+    assert phone.shows("\u{200F}Dan\u{200F} 3 مهام")
+}
+```
+
+- **In front of every value,** not only the first. Android decides again for each line of a long text, and any value can be the first on its line.
+- **Behind a name too, if a number follows it.** Otherwise the two are laid out as one piece, with the number on the wrong side of the name.
+- Keep such texts short. Where Android breaks a line inside a name of several words, the next line starts with the rest of that name, and has no mark.
+- A text that you put together in Blood needs the mark too. There it is written `"\u{200F}"`: `"\u{200F}${s.from}"`.
+- The same happens the other way round: an English text that starts with a name in Arabic letters. The mark for that is `\u200e`, as in `"\u200e{from} pays \u200e{to}"`.
+
+A test can't see which way a text runs. It only knows which letters are in it, so look at these texts once on a phone.
+
+### What isn't turned around
+
+- **What you paint.** Places inside `paint_rect`, `paint_text`, `tris` and a canvas are measured from the left in every language. The box around them goes to the other side, and what is in it stays as it is. [Drawing](/docs/drawing#from-right-to-left) shows a bar that starts at the right.
+- **Pictures and icons.** They change places, but aren't mirrored. For an arrow that points on or back, choose one by `venule.right_to_left(v.ui)`.
+
+What reads the same everywhere, such as the keys for a phone number, keeps its order with `venule.keep_left_to_right(mut v.ui)` after its box.
 
 ## Try it
 
-`phone.speak("nl", texts)` puts a test in a language. With `"{}"` as the texts the app shows the keys, so a test doesn't break when you change the words.
+`phone.speak("nl", texts)` puts a test in a language. With `"{}"` as the texts the app shows the keys, so a test doesn't break when you change the words. Money has a form of its own there: see [Testing](/docs/testing#money-and-numbers).
 
 On a phone, change its language in the settings, or give the app a list to choose from as above.

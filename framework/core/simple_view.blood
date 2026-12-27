@@ -144,6 +144,11 @@ pub fn View.translate_count<Msg>(v: View<Msg>, key: str, count: i64, values: [(s
 }
 /// An amount as it is written where the person is, such as "€ 12,50".
 pub fn View.money<Msg>(v: View<Msg>, amount: f64, currency: str) -> str { v.in_words("$amount $currency") { l => l.money(amount, currency) } }
+/// An amount counted in the currency's smallest unit, which loses nothing to rounding: 1250 of "EUR" is "€12.50", and 500
+/// of "JPY" is "¥500".
+pub fn View.money_minor<Msg>(v: View<Msg>, amount: i64, currency: str) -> str {
+    std.hot.try_with_box<Languages, str>(v.words_at, { l => l.money_minor(amount, currency) }) ?? Languages.new().money_minor(amount, currency)
+}
 pub fn View.number<Msg>(v: View<Msg>, x: f64) -> str { v.in_words("$x") { l => l.number(x) } }
 
 /// The languages there are files for, each with its name in itself, for people to choose from.
@@ -162,6 +167,12 @@ priv fn View.in_words<Msg>(v: View<Msg>, without: str, say: Languages -> str) ->
 pub fn View.format_time<Msg>(mut v: View<Msg>, epoch_ms: i64, style: FormatStyle) -> str {
     v.ask_for(FOR_CLOCK, ui.key("clock").bits) { mut phone => phone.watch_clock() }
     if v.local is .Some(local) { local.format(epoch_ms, style) } else { LocalClock.new().format(epoch_ms, style) }
+}
+
+/// A calendar date as it is written where the person is. It is the same day in every time zone, such as a birthday.
+pub fn View.format_date<Msg>(mut v: View<Msg>, date: LocalDate, style: FormatStyle) -> str {
+    v.ask_for(FOR_CLOCK, ui.key("clock").bits) { mut phone => phone.watch_clock() }
+    if v.local is .Some(local) { local.format_date(date, style) } else { LocalClock.new().format_date(date, style) }
 }
 
 /// A time of day as the phone writes it, such as "9:30 PM" or "21:30".

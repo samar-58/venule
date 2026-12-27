@@ -18,6 +18,7 @@ This is version 0.0.4. Parts of Venule can still change in ways that need change
 - SVG pictures, moving GIFs, and text that people can select.
 - Blur on Android. A [see-through box](/docs/layout#see-through-boxes) blurs what is behind it on an iPhone, and only tints it on Android.
 - Space between letters on an iPhone. `letter_spacing` in a `ui.Font` works on Android only.
+- A way to ask whether somebody is typing, or how tall the keyboard is. [Buttons under a page](/docs/layout#above-the-keyboard) stay above it by themselves.
 - A cookie jar or a cache for [requests](/docs/phone/network).
 - An inspector that shows what is on the screen. `venule dev` can't reload on a real iPhone.
 
@@ -27,6 +28,7 @@ This is version 0.0.4. Parts of Venule can still change in ways that need change
 - **Turning things.** `rotation` in a `ui.Style` does nothing on either phone yet. Draw at an angle with `v.ui.canvas` instead.
 - **Tall buttons with several lines on `v.ui`.** One line of text is in the middle of a tall `v.ui.button_box`, but text that needs more lines starts at the top. Put that text in a centered column with `v.ui.on_click` instead.
 - **Two lists on one page.** Two `v.list`s on the same page share a name, so a row pulled aside in one moves in the other too. Draw both kinds of rows in one list instead.
+- **Long Arabic and Hebrew texts on Android.** Each line decides by itself which way it runs, by its first letter. So a line that starts with a name in Latin letters needs [a mark](/docs/languages#texts-with-names-in-them).
 - **iPads.** A new app is for iPhones only, and has the size of a phone on an iPad.
 - **Icons on Android.** Only [these names](/docs/layout#icons) draw something.
 - **Android phones.** Apps need Android 9 or newer, 64-bit ARM and Vulkan 1.1.

@@ -133,10 +133,10 @@ Success is exit code 0. With `--json`, each prints `"ok": true`.
 4. Handle `.Err` for every answer. People say no, and networks fail.
 5. The camera, location, microphone and notifications have to be declared in `venule.toml`. `venule check` says what to write. See [Permissions](/docs/phone#permissions). Nothing else has to be switched on: a build finds [the features an app uses](/docs/phone#what-goes-into-your-app) in its code.
 6. A function that draws takes `mut v: venule.View<Msg>`, and is called with `mut v`.
-7. Decimals need a point: `16.0`. Keep a copy of what you were lent: `title.clone()`.
+7. Decimals need a point: `16.0`. [Money](/docs/blood#money) is whole cents: `v.money_minor(1250, "EUR")`. Keep a copy of what you were lent: `title.clone()`, and `[("name", name.clone())]`.
 8. Two fields on one screen need different labels.
 9. Colors and sizes come from `fn look`. Don't set them for one thing at a time: the usual look already suits dark mode and large text.
-10. Write a test for each thing the app does.
+10. Write a test for each thing the app does. Tests never run SQL, and write money in [a form of their own](/docs/testing#money-and-numbers).
 11. Look a function up in [api.json](/docs/api.json) before you use it. If it isn't there, don't use it. It has every type those functions take, too. For Blood's own library, run `blood show std.num.parse_f64 --sig --docs` inside `build/venule`.
 12. `ui.App`, `venule.MobileApp`, `examples/<app>/` and `blood check` belong to an older way of writing apps. Don't mix it in.
 
@@ -161,7 +161,7 @@ Success is exit code 0. With `--json`, each prints `"ok": true`.
 | `let count = std.num.parse_u64(name)` | `let count = std.num.parse_u64(name) ?? 0` |
 | `let n2 = wide > 1 ? 1u64 : 2u64` | `let n2 = if wide > 1 { 1u64 } else { 2u64 }` |
 | `let all: Vec<u64> = vec![1]` | `let all: Vec<u64> = [1]` |
-| `let pad = ui.Insets.all(16)` | `let pad = ui.Insets.all(16.0)` |
+| `let all = [name.clone()]; all.push("b")` | `let all: Vec<str> = [name.clone()]; all.push("b")` |
 | `let b = ui.Box { w: 40.0 }` | `let b = ui.Box { w: .Fixed(40.0) }` |
 | `let st = ui.Style { bg: ui.Color.clear() }` | `let st = ui.Style { bg: .Some(ui.Color.clear()) }` |
 | `let st = ui.Style { ..old, radius: 4.0 }` | `let st = ui.Style { radius: 4.0, ..old }` |
@@ -170,7 +170,6 @@ Success is exit code 0. With `--json`, each prints `"ok": true`.
 | `names.remove(0)` | `let _ = try names.remove(0)` |
 | `v.list(names.len(), 56) { v, i => v.text(names[i]) }` | `v.list(names.len(), 56.0) { v, i => v.text(names[i]) }` |
 | `phone.pick_photo(1200)` | `phone.pick_photo(1200, 1)` |
-| `phone.raw.pick_contact().await` | `let _ = phone.ask(phone.raw.pick_contact(), 1)` |
 
 There is no `import`, `use`, `async`, `await`, `class` or `println`.
 
@@ -184,8 +183,9 @@ There is no `import`, `use`, `async`, `await`, `class` or `println`.
 | Screen readers, larger text, less movement | [Accessibility](/docs/accessibility) |
 | Long lists, chats, swiping a row, pulling to refresh | [Lists](/docs/lists) |
 | Screens, tabs, sheets, Back; more than one language | [Navigation](/docs/navigation), [Languages](/docs/languages) |
-| The phone, one page per feature | [Asking the phone](/docs/phone) |
-| Tapping, typing and answering in tests; how long a frame takes | [Testing](/docs/testing), [Speed](/docs/speed) |
+| Arabic and Hebrew: names in a sentence, and what you paint. **Read it before you add either language** | [From right to left](/docs/languages#from-right-to-left) |
+| The phone, one page per feature; which day it is, and writing a date | [Asking the phone](/docs/phone), [Date and time](/docs/phone/time) |
+| Tapping, typing and answering in tests, also several requests at once; how long a frame takes | [Testing](/docs/testing), [Speed](/docs/speed) |
 | Everything in `venule.toml` | [Settings](/docs/settings) |
 | A small app step by step; more of the language | [Your first app](/docs/tutorial), [Blood in ten minutes](/docs/blood) |
 | What doesn't exist yet | [What's missing](/docs/missing) |

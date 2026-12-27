@@ -56,7 +56,50 @@ test "it says how long ago the plants were watered" {
 
 - **Keep moments as they are.** The time is an `i64`, the milliseconds since 1970 in UTC, and means the same everywhere. Turn it into a date only to show or compare it.
 - **A new time doesn't draw the screen again.** `v.every("clock", 1000, .Tick)` does, every second.
+- **`on` doesn't know which day it is.** `phone.now_ms` is the moment, and the day depends on the phone's time zone, which only `draw` knows. So work the day out in `draw`, and send it with the message: `v.button("Add", .Add(today))`. The next example does that.
 - `venule.SECOND_MS`, `MINUTE_MS`, `HOUR_MS` and `DAY_MS` are there to add. A day isn't always 24 hours long, so count days with `date.add_days` instead.
+
+### Today, in a message
+
+A new entry starts with today's date, and can be moved back a day. The date is a `venule.LocalDate`, so it stays the same day when the person travels:
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct State { days: Vec<venule.LocalDate> = [] }
+
+pub enum Msg { Add(venule.LocalDate), Earlier(u64) }
+
+impl venule.App<Msg> for State {
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        match move msg {
+            .Add(day) => s.days.push(day)
+            .Earlier(i) => s.days[i] = s.days[i].add_days(-1)
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        let today = v.local_time(v.now_ms).date
+        v.page { v =>
+            for i in 0u64..s.days.len() {
+                let written = v.format_date(s.days[i], .DateMedium)
+                v.text(written)
+                v.quiet_button("A day earlier", .Earlier(i))
+            }
+            v.button("Add today", .Add(today))
+        }
+    }
+}
+
+test "an entry gets today's date, and can move" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.tap("Add today") && phone.shows("1 Jan 2025")
+    assert phone.tap("A day earlier") && phone.shows("31 Dec 2024")
+}
+```
+
+Once `draw` has used one of these calls, the screen is also drawn again at midnight. So `today` is never yesterday's.
 
 ## Showing it
 
@@ -65,6 +108,7 @@ These are for `draw`. They know the phone's time zone, language and 12 or 24 hou
 | Call | Gives |
 |---|---|
 | `v.format_time(ms, .DateMedium)` | The moment as text |
+| `v.format_date(date, .DateMedium)` | A `venule.LocalDate` as text, such as what `pick_date` gave. Use a style without a time |
 | `v.format_time_of_day(venule.LocalTime { hour: 21, minute: 30 })` | `9:30 PM` or `21:30` |
 | `v.local_time(ms)` | The moment's `date`, `time` and `weekday` |
 
@@ -93,7 +137,9 @@ These answer at once, anywhere:
 | `date.relative_to(today)` | `.Today`, `.Yesterday`, `.Tomorrow`, `.DaysAgo { days }` or `.InDays { days }` |
 | `date.weekday()` | `.Mon` to `.Sun` |
 
-A `LocalDate` has `year`, `month` and `day`, can be saved in the state, and can be compared with `<` and `==`.
+A `LocalDate` has `year`, `month` and `day`, can be saved in the state, and can be compared with `<` and `==`. `v.format_date(date, .DateMedium)` in `draw` writes it for people.
+
+From the phone's [date picker](/docs/phone/dialogs) comes a `venule.DateTime`. `venule.LocalDate { year: picked.year, month: picked.month, day: picked.day }` is its date.
 
 ## From a date to a moment, and other time zones
 

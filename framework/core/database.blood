@@ -223,6 +223,21 @@ pub fn encode_db_values(values: [DbValue]) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
+/// What the phone answers `db_query` with, for a test that plays the phone: each row has a value for every column.
+///
+///     phone.reply(query.id, true, ["id", "title"], venule.encode_db_rows([[venule.DbValue.int(1), venule.DbValue.text("Milk")]]))
+pub fn encode_db_rows(rows: [Vec<DbValue>]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let columns = if rows.is_empty() { 0u64 } else { rows[0u64].len() }
+    out.push_u32_le(rows.len().to_u32())
+    out.push_u32_le(columns.to_u32())
+    for row in rows {
+        assert row.len() == columns
+        for v in row { push_value(mut out, v) }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
 pub fn encode_db_batch(statements: [DbStatement]) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     out.push_u32_le(statements.len().to_u32())

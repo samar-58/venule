@@ -95,6 +95,8 @@ Blood looks like Rust and Swift, and differs in small ways. On the left is what 
 | `let count = std.num.parse_u64(name)` | `let count = std.num.parse_u64(name) ?? 0` |
 | `let n2 = wide > 1 ? 1u64 : 2u64` | `let n2: u64 = if wide > 1 { 1 } else { 2 }` |
 | `let all: Vec<u64> = vec![1u64]` | `let all: Vec<u64> = [1, 2]` |
+| `let all = [name.clone()]; all.push("b")` | `let all: Vec<str> = [name.clone()]; all.push("b")` |
+| `let t = v.translate_with("hi", [("name", name)])` | `let t = v.translate_with("hi", [("name", name.clone())])` |
 | `let pad = ui.Insets.all(16)` | `let pad = ui.Insets.all(16.0)` |
 | `let st = ui.Style { bg: ui.Color.clear() }` | `let st = ui.Style { bg: .Some(ui.Color.clear()) }` |
 | `let st = ui.Style { ..old, radius: 4.0 }` | `let st = ui.Style { radius: 4.0, ..old }` |
@@ -129,6 +131,7 @@ Also not in Blood: `import`, `use`, `async`, `await`, `class`, `null`, `println`
 - When nothing else says which kind of number it is, write it behind: `0u64`.
 - A value that never changes goes at the top of the file: `const LIMIT: u64 = 50`.
 - `/` between whole numbers drops the rest, and `%` gives it.
+- Write the type of a list that will grow, and `push` works: `let xs: Vec<u64> = [1, 2]`. Without it, `[1, 2]` can be a list of exactly two.
 - Positions in a list are `u64`. `xs[9]` past the end stops the app.
 
 ## Choosing and repeating
@@ -168,7 +171,7 @@ This is the part that surprises people. There is no garbage collector, so each v
 | `mut x: T` | Change it | `f(mut x)` |
 | `move x: T` | Keep it | `f(move x)` or `f(x.clone())` |
 
-- To keep something you were only lent, copy it: `s.title = title.clone()`.
+- To keep something you were only lent, copy it: `s.title = title.clone()`. A list or a pair keeps what you put in it, also when you make it only to pass it on: `[("name", s.name.clone())]`.
 - In `on`, `match move msg` lets you keep what a message carries: `.Draft(text) => s.draft = text`.
 - Before a dot, `mut` isn't written: `xs.push(1)`.
 - Numbers, `bool` and types with `@derive(Copy)` copy themselves. Text, lists and anything holding them don't.
@@ -206,28 +209,40 @@ fn age_or_missing(text: str) -> Option<u64> {
 
 ## Money
 
-Keep money in whole cents, so nothing gets lost in rounding:
+Keep money in whole cents: `1250`, not `12.5`. A decimal number can't hold most amounts exactly, and what it is wrong by adds up.
+
+- **To show it,** `v.money_minor(1250, "EUR")` in `draw` writes `€12.50` the way the person is used to. It takes an `i64`, so a `u64` goes in as `cents.to_i64()`. [Languages](/docs/languages#numbers-money-and-dates) has more.
+- **To read it** from a field, take the text apart. No decimal number is needed for that either:
 
 ```blood src/try.blood
 namespace try_it
 
-/// 1250 becomes "$12.50".
-fn money(cents: u64) -> str {
-    let rest = cents % 100
-    let zero: str = if rest < 10 { "0" } else { "" }
-    "$$${cents / 100}.${zero}${rest}"
+/// "12.5" and "12,50" become 1250. Anything that isn't an amount becomes `.None`.
+fn cents(text: str) -> Option<u64> {
+    let parts = text.trim().replace(",", ".").split(".")
+    for part in parts { for i in 0u64..part.len() { if part.byte(i) < '0' || part.byte(i) > '9' { return .None } } }
+    if parts.len() > 2 || parts[0].len() > 9 { return .None }
+    let whole = std.num.parse_u64(parts[0]) ?? { return .None }
+    if parts.len() == 1 { return .Some(whole * 100) }
+    let rest = std.num.parse_u64(parts[1]) ?? { return .None }
+    match parts[1].len() {
+        1 => .Some(whole * 100 + rest * 10)
+        2 => .Some(whole * 100 + rest)
+        _ => .None
+    }
 }
 
-/// "12.5" becomes 1250. Anything that isn't an amount becomes `.None`.
-fn cents(text: str) -> Option<u64> {
-    let amount = std.num.parse_f64(text.trim()) ?? -1.0
-    if !(amount >= 0.0 && amount <= 1000000.0) { return .None }
-    .Some((amount * 100.0).round().to_u64())
+/// 1205 becomes "12.05", for a file or a field.
+fn plain(cents: u64) -> str {
+    let rest = cents % 100
+    let zero: str = if rest < 10 { "0" } else { "" }
+    "${cents / 100}.${zero}${rest}"
 }
 
 test "money is read and written" {
-    assert money(1205) == "$$12.05"
-    assert cents(" 12.5 ") == .Some(1250) && cents("lots") == .None
+    assert cents(" 12.5 ") == .Some(1250) && cents("12,50") == .Some(1250) && cents("7") == .Some(700)
+    assert cents("lots") == .None && cents("1.234") == .None && cents("-5") == .None && cents("1.+5") == .None
+    assert plain(1205) == "12.05"
 }
 ```
 

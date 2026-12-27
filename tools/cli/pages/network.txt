@@ -78,7 +78,7 @@ test "a post is sent" {
 
 ## Loading
 
-`v.load_json(url, Msg.Loaded)` goes in `draw`. It starts when it is first drawn, and stops when it no longer is, so draw it only while `s.loading`. What comes back has the type that your message carries, or is a sentence for people that says what went wrong.
+`v.load_json(url, Msg.Loaded)` goes in `draw`. It starts when it is first drawn, and stops when it no longer is, so draw it only while `s.loading`. What comes back has the type that your message carries, or is a sentence for people that says what went wrong. That sentence is [always in English](#in-more-than-one-language).
 
 `v.http_get(url, Msg.Got)` does the same with the whole answer: `Got(Result<venule.HttpResponse, venule.HttpError>)`.
 
@@ -110,6 +110,74 @@ Put `@derive(std.Json)` on a struct with the fields you want. Other fields in th
 | `.Insecure` | The server's certificate can't be trusted |
 | `.TooLarge` | The body passed `max_body` |
 | `.Failed { reason }` | Anything else, in the phone's words |
+
+### In more than one language
+
+The sentences of `load_json` and `read_json` are always in English, such as `You appear to be offline.` An app in [more than one language](/docs/languages) uses `v.http_get`, and keeps the key of a text of its own:
+
+```json assets/languages/en.json
+{ "offline": "You are offline.", "slow": "That took too long.", "failed": "That didn't work." }
+```
+
+```blood src/main.blood
+namespace app
+
+@derive(std.Json)
+pub struct Post { title: str = "" }
+
+@derive(std.Json)
+pub struct State { loading: bool = true, title: str = "", problem: str = "" }
+
+pub enum Msg { Got(Result<venule.HttpResponse, venule.HttpError>) }
+
+/// The key of what to say, in `assets/languages`.
+fn problem_key(error: venule.HttpError) -> str {
+    match error {
+        .Unreachable => "offline"
+        .Timeout => "slow"
+        _ => "failed"
+    }
+}
+
+impl venule.App<Msg> for State {
+    fn main_language(_s: State) -> str { "en" }
+
+    fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
+        s.loading = false
+        match move msg {
+            .Got(.Ok(response)) => {
+                let post: Option<Post> = if response.succeeded() { try std.json.decode<Post>(response.text()) } else { .None }
+                match move post {
+                    .Some(post) => s.title = post.title
+                    .None => s.problem = "failed"
+                }
+            }
+            .Got(.Err(error)) => s.problem = problem_key(error)
+        }
+    }
+
+    fn draw(s: State, mut v: venule.View<Msg>) {
+        if s.loading { v.http_get("https://jsonplaceholder.typicode.com/posts/1", Msg.Got) }
+        v.page { v =>
+            v.text(s.title)
+            if !s.problem.is_empty() { v.problem(v.translate(s.problem)) }
+        }
+    }
+}
+
+test "being offline is said in Dutch" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.speak("nl", "{\"offline\":\"Je bent offline.\"}")
+    assert phone.fail_http("unreachable") && phone.shows("Je bent offline.")
+}
+
+test "an answer that isn't a post is a problem" {
+    let phone = venule.try_app<State, Msg>(State {})
+    assert phone.reply_http(404, "") && phone.app.state.problem == "failed"
+}
+```
+
+Keep the key in the state, not the text. Then the message changes with the language.
 
 ## iPhone and Android
 
