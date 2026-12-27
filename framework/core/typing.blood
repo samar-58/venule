@@ -213,6 +213,9 @@ pub struct Typing {
     /// The field last brought into view, and how tall its list was then.
     seen: ui.Id = ui.Id.none()
     room: f32 = 0.0
+    /// How far down its list the field was in the last frame, and whether it could be seen there.
+    down: f32 = 0.0
+    in_sight: bool = false
     /// Where a tap started the typing, on the screen.
     tapped: Option<(f32, f32)> = .None
     /// The top and bottom of the caret in a text area, from the top of its text.
@@ -287,8 +290,8 @@ struct Glide { list: ui.Id, to: f32 }
 const AROUND: f32 = 16.0
 
 /// Scrolls the list around the field so the keyboard doesn't cover it: when typing starts, when the
-/// keyboard changes how much of the list is left, and when a text area grows past the end of it. Between
-/// those it stays where a finger puts it.
+/// keyboard changes how much of the list is left, when a text area grows past the end of it, and when something
+/// above a field in sight moves it. Between those it stays where a finger puts it.
 /// Call it after each frame, with whether a finger is scrolling.
 pub fn Typing.reveal<Msg>(mut t: Typing, mut w: ui.Scene<Msg>, held: bool) {
     if t.field.is_none() || held { t.glide = .None }
@@ -313,14 +316,18 @@ pub fn Typing.reveal<Msg>(mut t: Typing, mut w: ui.Scene<Msg>, held: bool) {
     }
     if around == ui.NO_NODE || node.to_u64() >= w.slab.shown.presented.len() { return }
     let list = w.slab.shown.presented[around.to_u64()]
-    if t.seen == t.field && t.room == list.h && !t.moved { return }
     let id = w.slab.v.decl.id[around.to_u64()]
+    let at = w.slab.shown.presented[node.to_u64()]
+    let down = at.y - list.y + w.eph.scroll_at(id, w.now_ns).x
+    let pushed = t.in_sight && std.f32.abs(down - t.down) > 1.0
+    t.down = down
+    t.in_sight = pushed || t.glide is .Some(_) || at.y < list.y + list.h && at.y + at.h > list.y
+    if t.seen == t.field && t.room == list.h && !t.moved && !pushed { return }
     let .Some(range) = w.scroll_range_for(id.bits) else { return } // Not on screen yet. Tries again next frame.
     t.seen = t.field
     t.room = list.h
     t.moved = false
 
-    let at = w.slab.shown.presented[node.to_u64()]
     let (top, bottom): (f32, f32) = match t.caret { .Some(c) => c, .None => (0.0, at.h) }
     if bottom > at.h { top -= bottom - at.h; bottom = at.h } // The text scrolls inside its area.
     let above = at.y + top - AROUND - list.y

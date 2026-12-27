@@ -123,6 +123,35 @@ test "a field that is partly hidden is scrolled into view, once" {
     assert phone.scene.eph.scroll_at(list, phone.scene.now_ns).x == before
 }
 
+test "a field that is pushed down stays in view, unless a finger had left it behind" {
+    let phone = venule.TestPhone.start<Form, Msg>(Form { above: 100.0 }, 390.0, 300.0)
+    assert phone.tap("Your name")
+    let typing = venule.Typing { field: venule.typing_field(phone.scene) }
+    typing.reveal(mut phone.scene, false)
+    for above in [200.0f32, 300.0, 700.0] {
+        phone.app.above = above // As when rows are added over it.
+        phone.scene.invalidate()
+        phone.settle()
+        typing.reveal(mut phone.scene, false)
+        phone.wait(1000u64)
+        typing.reveal(mut phone.scene, false)
+        let .Some(at) = phone.find("Your name") else { assert false }
+        assert at.y >= 0.0 && at.y + at.h <= 300.0 - 15.0
+    }
+
+    let .Some(range) = phone.scene.scroll_range(100.0, 100.0) else { assert false }
+    let list = ui.Id { bits: range.key }
+    let _ = phone.scene.eph.scroll_by(list, 600.0, range.most, phone.scene.now_ns)
+    phone.settle()
+    typing.reveal(mut phone.scene, false)
+    let before = phone.scene.eph.scroll_at(list, phone.scene.now_ns).x
+    phone.app.above = 750.0
+    phone.scene.invalidate()
+    phone.settle()
+    typing.reveal(mut phone.scene, false)
+    assert phone.scene.eph.scroll_at(list, phone.scene.now_ns).x == before
+}
+
 test "a keyboard that covers the field scrolls it into view" {
     let phone = venule.TestPhone.start<Form, Msg>(Form { above: 480.0 }, 390.0, 800.0)
     assert phone.tap("Your name")
