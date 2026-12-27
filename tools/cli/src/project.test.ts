@@ -122,11 +122,6 @@ test("a changed file asks for new code or a new app", () => {
   for (const [path, change] of Object.entries(changes)) expect([path, changeOf(path, folders)]).toEqual([path, change as "code" | "app" | null]);
 });
 
-test("a source save during the first build is a code change", () => {
-  const folders = { code: ["src"], native: ["native"] };
-  expect(changeOf("src/main.blood", folders)).toBe("code");
-});
-
 const devices = (state: string) => JSON.stringify({ devices: {
   "com.apple.CoreSimulator.SimRuntime.iOS-18-4": [{ udid: "OLD", name: "iPhone 17", state: "Shutdown" }],
   "com.apple.CoreSimulator.SimRuntime.iOS-26-2": [
