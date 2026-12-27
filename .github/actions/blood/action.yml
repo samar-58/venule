@@ -1,0 +1,34 @@
+name: Install Blood
+description: Install the repository's pinned Blood compiler with a checked checksum
+runs:
+  using: composite
+  steps:
+    - name: Download Blood 0.0.23
+      shell: bash
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/blood-0.0.23.tar.gz"
+        case "$(uname -s)-$(uname -m)" in
+          Darwin-arm64)
+            url=https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz
+            ;;
+          Linux-x86_64)
+            url=https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+            ;;
+          *)
+            echo "No pinned Blood 0.0.23 archive for $(uname -s)-$(uname -m)" >&2
+            exit 1
+            ;;
+        esac
+        curl --fail --silent --show-error --location "$url" --output "$archive"
+        case "$(uname -s)-$(uname -m)" in
+          Darwin-arm64)
+            digest=$(shasum -a 256 "$archive" | cut -c1-64)
+            [ "$digest" = f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355 ] ;;
+          Linux-x86_64)
+            digest=$(sha256sum "$archive" | cut -c1-64)
+            [ "$digest" = 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a ] ;;
+        esac
+        mkdir -p "$GITHUB_WORKSPACE/.blood-toolchain"
+        tar -xzf "$archive" -C "$GITHUB_WORKSPACE/.blood-toolchain"
+        echo "$GITHUB_WORKSPACE/.blood-toolchain" >> "$GITHUB_PATH"
