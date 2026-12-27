@@ -76,6 +76,18 @@ impl venule.App<Msg> for State {
                 v.field("Name", s.name, Msg.Name)
                 v.on_return(.AddRow)
             }
+            "page_sheet" => v.sheet(true, "Page", .Close) { v =>
+                v.page { v =>
+                    for i in 0u64..40u64 { v.text("Page $i") }
+                    v.button("Page save", .Close)
+                }
+            }
+            "list_sheet" => v.sheet(true, "List", .Close) { v =>
+                v.list(40u64, 44.0) { v, i => v.text("List $i") }
+            }
+            "feed_sheet" => v.sheet(true, "Feed", .Close) { v =>
+                v.feed(40u64) { v, i => v.text("Feed $i") }
+            }
             "pictures" => v.page { v =>
                 v.picture(.Asset("logo.png"), "Our logo", 100.0, 50.0)
                 if s.big { v.zoomable(.Web("https://example.com/a.jpg"), "", 0.0, 200.0) }
@@ -116,6 +128,21 @@ test "a sheet keeps a field focused when rows are added above it" {
     phone.press(.Enter)
     assert phone.shows("Ada")
     assert phone.scene.eph.focus == before
+}
+
+test "a page in a sheet uses the sheet's scroll" {
+    let phone = open("page_sheet")
+    assert !phone.shows("Page save")
+    assert phone.swipe("Page 0", 0.0, -1000.0)
+    assert phone.shows("Page save")
+}
+
+test "a list in a sheet uses the sheet's scroll" {
+    let phone = open("list_sheet")
+    assert phone.shows("List 0")
+    assert !phone.shows("List 39")
+    assert phone.swipe("List 0", 0.0, -1500.0)
+    assert phone.shows("List 39")
 }
 
 fn draw_form(s: State, mut v: venule.View<Msg>) {
