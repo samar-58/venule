@@ -54,8 +54,8 @@ You don't add space for the notch, the system bars or the keyboard. The framewor
 | `v.page { v => .. }` | Under each other, and scrolls. Use one on a screen |
 | `v.col { v => .. }` | Under each other |
 | `v.row { v => .. }` | Beside each other |
-| `v.card { v => .. }` | Under each other, on a tint of their own with a lit edge |
-| `v.glass_pill { v => .. }`, `v.frosted { v => .. }` | On other tints: see [See-through boxes](#see-through-boxes) |
+| `v.card { v => .. }` | Under each other, on a surface of their own |
+| `v.glass_pill { v => .. }` | Beside each other, in a capsule that [floats over the rest](#buttons-that-float) |
 | `v.bar { v => .. }` | Under each other with room around them, and doesn't scroll. For a field above a list |
 | `v.center { v => .. }` | In the middle of the room that is left |
 | `v.space()` | Takes the room that is left, and so pushes what follows away |
@@ -269,7 +269,7 @@ impl venule.App<Msg> for State {
 | Field of `Look` | What it colors or sizes | Standard size |
 |---|---|---|
 | `page` | The background | |
-| `surface` | Sheets, and the tint of cards, headers and tab bars | |
+| `surface` | Cards and sheets | |
 | `ink`, `muted` | Text, and quiet text | |
 | `accent`, `on_accent` | Buttons and icons, and the text on a button | |
 | `danger` | Problems and danger buttons | |
@@ -282,15 +282,9 @@ impl venule.App<Msg> for State {
 
 Text follows the size people set on their phone, and boxes with text in them get higher. [Larger text](/docs/accessibility#larger-text) lists what grows and what doesn't.
 
-## See-through boxes
+## Buttons that float
 
-Cards, headers and tab bars are a thin tint of `surface` over what is behind them. So in your own `look`, `surface` shows as a mix with the color of `page`: a strong one gives a pale card. Only sheets have the whole color.
-
-| Box | Is |
-|---|---|
-| `v.card { v => .. }` | A tint with round corners and a lit edge. Under each other |
-| `v.glass_pill { v => .. }` | A little stronger, with round ends. Beside each other, no wider than what is in it |
-| `v.frosted { v => .. }` | The faintest, without an edge. Under each other |
+`v.glass_pill` is a capsule for a few buttons or a short text, as wide as what is in it. To let it float over a page, put both in a stack, the capsule last:
 
 ```blood src/main.blood
 namespace app
@@ -301,10 +295,6 @@ pub struct State { size: u64 = 3 }
 pub enum Msg { Less, More }
 
 impl venule.App<Msg> for State {
-    fn start(mut _s: State, mut phone: venule.Cmds<Msg>) {
-        phone.system_glass_components(true, .Regular)
-    }
-
     fn on(mut s: State, move msg: Msg, mut _phone: venule.Cmds<Msg>) {
         match move msg {
             .Less => if s.size > 1 { s.size -= 1 }
@@ -313,39 +303,31 @@ impl venule.App<Msg> for State {
     }
 
     fn draw(s: State, mut v: venule.View<Msg>) {
+        let all = v.ui.open_stack("all", ui.Box { w: .Fill, h: .Fill })
         v.page { v =>
             v.card { v => v.heading("Table for ${s.size}"); v.note("Tonight at eight") }
-            v.glass_pill { v =>
-                v.icon_button("minus", "One less", .Less)
-                v.icon_button("plus", "One more", .More)
-            }
-            v.frosted { v => v.note("You can change this until six.") }
+            for i in 1u64..20u64 { v.text("Dish $i") }
         }
+        let over = v.ui.open_col("over", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.all(24.0) })
+        v.ui.spacer("above", .Fill, .Fill)
+        v.glass_pill { v =>
+            v.icon_button("minus", "One less", .Less)
+            v.icon_button("plus", "One more", .More)
+        }
+        v.ui.end(move over)
+        v.ui.end(move all)
     }
 }
 
 test "one more" {
     let phone = venule.try_app<State, Msg>(State {})
-    assert phone.last_request("system.glass.components") is .Some(asked) && asked.args == ["on", "regular"]
     assert phone.tap("One more") && phone.shows("Table for 4")
 }
 ```
 
-The iPhone blurs what is behind such a box, and lights the edge of a card and a pill. Android blurs nothing and draws a thin pale line at the edge. So words behind the box stay sharp there: put it over a plain background.
-
-To give a box of your own on [`v.ui`](#more-than-this) such a style, call `v.ui.style(venule.glass_pill_tinted(v.look.surface))`. `venule.glass_surface_tinted(color, 12.0)` is the style of a card, and `venule.frosted_overlay_tinted(color, 12.0)` that of `v.frosted`. `venule guide glass` has them all.
-
-### The iPhone's own glass
-
-One call asks the iPhone for the glass it draws itself. Android ignores it. It is off until you ask, and the phone forgets it when the app ends, so ask in `start`:
-
-| Call | Does |
-|---|---|
-| `phone.system_glass_components(true, .Regular)` | Puts a piece of glass behind each `v.card` and `v.glass_pill`. Their tint, edge and contents are drawn on top. Bars, `v.frosted` and sheets don't get one |
-
-- While it is on, the app is drawn in two layers. That takes more memory and more work for each frame, and nothing is blurred behind bars and `v.frosted`.
-- `false` takes it away again. The second value is Apple's `.Regular` or `.Clear` glass.
-- From iOS 26 it is Apple's Liquid Glass. On an older iPhone it is the system's blur, and then `.Clear` is the same as `.Regular`.
+- From iOS 26 the capsule is Apple's own Liquid Glass. What is behind it shows through and bends at its edges.
+- On Android and older iPhones it is a solid capsule in the color of `surface`, with a soft shadow. An app built with Xcode 16 has that on every iPhone.
+- The iPhone draws an app in two layers while there is glass on the screen. That takes more memory and more work for each frame, so use it for what floats, and `v.card` for what is on the page.
 
 ## Pictures
 

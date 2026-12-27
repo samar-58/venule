@@ -98,7 +98,7 @@ test "the tabs switch" {
 
 Put an id in a screen, such as `Recipe(u64)`, and look the thing up when you draw. It may have been deleted, so say something when it isn't there.
 
-Headers and tab bars are a tint of `surface` in your [`look`](/docs/layout#see-through-boxes) over the color of `page`. A sheet has the whole color of `surface`.
+Headers and tab bars have the color of `page` in your [`look`](/docs/layout#colors-and-sizes), and a sheet that of `surface`.
 
 ## Going back
 

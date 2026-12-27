@@ -197,7 +197,7 @@ test "a glow has two triangles for each side of each ring" {
 - `tri_inst` takes three corners, three colors, how strong all of it is, `ui.engine.NO_CLIP`, and which edges are sharp.
 - Edges are smoothed unless you say otherwise. Keep that for the outside of a shape, and use `JOINED` where triangles touch.
 - `v.ui.decorative()` tells screen readers to skip a box that only looks nice. If it says something, use `venule.spoken`: see [Accessibility](/docs/accessibility).
-- Nothing you draw here can be blurred. Build a soft shadow or glow like this one. For a tint over what is behind, see [See-through boxes](/docs/layout#see-through-boxes).
+- Nothing you draw here can be blurred. Build a soft shadow or glow like this one.
 
 **Colors add up as light does, not as the eye sees it.** A quarter of the light looks about half as bright. So a glow has to fade much earlier than you'd think: copy the numbers above. `ui.Color.srgb(255u8, 140u8, 60u8, 1.0)` takes the usual numbers of a color. The fields `r`, `g` and `b` of a `ui.Color` hold light, from 0 to 1.
 
