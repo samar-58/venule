@@ -492,9 +492,9 @@ pub fn View.row<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
     v.shut(move g)
 }
 
-/// Things that belong together, on a tint of `look.surface` with a lit edge.
+/// Things that belong together, on a surface of their own.
 pub fn View.card<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
-    let style = v.ui.style(glass_surface_tinted(v.look.surface, v.look.radius))
+    let style = v.ui.style(ui.Style { bg: .Some(v.look.surface), radius: v.look.radius })
     let g = v.open(true, ui.Box { gap: v.look.gap, pad: ui.Insets.all(v.look.edge), style })
     v.room -= v.look.edge * 2.0
     body(mut v)
@@ -502,23 +502,27 @@ pub fn View.card<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
     v.shut(move g)
 }
 
-/// A see-through box with round ends, as wide as what is in it, for a few controls or a short text. See glass.blood.
+/// A capsule that floats over the rest, as wide as what is in it: for a few buttons, or a short text. From iOS 26 it is
+/// Apple's own glass. On Android and older iPhones it is a solid capsule of `look.surface` with a soft shadow.
+///
+/// The iPhone draws an app in two layers while there is glass on the screen, which takes more memory and more work for
+/// each frame. So use it for what floats, and `card` for what is on the page.
 pub fn View.glass_pill<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
-    let style = v.ui.style(glass_pill_tinted(v.look.surface))
-    let g = v.open(false, ui.Box { w: .Hug, gap: v.look.gap, pad: ui.Insets.xy(v.look.edge, v.look.gap / 2.0), style })
+    let solid = v.ui.style(ui.Style {
+        overlay: true, blocks_input: true, corners: .Capsule, bg: .Some(v.look.surface.with_alpha(1.0))
+        border_w: 0.5, border: .Some(v.look.ink.with_alpha(0.12)), shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.18
+    })
+    // It draws nothing. It tells ios/VenuleViewController.m to put glass there, in place of the solid capsule around it.
+    let mark = v.ui.style(ui.Style {
+        overlay: true, corners: .Capsule, glass: .Pill, bg: .Some(ui.Color.clear())
+        border_w: 0.5, border: .Some(ui.Color.clear()), glass_rim: .Some { value: ui.GlassRim { width: 0.0 } }
+    })
+    let g = v.open(false, ui.Box { w: .Hug, style: solid })
+    let inside = v.ui.open_row("glass", ui.Box { w: .Hug, gap: v.look.gap, pad: ui.Insets.xy(v.look.edge, v.look.gap / 2.0), align: .Center, style: mark })
     v.room -= v.look.edge * 2.0
     body(mut v)
     v.room += v.look.edge * 2.0
-    v.shut(move g)
-}
-
-/// A see-through box with round corners and no edge. The iPhone blurs what is behind it, and Android doesn't.
-pub fn View.frosted<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
-    let style = v.ui.style(frosted_overlay_tinted(v.look.surface, v.look.radius))
-    let g = v.open(true, ui.Box { gap: v.look.gap, pad: ui.Insets.all(v.look.edge), style })
-    v.room -= v.look.edge * 2.0
-    body(mut v)
-    v.room += v.look.edge * 2.0
+    v.ui.end(move inside)
     v.shut(move g)
 }
 
@@ -839,7 +843,7 @@ pub fn View.screen<Msg: std.Clone>(mut v: View<Msg>, title: str, body: (mut View
 ///     v.screen_with("Notes", { v => v.icon_button("plus", "New note", .New) }) { v => ... }
 pub fn View.screen_with<Msg: std.Clone>(mut v: View<Msg>, title: str, buttons: (mut View<Msg>) -> (), body: (mut View<Msg>) -> ()) {
     let look = v.look
-    let top = v.ui.open_col("header", ui.Box { w: .Fill, h: .Hug, style: v.ui.style(bar_surface(look.surface)) })
+    let top = v.ui.open_col("header", ui.Box { w: .Fill, h: .Hug, style: v.ui.style(ui.Style { bg: .Some(look.page) }) })
     let bar = v.ui.open_row("bar", ui.Box { w: .Fill, h: .Fixed { pt: HEADER_HEIGHT }, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 4.0) })
     v.boxes.push(0u64)
     if v.back.clone() is .Some(back) {
@@ -943,7 +947,7 @@ pub fn View.tabs<Msg>(mut v: View<Msg>, items: [TabItem], shown: u64, pick: u64 
     let beside = v.ui.width() >= WIDE
     let own = hold(mut v.ui, v.place())
     let all = if beside { v.ui.open_row("tabs", ui.Box { w: .Fill, h: .Fill }) } else { v.ui.open_col("tabs", ui.Box { w: .Fill, h: .Fill }) }
-    let bar = v.ui.style(bar_surface(look.surface))
+    let bar = v.ui.style(ui.Style { bg: .Some(look.page) })
     if beside { v.tab_bar(items, shown, true, bar, pick) }
     let g = v.ui.open_col_at("shown", shown, ui.Box { w: .Fill, h: .Fill })
     v.enter_place()
@@ -1006,9 +1010,8 @@ pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move
     let panel = v.ui.open_col("panel", ui.Box {
         w: .Fill, h: .Hug, max_w: READABLE, max_h: clear.h * 0.85 + edges.bottom, gap: look.gap
         style: v.ui.style(ui.Style {
-            radii: .Some(ui.CornerRadii.new(18.0, 18.0, 0.0, 0.0))
+            overlay: true, blocks_input: true, bg: .Some(look.surface), radii: .Some(ui.CornerRadii.new(18.0, 18.0, 0.0, 0.0))
             pad: ui.Insets { bottom: look.edge + edges.bottom, ..ui.Insets.all(look.edge) }, shadow_blur: 24.0, shadow_alpha: 0.24
-            ..sheet_surface(look.surface)
         })
     })
     v.ui.describe_dialog()

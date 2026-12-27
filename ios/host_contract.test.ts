@@ -54,21 +54,15 @@ describe("iOS host integration", () => {
     expect(config).toContain("$(VENULE_UI_PACKAGE)/mac");
   });
 
-  test("keeps system glass capability-gated and opt-in", async () => {
+  test("uses Apple's glass where there is any, and a second layer only for it", async () => {
     const source = await read("VenuleViewController.m");
-    const glass = await Bun.file(`${root}/../framework/core/glass.blood`).text();
-    expect(source).toContain("UIGlassEffect");
+    expect(source).toContain("[UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular]");
+    expect(source).toContain("__IPHONE_OS_VERSION_MAX_ALLOWED >= 260000");
     expect(source).toContain("@available(iOS 26.0");
-    expect(source).toContain('PhoneRegister(@"system.glass.components"');
-    expect(source).toContain("ui_metal_set_overlay_layer");
-    expect(source).toContain("syncComponentGlassViews");
     // The second layer costs every frame, and one above text fields would hide them.
     expect(source.match(/\[\[VenuleOverlayView alloc\]/g)).toHaveLength(1);
-    expect(/setComponentGlassEnabled:\(BOOL\)enabled style:\(NSString \*\)style \{[\s\S]*?\n\}/.exec(source)![0]).toContain("[[VenuleOverlayView alloc]");
+    expect(source.match(/showOverlay:YES/g)).toHaveLength(1);
     expect(source).toContain("insertSubview:_overlayView atIndex:0");
-    expect(source).not.toContain("bringSubviewToFront:_overlayView");
-    expect(glass).toContain('p.send("system.glass.components"');
-    expect(glass).toContain("SystemGlassStyle");
   });
 
   test("keeps the Blood iOS entrypoints retained and free of same-symbol FFI recursion", async () => {

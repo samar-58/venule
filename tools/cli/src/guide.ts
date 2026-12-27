@@ -227,7 +227,7 @@ const VENULE_LIBRARIES = ["map", "purchases", "push"];
 /** Which topics have the functions of a page that isn't called like them. */
 const FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
   "how-it-works": ["simple"],
-  layout: ["simple_view", "views", "kit", "glass"],
+  layout: ["simple_view", "views", "kit"],
   lists: ["rows", "feed"],
   drawing: ["views"],
   accessibility: ["accessible"],
