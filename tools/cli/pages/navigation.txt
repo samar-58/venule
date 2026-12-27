@@ -112,6 +112,11 @@ The back button, Android's Back and a finger from the left edge on iPhone all se
 
 `v.sheet(open, "Title", .Close) { v => .. }` comes up over everything while `open` is true. Draw it last in `draw`. Its close button, a tap beside it and going back all send the close message.
 
+- A sheet is as tall as what is in it, up to most of the screen. What doesn't fit scrolls below the title.
+- A `v.page`, `v.list` or `v.feed` straight on the sheet takes the room that is left and scrolls by itself. So a search field above the list, or a button below it, stays where it is.
+- In a box on the sheet, such as a card, a list draws all of its rows. Put a long list straight on the sheet.
+- The field somebody types in stays above the keyboard, also when you add rows above it.
+
 For a question with a few answers, use the phone's own [dialogs](/docs/phone/dialogs).
 
 ## Tablets

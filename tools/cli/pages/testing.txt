@@ -66,7 +66,7 @@ A big app can keep its tests in a file of their own, such as `src/app_tests.bloo
 |---|---|
 | `venule.try_app<State, Msg>(State {})` | Opens the app. Give it another state to start somewhere else: `State { loading: true }` |
 | `phone.tap("Save")` | Taps the middle of what is called exactly that. `false` if it isn't on the screen |
-| `phone.shows("Saved")` | Whether something is called exactly that on the screen |
+| `phone.shows("Saved")` | Whether something is called exactly that on the screen right now. What has to be scrolled to first isn't: swipe there |
 | `phone.type_text("Dune")` | Types into the field that was tapped last |
 | `phone.press(.Enter)` | Presses a key |
 | `phone.swipe("Lunch?", -160.0, 0.0)` | Swipes from the middle of it, by so many points across and down |

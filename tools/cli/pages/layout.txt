@@ -183,7 +183,8 @@ test "a product is typed in and saved" {
 |---|---|
 | `.Text` | Sentences, corrected. What `v.field` uses |
 | `.Plain` | Codes and names of things. Never corrected |
-| `.Number`, `.Decimal` | Digits, and digits with a decimal point |
+| `.Number` | Digits |
+| `.Decimal` | Digits with a point or a comma. You get what was typed, so `23,41` can come too: [read both](/docs/blood#money) |
 | `.Name`, `.Email`, `.Phone`, `.Url`, `.Search` | What they say |
 | `.Username`, `.Password`, `.NewPassword`, `.OneTimeCode` | Signing in. Passwords show as dots |
 
