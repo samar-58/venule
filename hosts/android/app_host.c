@@ -367,9 +367,7 @@ static void keep_elements(const uint8_t *bytes, size_t length) {
 
 // Android has no UIKit system glass surface. Complete the capability as a
 // no-op so app state does not wait for an unsupported host.
-static void system_glass_noop(PhoneCall *call) { phone_reply(call, NULL, 0, NULL, 0); }
-PHONE_SERVICE("system.glass", system_glass_noop)
-static void system_glass_components_noop(PhoneCall *call) { system_glass_noop(call); } // Each service needs its own function.
+static void system_glass_components_noop(PhoneCall *call) { phone_reply(call, NULL, 0, NULL, 0); }
 PHONE_SERVICE("system.glass.components", system_glass_components_noop)
 
 void venule_request(uint64_t handle, uint32_t request, const uint8_t *service, size_t service_length,
