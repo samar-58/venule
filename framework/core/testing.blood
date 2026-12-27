@@ -196,8 +196,8 @@ pub fn TestPhone.wait<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.Stor
     t.settle()
 }
 
-/// Where the first element labelled `label` is on the screen, a button before plain text, as far as it is visible.
-/// Visible text is preferred, then the name given to `venule.spoken`.
+/// Where the first visible element called `label` is on the screen, a button before plain text.
+/// An element outside the phone's screen is not found until its scroll area brings it into view.
 pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> Option<ui.Rect> {
     let nodes: Vec<ui.engine.A11yNode> = []
     ui.ios.visible(t.scene, mut nodes)
@@ -208,13 +208,14 @@ pub fn TestPhone.find<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) ->
         if std.text.from_utf8_lossy(names[from..from + node.label_len.to_u64()]) != label { continue }
         let drawn = t.scene.slab.v.decl.find(ui.Id { bits: node.id })
         let rect = on_screen(t.scene, if drawn is .Some(at) { at.to_u64() } else { 0u64 }, ui.Rect.new(node.x, node.y, node.w, node.h))
+        if !on_phone(t.scene, rect) { continue }
         if t.scene.control(ui.Id { bits: node.id }) is .Some(_) { return .Some(rect) }
         if found is .None { found = .Some(rect) }
     }
     if found is .Some(_) { return found }
     let spoken_found: Option<ui.Rect> = .None
     for e in move elements(t.scene) {
-        if !e.seen || e.label != label { continue }
+        if !e.seen || (e.label != label && e.value != label) || !on_phone(t.scene, e.at) { continue }
         if e.press { return .Some(e.at) }
         if spoken_found is .None { spoken_found = .Some(e.at) }
     }
@@ -265,11 +266,15 @@ pub fn TestPhone.assist<A: ui.App<Msg> + MobileApp<Msg>, Msg: std.Clone + std.St
     true
 }
 
-/// Whether an element labelled exactly `label` is visible, or one whose second line is that, as in `item`.
+/// Whether an element called exactly `label` is visible on the phone right now, or one whose second line is that, as in `item`.
 pub fn TestPhone.shows<A, Msg: std.Storable>(t: TestPhone<A, Msg>, label: str) -> bool {
     if t.find(label) is .Some(_) { return true }
-    for e in move elements(t.scene) { if e.seen && !e.value.is_empty() && e.value == label { return true } }
+    for e in move elements(t.scene) { if e.seen && on_phone(t.scene, e.at) && !e.value.is_empty() && e.value == label { return true } }
     false
+}
+
+priv fn on_phone<Msg>(t: ui.Scene<Msg>, at: ui.Rect) -> bool {
+    at.w > 0.0 && at.h > 0.0 && at.x < t.slab.v.vw && at.y < t.slab.v.vh && at.x + at.w > 0.0 && at.y + at.h > 0.0
 }
 
 /// Taps the center of the element labelled `label`. False if it isn't visible.

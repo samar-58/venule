@@ -64,6 +64,8 @@ pub struct View<Msg> {
     priv back: Option<Msg> = .None
     /// What was drawn last.
     priv last: ui.Id = ui.Id.none()
+    /// The sheet owns the vertical scroll while its body is being drawn.
+    priv in_sheet: bool = false
 }
 
 priv fn View.leave<Msg>(mut v: View<Msg>, kind: u64, id: u64, anchor: u64, top: f32, count: u64) {
@@ -529,6 +531,16 @@ pub fn View.page<Msg>(mut v: View<Msg>, body: (mut View<Msg>) -> ()) {
     let own = hold(mut v.ui, v.place())
     let room = v.room
     v.room = std.f32.min(room - v.look.edge * 2.0, READABLE)
+    if v.in_sheet {
+        let column = v.ui.open_col("page", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy((room - v.room) / 2.0, v.look.edge), gap: v.look.gap })
+        v.boxes.push(0u64)
+        body(mut v)
+        v.boxes.truncate(v.boxes.len() - 1)
+        v.room = room
+        v.ui.end(move column)
+        release(mut v.ui, own)
+        return
+    }
     let g = v.ui.open_scroll("page", ui.Box { h: .Fill, pad: ui.Insets.xy((room - v.room) / 2.0, v.look.edge) })
     let column = v.ui.open_col("column", ui.Box { w: .Fill, h: .Hug, gap: v.look.gap })
     v.boxes.push(0u64)
@@ -583,6 +595,19 @@ pub fn View.list<Msg>(mut v: View<Msg>, count: u64, height: f32, row: (mut View<
     // Like `rows`, which can't be given a closure that draws on `v`.
     let own = hold(mut v.ui, v.place())
     let height = height * growth(v.ui)
+    if v.in_sheet {
+        let list = v.ui.open_col("list", ui.Box { w: .Fill, h: .Hug })
+        for i in 0u64..count {
+            let line = v.ui.open_row_at("row", i, ui.Box { w: .Fill, h: .Fixed { pt: height }, align: .Center })
+            v.enter_place()
+            row(mut v, i)
+            v.leave_place()
+            v.ui.end(move line)
+        }
+        v.ui.end(move list)
+        release(mut v.ui, own)
+        return
+    }
     let id = v.ui.scope_id().child("list").bits
     let from = noted_offset(v.ui.decl.lists, id) - AHEAD
     let first = index_at(from, height, count)
@@ -616,6 +641,19 @@ pub fn View.feed<Msg>(mut v: View<Msg>, count: u64, row: (mut View<Msg>, u64) ->
 pub fn View.feed_of<Msg>(mut v: View<Msg>, f: Feed, id: u64 -> u64, row: (mut View<Msg>, u64) -> ()) {
     // Like `feed`, which can't be given a closure that draws on `v`.
     let own = hold(mut v.ui, v.place())
+    if v.in_sheet {
+        let list = v.ui.open_col("feed", ui.Box { w: .Fill, h: .Hug, gap: f.gap })
+        for i in 0u64..f.count {
+            let line = v.ui.open_col_at("row", id(i), line_box(f))
+            v.enter_place()
+            row(mut v, i)
+            v.leave_place()
+            v.ui.end(move line)
+        }
+        v.ui.end(move list)
+        release(mut v.ui, own)
+        return
+    }
     let part = part_of(v.ui, v.ui.scope_id().child("feed"), f, id)
     let outer = v.ui.open_stack("feed", ui.Box { w: .Fill, h: .Fill })
     let scroll = open_feed(mut v.ui, ui.Box {}, f, part)
@@ -958,13 +996,15 @@ pub fn View.sheet<Msg: std.Clone>(mut v: View<Msg>, open: bool, title: str, move
     spoken(mut v.ui, Spoken { role: .Some(.Heading) })
     v.icon_button("xmark", word(v.ui, "close", "Close"), move close)
     v.ui.end(move bar)
-    // Larger text may need more than the sheet has room for.
-    let around = if growth(v.ui) > 1.0 { v.ui.open_scroll("body", ui.Box { w: .Fill, h: .Fill, gap: look.gap }) }
-        else { v.ui.open_col("body", ui.Box { w: .Fill, h: .Hug, gap: look.gap }) }
+    // The body takes the room left by the title and scrolls when its contents are taller.
+    let around = v.ui.open_scroll("body", ui.Box { w: .Fill, h: .Fill, gap: look.gap })
     v.room = std.f32.min(clear.w, READABLE) - look.edge * 2.0
+    let was_sheet = v.in_sheet
+    v.in_sheet = true
     v.enter_place()
     body(mut v)
     v.leave_place()
+    v.in_sheet = was_sheet
     v.ui.end(move around)
     v.boxes.truncate(v.boxes.len() - 1)
     v.ui.end(move panel)
