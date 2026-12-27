@@ -50,6 +50,18 @@ static uint64_t venuleBenchProcessStartUs(void) {
     return ageUs > 0 && (uint64_t)ageUs < nowUs ? nowUs - (uint64_t)ageUs : nowUs;
 }
 
+/// With VENULE_BENCH_SHOWN set, the app says on stderr when it got where, in microseconds since the process started.
+/// tools/bench/twin compares that with a native app that says the same.
+static BOOL venuleBenchShows(void) {
+    static int shows = -1;
+    if (shows < 0) shows = getenv("VENULE_BENCH_SHOWN") != NULL;
+    return shows;
+}
+static void venuleBenchMark(const char *name) {
+    if (venuleBenchShows()) fprintf(stderr, "VENULE_BENCH_MARK %llu %s\n", venuleBenchNowUs() - venuleBenchProcessStartUs(), name);
+}
+__attribute__((constructor)) static void venuleBenchLoaded(void) { venuleBenchMark("loaded"); }
+
 static uint64_t venuleBenchMemoryBytes(void) {
     task_vm_info_data_t vmInfo;
     mach_msg_type_number_t vmCount = TASK_VM_INFO_COUNT;
@@ -108,12 +120,23 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 /// Knows how long the last frame waited for one of its three buffers. It only does when all are on their way to the screen.
 @interface VenuleLayer : CAMetalLayer
 @property(nonatomic) CFTimeInterval waited;
+/// The texts in the frame that is being drawn. Only set while measuring, and then it is reported when they are seen.
+@property(nonatomic) NSUInteger texts;
 @end
 @implementation VenuleLayer
 - (id<CAMetalDrawable>)nextDrawable {
     CFTimeInterval start = CACurrentMediaTime();
     id<CAMetalDrawable> drawable = [super nextDrawable];
     _waited = CACurrentMediaTime() - start;
+#if !TARGET_OS_SIMULATOR
+    if (_texts > 0) {
+        NSUInteger texts = _texts;
+        [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+            if (shown.presentedTime == 0) return; // It never was.
+            fprintf(stderr, "VENULE_BENCH_SHOWN %.0f %lu %llu\n", shown.presentedTime * 1e6 - venuleBenchProcessStartUs(), (unsigned long)texts, venuleBenchMemoryBytes());
+        }];
+    }
+#endif
     return drawable;
 }
 @end
@@ -313,6 +336,7 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
     }
     if (!offscreen) [s placeGlass:(QuadInst *)q count:nq];
     bool record_trace = s.traceEnabled && s.traceResumed && !offscreen;
+    if (venuleBenchShows()) ((VenuleLayer *)s.layer).texts = offscreen ? 0 : MAX(nr, 1);
     ParagraphFrame words = {
         .runs = runs, .run_count = (uint32_t)nr, .icons = icons, .icon_count = (uint32_t)ni,
         .text = bytes, .text_length = nb, .clips = clips, .clip_count = (uint32_t)nc,
@@ -322,6 +346,8 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
     uint64_t us = ui_metal_render_frame(s.renderer, q, (uint32_t)nq, tri, (uint32_t)nt, words.icons, words.icon_count,
         words.runs, words.run_count, words.text, words.text_length, lines, (uint32_t)nl, images, (uint32_t)nm, clips, (uint32_t)nc,
         0, (sync_tx ? UI_METAL_FRAME_SYNC : 0u) | (offscreen ? UI_METAL_FRAME_OFFSCREEN : 0u));
+    static int marked;
+    if (marked < 4 && venuleBenchShows()) { marked++; venuleBenchMark("frame drawn"); }
     if (sync_tx) ui_metal_trace_sync_tx(s.renderer, 8u, false, 0uLL);
     s.retry = ui_metal_dropped_frames(s.renderer) != dropped;
     if (record_trace && !s.retry) {
@@ -526,6 +552,8 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
+    // Drawn as the app is about to be seen, like UIKit's own. It only becomes active some 200 ms after that.
+    [nc addObserver:self selector:@selector(willBeSeen:) name:UISceneWillEnterForegroundNotification object:nil];
     [nc addObserver:self selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
     [nc addObserver:self selector:@selector(leftScreen:) name:UIApplicationDidEnterBackgroundNotification object:nil];
     return self;
@@ -635,6 +663,14 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     [self traceRecordSuspend];
 }
 
+- (void)willBeSeen:(NSNotification *)notification {
+    if (notification.object != self.window.windowScene) return;
+    venuleBenchMark("will be seen");
+    if (venuleBenchShows()) UIApplication.sharedApplication.idleTimerDisabled = YES; // A phone that locks can't be measured.
+    [self resume:nil];
+    [self.window layoutIfNeeded];
+}
+
 - (void)resume:(NSNotification *)notification {
     (void)notification;
     _suspended = NO;
@@ -712,12 +748,14 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
 - (void)openWith:(NSData *)saved {
     _fromSaved = saved.length > 0;
     _handle = blood_ios_open(saved.bytes, saved.length);
+    venuleBenchMark("app open");
     if (!_handle || blood_last_trap_code()) { [self fail]; return; }
     _newApp = YES;
 }
 
 - (BOOL)createRenderer:(CGSize)size scale:(CGFloat)scale {
     _renderer = ui_metal_create((__bridge void *)self.layer, size.width, size.height, scale, false);
+    venuleBenchMark("renderer made");
     if (!_renderer) { NSLog(@"Cannot initialize Metal"); return NO; }
     if (_overlayView) ui_metal_set_overlay_layer(_renderer, (__bridge void *)_overlayView.layer);
     [self registerFonts];
@@ -733,6 +771,7 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
 
 - (void)leftScreen:(NSNotification *)notification {
     (void)notification;
+    if (!_suspended) [self suspend:nil]; // It was about to be seen, but never became active.
     if (!_handle || !self.offScreen) return;
     NSArray<void (^)(void)> *waiting = [_waiting copy];
     [_waiting removeAllObjects];
