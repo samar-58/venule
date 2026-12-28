@@ -4,7 +4,7 @@
 - **Use it when:** You are deciding whether Venule fits your app, or something you expected isn't in these pages.
 - **Needs:** Nothing.
 
-This is version 0.0.5. Parts of Venule can still change in ways that need changes in your app.
+This is version 0.0.6. Parts of Venule can still change in ways that need changes in your app.
 
 ## Not there
 

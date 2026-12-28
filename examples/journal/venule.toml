@@ -2,7 +2,7 @@
 name = "journal"
 
 [venule]
-version = "0.0.5"
+version = "0.0.6"
 
 [targets.ios.permissions]
 camera = "Take photos for your journal."
