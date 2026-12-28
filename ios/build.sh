@@ -325,7 +325,9 @@ EOF_CHECK
         mkdir -p "$out"
         out=$(CDPATH= cd -- "$out" && pwd)
         blood="$out/libvenule.a"
-        if [ "$mode" = dev ]; then blood=; else build_archive "$out"; fi
+        # VENULE_IOS_LIVE: an app for a real iPhone whose code stays on the Mac. See ios/VenuleLive.m.
+        live=${VENULE_IOS_LIVE:-}
+        if [ "$mode" = dev ] || [ -n "$live" ]; then blood=; else build_archive "$out"; fi
         # In one place every time, because the linker notes where it found things: the same code makes the same app.
         tmp="$out/objects"
         rm -rf "$tmp"
@@ -353,6 +355,7 @@ EOF_STUB
         done
         if [ -n "$stage" ]; then set -- "$@" "$stage/LeftOut.m"; fi
         if [ "$mode" = dev ]; then set -- "$@" "$root/ios/VenuleDev.m"; fi
+        if [ -n "$live" ]; then set -- "$@" "$root/ios/VenuleLive.m"; blood=-lcompression; fi
         for source in "$@"; do
             object="$tmp/$(basename "$source" .m).o"
             # shellcheck disable=SC2086
