@@ -4,7 +4,7 @@ import SwiftUI
 struct Twin: App {
     @State private var journal = Journal()
     init() { Probe.shared.mark("loaded") }
-    var body: some Scene { WindowGroup { AllEntries().onAppear { Probe.shared.mark("first changed"); Probe.shared.stayAwake() }.environment(journal).tint(.accent) } }
+    var body: some Scene { WindowGroup { AllEntries().onAppear { Probe.shared.mark("first changed"); Probe.shared.stayAwake(); Finger.play() }.environment(journal).tint(.accent) } }
 }
 
 @MainActor @Observable
