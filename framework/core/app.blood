@@ -27,6 +27,8 @@ pub const EV_NEW_WINDOW: u32 = 110u32
 /// How far content stays from the edges of the screen, in 1/16 pt, two to a number. a = left, and top from bit 16 up,
 /// b = right, and bottom from bit 16 up. The iPhone sends it before a resize. Android calls `inset_app` instead.
 pub const EV_EDGES: u32 = 111u32
+/// Something the phone was still making for the last frame is ready, such as a symbol. The app is the same.
+pub const EV_AGAIN: u32 = 112u32
 
 /// Set in the returned request bits while another frame is needed. `ui.ios.Surface.requests` uses it too, and
 /// every bit below the three of ours that follow.
@@ -335,6 +337,10 @@ priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
             let (left, top) = two_edges(ev.a)
             let (right, bottom) = two_edges(ev.b)
             r.keep_clear(ui.Insets { left, top, right, bottom })
+            return
+        }
+        EV_AGAIN => {
+            r.surface.window.pending = r.surface.window.pending.join(.Paint)
             return
         }
         EV_NEW_WINDOW => {

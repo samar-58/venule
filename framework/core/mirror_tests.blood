@@ -324,6 +324,28 @@ test "a turned screen is made into one image for each event, however often answe
     }
 }
 
+/// Tells the app in `handle` one thing without a touch. Then whether it has something to draw at the next tick.
+fn waits_after(handle: u64, kind: u32, mods: u32, t_ns: u64) -> bool needs { ui.WindowHost, venule.Requests } {
+    let none: Vec<u8> = []
+    let _ = venule.step_app<Shop, Msg>(handle, ui.engine.HostEvent { kind, mods, a: 0, b: 0, t_ns }, true, none.view_of())
+    std.hot.try_with_box_mut<venule.Running<Shop, Msg>, bool>(handle, { r => !(r.surface.window.pending is .Idle) }) ?? false
+}
+
+test "what the phone has made ready since the last frame is drawn by the next tick, once" {
+    provide { ui.WindowHost, Quiet } {
+        let none: Vec<u8> = []
+        let phone = open("en")
+        let handle = venule.open_app<Shop, Msg>(Shop { l: std.mem.replace(mut phone.app.l, venule.Languages.new()) })
+        let size = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 400 * 16, b: 800 * 16, t_ns: 1u64 }
+        let _ = venule.step_app<Shop, Msg>(handle, size, true, none.view_of())
+        assert !waits_after(handle, ui.engine.EV_TICK, 0u32, 16_000_000u64)
+        assert waits_after(handle, venule.EV_AGAIN, venule.STEP_LATER, 20_000_000u64)
+        assert !waits_after(handle, ui.engine.EV_TICK, 0u32, 32_000_000u64)
+        assert (std.hot.try_with_box_mut<venule.Running<Shop, Msg>, bool>(handle, { r => r.root.app.did.len() == 0u64 }) ?? false)
+        assert venule.close_app<Shop, Msg>(handle)
+    }
+}
+
 // ---- The simple layer -----------------------------------------------------------------------------
 
 @derive(std.Json)

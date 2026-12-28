@@ -86,6 +86,22 @@ static NSArray<NSString *> *languageFiles(void) {
     return files;
 }
 
+/// A language in its own words.
+static NSString *nameOf(NSString *file) {
+    NSLocale *language = [NSLocale localeWithLocaleIdentifier:file];
+    NSString *name = [language localizedStringForLocaleIdentifier:file] ?: file;
+    NSUInteger first = name.length ? NSMaxRange([name rangeOfComposedCharacterSequenceAtIndex:0]) : 0;
+    return [[[name substringToIndex:first] uppercaseStringWithLocale:language] stringByAppendingString:[name substringFromIndex:first]];
+}
+
+NSString *PhoneLanguageNames(void) {
+    NSArray<NSString *> *files = languageFiles();
+    if (files.count < 2) return @"";
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (NSString *file in files) [names addObject:nameOf(file)];
+    return [names componentsJoinedByString:@" "];
+}
+
 static void handleWatch(PhoneCall *call) {
 #ifdef NDEBUG
     NSString *developing = @"false";
@@ -98,13 +114,7 @@ static void handleWatch(PhoneCall *call) {
             NSMutableArray<NSString *> *values = [NSMutableArray arrayWithObjects:
                 developing, chosenLanguage(), NSLocale.autoupdatingCurrentLocale.countryCode ?: @"",
                 [preferredLanguages() componentsJoinedByString:@" "], [files componentsJoinedByString:@" "], nil];
-            for (NSString *file in files) {
-                NSLocale *language = [NSLocale localeWithLocaleIdentifier:file];
-                NSString *name = [language localizedStringForLocaleIdentifier:file] ?: file;
-                NSUInteger first = name.length ? NSMaxRange([name rangeOfComposedCharacterSequenceAtIndex:0]) : 0;
-                [values addObject:[[[name substringToIndex:first] uppercaseStringWithLocale:language]
-                    stringByAppendingString:[name substringFromIndex:first]]];
-            }
+            for (NSString *file in files) [values addObject:nameOf(file)];
             [call sendValues:values body:nil];
         });
     };

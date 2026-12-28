@@ -19,7 +19,7 @@
 // HostEvent on the wire: points in sixteenths, time in monotonic ns.
 enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
 // Venule's own events, numbered as in framework/core/app.blood.
-enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneAppBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist, PhoneEdges = 111 };
+enum { PhoneReply = 100, PhoneBack, PhoneForeground, PhoneAppBackground, PhoneTouch, PhoneAppearance, PhoneEdit, PhoneClock, PhoneAssist, PhoneEdges = 111, PhoneAgain };
 enum { TouchDown, TouchMove, TouchUp, TouchCancel, TouchEdge = 256, TouchSecond = 512 };
 enum { StepHidden = 1 << 30 }; // In the mods of any event: hear it, but draw nothing.
 enum { StepLater = 1 << 29 }; // The same, because a tick follows that draws.
@@ -35,6 +35,9 @@ enum { VenuleQuadGlassPill = 3, VenuleQuadOverlay = 4 };
 
 /// In ios/metal_mac.patch.
 void venule_metal_prepare(UiMetal *renderer, bool (^alive)(void));
+void venule_metal_load_font(UiMetal *renderer, NSString *text, float size, uint32_t face);
+void venule_metal_load_symbol(UiMetal *renderer, NSString *name);
+void venule_metal_moving(UiMetal *renderer, bool moving);
 
 static uint64_t venuleBenchNowUs(void) {
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000uLL;
@@ -124,6 +127,8 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 #import "VenuleBench.h"
 #endif
 
+static NSNotificationName const VenuleSymbolReady = @"VenuleSymbolReady";
+
 /// Knows how long the last frame waited for one of its three buffers. It only does when all are on their way to the screen.
 @interface VenuleLayer : CAMetalLayer
 @property(nonatomic) CFTimeInterval waited;
@@ -160,6 +165,7 @@ static BOOL venuleBenchIsInputEvent(uint32_t kind) {
 @property(nonatomic) UiMetal *renderer;
 @property(nonatomic) NSURL *snapshotURL;
 @property(nonatomic) CADisplayLink *link;
+@property(nonatomic) CFTimeInterval lastDrawn;
 @property(nonatomic) PhoneTyping *typing;
 @property(nonatomic) BOOL handlesBack, newApp;
 @property(nonatomic) BOOL light; // The app is drawn in light mode.
@@ -357,10 +363,11 @@ uint64_t blood_ui_present_frame(uint64_t h, const QuadInst *q, uint64_t nq, cons
         .text = bytes, .text_length = nb, .clips = clips, .clip_count = (uint32_t)nc,
     };
     PhoneColorEmoji(s.renderer, (float)s.scale, &words);
+    venule_metal_moving(s.renderer, CACurrentMediaTime() - s.lastDrawn < 0.05);
     uint64_t dropped = ui_metal_dropped_frames(s.renderer);
     uint64_t us = ui_metal_render_frame(s.renderer, q, (uint32_t)nq, tri, (uint32_t)nt, words.icons, words.icon_count,
         words.runs, words.run_count, words.text, words.text_length, lines, (uint32_t)nl, images, (uint32_t)nm, clips, (uint32_t)nc,
-        0, (sync_tx ? UI_METAL_FRAME_SYNC : 0u) | (offscreen ? UI_METAL_FRAME_OFFSCREEN : 0u));
+        0, UI_METAL_FRAME_NO_GLYPH_BUDGET | (sync_tx ? UI_METAL_FRAME_SYNC : 0u) | (offscreen ? UI_METAL_FRAME_OFFSCREEN : 0u));
     static int marked;
     if (marked < 4 && venuleBenchShows()) { marked++; venuleBenchMark("frame drawn"); }
     if (sync_tx) ui_metal_trace_sync_tx(s.renderer, 8u, false, 0uLL);
@@ -434,7 +441,6 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     NSUInteger _step;
     int _stepFrame;
 #endif
-    CFTimeInterval _lastDrawn;
     BOOL _dropDue; // See `dropSpareImagesSoon`.
     NSUInteger _withoutGlass; // Frames since there was any.
 }
@@ -573,6 +579,7 @@ static int32_t twoEdges(CGFloat low, CGFloat high) { return (int32_t)((uint32_t)
     self.multipleTouchEnabled = YES;
     [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:self selector:@selector(drawAgain:) name:VenuleSymbolReady object:nil];
     [nc addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
     // Drawn as the app is about to be seen, like UIKit's own. It only becomes active some 200 ms after that.
     [nc addObserver:self selector:@selector(willBeSeen:) name:UISceneWillEnterForegroundNotification object:nil];
@@ -828,6 +835,11 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
     _newApp = YES;
 }
 
+/// Called on another thread, by a renderer that may be going away.
+static void symbolReady(__unused void *context) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:VenuleSymbolReady object:nil]; });
+}
+
 - (BOOL)createRenderer:(CGSize)size scale:(CGFloat)scale {
     _renderer = ui_metal_create((__bridge void *)self.layer, size.width, size.height, scale, false);
     venuleBenchMark("renderer made");
@@ -838,9 +850,30 @@ static UIEdgeInsets edgesAround(CGRect clear, CGSize all) {
     __weak VenuleSurface *weakSelf = self;
     UiMetal *renderer = _renderer;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
-        if (weakSelf.renderer == renderer) venule_metal_prepare(renderer, ^{ return (bool)(weakSelf.renderer == renderer); });
+        if (weakSelf.renderer != renderer) return;
+        venule_metal_prepare(renderer, ^{ return (bool)(weakSelf.renderer == renderer); });
+        [weakSelf loadFonts];
+        // From now on new symbols may come a frame later, and say so. The first frames have all of them.
+        ui_metal_set_icon_ready_cb(renderer, symbolReady, NULL);
     });
     return YES;
+}
+
+- (void)drawAgain:(NSNotification *)notification {
+    if ([self send:PhoneAgain mods:StepLater a:0 b:0 text:nil]) return;
+    if (_inFlight) dispatch_async(dispatch_get_main_queue(), ^{ [self drawAgain:notification]; }); // In the middle of an event.
+}
+
+/// What most screens have, ready before one is opened: the symbols the framework draws itself, and the letters of
+/// `Look.standard` in the size the phone's owner wants. An app with a look of its own loads its fonts as it draws them.
+- (void)loadFonts {
+    for (NSString *name in @[@"chevron.left", @"chevron.right", @"xmark", @"checkmark.circle.fill"]) venule_metal_load_symbol(_renderer, name);
+    double scale = [UIFontMetrics.defaultMetrics scaledValueForValue:100 compatibleWithTraitCollection:self.traitCollection] / 100;
+    NSString *letters = @"etaoinshrdlucmfwypvbgkjqxzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:'’!?-";
+    double fonts[][2] = {{17, 0}, {17, 2}, {14, 0}, {20, 2}, {14, 2}}; // Their size and weight.
+    for (size_t i = 0; i < sizeof fonts / sizeof *fonts; i++) venule_metal_load_font(_renderer, letters, (float)(fonts[i][0] * scale), (uint32_t)fonts[i][1]);
+    // An app in several languages lets people choose one by its name, which is in its own letters.
+    venule_metal_load_font(_renderer, PhoneLanguageNames(), (float)(14 * scale), 2);
 }
 
 // ---- While the app isn't on the screen ----
