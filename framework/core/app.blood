@@ -250,7 +250,8 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         show(mut r, handle)
     }
     // Once, however often it was drawn: a phone shows one image at a refresh, and a second makes the next frame late.
-    r.surface.show_single_line(handle, 0.0, 0u64)
+    // `show_turned` has done that already, also when the app was drawn the usual way first and an answer turned it.
+    if !is_turned(r.root.app) { r.surface.show_single_line(handle, 0.0, 0u64) }
     fit_labels(mut r.surface.window, mut r.root.fitted)
     let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
     let turned = is_turned(r.root.app)

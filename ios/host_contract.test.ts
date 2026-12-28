@@ -99,6 +99,8 @@ describe("iOS host integration", () => {
     const step = app.slice(app.indexOf("pub fn step_app<"), app.indexOf("priv fn look_unseen<"));
     expect(app.match(/\.show_single_line\(/g)).toHaveLength(1);
     expect(step.indexOf(".show_single_line(")).toBeGreaterThan(step.lastIndexOf("show(mut r, handle)"));
+    // A screen that is turned around is shown by `show_turned`.
+    expect(step).toContain("if !is_turned(r.root.app) { r.surface.show_single_line(");
   });
 
   test("instruments the single UIKit/Metal host with explicit simulator/device trace provenance", async () => {
