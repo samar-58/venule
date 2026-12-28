@@ -249,6 +249,9 @@ pub fn step_app<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone +
         for msg in found { ui.dispatch(mut r.surface.window, mut r.root, msg) }
         show(mut r, handle)
     }
+    // Once, however often it was drawn: a phone shows one image at a refresh, and a second makes the next frame late.
+    // `show_turned` has done that already, also when the app was drawn the usual way first and an answer turned it.
+    if !is_turned(r.root.app) { r.surface.show_single_line(handle, 0.0, 0u64) }
     fit_labels(mut r.surface.window, mut r.root.fitted)
     let requests: Vec<Request> = MobileApp.requests(mut r.root.app)
     let turned = is_turned(r.root.app)
@@ -292,6 +295,7 @@ priv fn is_turned<A: MobileApp<Msg>, Msg>(app: A) -> bool {
     if MobileApp.language(app) is .Some(l) { l.right_to_left } else { false }
 }
 
+/// Draws the app. A screen that is turned around is on the phone's screen then. Any other still has to be put there.
 priv fn show<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(mut r: Running<A, Msg>, handle: u64) needs { ui.WindowHost } {
     if is_turned(r.root.app) { show_turned(mut r.surface, mut r.root, handle, mut r.turned, mut r.touch); return }
     // `ui.ios.Surface.frame` in its two halves, with lists put in place between them.
@@ -301,7 +305,6 @@ priv fn show<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + st
         r.surface.step_hidden(r.root, handle)
     }
     if find_tall(mut r.surface.window, mut r.root.tall) { r.surface.step_hidden(r.root, handle) }
-    r.surface.show_single_line(handle, 0.0, 0u64)
 }
 
 priv fn deliver<A: ui.App<Msg> + MobileApp<Msg> + std.Storable, Msg: std.Clone + std.Storable>(

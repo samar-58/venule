@@ -37,11 +37,10 @@ This is version 0.0.5. Parts of Venule can still change in ways that need change
 
 ## Not tried yet
 
-Most of this version was tried only on the iPhone simulator and the Android emulator. One small app was also installed and opened on a real iPhone.
+Most of this version was tried only on the iPhone simulator and the Android emulator. A few small apps also ran on a real iPhone.
 
 - Push, purchases and uploads to the App Store and Google Play haven't been tried with real store accounts.
 - Refreshes in the background don't work in the simulator, so they haven't been tried on iPhone.
 - Filling in saved passwords and codes from text messages hasn't been tried with a real account.
 - Android's screen reader, TalkBack, hasn't been tried by a person.
-- Motion sensors haven't been tried on a real iPhone.
-- [Apple's glass](/docs/layout#buttons-that-float) hasn't been tried on a real iPhone.
+- Of the motion sensors, only the accelerometer has been tried on a real iPhone.
