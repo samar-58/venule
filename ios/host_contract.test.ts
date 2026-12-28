@@ -93,6 +93,14 @@ describe("iOS host integration", () => {
     expect(config).toContain("IPHONEOS_DEPLOYMENT_TARGET = 17.4");
   });
 
+  // On a phone, a second image takes the place of the next frame. The simulator doesn't show that.
+  test("puts one image on the screen for each event, however often the app was drawn for it", async () => {
+    const app = await read("../framework/core/app.blood");
+    const step = app.slice(app.indexOf("pub fn step_app<"), app.indexOf("priv fn look_unseen<"));
+    expect(app.match(/\.show_single_line\(/g)).toHaveLength(1);
+    expect(step.indexOf(".show_single_line(")).toBeGreaterThan(step.lastIndexOf("show(mut r, handle)"));
+  });
+
   test("instruments the single UIKit/Metal host with explicit simulator/device trace provenance", async () => {
     const source = await read("VenuleViewController.m");
     expect(source).toContain("VENULE_BENCH_TRACE_PATH");
