@@ -82,8 +82,9 @@ describe("iOS host integration", () => {
     }
     expect(source).toContain("[clear.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor]");
     const app = await Bun.file(`${root}/../framework/core/app.blood`).text();
-    const number = /pub const EV_EDGES: u32 = (\d+)u32/.exec(app)?.[1];
-    expect(source).toContain(`PhoneEdges = ${number} }`);
+    const number = Number(/pub const EV_EDGES: u32 = (\d+)u32/.exec(app)?.[1]);
+    expect(source).toContain(`PhoneEdges = ${number}, PhoneAgain }`);
+    expect(app).toContain(`pub const EV_AGAIN: u32 = ${number + 1}u32`);
   });
 
   test("uses the iOS deployment floor declared by the mobile manifest", async () => {
@@ -99,8 +100,25 @@ describe("iOS host integration", () => {
     const step = app.slice(app.indexOf("pub fn step_app<"), app.indexOf("priv fn look_unseen<"));
     expect(app.match(/\.show_single_line\(/g)).toHaveLength(1);
     expect(step.indexOf(".show_single_line(")).toBeGreaterThan(step.lastIndexOf("show(mut r, handle)"));
-    // A screen that is turned around is shown by `show_turned`.
-    expect(step).toContain("if !is_turned(r.root.app) { r.surface.show_single_line(");
+    // A screen that is turned around is shown there too, and only there.
+    expect(step).toContain("if is_turned(r.root.app) { show_turned(mut r.surface, handle, mut r.turned) } else { r.surface.show_single_line(");
+    expect(app.match(/show_turned\(/g)).toHaveLength(1);
+    const mirror = await read("../framework/core/mirror.blood");
+    expect(mirror.match(/present_frame\(/g)).toHaveLength(1);
+  });
+
+  // A symbol takes iOS up to 8 ms the first time, which is half a frame.
+  test("draws again when a symbol is ready that wasn't in time, and has all of them in the first frames", async () => {
+    const source = await read("VenuleViewController.m");
+    const patch = await read("metal_mac.patch");
+    for (const name of ["load_font", "load_symbol", "moving"]) {
+      expect(source).toContain(`venule_metal_${name}(`);
+      expect(patch).toContain(`+void venule_metal_${name}(`);
+    }
+    const make = source.slice(source.indexOf("- (BOOL)createRenderer:"), source.indexOf("- (void)drawAgain:"));
+    expect(source.match(/ui_metal_set_icon_ready_cb\(/g)).toHaveLength(1);
+    expect(make.indexOf("ui_metal_set_icon_ready_cb(")).toBeGreaterThan(make.indexOf("dispatch_after("));
+    expect(source).toContain("[self send:PhoneAgain mods:StepLater");
   });
 
   test("instruments the single UIKit/Metal host with explicit simulator/device trace provenance", async () => {

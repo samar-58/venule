@@ -107,9 +107,18 @@ pub struct Turned {
     priv clip: Vec<ui.Rect> = []
     /// The boxes in which left stays left: their node, and the end of what is in them.
     priv kept: Vec<(u64, u64)> = []
+    /// What the app has drawn turned around since it was last shown.
+    priv drawn: ui.engine.FrameKind = .Idle
 }
 
 pub fn Turned.new() -> Turned { Turned {} }
+
+/// Forgets what was drawn turned around but never shown, and says whether there was any.
+pub fn Turned.dropped(mut t: Turned) -> bool {
+    let any = !(t.drawn is .Idle)
+    t.drawn = .Idle
+    any
+}
 
 /// Turns what the last frame shows around, until `back`. In between `ui` must not be asked for anything.
 pub fn Turned.turn<Msg>(mut t: Turned, mut w: ui.Scene<Msg>) {
@@ -172,9 +181,9 @@ priv fn Turned.turn_looks<Msg>(t: Turned, mut w: ui.Scene<Msg>) {
     }
 }
 
-/// What `ui.ios.Surface.frame` does, for a screen that is turned around: everything up to the finished frame as
-/// usual, and then this turns it before it is made into what the GPU draws.
-pub fn show_turned<A: ui.App<Msg> + MobileApp<Msg>, Msg>(
+/// What `ui.ios.Surface.step_hidden` does, for a screen that is turned around: draws the app, but not on the phone's
+/// screen. An answer can make it draw more than once for one refresh. `show_turned` comes after the last of them.
+pub fn step_turned<A: ui.App<Msg> + MobileApp<Msg>, Msg>(
     mut s: ui.ios.Surface<Msg>, mut app: Padded<A>, handle: u64, mut t: Turned, mut touch: Touch,
 ) needs { ui.WindowHost } {
     let text = ui.engine.HostText { handle }
@@ -182,14 +191,22 @@ pub fn show_turned<A: ui.App<Msg> + MobileApp<Msg>, Msg>(
     let kind = s.window.step_host_text(app, mut s.shell, text)
     if !(kind is .Idle | .Paint) && shorten_scrolls(mut s.window) {
         s.window.pending = .Paint
-        let _ = s.window.step_host_text(app, mut s.shell, text)
+        kind = kind.join(s.window.step_host_text(app, mut s.shell, text))
     }
     for _again in 0u64..SETTLES {
         if !app.feeds.settle(mut s.window, mut touch) { break }
-        let _ = s.window.step_host_text(app, mut s.shell, text)
+        kind = kind.join(s.window.step_host_text(app, mut s.shell, text))
     }
-    if find_tall(mut s.window, mut app.tall) { let _ = s.window.step_host_text(app, mut s.shell, text) }
+    if find_tall(mut s.window, mut app.tall) { kind = kind.join(s.window.step_host_text(app, mut s.shell, text)) }
     let _ = s.shell.swap_defer_encode(false)
+    t.drawn = t.drawn.join(kind)
+}
+
+/// Turns what the steps since the last call drew around, before it is made into what the GPU draws, and puts it on the
+/// phone's screen. Does nothing if that is nothing.
+pub fn show_turned<Msg>(mut s: ui.ios.Surface<Msg>, handle: u64, mut t: Turned) needs { ui.WindowHost } {
+    let kind = t.drawn
+    t.drawn = .Idle
     if kind is .Idle { return }
 
     t.turn(mut s.window)

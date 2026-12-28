@@ -14,7 +14,105 @@ Keeps centred and right-aligned paragraphs of right-to-left text in their box, a
  #endif
  
  #define RING_COUNT        3
-@@ -3743,7 +3745,8 @@
+@@ -50,6 +52,7 @@
+ #define MAX_CLIPS         16384u
+ _Static_assert(MAX_CLIPS == UI_CLIP_CAP, "MAX_CLIPS must match ui_clips.h UI_CLIP_CAP");
+ #define ATLAS_SIZE        2048
++#define ATLAS_INIT_SIZE   1024 // Venule: most apps never need more, and the full size takes 4 MB. See grow_glyph_atlas.
+ #define COLOR_ATLAS_SIZE  1024
+ #define ATLAS_RESET_COOLDOWN_NS 1000000000uLL
+ // Reset provenance is a bitmask: a concurrent non-overflow reset (face rebind, scale change)
+@@ -70,7 +73,7 @@
+ #define GLYPH_FALLBACK      (LARGE_GLYPH_CAP + 1)
+ #define GLYPH_COLOR_BIT     0x8000u
+ #define COLOR_GLYPH_KEY_BIT (1uLL << 50)
+-#define ICON_ATLAS_INIT_SIZE 1024u
++#define ICON_ATLAS_INIT_SIZE 512u // Venule: 1 MB instead of 4. It grows by itself.
+ #define ICON_ATLAS_MAX_SIZE  2048u
+ #define GLYPH_HASH_SIZE   32768
+ #define ICON_HASH_SIZE    2048
+@@ -420,6 +423,8 @@
+     uint32_t                   test_offscreen_h;
+ #endif
+     id<MTLTexture>             atlas_tex;
++    id<MTLTexture>             atlas_prev; // Venule: what a larger atlas_tex still has to be given, until frame commit.
++    uint32_t                   atlas_size;
+     id<MTLTexture>             color_atlas_tex;
+     id<MTLTexture>             large_glyph_tex[LARGE_GLYPH_CAP];
+     id<MTLTexture>             glyph_fallback_tex;
+@@ -606,6 +611,8 @@
+     bool                       frame_saw_color_glyph;
+     bool                       immediate_wake_needed;
+     uint8_t                    drop_retry_shift;
++    uint32_t                   new_symbols; // Venule: how many this frame has met for the first time.
++    bool                       moving;      // Venule: a frame came right before this one.
+     uint32_t                   glyph_raster_n;
+     uint64_t                   glyph_raster_ns;
+     GlyphBlit                 *glyph_blits;
+@@ -2503,7 +2510,8 @@
+ // uninitialized 1 px gutters cannot bleed along glyph edges.
+ static bool ensure_glyph_atlas(UiMetal *m) {
+     if (m->atlas_tex) return true;
+-    MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:ATLAS_SIZE mipmapped:NO];
++    if (m->atlas_size == 0u) m->atlas_size = ATLAS_INIT_SIZE;
++    MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:m->atlas_size height:m->atlas_size mipmapped:NO];
+     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+     ad.storageMode = MTLStorageModePrivate;
+     id<MTLTexture> atlas = [m->device newTextureWithDescriptor:ad];
+@@ -2522,6 +2530,25 @@
+     return true;
+ }
+ 
++// Venule: makes the atlas larger while there is still room in it, so that no frame has to do without a letter. Letters
++// stay where they are, and frames on their way keep the old one. Only between frames: nothing may point into it yet.
++static void grow_glyph_atlas(UiMetal *m) {
++    if (!m->atlas_tex || m->atlas_prev || m->atlas_needs_clear || m->atlas_size >= ATLAS_SIZE ||
++        (uint32_t)m->shelf_y + m->shelf_h < m->atlas_size / 4u * 3u) return;
++    id<MTLTexture> full = m->atlas_tex;
++    uint32_t size = m->atlas_size;
++    m->atlas_tex = nil;
++    m->atlas_size = ATLAS_SIZE;
++    if (!ensure_glyph_atlas(m)) {
++        m->atlas_tex = full;
++        m->atlas_size = size;
++        return;
++    }
++    m->atlas_prev = full;
++    m->last_frame.valid = false;
++    atomic_store(&m->offscreen_fresh, false);
++}
++
+ static bool ensure_color_glyph_atlas(UiMetal *m) {
+     if (m->color_atlas_tex) return true;
+     MTLTextureDescriptor *ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+@@ -2736,7 +2763,7 @@
+     uint16_t cur_sx = is_color ? m->color_shelf_x : m->shelf_x;
+     uint16_t cur_sy = is_color ? m->color_shelf_y : m->shelf_y;
+     uint16_t cur_sh = is_color ? m->color_shelf_h : m->shelf_h;
+-    uint32_t atlas_lim = is_color ? COLOR_ATLAS_SIZE : ATLAS_SIZE;
++    uint32_t atlas_lim = is_color ? COLOR_ATLAS_SIZE : m->atlas_size;
+     uint16_t next_sx = cur_sx, next_sy = cur_sy, next_sh = cur_sh;
+     uint32_t shelf_base_h = cur_sh;
+     if (!dedicated) {
+@@ -3219,7 +3246,7 @@
+     if (trim_cap && al == 1u) return false; // Optical glyph-path centering stays on CTLine.
+     if (font_id == 0u) return false;
+     float sc = m->scale;
+-    float inv_atlas = 1.0f / (float)ATLAS_SIZE;
++    float inv_atlas = 1.0f / (float)m->atlas_size;
+ 
+     uint32_t cp = 0u;
+     if (run_len <= 4u && decode_single_utf8(run_text, run_len, &cp)) {
+@@ -3291,7 +3318,7 @@
+     CFArrayRef runs = CTLineGetGlyphRuns(line);
+     CFIndex nruns = runs ? CFArrayGetCount(runs) : 0;
+     float sc = m->scale;
+-    float inv_atlas = 1.0f / (float)ATLAS_SIZE;
++    float inv_atlas = 1.0f / (float)m->atlas_size;
+ 
+     for (CFIndex r = 0; r < nruns; r++) {
+         CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
+@@ -3743,7 +3770,8 @@
                  if (fs) m->txb_frame_builds++;
  #endif
                  CGMutablePathRef path = fs ? CGPathCreateMutable() : NULL;
@@ -24,7 +122,7 @@ Keeps centred and right-aligned paragraphs of right-to-left text in their box, a
                  frame = (fs && path) ? CTFramesetterCreateFrame(fs, CFRangeMake(0, 0), path, NULL) : NULL;
                  if (frame && __builtin_expect(m->trace.enabled, 0)) {
                      m->trace.cur.line_builds++;
-@@ -3768,9 +3771,11 @@
+@@ -3768,9 +3796,11 @@
                          CTLineRef ln = (CTLineRef)CFArrayGetValueAtIndex(lines, first + li);
                          float bx = tr->rect[0] + (float)origins[li].x;
                          if (al == 1u || al == 2u) {
@@ -38,7 +136,310 @@ Keeps centred and right-aligned paragraphs of right-to-left text in their box, a
                          ok = emit_ct_line_glyphs(m, ln, tr->size_milli, tr->face, bx, by, shift_px, loose, col, clip_ix, out_glyphs, out_glyph_count);
                          if (!ok) break;
                      }
-@@ -4878,7 +4883,6 @@
+@@ -4138,7 +4168,8 @@
+     return NULL;
+ }
+ 
+-static void enqueue_async_file_icon(UiMetal *m, uint64_t key, uint64_t khash, NSString *spec, uint16_t pw, uint16_t ph, bool urgent) {
++// Venule: `draw` is for what isn't a file's icon.
++static void enqueue_async_icon(UiMetal *m, uint64_t key, uint64_t khash, NSString *spec, uint16_t pw, uint16_t ph, bool urgent, bool (^draw)(uint8_t *)) {
+     if (!m || m->headless || !m->icon_mu_init || atomic_load(&m->icon_shutdown) || spec.length == 0) return;
+     dispatch_queue_t q = urgent ? m->icon_urgent_q : m->icon_prewarm_q;
+     if (!q) return;
+@@ -4150,7 +4181,7 @@
+     dispatch_async(q, ^{
+         if (atomic_load(&m->icon_shutdown)) return;
+         uint8_t *rgba = calloc((size_t)ph, (size_t)pw * 4u);
+-        if (rgba && !raster_file_icon_bgra(spec_copy, pw, ph, rgba)) { free(rgba); rgba = NULL; }
++        if (rgba && !(draw ? draw(rgba) : raster_file_icon_bgra(spec_copy, pw, ph, rgba))) { free(rgba); rgba = NULL; }
+         void (*cb)(void *) = NULL;
+         void *ctx = NULL;
+         pthread_mutex_lock(&m->icon_mu);
+@@ -4176,6 +4207,10 @@
+     });
+ }
+ 
++static void enqueue_async_file_icon(UiMetal *m, uint64_t key, uint64_t khash, NSString *spec, uint16_t pw, uint16_t ph, bool urgent) {
++    enqueue_async_icon(m, key, khash, spec, pw, ph, urgent, nil);
++}
++
+ static void flush_ready_icons(UiMetal *m) {
+     if (!m || m->headless || !m->icon_mu_init || !m->icon_atlas_tex) return;
+     for (;;) {
+@@ -4363,6 +4398,137 @@
+     if (attrs) CFRelease(attrs);
+     CFRelease(ef);
+     return drew;
++}
++
++// Venule: whether the atlas has this symbol, in any size.
++static bool icon_drawn(const UiMetal *m, uint64_t khash) {
++    for (uint32_t i = 0; i < ICON_HASH_SIZE; i++) {
++        if (m->icon_key_hashes[i] == khash && m->icon_map[i].used && !m->icon_map[i].evicted) return true;
++    }
++    return false;
++}
++
++// Venule: whether another thread is drawing it, or has and it only has to be put in the atlas.
++static bool icon_on_its_way(UiMetal *m, uint64_t key) {
++    pthread_mutex_lock(&m->icon_mu);
++    bool found = icon_inflight_ix_locked(m, key) < m->inflight_icon_count;
++    pthread_mutex_unlock(&m->icon_mu);
++    return found;
++}
++
++// Venule: a function of its own, because a symbol can be drawn on another thread. It draws into `dst`, pw x ph
++// premultiplied BGRA (zeroed by the caller).
++static bool raster_symbol_bgra(NSString *str, uint8_t weight, uint16_t size_milli, float scale, uint16_t pw, uint16_t ph,
++                               uint32_t dst_w, uint32_t dst_h, uint8_t *dst) {
++    size_t bpr = (size_t)pw * 4u;
++#if TARGET_OS_IOS
++    UIImageSymbolWeight weights[] = { UIImageSymbolWeightRegular, UIImageSymbolWeightMedium,
++                                     UIImageSymbolWeightSemibold, UIImageSymbolWeightBold };
++    CGFloat pt = size_milli ? (CGFloat)size_milli / 16.0 : ph / scale * 0.82;
++    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:pt
++        weight:weights[MIN(weight & 7u, 3u)]];
++    if (weight & UI_ICON_MULTICOLOR) {
++        cfg = [cfg configurationByApplyingConfiguration:UIImageSymbolConfiguration.configurationPreferringMulticolor];
++    }
++    UIImage *img = [UIImage systemImageNamed:str withConfiguration:cfg];
++#else
++    NSImage *img = nil;
++    if (@available(macOS 11.0, *)) {
++        NSImage *base = [NSImage imageWithSystemSymbolName:str accessibilityDescription:nil];
++        if (!base) return false;
++        bool multicolor = (weight & UI_ICON_MULTICOLOR) != 0u;
++        uint8_t bw = weight & 7u;
++        CGFloat pt = size_milli > 0u ? ((CGFloat)size_milli / 16.0) : ((CGFloat)ph / (CGFloat)scale * 0.82);
++        NSFontWeight nw = bw == 1u ? NSFontWeightMedium : (bw == 2u ? NSFontWeightSemibold : (bw >= 3u ? NSFontWeightBold : NSFontWeightRegular));
++        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:pt weight:nw];
++        if (multicolor) {
++            if (@available(macOS 12.0, *)) {
++                cfg = [cfg configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationPreferringMulticolor]];
++            }
++        }
++        img = [base imageWithSymbolConfiguration:cfg];
++        if (!img) img = base;
++    }
++#endif
++    if (!img) return false;
++
++    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
++    CGContextRef ctx = cs ? CGBitmapContextCreate(
++        dst, pw, ph, 8, bpr, cs,
++        (CGBitmapInfo)(kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst)
++    ) : NULL;
++    if (cs) CGColorSpaceRelease(cs);
++    if (!ctx) return false;
++    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
++#if TARGET_OS_IOS
++    CGContextTranslateCTM(ctx, 0, ph);
++    CGContextScaleCTM(ctx, 1, -1);
++    UIGraphicsPushContext(ctx);
++#else
++    NSGraphicsContext *prev = [NSGraphicsContext currentContext];
++    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO]];
++#endif
++    CGSize isz = img.size;
++    CGFloat dw = (CGFloat)pw, dh = (CGFloat)ph, dx = 0.0, dy = 0.0;
++    if (isz.width > 0.0 && isz.height > 0.0) {
++        // When an explicitly sized SF Symbol slot clamps to 128 px in the atlas, compute the
++        // scale against the real destination pixel box and pre-compensate by (pw/rw, ph/rh)
++        // so GPU quad stretching preserves both point size and aspect ratio.
++        const bool compensate = (size_milli > 0u && dst_w > 0u && dst_h > 0u && (dst_w != pw || dst_h != ph));
++        double rw = compensate ? (double)dst_w : (double)pw;
++        double rh = compensate ? (double)dst_h : (double)ph;
++        CGFloat sc = (CGFloat)fmin((rw * 0.92) / isz.width, (rh * 0.92) / isz.height);
++        if (size_milli > 0u) sc = (CGFloat)fmin((double)sc, (double)scale);
++        dw = isz.width * sc * (CGFloat)(compensate ? ((double)pw / rw) : 1.0);
++        dh = isz.height * sc * (CGFloat)(compensate ? ((double)ph / rh) : 1.0);
++        dx = ((CGFloat)pw - dw) * 0.5;
++        dy = ((CGFloat)ph - dh) * 0.5;
++    }
++#if TARGET_OS_IOS
++    [img drawInRect:CGRectMake(dx, dy, dw, dh)];
++    UIGraphicsPopContext();
++#else
++    [img drawInRect:NSMakeRect(dx, dy, dw, dh) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
++    [NSGraphicsContext setCurrentContext:prev];
++#endif
++    CGContextRelease(ctx);
++
++    // Optically center SF Symbols by inked alpha bounds so baseline bearings never shift icons off-center.
++    int min_x = (int)pw, min_y = (int)ph, max_x = -1, max_y = -1;
++    for (int y = 0; y < (int)ph; y++) {
++        const uint8_t *row = dst + (size_t)y * bpr;
++        for (int x = 0; x < (int)pw; x++) {
++            if (row[x * 4 + 3] > 16u) {
++                if (x < min_x) min_x = x;
++                if (x > max_x) max_x = x;
++                if (y < min_y) min_y = y;
++                if (y > max_y) max_y = y;
++            }
++        }
++    }
++    if (max_x >= min_x && max_y >= min_y) {
++        int sx = (((int)pw - 1) - (min_x + max_x)) / 2;
++        int sy = (((int)ph - 1) - (min_y + max_y)) / 2;
++        if (sx != 0 || sy != 0) {
++            uint8_t *tmp = calloc((size_t)ph, bpr);
++            if (tmp) {
++                for (int y = min_y; y <= max_y; y++) {
++                    int dy_i = y + sy;
++                    if (dy_i < 0 || dy_i >= (int)ph) continue;
++                    const uint8_t *src = dst + (size_t)y * bpr;
++                    uint8_t *dst = tmp + (size_t)dy_i * bpr;
++                    for (int x = min_x; x <= max_x; x++) {
++                        int dx_i = x + sx;
++                        if (dx_i < 0 || dx_i >= (int)pw) continue;
++                        memcpy(dst + (size_t)dx_i * 4u, src + (size_t)x * 4u, 4u);
++                    }
++                }
++                memcpy(dst, tmp, (size_t)ph * bpr);
++                free(tmp);
++            }
++        }
++    }
++    return true;
+ }
+ 
+ static const AtlasEntry *lookup_or_raster_icon(
+@@ -4420,6 +4586,19 @@
+         return lookup_or_raster_icon(m, UI_ICON_FILE, 0u, 0u, pw, ph, pw, ph, (const uint8_t *)ext, 3u);
+     }
+ 
++    // Venule: a phone takes 2 to 7 ms to draw a symbol for the first time. So another thread does it, and it comes with a
++    // frame after this one. Only the first new one after a rest is drawn at once: a button whose symbol changes would be
++    // empty for a moment otherwise. One that only gets another size is, too, which doesn't take long.
++    if (kind == UI_ICON_SYMBOL && !m->headless && !m->capturing_offscreen && m->icon_urgent_q &&
++        atomic_load_explicit(&m->has_icon_ready_cb, memory_order_acquire) && !icon_drawn(m, khash) &&
++        (m->moving || icon_on_its_way(m, key) || m->new_symbols++ > 0u)) {
++        float scale = m->scale;
++        enqueue_async_icon(m, key, khash, str, pw, ph, true, ^bool(uint8_t *dst) {
++            return raster_symbol_bgra(str, weight, size_milli, scale, pw, ph, dst_w, dst_h, dst);
++        });
++        return NULL;
++    }
++
+     if (!icon_stage_fits(m, pw, ph)) return NULL;
+     size_t bpr = (size_t)pw * 4u;
+     memset(m->icon_raster_buf, 0, bpr * (size_t)ph);
+@@ -4427,113 +4606,7 @@
+     if (kind == UI_ICON_EMOJI) {
+         if (!raster_emoji_bgra(str, pw, ph, m->icon_raster_buf)) return NULL;
+     } else if (kind == UI_ICON_SYMBOL) {
+-#if TARGET_OS_IOS
+-        UIImageSymbolWeight weights[] = { UIImageSymbolWeightRegular, UIImageSymbolWeightMedium,
+-                                         UIImageSymbolWeightSemibold, UIImageSymbolWeightBold };
+-        CGFloat pt = size_milli ? (CGFloat)size_milli / 16.0 : ph / m->scale * 0.82;
+-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:pt
+-            weight:weights[MIN(weight & 7u, 3u)]];
+-        if (weight & UI_ICON_MULTICOLOR) {
+-            cfg = [cfg configurationByApplyingConfiguration:UIImageSymbolConfiguration.configurationPreferringMulticolor];
+-        }
+-        UIImage *img = [UIImage systemImageNamed:str withConfiguration:cfg];
+-#else
+-        NSImage *img = nil;
+-        if (@available(macOS 11.0, *)) {
+-            NSImage *base = [NSImage imageWithSystemSymbolName:str accessibilityDescription:nil];
+-            if (!base) return NULL;
+-            bool multicolor = (weight & UI_ICON_MULTICOLOR) != 0u;
+-            uint8_t bw = weight & 7u;
+-            CGFloat pt = size_milli > 0u ? ((CGFloat)size_milli / 16.0) : ((CGFloat)ph / (CGFloat)m->scale * 0.82);
+-            NSFontWeight nw = bw == 1u ? NSFontWeightMedium : (bw == 2u ? NSFontWeightSemibold : (bw >= 3u ? NSFontWeightBold : NSFontWeightRegular));
+-            NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:pt weight:nw];
+-            if (multicolor) {
+-                if (@available(macOS 12.0, *)) {
+-                    cfg = [cfg configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationPreferringMulticolor]];
+-                }
+-            }
+-            img = [base imageWithSymbolConfiguration:cfg];
+-            if (!img) img = base;
+-        }
+-#endif
+-        if (!img) return NULL;
+-
+-        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+-        CGContextRef ctx = cs ? CGBitmapContextCreate(
+-            m->icon_raster_buf, pw, ph, 8, bpr, cs,
+-            (CGBitmapInfo)(kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst)
+-        ) : NULL;
+-        if (cs) CGColorSpaceRelease(cs);
+-        if (!ctx) return NULL;
+-        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+-#if TARGET_OS_IOS
+-        CGContextTranslateCTM(ctx, 0, ph);
+-        CGContextScaleCTM(ctx, 1, -1);
+-        UIGraphicsPushContext(ctx);
+-#else
+-        NSGraphicsContext *prev = [NSGraphicsContext currentContext];
+-        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO]];
+-#endif
+-        CGSize isz = img.size;
+-        CGFloat dw = (CGFloat)pw, dh = (CGFloat)ph, dx = 0.0, dy = 0.0;
+-        if (isz.width > 0.0 && isz.height > 0.0) {
+-            // When an explicitly sized SF Symbol slot clamps to 128 px in the atlas, compute the
+-            // scale against the real destination pixel box and pre-compensate by (pw/rw, ph/rh)
+-            // so GPU quad stretching preserves both point size and aspect ratio.
+-            const bool compensate = (kind == UI_ICON_SYMBOL && size_milli > 0u && dst_w > 0u && dst_h > 0u && (dst_w != pw || dst_h != ph));
+-            double rw = compensate ? (double)dst_w : (double)pw;
+-            double rh = compensate ? (double)dst_h : (double)ph;
+-            CGFloat sc = (CGFloat)fmin((rw * 0.92) / isz.width, (rh * 0.92) / isz.height);
+-            if (size_milli > 0u) sc = (CGFloat)fmin((double)sc, (double)m->scale);
+-            dw = isz.width * sc * (CGFloat)(compensate ? ((double)pw / rw) : 1.0);
+-            dh = isz.height * sc * (CGFloat)(compensate ? ((double)ph / rh) : 1.0);
+-            dx = ((CGFloat)pw - dw) * 0.5;
+-            dy = ((CGFloat)ph - dh) * 0.5;
+-        }
+-#if TARGET_OS_IOS
+-        [img drawInRect:CGRectMake(dx, dy, dw, dh)];
+-        UIGraphicsPopContext();
+-#else
+-        [img drawInRect:NSMakeRect(dx, dy, dw, dh) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+-        [NSGraphicsContext setCurrentContext:prev];
+-#endif
+-        CGContextRelease(ctx);
+-
+-        // Optically center SF Symbols by inked alpha bounds so baseline bearings never shift icons off-center.
+-        int min_x = (int)pw, min_y = (int)ph, max_x = -1, max_y = -1;
+-        for (int y = 0; y < (int)ph; y++) {
+-            const uint8_t *row = m->icon_raster_buf + (size_t)y * bpr;
+-            for (int x = 0; x < (int)pw; x++) {
+-                if (row[x * 4 + 3] > 16u) {
+-                    if (x < min_x) min_x = x;
+-                    if (x > max_x) max_x = x;
+-                    if (y < min_y) min_y = y;
+-                    if (y > max_y) max_y = y;
+-                }
+-            }
+-        }
+-        if (max_x >= min_x && max_y >= min_y) {
+-            int sx = (((int)pw - 1) - (min_x + max_x)) / 2;
+-            int sy = (((int)ph - 1) - (min_y + max_y)) / 2;
+-            if (sx != 0 || sy != 0) {
+-                uint8_t *tmp = calloc((size_t)ph, bpr);
+-                if (tmp) {
+-                    for (int y = min_y; y <= max_y; y++) {
+-                        int dy_i = y + sy;
+-                        if (dy_i < 0 || dy_i >= (int)ph) continue;
+-                        const uint8_t *src = m->icon_raster_buf + (size_t)y * bpr;
+-                        uint8_t *dst = tmp + (size_t)dy_i * bpr;
+-                        for (int x = min_x; x <= max_x; x++) {
+-                            int dx_i = x + sx;
+-                            if (dx_i < 0 || dx_i >= (int)pw) continue;
+-                            memcpy(dst + (size_t)dx_i * 4u, src + (size_t)x * 4u, 4u);
+-                        }
+-                    }
+-                    memcpy(m->icon_raster_buf, tmp, (size_t)ph * bpr);
+-                    free(tmp);
+-                }
+-            }
+-        }
++        if (!raster_symbol_bgra(str, weight, size_milli, m->scale, pw, ph, dst_w, dst_h, m->icon_raster_buf)) return NULL;
+     } else if (kind == UI_ICON_FILE) {
+         if (!raster_file_icon_bgra(str, pw, ph, m->icon_raster_buf)) return NULL;
+     } else {
+@@ -4878,7 +4951,6 @@
  // a device that rejects the offline library, takes the same MSL path as live reload.
  static bool open_ui_pipelines(UiMetal *m, char *diag, size_t cap) {
      UiMetalPipelines *p = &m->pipelines;
@@ -46,7 +447,7 @@ Keeps centred and right-aligned paragraphs of right-to-left text in their box, a
      unsigned char digest[CC_SHA256_DIGEST_LENGTH];
      _Static_assert(sizeof(ui_metallib_source_hash) == sizeof(digest) + 1, "Metal source digest size");
      CC_SHA256(ui_shaders_msl, sizeof(ui_shaders_msl) - 1, digest);
-@@ -4893,7 +4897,6 @@
+@@ -4893,7 +4965,6 @@
              return true;
          }
      }
@@ -54,10 +455,71 @@ Keeps centred and right-aligned paragraphs of right-to-left text in their box, a
      p->library = source_library(m->device, ui_shaders_msl, sizeof(ui_shaders_msl) - 1, diag, cap);
      return p->library && build_pipeline(p, PIPE_QUAD, diag, cap);
  }
-@@ -4907,6 +4910,27 @@
-         if (!build_pipeline(out, i, diag, cap)) return false;
-     }
+@@ -4909,6 +4980,90 @@
      return true;
+ }
+ 
++// Venule: for the next frame. See lookup_or_raster_icon.
++void venule_metal_moving(UiMetal *m, bool moving) { if (m) m->moving = moving; }
++
++// Venule: another thread, for what the first frame of a screen would have to wait for. ui_metal_destroy waits for it.
++static void prepare_later(UiMetal *m, void (^work)(void)) {
++    if (m->headless) return;
++    if (!m->icon_prewarm_q) {
++        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
++        m->icon_prewarm_q = dispatch_queue_create("blood.ui.icons.prewarm", attr);
++    }
++    dispatch_async(m->icon_prewarm_q, ^{ if (!atomic_load(&m->icon_shutdown)) @autoreleasepool { work(); } });
++}
++
++// Venule: loads a font, with those that the phone takes for letters it doesn't have, and draws each letter once. A phone
++// takes 0.1 ms for a letter the first time, and a tenth of that from then on, if it is as large and as far between two
++// pixels: the four places are those of atlas_lookup_or_raster.
++void venule_metal_load_font(UiMetal *m, NSString *text, float size_pt, uint32_t face) {
++    if (!m || !text.length || face >= FACE_SLOTS) return;
++    float scale = m->scale;
++    prepare_later(m, ^{
++        CTFontRef font = copy_font(m, txb_size_milli(size_pt), (uint8_t)face);
++        if (!font) return;
++        CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
++        CGContextRef ctx = CGBitmapContextCreate(NULL, 128, 128, 8, 128, gray, (CGBitmapInfo)kCGImageAlphaNone); // Never seen.
++        NSAttributedString *all = [[NSAttributedString alloc] initWithString:text attributes:@{ (__bridge NSString *)kCTFontAttributeName: (__bridge id)font }];
++        CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)all);
++        if (line && ctx) {
++            CGContextSetAllowsFontSmoothing(ctx, false);
++            CGContextSetShouldSubpixelPositionFonts(ctx, true);
++            CGContextSetAllowsFontSubpixelPositioning(ctx, true);
++            CGContextSetGrayFillColor(ctx, 1.0, 1.0);
++            CGContextScaleCTM(ctx, scale, scale);
++            CFArrayRef runs = CTLineGetGlyphRuns(line);
++            for (CFIndex r = 0; r < CFArrayGetCount(runs); r++) {
++                CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
++                CTFontRef own = (CTFontRef)CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
++                for (CFIndex i = 0; own && i < CTRunGetGlyphCount(run); i++) {
++                    CGGlyph glyph = 0;
++                    CTRunGetGlyphs(run, CFRangeMake(i, 1), &glyph);
++                    for (int quarter = 0; quarter < 4; quarter++) {
++                        CTFontDrawGlyphs(own, &glyph, &(CGPoint){ (32 + quarter * 0.25) / scale, 32 / scale }, 1, ctx);
++                    }
++                }
++            }
++        }
++        if (line) CFRelease(line);
++        if (ctx) CGContextRelease(ctx);
++        if (gray) CGColorSpaceRelease(gray);
++        CFRelease(font);
++    });
++}
++
++// Venule: the same for a symbol. The first of all takes twice as long as the others.
++void venule_metal_load_symbol(UiMetal *m, NSString *name) {
++    if (!m) return;
++    float scale = m->scale;
++    prepare_later(m, ^{
++        uint8_t *dots = calloc(64u * 64u, 4u);
++        if (dots) (void)raster_symbol_bgra(name, 0u, 17u * 16u, scale, 64u, 64u, 64u, 64u, dots);
++        free(dots);
++    });
 +}
 +
 +// Venule: makes the stages nothing has needed yet on another thread, so that the first picture or line of an app
@@ -79,6 +541,72 @@ Keeps centred and right-aligned paragraphs of right-to-left text in their box, a
 +            pthread_mutex_unlock(&m->pso_mu);
 +        });
 +    });
- }
- 
++}
++
  static bool frame_pipelines(UiMetal *m, const UiLastFrame *f, bool frost, UiMetalPipelines *out) {
+     const bool needed[PIPE_COUNT] = {
+         [PIPE_TRI] = f->base_t_count || f->ov_t_count,
+@@ -6058,6 +6213,11 @@
+                 memset(m->glyph_map, 0, sizeof(m->glyph_map));
+                 m->shelf_x = 1; m->shelf_y = 1; m->shelf_h = 0;
+                 m->color_shelf_x = 1; m->color_shelf_y = 1; m->color_shelf_h = 0;
++                m->atlas_prev = nil;
++                if ((atlas_reasons & ATLAS_RESET_OVERFLOW) != 0u && m->atlas_size < ATLAS_SIZE) {
++                    m->atlas_tex = nil; // Made again below, as large as it gets.
++                    m->atlas_size = ATLAS_SIZE;
++                }
+                 if (m->atlas_tex) m->atlas_needs_clear = true;
+                 if (m->color_atlas_tex) m->color_atlas_needs_clear = true;
+                 clear_font_ids(m);
+@@ -6095,6 +6255,7 @@
+         // fourth frame onto a slot the GPU was still reading.
+         uint32_t ri = m->ring_ix;
+         InstanceSlot *slot = &m->slots[ri];
++        grow_glyph_atlas(m);
+         bool sidebar = use_offscreen && isfinite(sidebar_w_pt) && sidebar_w_pt > 0.0f;
+         uint32_t sn = strokes ? stroke_count : 0u;
+         uint32_t fb_cn = clips ? MIN(clip_count, MAX_CLIPS) : 0u;
+@@ -6122,6 +6283,7 @@
+         m->icon_stage_used = 0;
+         m->icon_upload_n = 0;
+         m->icon_stage_short = false;
++        m->new_symbols = 0u;
+         m->urgent_ready_promoted = false;
+         m->glyph_stage_dst = m->glyph_stage[ri] ? (uint8_t *)m->glyph_stage[ri].contents : NULL;
+         m->glyph_stage_used = 0;
+@@ -6513,11 +6675,18 @@
+             [cenc endEncoding];
+             color_atlas_cleared = true;
+         }
+-        if (m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
++        if (m->atlas_prev || m->icon_atlas_prev || m->icon_upload_n > 0 || m->glyph_blit_n > 0) {
+             id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+             if (!blit) {
+                 if (tracing) trace_finish_drop(m, use_offscreen, sync_transaction, t_tr0, t_tr_dr, 0uLL, TRACE_PH_ENCODE, gn, &tf);
+                 return drop_frame(m);
++            }
++            if (m->atlas_prev && m->atlas_tex) {
++                NSUInteger ps = m->atlas_prev.width;
++                [blit copyFromTexture:m->atlas_prev sourceSlice:0 sourceLevel:0
++                         sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(ps, ps, 1)
++                            toTexture:m->atlas_tex destinationSlice:0 destinationLevel:0
++                    destinationOrigin:MTLOriginMake(0, 0, 0)];
+             }
+             if (m->icon_atlas_prev && m->icon_atlas_tex) {
+                 NSUInteger ps = m->icon_atlas_prev.width;
+@@ -6655,6 +6824,7 @@
+             if (atlas_cleared) m->atlas_needs_clear = false;
+             if (color_atlas_cleared) m->color_atlas_needs_clear = false;
+         }
++        m->atlas_prev = nil;
+         m->icon_atlas_prev = nil;
+         m->icon_upload_n = 0;
+         m->glyph_blit_n = 0;
+@@ -7059,6 +7229,7 @@
+     m->layer = nil;
+     m->offscreen_tex = nil;
+     m->atlas_tex = nil;
++    m->atlas_prev = nil;
+     m->color_atlas_tex = nil;
+     for (uint32_t i = 0; i < LARGE_GLYPH_CAP; i++) m->large_glyph_tex[i] = nil;
+     m->glyph_fallback_tex = nil;
