@@ -23,6 +23,8 @@ pub struct Shop {
     slid: f32 = 0.0
     ratio: f32 = 0.0
     drew: f32 = 0.0
+    /// What the phone answers, one after each time the app is drawn.
+    answers: Vec<Msg> = []
 }
 
 fn did(what: str) -> Msg { .Did { what: what.clone() } }
@@ -87,6 +89,7 @@ impl venule.MobileApp<Msg> for Shop {
         if event is .Back && s.stack.can_pop() { .Some(.Back) } else { .None }
     }
     fn language(s: Shop) -> Option<view venule.Languages> { .Some(s.l) }
+    fn drawn(mut s: Shop, mut _w: ui.Scene<Msg>) -> Vec<Msg> { if s.answers.is_empty() { [] } else { [s.answers.remove(0u64) ?? did("")] } }
 }
 
 const ARABIC: str = "{\"venule\": {\"close\": \"أغلق\", \"long_press\": \"ضغطة مطولة\"}}"
@@ -283,6 +286,41 @@ test "the host shows the turned frame and says that it is" {
             assert (std.hot.try_with_box_mut<venule.Running<Shop, Msg>, bool>(handle, { r => r.root.app.did == ["first"] }) ?? false)
             assert venule.close_app<Shop, Msg>(handle)
         }
+    }
+}
+
+/// Says something to the app in `handle`, which gets `answers` while it is drawn. Then how many images it was made into
+/// for the GPU, and where its title is.
+fn answered(handle: u64, t_ns: u64, move answers: Vec<Msg>) -> (u64, f32, u8) needs { ui.WindowHost, venule.Requests } {
+    let none: Vec<u8> = []
+    let before = std.hot.try_with_box_mut<venule.Running<Shop, Msg>, u64>(handle, { mut r =>
+        r.root.app.answers = move answers
+        r.surface.window.invalidate()
+        r.surface.shell.core.presented
+    }) ?? 0u64
+    let _ = venule.step_app<Shop, Msg>(handle, ui.engine.HostEvent { kind: ui.engine.EV_TICK, mods: 0u32, a: 0, b: 0, t_ns }, true, none.view_of())
+    let after = std.hot.try_with_box_mut<venule.Running<Shop, Msg>, u64>(handle, { r => r.surface.shell.core.presented }) ?? 0u64
+    let (at, side) = std.hot.try_with_box_mut<venule.Running<Shop, Msg>, (f32, u8)>(handle, { r => text_drawn(r.surface.shell.core.fb, r.surface.window.slab.v.decl.bytes, "Home") }) ?? (0.0f32, 9u8)
+    (after - before, at, side)
+}
+
+test "a turned screen is made into one image for each event, however often answers make it draw" {
+    provide { ui.WindowHost, Quiet } {
+        let none: Vec<u8> = []
+        let phone = open("ar")
+        let handle = venule.open_app<Shop, Msg>(Shop { l: std.mem.replace(mut phone.app.l, venule.Languages.new()) })
+        let size = ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0u32, a: 400 * 16, b: 800 * 16, t_ns: 1u64 }
+        let _ = venule.step_app<Shop, Msg>(handle, size, true, none.view_of())
+        assert answered(handle, 20_000_000u64, []) == (1u64, 376.0f32, 2u8)
+        assert answered(handle, 40_000_000u64, [did("a"), did("b"), did("c")]) == (1u64, 376.0f32, 2u8)
+        assert (std.hot.try_with_box_mut<venule.Running<Shop, Msg>, bool>(handle, { r => r.root.app.did == ["a", "b", "c"] }) ?? false)
+        // An answer that changes the language turns the image that is shown for the same event, both ways.
+        let (_, at, side) = answered(handle, 60_000_000u64, [.Said { l: false }])
+        assert at == 24.0f32 && side == 0u8
+        let (_, at, side) = answered(handle, 80_000_000u64, [did("d"), .Said { l: true }])
+        assert at == 376.0f32 && side == 2u8
+        assert answered(handle, 100_000_000u64, [did("e")]) == (1u64, 376.0f32, 2u8)
+        assert venule.close_app<Shop, Msg>(handle)
     }
 }
 
